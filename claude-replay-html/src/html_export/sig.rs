@@ -169,7 +169,8 @@ pub(crate) enum Policy {
     Never,
     /// Every offered path may render — what shipped before this setting existed.
     Offered,
-    /// Only offered paths under one of these directories, canonicalized.
+    /// Only offered paths under one of these directories, canonicalized, or in a git worktree of
+    /// a repository under one of them, wherever it sits (#s1132).
     Allow(Vec<PathBuf>),
 }
 
@@ -294,8 +295,63 @@ fn decide(policy: &Policy, path: &str) -> bool {
             let Some(real) = resolved(Path::new(path)) else {
                 return false;
             };
-            dirs.iter().any(|d| real.starts_with(d))
+            listed(dirs, &real)
         }
+    }
+}
+
+/// Whether a real (canonical) path is under the allowlist: inside one of its directories, or
+/// inside a git worktree of a repository that is, wherever the worktree sits (#s1132, Hong's
+/// choice on #s1134). An agent that keeps its worktrees outside the list
+/// (`~/.cache/de-aries/wt/<task>`, each a checkout of `~/code/aries-build`) writes documents in
+/// them, and the same repository's files showed from one folder and not from the other.
+fn listed(dirs: &[PathBuf], real: &Path) -> bool {
+    dirs.iter().any(|d| real.starts_with(d)) || in_listed_worktree(dirs, real, home().as_deref())
+}
+
+/// The home folder, resolved, for [`in_listed_worktree`]'s guard.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").and_then(|h| PathBuf::from(h).canonicalize().ok())
+}
+
+/// Whether one of `real`'s folders is a git worktree, vouched for by git, of a repository under
+/// one of `dirs`. Only the worktree's own folder and what it holds are let in, never the folder
+/// around it. A worktree that holds the home folder never counts, so a checkout made at `~` or
+/// above it cannot open the keys and logins kept there.
+fn in_listed_worktree(dirs: &[PathBuf], real: &Path, home: Option<&Path>) -> bool {
+    real.ancestors()
+        .filter(|w| home.is_none_or(|h| !h.starts_with(w)))
+        .filter_map(worktree_repository)
+        .any(|repo| dirs.iter().any(|d| repo.starts_with(d)))
+}
+
+/// The repository folder `w` is a worktree of, when git vouches for it: `w/.git` is a file naming
+/// an entry in the repository's `worktrees/`, and that entry's `gitdir` names `w/.git` back. A
+/// `.git` file anywhere else, naming a listed repository, is not recorded there and opens nothing.
+/// Paths git writes relative (`worktree.useRelativePaths`) are read from the file that holds them.
+/// A bare repository is its own folder; any other is the folder holding its `.git`. `None` for a
+/// main checkout (`.git` is a folder), a submodule (its git folder is under `modules/`), and every
+/// folder with no `.git` at all.
+fn worktree_repository(w: &Path) -> Option<PathBuf> {
+    let dotgit = w.join(".git");
+    let text = std::fs::read_to_string(&dotgit).ok()?;
+    let named = text.lines().next()?.strip_prefix("gitdir: ")?;
+    let entry = w.join(named).canonicalize().ok()?;
+    let common = match std::fs::read_to_string(entry.join("commondir")) {
+        Ok(c) => entry.join(c.lines().next()?).canonicalize().ok()?,
+        Err(_) => entry.parent()?.parent()?.to_path_buf(),
+    };
+    if entry.parent()? != common.join("worktrees") {
+        return None;
+    }
+    let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    if entry.join(back.lines().next()?).canonicalize().ok()? != dotgit.canonicalize().ok()? {
+        return None;
+    }
+    if common.file_name()? == ".git" {
+        Some(common.parent()?.to_path_buf())
+    } else {
+        Some(common)
     }
 }
 
@@ -305,7 +361,7 @@ fn decide(policy: &Policy, path: &str) -> bool {
 /// which is why this is not [`decide`]: that canonicalizes for itself and calls a path that is
 /// gone "not allowed", which would report a deleted file as a refused one.
 pub(crate) enum Ceiling {
-    /// Under one of the allowlist's directories.
+    /// Under one of the allowlist's directories, or in a worktree of a repository that is.
     Inside,
     /// Outside every one of them — or the policy is `never`.
     Outside,
@@ -317,7 +373,7 @@ pub(crate) fn ceiling(policy: &Policy, real: &std::path::Path) -> Ceiling {
     match policy {
         Policy::Never => Ceiling::Outside,
         Policy::Offered => Ceiling::None,
-        Policy::Allow(dirs) if dirs.iter().any(|d| real.starts_with(d)) => Ceiling::Inside,
+        Policy::Allow(dirs) if listed(dirs, real) => Ceiling::Inside,
         Policy::Allow(_) => Ceiling::Outside,
     }
 }
@@ -777,6 +833,31 @@ mod tests {
             &shown(&other_wt.join(".git")),
         );
         assert!(!opens(&other_wt.join("a.md")), "an unlisted repository");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A worktree that holds the home folder opens nothing, so a checkout of a listed repository
+    /// made at `~` (or above it) cannot open the keys and logins kept under it. One beside the
+    /// home folder, or inside it, opens as any other.
+    #[test]
+    fn a_worktree_holding_the_home_folder_opens_nothing() {
+        let dir = scratch("home");
+        let entry = dir.join("code/dots/.git/worktrees/h");
+        let wt = dir.join("h");
+        record(&wt, &shown(&entry), &entry, &shown(&wt.join(".git")));
+        let dirs = vec![dir.join("code")];
+        let doc = wt.join("a.md");
+        assert!(in_listed_worktree(&dirs, &doc, None));
+        assert!(
+            in_listed_worktree(&dirs, &doc, Some(&dir.join("me"))),
+            "beside home"
+        );
+        assert!(in_listed_worktree(&dirs, &doc, Some(&dir)), "inside home");
+        assert!(!in_listed_worktree(&dirs, &doc, Some(&wt)), "home itself");
+        assert!(
+            !in_listed_worktree(&dirs, &doc, Some(&wt.join("me"))),
+            "holding home"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

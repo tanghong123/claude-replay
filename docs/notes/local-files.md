@@ -25,7 +25,17 @@ still there and still under the allowlist — re-asked at serve time, since a st
 wherever the session ran. Containment used to be required too, and refused the owner a file a session
 in `~/code/knack` had just edited in its linked worktree `~/code/knack-work/wt-b40`. It is now the
 ceiling only under `offered` (no allowlist, the default, which therefore does not widen) and the
-relocation fallback (`remap_reveal`). Containment asks whether a hosted session
+relocation fallback (`remap_reveal`).
+**A worktree of a listed repository is under the list wherever it sits** (#s1132, Hong's choice on
+#s1134). An agent kept git worktrees in `~/.cache/de-aries/wt/<task>`, each a checkout of
+`~/code/aries-build`, and a document it wrote there showed only in Finder. A path is under the
+allowlist when one of its folders is a worktree git vouches for, of a repository under the list
+(`sig::worktree_repository`): the folder's `.git` file names an entry in the repository's
+`worktrees/`, and that entry's `gitdir` names the `.git` file back. Only the worktree's own folder
+counts, never the folder around it. A hand-written `.git` file, a submodule's and a main checkout
+count for nothing, and a worktree that holds the home folder never counts. The stamp when a page is
+drawn and `/file`'s ceiling both ask it, and `RECORD_SCHEMA` 42 drew the cached pages again.
+Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
 agent's own scratch for that project, `TranscriptAdapter::scratch_dirs`: for Claude
 `/tmp/claude-<uid>/<project slug>/`, where a session's spawned agents keep theirs too; `<uid>` is

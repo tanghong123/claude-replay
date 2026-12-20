@@ -181,7 +181,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // nothing was drawn, so every record of such a session is rendered again.
     // v41: #s1107 — a call that waited a second or more before it ran wears a `wait` chip
     // ("waited 1.60s") after its time, so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 41;
+    // v42: #s1132 — under a render allowlist, a path in a git worktree of a listed repository
+    // gets its file stamp wherever the worktree sits, where it got only a reveal stamp, so every
+    // record naming one is rendered again.
+    const RECORD_SCHEMA: u16 = 42;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
