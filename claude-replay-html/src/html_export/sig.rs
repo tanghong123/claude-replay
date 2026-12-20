@@ -311,7 +311,26 @@ fn listed(dirs: &[PathBuf], real: &Path) -> bool {
 
 /// The home folder, resolved, for [`in_listed_worktree`]'s guard.
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").and_then(|h| PathBuf::from(h).canonicalize().ok())
+    #[cfg(test)]
+    if let Some(h) = TEST_HOME.with(|t| t.borrow().clone()) {
+        return resolved_home(h);
+    }
+    resolved_home(std::env::var_os("HOME")?)
+}
+
+/// `$HOME` as the folder it names: a home reached by a link, or written with a trailing `/`, is
+/// compared as that folder, so the guard cannot be stepped around by how `$HOME` is spelled.
+fn resolved_home(h: std::ffi::OsString) -> Option<PathBuf> {
+    PathBuf::from(h).canonicalize().ok()
+}
+
+// A case's own home folder for `home`, so a case can put the guard through `decide` and
+// `ceiling` without touching the process's `$HOME`, which every other case reads. Each case runs
+// on a thread of its own.
+#[cfg(test)]
+thread_local! {
+    static TEST_HOME: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether one of `real`'s folders is a git worktree, vouched for by git, of a repository under
@@ -833,6 +852,82 @@ mod tests {
             &shown(&other_wt.join(".git")),
         );
         assert!(!opens(&other_wt.join("a.md")), "an unlisted repository");
+
+        // A `.git` that is a LINK to a real worktree's `.git` file (#s1132 review, P1): git's
+        // record names the file the link reaches, not the link, so the folder holding it is no
+        // worktree. Read through, such a link in `~/.ssh` opened the keys there.
+        let abs = listed.join("abs/.git/worktrees/a");
+        let abs_wt = dir.join("cache/abs-wt");
+        record(&abs_wt, &shown(&abs), &abs, &shown(&abs_wt.join(".git")));
+        assert!(opens(&abs_wt.join("a.md")), "the worktree the link reaches");
+        let keys = dir.join("keys");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::os::unix::fs::symlink(abs_wt.join(".git"), keys.join(".git")).unwrap();
+        std::fs::write(keys.join("id_test"), "not a key\n").unwrap();
+        assert!(!opens(&keys.join("id_test")), "a linked .git");
+        assert!(matches!(
+            ceiling(&allow, &keys.join("id_test")),
+            Ceiling::Outside
+        ));
+        // The same through a relative link at the worktree's own depth, where the relative
+        // `gitdir` it reads resolves to the same record.
+        let sibling = dir.join("cache/sibling");
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::os::unix::fs::symlink("../rel-wt/.git", sibling.join(".git")).unwrap();
+        std::fs::write(sibling.join("id_test"), "not a key\n").unwrap();
+        assert!(
+            !opens(&sibling.join("id_test")),
+            "a linked .git beside a worktree recorded relative"
+        );
+        assert!(matches!(
+            ceiling(&allow, &sibling.join("id_test")),
+            Ceiling::Outside
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs `f` with `home` as the home folder [`home`] reads, then gives the thread its own back.
+    fn with_home<T>(home: impl Into<std::ffi::OsString>, f: impl FnOnce() -> T) -> T {
+        TEST_HOME.with(|t| *t.borrow_mut() = Some(home.into()));
+        let out = f();
+        TEST_HOME.with(|t| *t.borrow_mut() = None);
+        out
+    }
+
+    /// The home guard is the one pages and routes ask (#s1132 review, S1 and S2): `decide` and
+    /// `ceiling` read the home folder resolved, so a home reached by a link, or written with a
+    /// trailing `/`, still stops a worktree that holds it.
+    #[test]
+    fn the_home_guard_holds_where_pages_and_routes_ask() {
+        let dir = scratch("home-routes");
+        let entry = dir.join("code/dots/.git/worktrees/h");
+        let wt = dir.join("h");
+        record(&wt, &shown(&entry), &entry, &shown(&wt.join(".git")));
+        std::fs::create_dir_all(wt.join("me")).unwrap();
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        std::os::unix::fs::symlink(&wt, dir.join("linked-home")).unwrap();
+        let allow = Policy::Allow(vec![dir.join("code")]);
+        let doc = wt.join("a.md");
+        let judged = |home: PathBuf| {
+            with_home(home, || {
+                (
+                    decide(&allow, &shown(&doc)),
+                    matches!(ceiling(&allow, &doc), Ceiling::Inside),
+                )
+            })
+        };
+        assert_eq!(judged(dir.join("other")), (true, true), "home beside it");
+        assert_eq!(judged(wt.join("me")), (false, false), "holding home");
+        assert_eq!(
+            judged(dir.join("linked-home")),
+            (false, false),
+            "home reached by a link"
+        );
+        assert_eq!(
+            judged(PathBuf::from(format!("{}/", shown(&wt.join("me"))))),
+            (false, false),
+            "home written with a trailing /"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
