@@ -280,9 +280,9 @@ try {
 /// of its own: a refused call draws nothing and the next is taken; the app's shell is drawn into the
 /// wrapper, which draws no box, so `#app` fills the window as on the monitor's page; the list fills
 /// from the mount's own server and the mount opens its first session in the view, which reads it;
-/// the brand names the mount's version and write mode reads the mount's server as paired, where the
-/// page's body says neither; a second mount throws; and every script and stylesheet the page loaded
-/// is the kit's.
+/// the brand names the mount's version, and so does a saved viewport history, as the page's own
+/// (#s1135); write mode reads the mount's server as paired, where the page's body says neither; a
+/// second mount throws; and every script and stylesheet the page loaded is the kit's.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_web_app_mounts_from_the_kits_second_entry_with_its_own_server_and_version() {
@@ -336,6 +336,12 @@ fn the_web_app_mounts_from_the_kits_second_entry_with_its_own_server_and_version
             "!!document.querySelector('#sessionList .tree-row.session[data-session=\"{SID}\"]')"
         ),
     );
+    // #s1135: a viewport history saved here names the page's own release, the mount's version, beside
+    // its server's, which this server's handle (as the native app's) does not name.
+    let history = harness::probe(
+        &tab,
+        "(function () { var out = window.__viewportHistory.export(); return { page: out.page, version: out.version, pageVersion: 'pageVersion' in out ? out.pageVersion : 'absent' }; })()",
+    );
     let asks_before_write = harness::probe(&tab, "window.__host.asks.slice()");
     let write = harness::probe(
         &tab,
@@ -370,6 +376,12 @@ fn the_web_app_mounts_from_the_kits_second_entry_with_its_own_server_and_version
         row,
         serde_json::json!(true),
         "the session is listed in the mount's list"
+    );
+    assert_eq!(
+        history,
+        serde_json::json!({ "page": "app", "version": null, "pageVersion": "9.9.9-kit" }),
+        "a saved viewport history names the mount's version as the page's own, beside the server's \
+         (none here, as in the native app)"
     );
     let asks: Vec<String> = serde_json::from_value(asks_before_write).unwrap();
     assert!(

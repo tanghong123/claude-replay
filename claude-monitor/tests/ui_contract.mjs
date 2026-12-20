@@ -5914,6 +5914,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(shell, /describeAt\(index\) \{\n\s*const unit = this\.units\[index\];/, "the shell describes a unit by its type, turn and record range");
   assert.match(shell, /return \{ kind: unit\.type, turn: unit\.turn == null \? null : unit\.turn, from: unit\.from, to: unit\.to, kinds \};/, "…with the kinds of the records it spans");
   assert.match(shell, /page: "app",\n\s*version: backend\(\)\.version,/, "the shell names itself and its version in the export");
+  assert.match(shell, /^  exportHistory\(\) \{\n    const \{ format, page, version, \.\.\.rest \} = super\.exportHistory\(\);\n    return \{ format, page, version, pageVersion: this\.pageVersion, \.\.\.rest \};\n  \}$/m, "…and the page's own release beside the server's (#s1135)");
+  assert.match(shell, /^    this\.pageVersion = actions\.pageVersion \|\| null;$/m, "…as the view gave it");
+  assert.match(viewSrc, /^  pageVersion: options\.version \|\| null,$/m, "…from its host's version");
   assert.match(viewSrc, /note: \(kind, target\) => viewport\.noteAction\(kind, target\),/, "what a component knows reaches the history through `note`");
   assert.match(components, /state\.processFolds\.set\(key, !process\.classList\.contains\("closed"\)\);\n\s*actions\.note\?\.\("fold", \{ key, open: process\.classList\.contains\("closed"\) \}\);/, "a process fold names itself");
   assert.match(components, /state\.folds\.set\(id, !next\.open\);\n\s*actions\.note\?\.\("fold", \{ key: id, open: next\.open \}\);/, "…and so does a renderer head");
@@ -7045,7 +7048,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(mountSource, /^const showFor = controls => Object\.fromEntries\(Object\.entries\(options\.show \|\| \{\}\)\.filter\(\(\[name\]\) => controls\.includes\(name\)\)\);$/m, "show is split by the controls each part declares");
   assert.match(mountSource, /^listHandle = mountSessionList\([\s\S]*?^  show: showFor\(LIST_CONTROLS\),$/m, "the list gets its own");
   const viewCall = /^viewHandle = mountSessionView\(viewRoot\.element\(\), \{\n([\s\S]*?)\n\}\);/m.exec(mountSource)[1];
-  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,", "  linkFor: linkOn(viewMachine),"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
+  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,", "  linkFor: linkOn(viewMachine),", "  version: options.version ?? undefined,"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
   // #s772: the link on a machine with an address is that machine's page for the session, by its own id.
   const linkOnSource = /^const addresses = [^\n]*\n[\s\S]*?^const linkOn = (machine => \{[\s\S]*?^\};)$/m.exec(mountSource);
   assert.ok(linkOnSource, "the mount builds each machine's link");
