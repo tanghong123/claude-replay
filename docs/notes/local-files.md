@@ -33,8 +33,11 @@ allowlist when one of its folders is a worktree git vouches for, of a repository
 (`sig::worktree_repository`): the folder's `.git` file names an entry in the repository's
 `worktrees/`, and that entry's `gitdir` names the `.git` file back. Only the worktree's own folder
 counts, never the folder around it. A hand-written `.git` file, a submodule's and a main checkout
-count for nothing, and a worktree that holds the home folder never counts. The stamp when a page is
-drawn and `/file`'s ceiling both ask it, and `RECORD_SCHEMA` 42 drew the cached pages again.
+count for nothing, and a worktree that holds the home folder never counts (`$HOME` resolved, so a
+linked home holds too). A `.git` that is a link to a real worktree's counts for nothing either
+(review #s1136): read through, a link in `~/.ssh` borrowed the worktree's record and opened the
+keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
+`RECORD_SCHEMA` 42 drew the cached pages again.
 Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
 agent's own scratch for that project, `TranscriptAdapter::scratch_dirs`: for Claude

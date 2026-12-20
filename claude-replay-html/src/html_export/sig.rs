@@ -309,13 +309,16 @@ fn listed(dirs: &[PathBuf], real: &Path) -> bool {
     dirs.iter().any(|d| real.starts_with(d)) || in_listed_worktree(dirs, real, home().as_deref())
 }
 
-/// The home folder, resolved, for [`in_listed_worktree`]'s guard.
+/// The home folder, resolved, for [`in_listed_worktree`]'s guard. Read once, as the policy is:
+/// every offered path outside the list asks it.
 fn home() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(h) = TEST_HOME.with(|t| t.borrow().clone()) {
         return resolved_home(h);
     }
-    resolved_home(std::env::var_os("HOME")?)
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    HOME.get_or_init(|| resolved_home(std::env::var_os("HOME")?))
+        .clone()
 }
 
 /// `$HOME` as the folder it names: a home reached by a link, or written with a trailing `/`, is
@@ -344,15 +347,21 @@ fn in_listed_worktree(dirs: &[PathBuf], real: &Path, home: Option<&Path>) -> boo
         .any(|repo| dirs.iter().any(|d| repo.starts_with(d)))
 }
 
-/// The repository folder `w` is a worktree of, when git vouches for it: `w/.git` is a file naming
-/// an entry in the repository's `worktrees/`, and that entry's `gitdir` names `w/.git` back. A
-/// `.git` file anywhere else, naming a listed repository, is not recorded there and opens nothing.
+/// The repository folder `w` is a worktree of, when git vouches for it: `w/.git` is a file, never a
+/// link to one, naming an entry in the repository's `worktrees/`, and that entry's `gitdir` names
+/// `w/.git` itself back. A `.git` file anywhere else, naming a listed repository, is not recorded
+/// there and opens nothing, and nor does a link to a real worktree's `.git` file (#s1132 review):
+/// read through, it would borrow that worktree's record, and any folder holding one would open.
 /// Paths git writes relative (`worktree.useRelativePaths`) are read from the file that holds them.
 /// A bare repository is its own folder; any other is the folder holding its `.git`. `None` for a
 /// main checkout (`.git` is a folder), a submodule (its git folder is under `modules/`), and every
 /// folder with no `.git` at all.
 fn worktree_repository(w: &Path) -> Option<PathBuf> {
+    // `w` is a folder of a canonical path, so `w/.git` is canonical unless it is itself a link.
     let dotgit = w.join(".git");
+    if !std::fs::symlink_metadata(&dotgit).ok()?.is_file() {
+        return None;
+    }
     let text = std::fs::read_to_string(&dotgit).ok()?;
     let named = text.lines().next()?.strip_prefix("gitdir: ")?;
     let entry = w.join(named).canonicalize().ok()?;
@@ -364,7 +373,7 @@ fn worktree_repository(w: &Path) -> Option<PathBuf> {
         return None;
     }
     let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
-    if entry.join(back.lines().next()?).canonicalize().ok()? != dotgit.canonicalize().ok()? {
+    if entry.join(back.lines().next()?).canonicalize().ok()? != dotgit {
         return None;
     }
     if common.file_name()? == ".git" {
