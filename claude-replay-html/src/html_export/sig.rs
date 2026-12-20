@@ -316,7 +316,9 @@ fn home() -> Option<PathBuf> {
     if let Some(h) = TEST_HOME.with(|t| t.borrow().clone()) {
         return resolved_home(h);
     }
-    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    // Named in full: the import above is for the key and the policy alone, and a test build
+    // (this crate's, or a dependent's with `hermetic-tests`) leaves it out.
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| resolved_home(std::env::var_os("HOME")?))
         .clone()
 }
