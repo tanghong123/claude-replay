@@ -1274,30 +1274,53 @@ fn hunks_by_file(hunks: &[crate::model::Hunk]) -> Vec<&[crate::model::Hunk]> {
 /// A file the transcript HANDED to the reader (`handed`, #374) carries a `Cap::Handed` stamp in
 /// `fsig` instead: the page asks `/file` for it the same way, and the route serves it wherever it
 /// lives, since sending it to the reader is the intent the allowlist and containment stand in for.
-fn offered_path(abs: &str, handed: bool) -> Map<String, Value> {
+/// A file the session created itself (#s1138) carries a `Cap::Created` stamp, served the same way.
+fn offered_path(abs: &str, given: Given) -> Map<String, Value> {
     let mut offer = Map::new();
     if let Some(s) = sig::sign(sig::Cap::Reveal, abs) {
         offer.insert("sig".into(), json!(s));
     }
-    if let Some(s) = file_stamp(abs, handed) {
+    if let Some(s) = file_stamp(abs, given) {
         offer.insert("fsig".into(), json!(s));
     }
     offer.insert("path".into(), json!(abs));
     offer
 }
 
-/// The stamp that lets a page read `abs`'s bytes, if any: `Cap::Handed` for a file the
-/// transcript handed to the reader (every policy but `never`), else `Cap::File` where the
-/// render policy allows it.
-fn file_stamp(abs: &str, handed: bool) -> Option<String> {
-    if handed {
-        return sig::may_hand()
-            .then(|| sig::sign(sig::Cap::Handed, abs))
-            .flatten();
+/// How a transcript came by a file it offers, which decides its bytes stamp.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Given {
+    /// Only named: a `Cap::File` stamp, where the render policy allows it.
+    Mentioned,
+    /// Sent to the reader, or attached by them (#374): `Cap::Handed`.
+    Handed,
+    /// Created whole by the session's own `Write` (#s1138): `Cap::Created`.
+    Created,
+}
+
+impl Given {
+    fn handed(handed: bool) -> Self {
+        if handed {
+            Given::Handed
+        } else {
+            Given::Mentioned
+        }
     }
-    sig::may_render(abs)
-        .then(|| sig::sign(sig::Cap::File, abs))
-        .flatten()
+}
+
+/// The stamp that lets a page read `abs`'s bytes, if any: `Cap::Handed` or `Cap::Created` for a
+/// file handed over (every policy but `never`), else `Cap::File` where the render policy allows it.
+fn file_stamp(abs: &str, given: Given) -> Option<String> {
+    let cap = match given {
+        Given::Mentioned => {
+            return sig::may_render(abs)
+                .then(|| sig::sign(sig::Cap::File, abs))
+                .flatten()
+        }
+        Given::Handed => sig::Cap::Handed,
+        Given::Created => sig::Cap::Created,
+    };
+    sig::may_hand().then(|| sig::sign(cap, abs)).flatten()
 }
 
 fn resolve_abs(cwd: &str, target: &str) -> Option<String> {
@@ -1678,7 +1701,7 @@ impl Emitter<'_> {
                         let handed = self
                             .transcript
                             .is_some_and(|t| crate::adapter(t.agent()).hands_over(a));
-                        if let Some(s) = file_stamp(p, handed) {
+                        if let Some(s) = file_stamp(p, Given::handed(handed)) {
                             head.insert("att_fsig".into(), json!(s));
                         }
                         head.insert("att_path".into(), json!(p));
@@ -1894,6 +1917,7 @@ impl Emitter<'_> {
                 saved_output,
                 background_output,
                 saved_copy,
+                own_file,
                 ..
             } => {
                 o.insert("id".into(), json!(self.block_id()));
@@ -1996,7 +2020,16 @@ impl Emitter<'_> {
                             )
                         );
                     if let Some(abs) = resolve_abs(base, target) {
-                        head.extend(offered_path(&abs, handed));
+                        // #s1138 (Hong's choice on #s1137): a file the session created itself is
+                        // handed over too, its first content already in the transcript whole.
+                        let given = if handed {
+                            Given::Handed
+                        } else if own_file.as_deref() == Some(abs.as_str()) {
+                            Given::Created
+                        } else {
+                            Given::Mentioned
+                        };
+                        head.extend(offered_path(&abs, given));
                     }
                     // #275: a send that delivered SEVERAL files offers every one of them. The
                     // header can name only the first — the rest were a "+2" with nothing behind
@@ -2005,7 +2038,7 @@ impl Emitter<'_> {
                         let files: Vec<Value> = delivered
                             .iter()
                             .filter_map(|p| resolve_abs(base, p))
-                            .map(|abs| Value::Object(offered_path(&abs, handed)))
+                            .map(|abs| Value::Object(offered_path(&abs, Given::handed(handed))))
                             .collect();
                         head.insert("files".into(), json!(files));
                     }
@@ -2252,7 +2285,7 @@ impl Emitter<'_> {
                             // output still names the path, for a page that offers nothing.
                             if let Some(path) = saved_output.as_deref().filter(|_| self.reveal) {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2267,7 +2300,7 @@ impl Emitter<'_> {
                             if let Some(path) = background_output.as_deref().filter(|_| self.reveal)
                             {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2284,7 +2317,7 @@ impl Emitter<'_> {
                             // monitor's.
                             if let Some(path) = saved_copy.as_deref().filter(|_| self.reveal) {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2339,7 +2372,7 @@ impl Emitter<'_> {
                                         cwd.as_str()
                                     };
                                     if let Some(abs) = resolve_abs(at, file) {
-                                        let mut offer = offered_path(&abs, false);
+                                        let mut offer = offered_path(&abs, Given::Mentioned);
                                         offer.insert(
                                             "name".into(),
                                             json!(file.rsplit('/').next().unwrap_or(file)),
@@ -4257,6 +4290,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             Block::UserText("second question".into()),
             Block::AssistantText("done".into()),
@@ -4373,6 +4407,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let blocks = vec![
             Block::UserText("first".into()),
@@ -4531,6 +4566,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5229,6 +5265,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5328,6 +5365,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5360,6 +5398,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[
@@ -5415,6 +5454,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[edit(Some(2)), edit(Some(1))],
@@ -6426,6 +6466,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let prose = format!(
             "The user answered: \"Exit code?\"=\"exit 2\" notes: check the installer, \
@@ -6527,6 +6568,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["interaction"].clone()
         };
@@ -6632,6 +6674,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         assert_eq!(out[0]["head"]["interaction"]["kind"], "request_user_input");
@@ -6670,6 +6713,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(std::slice::from_ref(&bash), &FoldPolicy::none(), None);
         let note = out[0]["body"]
@@ -6738,6 +6782,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(
             &[bash(Some("/w/tool-results/b1.txt")), bash(None)],
@@ -6814,6 +6859,7 @@ mod tests {
             background_output: background.map(String::from),
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(&[bash(Some(path)), bash(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6885,6 +6931,7 @@ mod tests {
             background_output: None,
             saved_copy: copy.map(String::from),
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(&[read(Some(path)), read(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6952,6 +6999,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let run = Block::Thinking {
             text: String::new(),
@@ -7038,6 +7086,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             _ => unreachable!(),
         };
@@ -7138,6 +7187,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             _ => unreachable!(),
         };
@@ -7373,6 +7423,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let diff = out[0]["body"]
@@ -7648,6 +7699,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let num = out[0]["body"]
@@ -7714,6 +7766,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["chips"].clone()
         };
@@ -7852,6 +7905,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             bash("ls -la", "out"),
         ];
@@ -7980,6 +8034,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }];
         let out = stream(&blocks, &FoldPolicy::none());
         assert_eq!(
@@ -8012,6 +8067,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }];
         assert_eq!(
             stream(&odd, &FoldPolicy::none())[0]["head"]["path"],
@@ -8042,6 +8098,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[
@@ -8085,6 +8142,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[msg(
@@ -8146,6 +8204,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[send(&[
@@ -8213,6 +8272,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let stamps = |b: Block| -> Vec<(String, String)> {
             let out = stream(&[b], &FoldPolicy::none());
@@ -8268,6 +8328,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[read], &FoldPolicy::none());
         let fsig = out[0]["head"]["fsig"].as_str().unwrap_or("");
@@ -8277,6 +8338,78 @@ mod tests {
             "/films/tour.mp4",
             Some(fsig)
         ));
+    }
+
+    /// #s1138 (Hong's choice on #s1137): a call naming a file the session created itself carries
+    /// a `Created` stamp for it, handed over as a sent file's `Handed` one is, so `/file` serves it
+    /// wherever it lives. Only the path the fold marked: a call whose own file is another path, and
+    /// one with none, keep the `File` stamp the render policy gives a mention.
+    #[test]
+    fn a_file_the_session_created_is_stamped_as_created() {
+        let call = |name: &str, target: &str, cwd: &str, own: Option<&str>| Block::ToolUse {
+            name: name.into(),
+            target: target.into(),
+            diffs: vec![],
+            output: None,
+            patch: None,
+            read_lines: None,
+            cwd: cwd.into(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: None,
+            own_file: own.map(String::from),
+        };
+        let stamp = |b: Block| -> (String, String) {
+            let out = stream(&[b], &FoldPolicy::none());
+            let head = &out[0]["head"];
+            (
+                head["path"].as_str().unwrap_or("").to_string(),
+                head["fsig"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let notes = "/cache/agent/notes.md";
+        for b in [
+            call("Write", notes, "", Some(notes)),
+            call("Edit", "notes.md", "/cache/agent", Some(notes)),
+            call("Read", notes, "/w", Some(notes)),
+        ] {
+            let (path, fsig) = stamp(b);
+            assert_eq!(path, notes);
+            assert!(sig::verify(sig::Cap::Created, notes, Some(&fsig)), "{path}");
+            assert!(!sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+            assert!(!sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
+        }
+        for b in [
+            call("Edit", notes, "", None),
+            call("Edit", notes, "", Some("/cache/agent/other.md")),
+        ] {
+            let (path, fsig) = stamp(b);
+            assert_eq!(path, notes);
+            assert!(sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
+            assert!(
+                !sig::verify(sig::Cap::Created, notes, Some(&fsig)),
+                "{path}"
+            );
+        }
+        // A file sent with SendUserFile keeps its `Handed` stamp, whatever the fold marked.
+        let mut sent = call("SendUserFile", notes, "", None);
+        if let Block::ToolUse { delivered, .. } = &mut sent {
+            delivered.push(notes.into());
+        }
+        let (path, fsig) = stamp(sent);
+        assert_eq!(path, notes);
+        assert!(sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+        assert!(
+            !sig::verify(sig::Cap::Created, notes, Some(&fsig)),
+            "{path}"
+        );
     }
 
     #[test]
@@ -8300,6 +8433,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             bash("ls -la", "out"),
         ];
@@ -8336,6 +8470,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         // reveal = false (the `--dump-html` shape): the header still names the file
         // but carries no absolute `path` for the browser to link/reveal.

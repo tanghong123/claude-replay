@@ -1839,6 +1839,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&b, 120, Hl::Styled);
         let t = texts(&lines);
@@ -1902,6 +1903,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let t = texts(&render_one(&b, 120, Hl::Styled));
         assert!(t[1].contains("When is the index rebuilt?"), "{t:?}");
@@ -1934,6 +1936,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&b, 200, Hl::Styled);
         let t = texts(&lines);
@@ -2034,6 +2037,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&block, 80, Hl::Styled);
         let add = lines
@@ -2090,6 +2094,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let e = texts(&render_one(&block, 100, Hl::Styled));
         let all = e.join("\n");
@@ -2134,6 +2139,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
 
         // Collapsed → 10-line preview + "… +15 lines".
@@ -2232,6 +2238,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let run = Block::Thinking {
             text: "hm".into(),
@@ -2277,6 +2284,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let run = |tools| Block::Thinking {
             text: String::new(),
@@ -2340,6 +2348,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let failed = texts(&render_one(
             &edit(
@@ -2418,6 +2427,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&block, 80, Hl::Styled);
         let t = texts(&lines);
@@ -2477,6 +2487,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&block, 80, Hl::Styled);
         let add = lines
@@ -2534,6 +2545,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -2570,6 +2582,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let rt = texts(&render_collapsed(&read)).join("\n");
         assert!(
@@ -2665,6 +2678,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let run = |outside| Block::Thinking {
             text: String::new(),
@@ -3372,6 +3386,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             Block::ToolUse {
                 name: "Read".into(),
@@ -3391,6 +3406,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
         ];
         let turn = Block::Thinking {
@@ -3440,6 +3456,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let lines = render_one(&block, 80, Hl::Styled);
         let add = lines

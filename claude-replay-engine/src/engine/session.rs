@@ -720,6 +720,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: resumes.map(String::from),
+            own_file: None,
         };
         let blocks = vec![
             Block::UserText("hi".into()),            // 0
@@ -816,6 +817,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let blocks = vec![
             Block::UserText("hi".into()), // turn 1

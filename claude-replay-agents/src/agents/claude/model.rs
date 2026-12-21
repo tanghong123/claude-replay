@@ -8143,6 +8143,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 }
@@ -8898,13 +8899,48 @@ pub(crate) const CLAUDE_SHAPING: Shaping = Shaping {
     keep_orphan: claude_keep_orphan,
     finish_turns: claude_finish,
     time_call: Some(time_call),
+    file_call: Some(file_call),
 };
+
+/// #s1138 (Hong's choice on #s1137): the file a Claude call names, absolute, and whether the call
+/// may create it whole. `Write` may: its input holds the whole file, so the transcript shows all
+/// of it. It did when its result says `create` ([`wrote_a_new_file`]); an `update` overwrote a
+/// file already there ("a file someone else made", which the option he chose leaves out). `Edit`,
+/// `MultiEdit`, `NotebookEdit` and `Read` name a file without creating it. A relative path (the
+/// client asks for an absolute one) is read against the call's cwd.
+fn file_call(name: &str, input: &Value, cwd: &str) -> Option<(String, Option<CreatedBy>)> {
+    let (key, creates): (_, Option<CreatedBy>) = match name {
+        "Write" => ("file_path", Some(wrote_a_new_file)),
+        "Edit" | "MultiEdit" | "Read" => ("file_path", None),
+        "NotebookEdit" => ("notebook_path", None),
+        _ => return None,
+    };
+    let path = input.get(key)?.as_str().filter(|p| !p.is_empty())?;
+    let abs = if path.starts_with('/') {
+        path.to_string()
+    } else if cwd.starts_with('/') {
+        format!("{}/{path}", cwd.trim_end_matches('/'))
+    } else {
+        return None;
+    };
+    Some((abs, creates))
+}
+
+/// #s1138: a `Write` created its file when Claude Code's result says `create` (its
+/// `toolUseResult.type`, beside `update` for an overwrite). A result without the word, or a
+/// failure's string, created nothing.
+fn wrote_a_new_file(tur: &Value) -> bool {
+    tur.get("type").and_then(Value::as_str) == Some("create")
+}
 
 /// Claude's shaping for the Qoder CLI and the QoderWork family, which write Claude's format: their
 /// calls are not timed from their timestamps (#s993), since the owner's choice (#s994) named
-/// Claude's calls and their timestamps were not measured for it.
+/// Claude's calls and their timestamps were not measured for it. Nor do the files their sessions
+/// create open as handed (#s1138): Hong's choice (#s1137) was measured on Claude Code's stores, and
+/// whether these clients' `Write` results say `create` as Claude Code's do was not.
 pub(crate) const QODER_SHAPING: Shaping = Shaping {
     time_call: None,
+    file_call: None,
     ..CLAUDE_SHAPING
 };
 
@@ -9163,6 +9199,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 background_output: None,
                                 saved_copy: None,
                                 resumes: None,
+                                own_file: None,
                             });
                         }
                         Some("advisor_tool_result") => {
@@ -9273,6 +9310,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     background_output: None,
                                     saved_copy: None,
                                     resumes: None,
+                                    own_file: None,
                                 });
                             }
                             let idx = out.len() - 1;

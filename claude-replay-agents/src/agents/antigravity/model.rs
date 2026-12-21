@@ -618,6 +618,7 @@ fn build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
         background_output: None,
         saved_copy: None,
         resumes: None,
+        own_file: None,
     }
 }
 
@@ -771,6 +772,7 @@ pub(crate) const SHAPING: Shaping = Shaping {
     keep_orphan: |_| true,
     finish_turns: claude_replay_engine::seam::coalesce_spans,
     time_call: None,
+    file_call: None,
 };
 
 /// The token keys a step can carry, all four folded by `metrics.rs`. A step carrying none of them

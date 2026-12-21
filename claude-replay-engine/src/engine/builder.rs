@@ -89,6 +89,9 @@ pub struct SessionAccumulator<S: BlockStore = InMemoryStore> {
     committed_notices: std::collections::BTreeSet<String>,
     /// The committed senders by address (#s355), folded on drain like `committed_inbox`.
     committed_peers: std::collections::BTreeMap<String, String>,
+    /// The committed files the session created whole (#s1138), folded on drain like
+    /// `committed_inbox`.
+    committed_created: std::collections::BTreeSet<String>,
     /// Resumable drains since the last checkpoint. Only resumable ones count: a checkpoint must
     /// ride a record that carries a resume payload (§6.6), so a straddling drain does not
     /// advance the clock — it waits for the next qualifying one.
@@ -231,6 +234,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             committed_inbox: Default::default(),
             committed_notices: Default::default(),
             committed_peers: Default::default(),
+            committed_created: Default::default(),
             since_checkpoint: 0,
             links: Vec::new(),
         }
@@ -268,6 +272,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
         acc.committed_inbox = mm.inbox_ids.clone();
         acc.committed_notices = mm.notice_ids.clone();
         acc.committed_peers = mm.peer_names.clone();
+        acc.committed_created = mm.created_files.clone();
         acc.committed_meta = mm.session_meta.clone();
         acc.cwd = mm.cwd.clone();
         acc.task_fold = mm.tasks.clone();
@@ -353,6 +358,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             inbox_ids: self.committed_inbox.clone(),
             notice_ids: self.committed_notices.clone(),
             peer_names: self.committed_peers.clone(),
+            created_files: self.committed_created.clone(),
             turn_durations: self
                 .replayer
                 .turn_durations()
@@ -698,6 +704,13 @@ impl<S: BlockStore> SessionAccumulator<S> {
                     rec.peer_names.push((addr.clone(), from.clone()));
                     self.committed_peers.insert(addr.clone(), from.clone());
                 }
+                let mut own = Vec::new();
+                crate::engine::meta_stream::own_files(b, &mut own);
+                for p in own {
+                    if self.committed_created.insert(p.clone()) {
+                        rec.created_files.push(p);
+                    }
+                }
             }
             let times = self.replayer.user_times().to_vec();
             let durs = self.replayer.turn_durations().to_vec();
@@ -912,6 +925,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
         self.committed_inbox.clear();
         self.committed_notices.clear();
         self.committed_peers.clear();
+        self.committed_created.clear();
         self.boundary.clear();
         self.emitted = Boundary::default();
         self.meta_out.clear();

@@ -700,7 +700,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v148: #s1125 — a Claude Code Bash command the client killed while it shut down
 /// (`toolResultForClaude` the one string of its shutdown note, 2.1.352) reads Cancelled, its timing
 /// known, where it read Failed. A v147 fold holds it Failed, so it is folded again.
-pub const FOLD_VERSION: u16 = 148;
+///
+/// v149: #s1138 (Hong's choice on #s1137) — a call naming a file the session created whole (a
+/// Claude `Write` whose result was no error) carries it (`ToolUse::own_file`), from that call on,
+/// and a page hands the file over; a record carries the committed paths (`created_files`). A v148
+/// fold marks no call, so it is folded again.
+pub const FOLD_VERSION: u16 = 149;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
@@ -792,6 +797,10 @@ pub struct MetaRecord {
     /// recipient of a reply to one of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peer_names: Vec<(String, String)>,
+    /// The files the session created whole that this drain committed first (#s1138), absolute,
+    /// in order, so a resumed fold still marks a later call naming one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_files: Vec<String>,
 
     // ── delta, gauges: last present value wins ──
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -931,6 +940,9 @@ pub struct MaterializedMeta {
     /// The committed senders by address (#s355), the latest name winning.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peer_names: BTreeMap<String, String>,
+    /// The files the session created whole, committed (#s1138).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub created_files: std::collections::BTreeSet<String>,
     /// The transcript ran with the agent's Bash sandbox on (#s381).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandbox_on: bool,
@@ -1034,6 +1046,7 @@ impl MaterializedMeta {
         for (addr, name) in &r.peer_names {
             self.peer_names.insert(addr.clone(), name.clone());
         }
+        self.created_files.extend(r.created_files.iter().cloned());
         for op in &r.task_ops {
             self.tasks.apply_recorded(op);
         }
@@ -1095,6 +1108,19 @@ pub fn agent_pairs(b: &Block) -> Vec<(String, AgentId, String)> {
             status: sa.status,
         }),
         _ => Vec::new(),
+    }
+}
+
+/// The files the session created whole that a committed `Block` names (#s1138), wherever a span
+/// or a withdrawn reply holds the call: the block-side entry point for `created_files`.
+pub fn own_files(b: &Block, out: &mut Vec<String>) {
+    match b {
+        Block::ToolUse {
+            own_file: Some(p), ..
+        } => out.push(p.clone()),
+        Block::Thinking { tools, .. } => tools.iter().for_each(|t| own_files(t, out)),
+        Block::Withdrawn { reply, .. } => reply.iter().for_each(|t| own_files(t, out)),
+        _ => {}
     }
 }
 

@@ -43,11 +43,12 @@ pub fn parse_path_timed_for(
 /// [`TranscriptAdapter`](crate::adapter) hooks, returned by its `shaping()`. Each agent
 /// supplies a `&'static` const (`CLAUDE_SHAPING` / `CODEX_SHAPING`); the `Replayer` fold takes
 /// it by reference on every parse (batch and live). Everything else
-/// in this module is agent-agnostic; these **five** fn-pointer hooks (each documented on its
+/// in this module is agent-agnostic; these **six** fn-pointer hooks (each documented on its
 /// field below) are the only points Claude and Codex differ: `build_tool` (shape a `tool_use`
 /// into a block), `join_result` (attach its result), `keep_orphan` (keep a resultless
-/// result?), `finish_turns` (final turn shaping), and the optional `time_call` (record a call's
-/// time from its record's and its result's timestamps, #s993).
+/// result?), `finish_turns` (final turn shaping), the optional `time_call` (record a call's
+/// time from its record's and its result's timestamps, #s993), and the optional `file_call`
+/// (the file a call names, and whether it creates it whole, #s1138).
 pub struct Shaping {
     /// Build the block for a `tool_use` from its raw fields (`id`, `name`, `input`, `cwd`).
     /// This is the block-model lift's L2 hook (M14): the tokenizer emits raw
@@ -72,7 +73,22 @@ pub struct Shaping {
     /// two lines' times, and the hook records it. `None` for a format whose calls carry a time of
     /// their own (Codex) or whose timestamps were not chosen to be read so (#s994 chose Claude's).
     pub time_call: Option<fn(&mut Block, ToolDuration)>,
+    /// The file a call names, absolute, and whether the call may CREATE it whole (#s1138), read
+    /// from its raw fields (`name`, `input`, `cwd`): Claude's `Write` may, and did when its result
+    /// says `create` (an `update` overwrote a file already there, which the session did not
+    /// create); its `Edit`, `MultiEdit`, `NotebookEdit` and `Read` name a file without creating
+    /// it. The fold keeps the files the session created and marks every call naming one
+    /// ([`Block::ToolUse`]`::own_file`). `None` for a format whose calls are not read so yet.
+    pub file_call: Option<FileCall>,
 }
+
+/// [`Shaping::file_call`]'s hook: from a call's `name`, `input` and `cwd`, the file it names
+/// (absolute) and, for a call that may create it whole, the test its result (the source's
+/// result record, as `join_result` gets it) passes when it did.
+pub type FileCall = fn(&str, &Value, &str) -> Option<(String, Option<CreatedBy>)>;
+
+/// The test a creating call's result passes when the call created its file (#s1138).
+pub type CreatedBy = fn(&Value) -> bool;
 
 /// A call's time from its record's timestamp to its result record's (#s993), in whole
 /// milliseconds (two epoch times near 1.8e9 differ in their last float bits). `None` when either
@@ -222,6 +238,15 @@ pub struct Replayer<'a> {
     /// those addresses names its recipient from here. Persisted through the meta stream
     /// (`MetaRecord::peer_names`) so a resumed fold still knows the senders in its committed part.
     peer_names: HashMap<String, String>,
+    /// The files this session created whole (#s1138), absolute, as [`Shaping::file_call`] names
+    /// them: a creating call's path joins once its result does without an error, and every later
+    /// call naming one carries it (`ToolUse::own_file`). Persisted through the meta stream
+    /// (`MetaRecord::created_files`) so a resumed fold knows the committed ones.
+    created: std::collections::BTreeSet<String>,
+    /// The creating calls whose results have not joined yet, by tool id -> the path they create
+    /// and the test their result passes when they did. Never persisted: a resume starts at a
+    /// turn's head, and a call's result joins in its turn.
+    creating: HashMap<String, (String, CreatedBy)>,
     /// The replies the safety classifier stopped in this fold (#s378) and nothing has named yet:
     /// message id -> the category the client recorded. A note naming one of them folds to its
     /// `SafetyStop` mark, and so does the client's API-error record naming one (#s470). Carried
@@ -256,6 +281,26 @@ pub struct Replayer<'a> {
     /// reaches across a resume point and a resumed fold reads as a cold one; never carried
     /// through the meta stream.
     reported: HashMap<String, EpochSeconds>,
+}
+
+/// #s1138: whether a creating call whose result just joined created its file: the source marked
+/// no error, and the shaping read no failure, refusal, block or cancellation onto the call. A
+/// declined `Write` wrote nothing, and a failed one may have written nothing either.
+fn created_whole(block: &Block, is_error: Option<bool>) -> bool {
+    use crate::model::ToolStatus;
+    let Block::ToolUse { execution, .. } = block else {
+        return false;
+    };
+    is_error != Some(true)
+        && !matches!(
+            execution.as_ref().and_then(|e| e.status),
+            Some(
+                ToolStatus::Failed
+                    | ToolStatus::Declined
+                    | ToolStatus::Blocked
+                    | ToolStatus::Cancelled
+            )
+        )
 }
 
 /// #s912: take back the resume a call's receipt read onto it when the agent has already reported
@@ -469,6 +514,8 @@ impl<'a> Replayer<'a> {
             notice_ids: std::collections::HashSet::new(),
             notice_turns: Vec::new(),
             peer_names: HashMap::new(),
+            created: std::collections::BTreeSet::new(),
+            creating: HashMap::new(),
             refused: BTreeMap::new(),
             replies: Vec::new(),
             sandbox_on: false,
@@ -544,6 +591,20 @@ impl<'a> Replayer<'a> {
                     cwd,
                 } => {
                     let mut block = (self.shaping.build_tool)(id, name, input, cwd);
+                    // #s1138: a call naming a file this session created carries it; a creating
+                    // call waits for its result.
+                    if let Some((path, creates)) =
+                        self.shaping.file_call.and_then(|f| f(name, input, cwd))
+                    {
+                        if self.created.contains(&path) {
+                            if let Block::ToolUse { own_file, .. } = &mut block {
+                                *own_file = Some(path.clone());
+                            }
+                        }
+                        if let Some(test) = creates.filter(|_| !id.is_empty()) {
+                            self.creating.insert(id.clone(), (path, test));
+                        }
+                    }
                     // #s355: a message to another session names its recipient by the name that
                     // session wrote here under, where its `to` is only an address.
                     if let Block::ToolUse {
@@ -594,6 +655,16 @@ impl<'a> Replayer<'a> {
                     let text = &crate::engine::ansi::strip_ansi(text).into_owned();
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
                         join_result(&mut self.out[rel], text, tur, *is_error);
+                        // #s1138: a creating call whose result is no error, and says it created
+                        // the file, created it.
+                        if let Some((path, test)) = self.creating.remove(tool_use_id) {
+                            if created_whole(&self.out[rel], *is_error) && test(tur) {
+                                self.created.insert(path.clone());
+                                if let Block::ToolUse { own_file, .. } = &mut self.out[rel] {
+                                    *own_file = Some(path);
+                                }
+                            }
+                        }
                         // #s993: the call's time, from its line's to this result's.
                         if let Some(time_call) = self.shaping.time_call {
                             let called = self.call_ts.get(tool_use_id).copied();
@@ -1472,6 +1543,8 @@ impl<'a> Replayer<'a> {
             .iter()
             .map(|(a, n)| (a.clone(), n.clone()))
             .collect();
+        self.created = mm.created_files.clone();
+        self.creating.clear();
         self.refused = mm.refused.clone();
         self.sandbox_on = mm.sandbox_on;
         self.turn_durations = mm.turn_durations.clone();

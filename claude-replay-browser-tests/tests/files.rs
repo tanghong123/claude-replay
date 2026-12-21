@@ -1227,6 +1227,177 @@ fn a_phone_reads_a_mentioned_file_outside_the_session_under_the_allowlist() {
     );
 }
 
+/// #s1138 (Hong's choice on #s1137, "Open files the session created itself"): a file the session
+/// created with its own `Write` opens in the pane wherever it lives, as one it sent does, from the
+/// `Write` and from every later call naming it. Hong met it as a document an agent wrote under
+/// `~/.cache` that the pane would not open. A file the session only edited, and one its `Write`
+/// overwrote ("a file someone else made"), are mentions: outside the allowlist they are offered for
+/// nothing, and `/file` refuses them.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_reads_a_file_the_session_created_wherever_it_lives() {
+    const SID: &str = "5e5510a1-0000-4000-8000-000000001138";
+    let _serial = serial();
+    let base = base("files-created");
+    let stores = Stores::new(&base);
+    let repo = base.join("repo");
+    let elsewhere = base.join("elsewhere");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let notes = elsewhere.join("notes.md");
+    let conf = elsewhere.join("conf.toml");
+    let over = elsewhere.join("over.md");
+    std::fs::write(&notes, "# Notes\n\ncreated by the session\n").unwrap();
+    std::fs::write(&conf, "edited = \"only\"\n").unwrap();
+    std::fs::write(&over, "overwritten by the session\n").unwrap();
+    let call = |id: &str, name: &str, input: serde_json::Value, ts: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+        )
+    };
+    let result = |id: &str, text: &str, tur: serde_json::Value, ts: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "user", "timestamp": ts, "toolUseResult": tur, "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
+        )
+    };
+    let (n, c, o) = (
+        notes.display().to_string(),
+        conf.display().to_string(),
+        over.display().to_string(),
+    );
+    let mut jsonl = user_at("write the notes", &at("00:01"));
+    jsonl += &call(
+        "w1",
+        "Write",
+        serde_json::json!({"file_path": n, "content": "# Notes\n"}),
+        &at("00:02"),
+    );
+    jsonl += &result(
+        "w1",
+        &format!("File created successfully at: {n}"),
+        serde_json::json!({"type": "create", "filePath": n, "content": "# Notes\n", "structuredPatch": []}),
+        &at("00:03"),
+    );
+    jsonl += &call(
+        "e1",
+        "Edit",
+        serde_json::json!({"file_path": n, "old_string": "x", "new_string": "y"}),
+        &at("00:04"),
+    );
+    jsonl += &result(
+        "e1",
+        &format!("The file {n} has been updated successfully."),
+        serde_json::json!({"filePath": n, "oldString": "x", "newString": "y", "structuredPatch": []}),
+        &at("00:05"),
+    );
+    jsonl += &call(
+        "e2",
+        "Edit",
+        serde_json::json!({"file_path": c, "old_string": "x", "new_string": "y"}),
+        &at("00:06"),
+    );
+    jsonl += &result(
+        "e2",
+        &format!("The file {c} has been updated successfully."),
+        serde_json::json!({"filePath": c, "oldString": "x", "newString": "y", "structuredPatch": []}),
+        &at("00:07"),
+    );
+    jsonl += &call(
+        "w2",
+        "Write",
+        serde_json::json!({"file_path": o, "content": "x\n"}),
+        &at("00:08"),
+    );
+    jsonl += &result(
+        "w2",
+        &format!("The file {o} has been updated successfully."),
+        serde_json::json!({"type": "update", "filePath": o, "content": "x\n", "structuredPatch": [], "originalFile": "y\n"}),
+        &at("00:09"),
+    );
+    jsonl += &assistant_at("done", &at("00:10"));
+    let jsonl = jsonl.replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
+    stores.claude_session(SID, &jsonl);
+    let state = base.join("state-4138");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("render-policy.json"),
+        format!(
+            "{{\"mode\":\"allowlist\",\"dirs\":[{:?}]}}",
+            repo.display().to_string()
+        ),
+    )
+    .unwrap();
+    let m = Monitor::spawn(Kind::V1, 4138, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    harness::phone(&tab, 440, 956);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    let offers = |p: &str| format!("[data-reference-path={p:?}]");
+    until(
+        &tab,
+        &format!(
+            "document.querySelectorAll({:?}).length >= 2 && !!document.querySelector({:?}) && !!document.querySelector({:?})",
+            offers(&n),
+            offers(&c),
+            offers(&o)
+        ),
+        "the created file's two heads, the edited one and the overwritten one",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    // Every offer of the created file carries a file stamp, the `Write`'s and the `Edit`'s after
+    // it; the other two carry none, being outside the allowlist.
+    let stamps = |p: &str| {
+        eval(
+            &tab,
+            &format!(
+                "JSON.stringify([].map.call(document.querySelectorAll({:?}), function (e) {{ return !!e.getAttribute('data-reference-fsig'); }}))",
+                offers(p)
+            ),
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+    };
+    assert_eq!(
+        stamps(&n),
+        "[true,true]",
+        "the created file, from both heads"
+    );
+    assert_eq!(stamps(&c), "[false]", "the file the session only edited");
+    assert_eq!(stamps(&o), "[false]", "the file its Write overwrote");
+
+    click_path(&tab, &elsewhere, "notes.md");
+    until(
+        &tab,
+        "(document.getElementById('previewBody').innerText || '').indexOf('created by the session') >= 0",
+        "the created file shown in the pane",
+        Duration::from_secs(20),
+        PANE,
+    );
+    // The other two: whatever the page holds for them, `/file` serves neither.
+    let refused = |p: &str| {
+        eval(
+            &tab,
+            &format!(
+                "(async function(){{ var e = document.querySelector({:?}); var s = e.getAttribute('data-reference-fsig') || e.getAttribute('data-reference-sig') || ''; var r = await fetch('/file?path=' + encodeURIComponent({p:?}) + '&sig=' + encodeURIComponent(s), {{ cache: 'no-store' }}); return String(r.status); }})()",
+                offers(p)
+            ),
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+    };
+    for p in [&c, &o] {
+        let status = refused(p);
+        assert!(status != "200" && !status.is_empty(), "{p}: {status}");
+    }
+}
+
 /// #s11, the owner: "the images do not get the same treatment of detached view? This probably
 /// matters more to the desktop version". On the desktop an image gets the ↗ Markdown has, in the
 /// preview pane, opening a tab of its own that draws the image whole, at its real size, with the

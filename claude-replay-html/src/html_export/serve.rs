@@ -184,7 +184,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // v42: #s1132 — under a render allowlist, a path in a git worktree of a listed repository
     // gets its file stamp wherever the worktree sits, where it got only a reveal stamp, so every
     // record naming one is rendered again.
-    const RECORD_SCHEMA: u16 = 42;
+    // v43: #s1138 — a call naming a file the session created itself offers it with a `Created`
+    // stamp, where it carried the render policy's, so every record naming one is rendered again.
+    const RECORD_SCHEMA: u16 = 43;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -586,6 +588,8 @@ impl SessionService {
     /// * A `Cap::Handed` stamp (#374) is minted only for a file the transcript HANDED to the reader
     ///   — sent with `SendUserFile`, or attached to a prompt — and no allowlist withholds it; only
     ///   `never` does.
+    /// * A `Cap::Created` stamp (#s1138) is minted for a file the session created whole with its
+    ///   own `Write`, and served as a handed one is, unless the path is now a link.
     ///
     /// Containment used to be required of every `File` path, and refused the owner a file a
     /// session had just edited: it ran in `~/code/knack` and worked in a linked worktree at
@@ -610,24 +614,42 @@ impl SessionService {
         if !want.is_absolute() {
             return Err(Unservable::NotOffered);
         }
-        let handed = if verify(Cap::File, path, stamp) {
-            false
+        let (handed, created) = if verify(Cap::File, path, stamp) {
+            (false, false)
         } else if verify(Cap::Handed, path, stamp) {
-            true
+            (true, false)
+        } else if verify(Cap::Created, path, stamp) {
+            (true, true)
         } else {
             return Err(Unservable::NotOffered);
         };
         // There: the path as recorded, or a moved repository's live copy of it.
-        let real = want
-            .canonicalize()
-            .ok()
-            .or_else(|| self.remap_reveal(want)?.canonicalize().ok())
-            .ok_or_else(|| {
-                removed_worktree(want).map_or(Unservable::Gone, Unservable::WorktreeRemoved)
-            })?;
+        let (at, real) = match want.canonicalize() {
+            Ok(real) => (want.to_path_buf(), real),
+            Err(_) => self
+                .remap_reveal(want)
+                .and_then(|moved| {
+                    let real = moved.canonicalize().ok()?;
+                    Some((moved, real))
+                })
+                .ok_or_else(|| {
+                    removed_worktree(want).map_or(Unservable::Gone, Unservable::WorktreeRemoved)
+                })?,
+        };
         if !real.is_file() {
             return Err(Unservable::NotAFile);
         }
+        // #s1138: no ceiling stands behind a created file's stamp, so one whose path, or the
+        // moved copy served for it, is now a link is served as a mention is, under the ceiling,
+        // which asks where the link leads: a link put where the session's file was would
+        // otherwise serve whatever it reaches. A link into a listed folder still serves. Only the
+        // last component is asked: a folder above it that became a link, or a hard link put at
+        // the path, still serves as handed. A sent or attached file keeps the rule it had.
+        let handed = handed
+            && !(created
+                && at
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_symlink()));
         if handed {
             return match policy {
                 Policy::Never => Err(Unservable::Refused(Refusal::Never)),
@@ -4446,8 +4468,9 @@ pub fn service_routes(
     //     (§4.2's D3b), and the token is exactly what closes that.
     //  2. the stamp, then the ceiling — `serve_decision` above: a `File` stamp under the
     //     render allowlist (containment, where there is no allowlist), or a `Handed` stamp
-    //     alone (#374) — refusing in words: 410 for a file that is gone, 403 for one the
-    //     ceiling holds back (#s7);
+    //     alone (#374), or a `Created` one alone unless its path is now a link (#s1138) —
+    //     refusing in words: 410 for a file that is gone, 403 for one the ceiling holds back
+    //     (#s7);
     //  3. a size cap — a viewer, not a file server: over it, the file is handed over as a
     //     DOWNLOAD streamed from disk, never shown (#374; it used to be refused, and the page
     //     revealed instead, which a phone cannot do);
@@ -9832,7 +9855,7 @@ mod tests {
     /// ceiling; under `never` nothing is read, handed or not. And each refusal says which.
     #[test]
     fn a_mentioned_file_is_served_under_the_allowlist_ceiling() {
-        use crate::html_export::sig::{sign, Cap, Policy};
+        use crate::html_export::sig::{sign, with_home, Cap, Policy};
         let dir = std::env::temp_dir().join(format!("cr-file-ceiling-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (repo, worktree, beyond, store) = (
@@ -9896,12 +9919,19 @@ mod tests {
         std::fs::write(entry.join("commondir"), "../..\n").unwrap();
         std::fs::write(kept.join("plan.md"), "# Plan\n").unwrap();
         std::fs::write(dir.join("cache/wt/notes.md"), "beside\n").unwrap();
+        // A scratch home, so the worktree rule never turns on the runner's `$HOME` (#s1143).
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
         assert_eq!(
-            decide(&kept.join("plan.md"), Cap::File, &allow),
+            with_home(&home, || decide(&kept.join("plan.md"), Cap::File, &allow)),
             Ok(kept.join("plan.md").canonicalize().unwrap())
         );
         assert_eq!(
-            decide(&dir.join("cache/wt/notes.md"), Cap::File, &allow),
+            with_home(&home, || decide(
+                &dir.join("cache/wt/notes.md"),
+                Cap::File,
+                &allow
+            )),
             Err(Unservable::Refused(Refusal::Allowlist))
         );
         // Outside the ceiling: refused, naming the allowlist — even with a stamp minted under a
@@ -9923,6 +9953,67 @@ mod tests {
             decide(&beyond.join("secret"), Cap::Handed, &allow),
             Ok(beyond.join("secret").canonicalize().unwrap()),
             "the allowlist does not withhold a handed one (#374)"
+        );
+        // #s1138: a file the session created is served as a handed one is…
+        assert_eq!(
+            decide(&beyond.join("secret"), Cap::Created, &allow),
+            Ok(beyond.join("secret").canonicalize().unwrap()),
+            "the allowlist does not withhold a created file"
+        );
+        assert_eq!(
+            decide(&beyond.join("secret"), Cap::Created, &Policy::Never),
+            Err(Unservable::Refused(Refusal::Never)),
+            "never withholds a created file too"
+        );
+        // …unless its path is now a LINK: then it is served as a mention is. No ceiling stands
+        // behind a created file's stamp, so a link something later put where the session's file
+        // was would otherwise serve whatever it reaches (a key beside it, here). A link into a
+        // listed folder still serves.
+        std::os::unix::fs::symlink(beyond.join("secret"), beyond.join("swapped.md")).unwrap();
+        assert_eq!(
+            decide(&beyond.join("swapped.md"), Cap::Created, &allow),
+            Err(Unservable::Refused(Refusal::Allowlist)),
+            "a created path now a link out of every listed folder"
+        );
+        std::os::unix::fs::symlink(&tests_rs, beyond.join("linked.rs")).unwrap();
+        assert_eq!(
+            decide(&beyond.join("linked.rs"), Cap::Created, &allow),
+            Ok(tests_rs.canonicalize().unwrap()),
+            "a created path now a link into a listed folder"
+        );
+        assert_eq!(
+            decide(&beyond.join("linked.rs"), Cap::Created, &Policy::Never),
+            Err(Unservable::Refused(Refusal::Never)),
+            "and never still withholds it"
+        );
+        // A created path now a link into a worktree of the listed repository, kept outside the
+        // list (#s1132), is served as a mention there is: the worktree rule lets it in while a
+        // home folder is known, and lets nothing in while none is (#s1143).
+        std::os::unix::fs::symlink(kept.join("plan.md"), beyond.join("planned.md")).unwrap();
+        assert_eq!(
+            with_home(&home, || decide(
+                &beyond.join("planned.md"),
+                Cap::Created,
+                &allow
+            )),
+            Ok(kept.join("plan.md").canonicalize().unwrap()),
+            "a created path now a link into a listed repository's worktree"
+        );
+        assert_eq!(
+            with_home(dir.join("no-home"), || decide(
+                &beyond.join("planned.md"),
+                Cap::Created,
+                &allow
+            )),
+            Err(Unservable::Refused(Refusal::Allowlist)),
+            "the same link with no home folder known"
+        );
+        // A file sent with SendUserFile, or attached, keeps the rule it had: a link handed over
+        // is served wherever it leads, as before #s1138.
+        assert_eq!(
+            decide(&beyond.join("swapped.md"), Cap::Handed, &allow),
+            Ok(beyond.join("secret").canonicalize().unwrap()),
+            "a sent link is still served as handed"
         );
         // Gone and not-a-file are their own answers, whatever the ceiling.
         assert_eq!(
@@ -10513,6 +10604,24 @@ mod tests {
         assert_eq!(
             live.remap_reveal(Path::new("/no/such/dead-repo/src/missing.rs")),
             None,
+        );
+
+        // #s1138: a created file's moved copy that is a link is asked about too, not only the
+        // dead path, which has nothing on disk to ask. Here the copy leads out of the listed repo.
+        use crate::html_export::sig::{sign, Cap, Policy};
+        std::fs::write(base.join("secret"), "k").unwrap();
+        std::os::unix::fs::symlink(base.join("secret"), live_repo.join("src/notes.md")).unwrap();
+        let dead = "/no/such/dead-repo/src/notes.md";
+        let listed = Policy::Allow(vec![live_repo.canonicalize().unwrap()]);
+        assert_eq!(
+            live.serve_under(dead, sign(Cap::Created, dead).as_deref(), &listed),
+            Err(Unservable::Refused(Refusal::Allowlist)),
+            "a created file's moved copy, now a link out of the list"
+        );
+        assert_eq!(
+            live.serve_under(dead, sign(Cap::Handed, dead).as_deref(), &listed),
+            Ok(base.join("secret").canonicalize().unwrap()),
+            "a sent one keeps the rule it had"
         );
 
         let _ = std::fs::remove_dir_all(&base);

@@ -654,6 +654,17 @@ pub enum Block {
         /// either way, and one still running reads as it did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resumes: Option<String>,
+        /// The file this call names, absolute, when the SESSION created it whole (#s1138, Hong's
+        /// choice on #s1137: "Open files the session created itself"): set on the call that
+        /// created it (Claude's `Write`, once its result joined as no error) and on every later
+        /// call naming the same path in the same transcript. A page hands such a file over as it
+        /// does one the session sent ([`crate::model::Attachment::given`] is the person's half):
+        /// its first content is already in the transcript whole. The adapter says which calls
+        /// name a file and which create one ([`crate::engine::replay::Shaping::file_call`]).
+        /// Never drawn and not in `--json`. `None` for every other call, and for one naming a file
+        /// the session only edited, or created only after this call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own_file: Option<String>,
     },
     /// A tool result with no matching tool_use (rare).
     ToolResult(String),
@@ -1552,6 +1563,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let think = |text: &str, secs: Option<u64>| Block::Thinking {
             text: text.into(),
@@ -1669,6 +1681,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let notice = |t: &str| Block::TaskNotice(t.into());
         let img = Block::Attachment(Attachment {
@@ -1764,6 +1777,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let blocks = vec![
             Block::Thinking {
@@ -1811,6 +1825,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let hunk = Hunk {
             old_start: 1081,
@@ -1892,6 +1907,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let hunk = Hunk {
             old_start: 1,
@@ -1939,6 +1955,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let img = || {
             Block::Attachment(Attachment {
@@ -2055,6 +2072,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         assert_eq!(fold_key(&mk("Read")), "read");
         assert_eq!(fold_key(&mk("Grep")), "read");
@@ -2141,6 +2159,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let bare = Block::Thinking {
             text: "x".into(),
