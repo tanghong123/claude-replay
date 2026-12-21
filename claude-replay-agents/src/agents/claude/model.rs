@@ -4537,9 +4537,18 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // fetch in the Agents pane, and the siblings `toolStats` and `totalToolUseCount` are known and
     // not drawn, so it stays unread. Known only in that shape (`page_counts_as_measured`,
     // `unknown_tool_result_keys`): any other value, key, agent type or status reports under its row.
-    // REVISIT: (1) `missed` above 0: whether the card should say a page could not be read is a
-    // RENDER question for the owner, after reading whether the report already says so; (2) another
-    // `agentType`, or a `status` other than completed; (3) another key inside it, or `tried` 0.
+    // #s1155 (the daily review on diablo, 2026-12-21; 13 such results in 2 main sessions of one
+    // project, read by key names and value types only): `tried` 1 to 5, never above
+    // `totalToolUseCount`, and `missed` 0 on 12 and 1 on one (`tried` 2). On that one the
+    // sub-agent's transcript holds exactly one WebFetch result marked `is_error`, which the Agents
+    // pane draws, and the report the card shows says a page could not be fetched. So `missed` is
+    // bookkeeping the transcript and the report already show, as `toolStats`,
+    // `totalToolUseCount` and `toolsUsed` are (#s353): IGNORE, and `missed` is known from 0 up to
+    // `tried`. REVISIT, and put the RENDER question to the owner with counts rather than
+    // deciding it, if: (1) `missed` is above 0 and the sub-agent's transcript shows no failed
+    // fetch, or the report does not say a page was missed (the card would then hide a failure,
+    // the case `hiddenRunFailure` was read for, #s827); (2) another `agentType`, a `status` other
+    // than completed, or another tool; (3) another key inside it, or a value not a whole number.
     "pageCounts",
     "path",
     "paths",
@@ -5501,8 +5510,8 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
             .any(|(name, shape)| *name == k && obj.keys().all(|key| shape.contains(&key.as_str())))
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
-    // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123:
-    // `pageCounts` only as measured on a web-fetch sub-agent's completed result.
+    // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
+    // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5527,9 +5536,9 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
 /// A web-fetch sub-agent result's `pageCounts` (#s1123).
 const PAGE_COUNTS: &str = "pageCounts";
 
-/// Whether an Agent result's `pageCounts` is in the shape measured (#s1123): exactly
-/// `{tried, missed}`, `tried` a whole number of at least 1 and `missed` 0, on a completed
-/// web-fetch sub-agent's result.
+/// Whether an Agent result's `pageCounts` is in the shape measured (#s1123, #s1155): exactly
+/// `{tried, missed}`, `tried` a whole number of at least 1 and `missed` a whole number no larger
+/// than `tried`, on a completed web-fetch sub-agent's result.
 fn page_counts_as_measured(tur: &Value) -> bool {
     tur.get("agentType").and_then(Value::as_str) == Some("web-fetch")
         && tur.get("status").and_then(Value::as_str) == Some("completed")
@@ -5537,11 +5546,11 @@ fn page_counts_as_measured(tur: &Value) -> bool {
             .get(PAGE_COUNTS)
             .and_then(Value::as_object)
             .is_some_and(|o| {
+                let tried = o.get("tried").and_then(Value::as_u64);
+                let missed = o.get("missed").and_then(Value::as_u64);
                 o.len() == 2
-                    && o.get("tried")
-                        .and_then(Value::as_u64)
-                        .is_some_and(|n| n >= 1)
-                    && o.get("missed").and_then(Value::as_u64) == Some(0)
+                    && tried.is_some_and(|n| n >= 1)
+                    && missed.is_some_and(|m| tried.is_some_and(|n| m <= n))
             })
 }
 
@@ -22108,9 +22117,9 @@ mod tests {
 
     /// #s1123 (Claude Code 2.1.353): a web-fetch sub-agent's completed Agent result carries
     /// `pageCounts`, known only in the shape measured: exactly `{tried, missed}`, `tried` a whole
-    /// number of at least 1 and `missed` 0, beside `agentType` "web-fetch" and `status`
-    /// "completed". A page missed, another key or value, or another agent type or status still
-    /// reports under the key's row.
+    /// number of at least 1 and `missed` (#s1155) a whole number no larger than `tried`, beside
+    /// `agentType` "web-fetch" and `status` "completed". More pages missed than tried, another
+    /// key or value, or another agent type or status still reports under the key's row.
     #[test]
     fn client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result() {
         let result = |agent_type: Value, status: &str, counts: Value| {
@@ -22120,8 +22129,8 @@ mod tests {
                 "toolsUsed": ["WebFetch"], "canContinueAgent": true, "pageCounts": counts})
         };
         let web = |counts: Value| result(serde_json::json!("web-fetch"), "completed", counts);
-        for tried in [1, 3, 5] {
-            let r = web(serde_json::json!({"tried": tried, "missed": 0}));
+        for (tried, missed) in [(1, 0), (3, 0), (5, 0), (2, 1), (3, 1), (3, 3)] {
+            let r = web(serde_json::json!({"tried": tried, "missed": missed}));
             assert_eq!(
                 unknown_tool_result_keys(&r),
                 Vec::<&str>::new(),
@@ -22129,8 +22138,9 @@ mod tests {
             );
         }
         for counts in [
-            serde_json::json!({"tried": 3, "missed": 1}),
-            serde_json::json!({"tried": 3, "missed": 3}),
+            serde_json::json!({"tried": 3, "missed": 4}),
+            serde_json::json!({"tried": 3, "missed": -1}),
+            serde_json::json!({"tried": 3, "missed": 0.5}),
             serde_json::json!({"tried": 0, "missed": 0}),
             serde_json::json!({"tried": -1, "missed": 0}),
             serde_json::json!({"tried": 1.5, "missed": 0}),
