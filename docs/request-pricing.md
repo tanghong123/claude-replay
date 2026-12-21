@@ -58,8 +58,11 @@ The returned incomplete-evidence flag also covers unsupported tiers and GPT
 models without verified request rules. These estimates are not necessarily lower
 bounds: a missing tier might be Flex or Fast. Prices use exact integer arithmetic
 until projection. Rules live in `pricing.json`, so changes invalidate priced caches
-through `PRICING_FINGERPRINT`. This is current API-equivalent token pricing, not
-historical invoice reconstruction or Codex subscription-credit consumption.
+through `PRICING_FINGERPRINT`. `builtin_model_keys()` lists the catalog's keys, sorted and
+spelled as a lookup compares them, for a consumer that hashes the rates it prices with
+(#s1149); a table's own overrides are not among them. This is current
+API-equivalent token pricing, not historical invoice reconstruction or Codex
+subscription-credit consumption.
 A request in a discounted background completion window (2 or 8 hours, on
 GPT-6.2 Astra and Sol, GPT-6.1 Terra and GPT-6 Luna) is priced at Standard: no
 transcript records a background request or its window, so the discount, 30% or

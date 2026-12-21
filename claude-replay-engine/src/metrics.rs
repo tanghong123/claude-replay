@@ -1780,6 +1780,18 @@ fn builtin_prices() -> &'static BTreeMap<String, ModelPrice> {
     })
 }
 
+/// The model keys the embedded catalog prices, sorted: every id `pricing.json` lists, each alias
+/// and dated id apart, already in the spelling a lookup compares (lower case, dots as dashes).
+/// Each one prices through [`PriceTable::resolve`] on a table that overrides nothing.
+///
+/// The built-in catalog only: a [`PriceTable`]'s own rates ([`PriceTable::set`]) are not in it.
+/// A consumer that hashes the rates it prices with can list the catalog from here rather than
+/// keep a copy of its ids (#s1149, for agent-metrics#s2602); [`PRICING_FINGERPRINT`] still says
+/// when the catalog changed.
+pub fn builtin_model_keys() -> impl ExactSizeIterator<Item = &'static str> + Clone {
+    builtin_prices().keys().map(String::as_str)
+}
+
 /// Normalize only ASCII spelling that cannot change model identity. Snapshot suffixes are not
 /// removed, and Unicode lookalikes are not folded: every dated model ID and alias must be listed
 /// explicitly in `pricing.json`, so an unknown name can never borrow another model's price.
@@ -4144,6 +4156,46 @@ mod residency_tests {
             );
         }
         assert_eq!(builtin_residency()["claude-opus-4-6"], [11, 10]);
+    }
+
+    /// The public list of the catalog's keys (#s1149) is every key the catalog prices, sorted,
+    /// each in the spelling a lookup compares and pricing through a plain table as the catalog
+    /// does; a table's own override is not in it.
+    #[test]
+    fn the_catalog_s_keys_are_listed_as_a_lookup_spells_them() {
+        let keys: Vec<&str> = builtin_model_keys().collect();
+        assert_eq!(builtin_model_keys().len(), builtin_prices().len());
+        assert_eq!(
+            keys,
+            builtin_prices()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
+        assert!(keys.contains(&"claude-opus-4-6"));
+        let plain = PriceTable::default();
+        for key in &keys {
+            assert_eq!(
+                normalize_model_name(key),
+                *key,
+                "{key}: as a lookup spells it"
+            );
+            assert_eq!(
+                plain.resolve(&ModelContext::new(*key)).as_ref(),
+                builtin_prices().get(*key),
+                "{key}: prices as the catalog does"
+            );
+        }
+        let mut overridden = PriceTable::default();
+        overridden.set(
+            &ModelContext::new("house-model-1"),
+            builtin_prices()["claude-opus-4-6"].clone(),
+        );
+        assert!(overridden
+            .resolve(&ModelContext::new("house-model-1"))
+            .is_some());
+        assert!(!builtin_model_keys().any(|k| k == "house-model-1"));
     }
 
     #[test]
