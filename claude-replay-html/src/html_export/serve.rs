@@ -9986,6 +9986,28 @@ mod tests {
             Err(Unservable::Refused(Refusal::Never)),
             "and never still withholds it"
         );
+        // A created path now a link into a worktree of the listed repository, kept outside the
+        // list (#s1132), is served as a mention there is: the worktree rule lets it in while a
+        // home folder is known, and lets nothing in while none is (#s1143).
+        std::os::unix::fs::symlink(kept.join("plan.md"), beyond.join("planned.md")).unwrap();
+        assert_eq!(
+            with_home(&home, || decide(
+                &beyond.join("planned.md"),
+                Cap::Created,
+                &allow
+            )),
+            Ok(kept.join("plan.md").canonicalize().unwrap()),
+            "a created path now a link into a listed repository's worktree"
+        );
+        assert_eq!(
+            with_home(dir.join("no-home"), || decide(
+                &beyond.join("planned.md"),
+                Cap::Created,
+                &allow
+            )),
+            Err(Unservable::Refused(Refusal::Allowlist)),
+            "the same link with no home folder known"
+        );
         // A file sent with SendUserFile, or attached, keeps the rule it had: a link handed over
         // is served wherever it leads, as before #s1138.
         assert_eq!(
