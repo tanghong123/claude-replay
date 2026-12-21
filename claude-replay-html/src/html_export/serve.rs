@@ -181,9 +181,11 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // nothing was drawn, so every record of such a session is rendered again.
     // v41: #s1107 — a call that waited a second or more before it ran wears a `wait` chip
     // ("waited 1.60s") after its time, so every record holding one is rendered again.
+    // v42: #s1132 — under a render allowlist, a path in a git worktree of a listed repository
+    // gets its file stamp wherever the worktree sits, where it got only a reveal stamp, so every
+    // record naming one is rendered again.
     // v43: #s1138 — a call naming a file the session created itself offers it with a `Created`
     // stamp, where it carried the render policy's, so every record naming one is rendered again.
-    // (42 is #s1132's, landing first.)
     const RECORD_SCHEMA: u16 = 43;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
@@ -9853,7 +9855,7 @@ mod tests {
     /// ceiling; under `never` nothing is read, handed or not. And each refusal says which.
     #[test]
     fn a_mentioned_file_is_served_under_the_allowlist_ceiling() {
-        use crate::html_export::sig::{sign, Cap, Policy};
+        use crate::html_export::sig::{sign, with_home, Cap, Policy};
         let dir = std::env::temp_dir().join(format!("cr-file-ceiling-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (repo, worktree, beyond, store) = (
@@ -9902,6 +9904,35 @@ mod tests {
         assert_eq!(
             decide(&tests_rs, Cap::File, &Policy::Offered),
             Err(Unservable::Refused(Refusal::NoSession))
+        );
+        // #s1132: a worktree of the listed repository, kept outside the list as an agent keeps
+        // `~/.cache/<agent>/wt/<task>`, is served; the folder beside it is not.
+        let (entry, kept) = (repo.join(".git/worktrees/s1"), dir.join("cache/wt/s1"));
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join(".git"), format!("gitdir: {}\n", entry.display())).unwrap();
+        std::fs::write(
+            entry.join("gitdir"),
+            format!("{}\n", kept.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(entry.join("commondir"), "../..\n").unwrap();
+        std::fs::write(kept.join("plan.md"), "# Plan\n").unwrap();
+        std::fs::write(dir.join("cache/wt/notes.md"), "beside\n").unwrap();
+        // A scratch home, so the worktree rule never turns on the runner's `$HOME` (#s1143).
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(
+            with_home(&home, || decide(&kept.join("plan.md"), Cap::File, &allow)),
+            Ok(kept.join("plan.md").canonicalize().unwrap())
+        );
+        assert_eq!(
+            with_home(&home, || decide(
+                &dir.join("cache/wt/notes.md"),
+                Cap::File,
+                &allow
+            )),
+            Err(Unservable::Refused(Refusal::Allowlist))
         );
         // Outside the ceiling: refused, naming the allowlist — even with a stamp minted under a
         // wider policy, which is what re-asking the ceiling at serve time is for.

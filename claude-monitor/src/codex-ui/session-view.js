@@ -50,7 +50,7 @@ export const KEYBOARD_MODES = Object.freeze(["engaged", "page"]);
 /** Every option `mountSessionView` takes; any other name is refused, so a misspelt or retired one
  *  (the old `toast`, `keys` or `controls`) fails loudly rather than being dropped. */
 export const MOUNT_OPTIONS = Object.freeze([
-  "theme", "grid", "backend", "show", "keyboard", "write", "frame", "assets", "reviewSheet", "detachTo", "linkFor",
+  "theme", "grid", "backend", "show", "keyboard", "write", "frame", "assets", "reviewSheet", "detachTo", "linkFor", "version",
   "selectedId", "sessionRow", "sessionWorkers", "selectSession", "renderList", "refreshIndex", "pauseIndex", "resumeIndex",
   "onTitle", "onTurn", "onInfo", "onFile", "onLinkCopied", "onToast", "onOutline",
   "room", "parentShown", "openList", "openSidebar", "paneLayout",
@@ -73,8 +73,8 @@ export const MOUNT_OPTIONS = Object.freeze([
  *  `sessionRow`, `sessionWorkers`, `selectSession`, `renderList`, `refreshIndex`, `pauseIndex` and
  *  `resumeIndex`. The rest are optional: a host may leave out `theme`, `backend`, `show` and
  *  `keyboard` (each has a default), `write` (writes are not offered without it), `frame`, `assets`,
- *  `reviewSheet` and `linkFor` (the native app's), `detachTo` (tabs open at the server's own pages),
- *  and every handler of what the view tells it.
+ *  `reviewSheet`, `linkFor` and `version` (the native app's), `detachTo` (tabs open at the server's
+ *  own pages), and every handler of what the view tells it.
  *  - `theme`: "light" (the default) or "dark", carried by the view's element, where its stylesheet
  *    reads it; the handle's `setTheme` changes it.
  *  - `grid`: the box around the view (the app's `#app`). The phone's sheets are measured against it
@@ -159,6 +159,10 @@ export const MOUNT_OPTIONS = Object.freeze([
  *    and its full-screen sheet at every width, where without it only a phone reader is offered them
  *    (a desktop reviews in the detached tab, the pane's ↗). The app passes it while it opens no window
  *    of its own. Anything but a boolean is refused.
+ *  - `version`: the native app's, which the kit's guide does not list (#s1135): the release the page's
+ *    own code is, which a saved viewport history names (`pageVersion`) beside its server's (`version`,
+ *    the backend handle's, which the native app's handles do not carry). `mountApp` passes its own:
+ *    in the native app the kit's release, on the monitor's page the page's. A string, or none.
  *  - `selectedId()`, `sessionRow(id)`, `sessionWorkers(id)`: what the app's session index says —
  *    the session it has selected, a session's row, and the headless workers a session started.
  *  - `selectSession(id, push)`: ask the app to select a session (the parent control, a descent).
@@ -227,6 +231,7 @@ if (options.room !== undefined && typeof options.room !== "function") throw new 
 if (options.frame !== undefined && typeof options.frame !== "function") throw new Error("mountSessionView takes its frame as a function from a page's HTML to the address its frame loads");
 if (options.linkFor !== undefined && typeof options.linkFor !== "function") throw new Error("mountSessionView takes its linkFor as a function answering the address a record's Copy link copies, or none");
 if (options.reviewSheet !== undefined && typeof options.reviewSheet !== "boolean") throw new Error(`mountSessionView offers its review sheet at every width or not by true or false, not ${JSON.stringify(options.reviewSheet)}`);
+if (options.version !== undefined && typeof options.version !== "string") throw new Error(`mountSessionView takes its version as a string, the release the page's own code is, not ${JSON.stringify(options.version)}`);
 checkAssets(options.assets, "mountSessionView");
 if (options.detachTo !== undefined && !((typeof options.detachTo === "string" && options.detachTo) || typeof options.detachTo === "function")) throw new Error("mountSessionView takes its detachTo as the address of the page its tabs open at, or a function answering one, or none");
 /** Whether an optional control is drawn: each is, unless the host switched it off. */
@@ -620,6 +625,8 @@ sessionCopyMenu.addEventListener("click", async event => {
 
 let pendingAnswerRefresh = false;
 const viewport = new Viewport(transcript, byId("transcriptInner"), recordState, {
+  // The release the page's own code is (#s1135), which a saved viewport history names.
+  pageVersion: options.version || null,
   afterRender: () => { applyFilters(); paintCodeBars(); markSearch(); updateStickyHeaders(); updateOutlineFocus(); updateTurnBar(); },
   // A unit just drawn, before the engine compares it with the one mounted (#s755): painted as
   // `afterRender` paints the window, so a unit whose markup is unchanged reads as the same. The code

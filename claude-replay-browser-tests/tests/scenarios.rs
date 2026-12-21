@@ -20602,6 +20602,23 @@ fn scenario_the_history_records_what_happened(
         },
         "{surface:?}: the export names its page"
     );
+    // #s1135: the app shell names the page's own release beside its server's; on the monitor's page
+    // the two are one. The classic page's `version` is its own, and it names no other.
+    match surface {
+        Surface::Classic => assert!(
+            export.get("pageVersion").is_none(),
+            "{surface:?}: the classic page names one version: {}",
+            export["version"]
+        ),
+        Surface::AppShell => assert_eq!(
+            (&export["version"], &export["pageVersion"]),
+            (
+                &serde_json::json!(claude_monitor::kit::VERSION),
+                &serde_json::json!(claude_monitor::kit::VERSION)
+            ),
+            "{surface:?}: the export names the server's version and the page's own"
+        ),
+    }
     for key in [
         "frame",
         "session",

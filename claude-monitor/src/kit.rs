@@ -420,13 +420,17 @@ mod tests {
     /// `reviewSheet` (#s596, Hong on #s555: "The phone's Review sheet on an iPad too (native app
     /// only)"), the pane's Review and its sheet offered at every width; and `linkFor` (#s772, under
     /// #s551's native integration), the link a record's Copy link copies, which the app builds from
-    /// each machine's own address. Whether every host is offered it is the owner's (#s788).
-    const VIEW_WITHHELD: [&str; 9] = [
+    /// each machine's own address. Whether every host is offered it is the owner's (#s788). So is
+    /// `version` (#s1135), the release the page's own code is, which the app's mount passes on
+    /// from its own so a saved viewport history names it; offering it to a host is a contract
+    /// change too.
+    const VIEW_WITHHELD: [&str; 10] = [
         "keyboard",
         "frame",
         "assets",
         "reviewSheet",
         "linkFor",
+        "version",
         "parentShown",
         "openList",
         "openSidebar",
