@@ -21911,10 +21911,19 @@ mod tests {
     /// `is_error` result) reads Cancelled with its timing known, never Failed, keeping the
     /// result's text. The same text without the key (as 2.1.347 wrote it), another string in the
     /// key, or the key on a record of two results says nothing, and the call reads Failed by its
-    /// result as before. Both parse paths.
+    /// result as before. #s1152 (2.1.353): a command that printed output before it was killed
+    /// carries the note behind two line breaks, after that output, and reads Cancelled the same
+    /// way; the note behind four line breaks or none, or a three-break key over a text whose note
+    /// follows two, says nothing. Both parse paths.
     #[test]
     fn a_command_killed_at_shutdown_reads_cancelled() {
-        let text = format!("Exit code 137{KILLED_AT_SHUTDOWN}");
+        let words = KILLED_AT_SHUTDOWN.trim_start_matches('\n');
+        let three = format!("\n\n\n{words}");
+        let two_breaks = format!("\n\n{words}");
+        let four = format!("\n\n\n\n{words}");
+        let text = format!("Exit code 137{three}");
+        // Hand-written: the exit line, two lines the command printed, two breaks, the note.
+        let printed = format!("Exit code 137\nrunning 4 tests\ntest a ... ok{two_breaks}");
         let call = |ids: &[&str]| {
             let uses: Vec<Value> = ids
                 .iter()
@@ -21927,7 +21936,7 @@ mod tests {
                 "timestamp": "2026-12-19T17:30:00.000Z", "message": {"content": uses}})
             .to_string()
         };
-        let result = |ids: &[&str], keys: Value| {
+        let result_of = |ids: &[&str], text: &str, keys: Value| {
             let content: Vec<Value> = ids
                 .iter()
                 .map(|id| {
@@ -21943,11 +21952,32 @@ mod tests {
             }
             record.to_string()
         };
-        let note = serde_json::json!({"toolResultForClaude": [KILLED_AT_SHUTDOWN]});
+        let result = |ids: &[&str], keys: Value| result_of(ids, &text, keys);
+        let note = serde_json::json!({"toolResultForClaude": [three]});
+        let for_claude = |s: &str| serde_json::json!({"toolResultForClaude": [s]});
         let jsonl = [
             // The measured record.
             call(&["k1"]),
             result(&["k1"], note.clone()),
+            // #s1152, 2.1.353's: output before the kill, the note behind two breaks.
+            call(&["p1"]),
+            result_of(&["p1"], &printed, for_claude(&two_breaks)),
+            // The note behind four breaks, or none, in the key and the text alike.
+            call(&["p2"]),
+            result_of(
+                &["p2"],
+                &format!("Exit code 137\ntest a ... ok{four}"),
+                for_claude(&four),
+            ),
+            call(&["p3"]),
+            result_of(
+                &["p3"],
+                &format!("Exit code 137\ntest a ... ok{words}"),
+                for_claude(words),
+            ),
+            // A three-break key over a text whose note follows two: the text does not end with it.
+            call(&["p4"]),
+            result_of(&["p4"], &printed, for_claude(&three)),
             // 2.1.347's: the same text, no key.
             call(&["k2"]),
             result(&["k2"], serde_json::json!({})),
@@ -21965,7 +21995,7 @@ mod tests {
         let streamed = parse(&jsonl);
         let reference = parse_main(jsonl.lines(), &mut Vec::new());
         assert_eq!(streamed, reference, "the two parse paths agree");
-        const IDS: [&str; 5] = ["k1", "k2", "k3", "t1", "t2"];
+        const IDS: [&str; 9] = ["k1", "p1", "p2", "p3", "p4", "k2", "k3", "t1", "t2"];
         let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
             .into_iter()
             .flat_map(|b| match b {
@@ -22001,12 +22031,25 @@ mod tests {
                 .is_some_and(|o| o.contains("killed while Claude Code was shutting down")),
             "k1 keeps the client's words: {seen:?}"
         );
-        for id in ["k2", "k3", "t1", "t2"] {
+        let e = exec("p1");
+        assert_eq!(
+            (e.status, e.stop_timing_unknown),
+            (Some(ToolStatus::Cancelled), false),
+            "p1, killed at shutdown after printing output, is Cancelled with its timing known: \
+             {seen:?}"
+        );
+        assert!(
+            seen[1].1.as_deref().is_some_and(|o| o.contains("test a ... ok")
+                && o.contains("killed while Claude Code was shutting down")),
+            "p1 keeps the command's output and the client's words: {seen:?}"
+        );
+        for id in ["p2", "p3", "p4", "k2", "k3", "t1", "t2"] {
             let e = exec(id);
             assert_eq!(
                 (e.status, e.stop_timing_unknown),
                 (Some(ToolStatus::Failed), false),
-                "{id}: no key, another string, or two results says nothing: {seen:?}"
+                "{id}: four breaks or none, a key the text does not end with, no key, another \
+                 string, or two results says nothing: {seen:?}"
             );
         }
     }
@@ -22414,9 +22457,17 @@ mod tests {
     /// `is_error` result's text (one string) ends with, on a record carrying `sandboxed` (a Bash
     /// result). Another string, a longer list, a bare string, a note the text does not end with,
     /// a result not marked `is_error`, two results, text in blocks or no `sandboxed` reports.
+    /// #s1152 (2.1.353): the note behind two line breaks, after the output the command printed,
+    /// is known the same way; behind four or one, or a three-break key over a text whose note
+    /// follows two, reports.
     #[test]
     fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
-        let text = format!("Exit code 137{KILLED_AT_SHUTDOWN}");
+        let words = KILLED_AT_SHUTDOWN.trim_start_matches('\n');
+        let three = format!("\n\n\n{words}");
+        let two_breaks = format!("\n\n{words}");
+        let text = format!("Exit code 137{three}");
+        // Hand-written: the exit line, two lines the command printed, two breaks, the note.
+        let printed = format!("Exit code 137\nrunning 4 tests\ntest a ... ok{two_breaks}");
         let record = |for_claude: Value, content: Value, sandboxed: bool| {
             let mut r = serde_json::json!({"type": "user", "version": "2.1.352",
                 "toolUseResult": format!("Error: {text}"), "toolResultForClaude": for_claude,
@@ -22434,7 +22485,7 @@ mod tests {
             }
             Value::Array(vec![result])
         };
-        let note = || serde_json::json!([KILLED_AT_SHUTDOWN]);
+        let note = || serde_json::json!([three]);
         let measured = || one(Value::from(text.clone()), true);
         let r = record(note(), measured(), true);
         assert_eq!(
@@ -22442,6 +22493,22 @@ mod tests {
             Vec::<&str>::new(),
             "the measured shape is known: {r}"
         );
+        let with_output = || one(Value::from(printed.clone()), true);
+        let r = record(serde_json::json!([two_breaks]), with_output(), true);
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "2.1.353's shape, the note behind two breaks after the output, is known: {r}"
+        );
+        // The note's breaks, in the key and the text alike.
+        let behind = |breaks: &str| {
+            let n = format!("{breaks}{words}");
+            record(
+                serde_json::json!([n]),
+                one(Value::from(format!("Exit code 137\ntest a ... ok{n}")), true),
+                true,
+            )
+        };
 
         let two = serde_json::json!([
             {"type": "tool_result", "tool_use_id": "b1", "is_error": true, "content": text},
@@ -22458,23 +22525,22 @@ mod tests {
             ),
             (
                 "the note twice",
-                record(
-                    serde_json::json!([KILLED_AT_SHUTDOWN, KILLED_AT_SHUTDOWN]),
-                    measured(),
-                    true,
-                ),
+                record(serde_json::json!([three, three]), measured(), true),
             ),
             (
                 "the note as a bare string",
-                record(Value::from(KILLED_AT_SHUTDOWN), measured(), true),
+                record(Value::from(three.clone()), measured(), true),
             ),
             (
                 "the note without its line breaks",
-                record(
-                    serde_json::json!([KILLED_AT_SHUTDOWN.trim_start()]),
-                    measured(),
-                    true,
-                ),
+                record(serde_json::json!([words]), measured(), true),
+            ),
+            ("the note behind no line break", behind("")),
+            ("the note behind one line break", behind("\n")),
+            ("the note behind four line breaks", behind("\n\n\n\n")),
+            (
+                "a three-break note over a text whose note follows two",
+                record(note(), with_output(), true),
             ),
             (
                 "a note the text does not end with",
