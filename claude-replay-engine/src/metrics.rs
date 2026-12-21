@@ -1782,7 +1782,8 @@ fn builtin_prices() -> &'static BTreeMap<String, ModelPrice> {
 
 /// The model keys the embedded catalog prices, sorted: every id `pricing.json` lists, each alias
 /// and dated id apart, already in the spelling a lookup compares (lower case, dots as dashes).
-/// Each one prices through [`PriceTable::resolve`] on a table that overrides nothing.
+/// Each one prices through [`PriceTable::resolve`] on [`PriceTable::default()`] as the catalog
+/// does.
 ///
 /// The built-in catalog only: a [`PriceTable`]'s own rates ([`PriceTable::set`]) are not in it.
 /// A consumer that hashes the rates it prices with can list the catalog from here rather than
@@ -4159,8 +4160,14 @@ mod residency_tests {
     }
 
     /// The public list of the catalog's keys (#s1149) is every key the catalog prices, sorted,
-    /// each in the spelling a lookup compares and pricing through a plain table as the catalog
-    /// does; a table's own override is not in it.
+    /// each in the spelling a lookup compares and pricing through `PriceTable::default()` as the
+    /// catalog does.
+    ///
+    /// The first two asserts tie the list to the catalog as it is kept today, and they catch every
+    /// mutant of the function (#s1151). The rest state the promise a consumer hashes over
+    /// without leaning on how the catalog is kept, so they still hold it if the map's type or the
+    /// keys' spelling changes under it (#s1153). That a table's own overrides are not listed needs
+    /// no case: the function never sees a table.
     #[test]
     fn the_catalog_s_keys_are_listed_as_a_lookup_spells_them() {
         let keys: Vec<&str> = builtin_model_keys().collect();
@@ -4173,7 +4180,7 @@ mod residency_tests {
                 .collect::<Vec<_>>()
         );
         assert!(keys.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
-        assert!(keys.contains(&"claude-opus-4-6"));
+        assert!(keys.contains(&"claude-opus-4-6"), "not empty");
         let plain = PriceTable::default();
         for key in &keys {
             assert_eq!(
@@ -4187,15 +4194,6 @@ mod residency_tests {
                 "{key}: prices as the catalog does"
             );
         }
-        let mut overridden = PriceTable::default();
-        overridden.set(
-            &ModelContext::new("house-model-1"),
-            builtin_prices()["claude-opus-4-6"].clone(),
-        );
-        assert!(overridden
-            .resolve(&ModelContext::new("house-model-1"))
-            .is_some());
-        assert!(!builtin_model_keys().any(|k| k == "house-model-1"));
     }
 
     #[test]
