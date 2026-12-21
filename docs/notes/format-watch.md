@@ -58,8 +58,13 @@ which the client's bundle names, and any other still report
 Code 2.1.352) is known, and read, only as a list of one string: the client's note for a command it
 killed while shutting down (`KILLED_AT_SHUTDOWN`), which the lone `is_error` result's text ends
 with, on a record carrying `sandboxed` (a Bash result). Such a command reads Cancelled, its timing
-known, never Failed (`killed_at_shutdown`; FOLD_VERSION 148). Another string, list, tool or record
-reports and reads as before
+known, never Failed (`killed_at_shutdown`; FOLD_VERSION 148). The note's words sit behind exactly
+two or three line breaks (`KILLED_AT_SHUTDOWN_BREAKS`, #s1152, FOLD_VERSION 150): of the 11 records
+on hong-devserver carrying the key, 10 read exit line, three breaks, note; the one from 2.1.353
+(found 2026-12-21) reads exit line, the 17 lines the command printed, two breaks, note. So the note
+follows the output after two breaks, and an empty output leaves one more. The client's join was not
+read (its code is compiled) and other boxes were not measured, so any other count of breaks, like
+another string, list, tool or record, reports and reads as before
 (`client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`,
 `a_command_killed_at_shutdown_reads_cancelled`). Clients 2.1.347 and 2.1.348 wrote the same note as
 the result's tail without the key. Those calls still read Failed: there only the result's text says

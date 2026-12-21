@@ -2475,6 +2475,18 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // on hong-devserver, 1 on diablo, each a sub-agent's Bash result of the same text)
             // that end with the same note and carry no key: they still read Failed, since only
             // the result's text says it there, and a command's output could end with those words.
+            // #s1152 (client 2.1.353, a main session, entrypoint sdk-cli): found by the daily review
+            // on hong-devserver, 2026-12-21, measured the same way. The same record, but the
+            // command printed output before it was killed: the exit line ("Exit code 137"), 17
+            // lines of output, then TWO line breaks and the same note, which the key holds behind
+            // those two breaks. 11 records on hong-devserver carry the key; the 10 others (the five
+            // above, five in five other sessions) all read exit line, three breaks, note, with no
+            // output between. So the note follows the output after two breaks, and an empty output
+            // leaves one more. The join itself was not read (the 2.1.353 bundle's string table
+            // holds the words with no break in front, and its code is compiled), and other boxes
+            // were not measured. READ the same way (`KILLED_AT_SHUTDOWN_BREAKS`): the note behind
+            // exactly two or three breaks, the text ending with that same string; any other count
+            // reports and the call reads as before.
             TOOL_RESULT_FOR_CLAUDE,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3300,8 +3312,8 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         }),
         HOOK_FEEDBACK => hook_feedback_as_measured(x, record),
         TOOL_RESULT_PARTS => tool_result_parts_as_measured(x, record),
-        // #s1125: only the client's note for a command it killed while shutting down, the one
-        // value measured and the one `killed_at_shutdown` reads.
+        // #s1125: only the client's note for a command it killed while shutting down, behind two
+        // or three line breaks (#s1152), the value measured and the one `killed_at_shutdown` reads.
         TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         _ => true,
@@ -8545,26 +8557,35 @@ fn session_ended_under_call(v: &Value, results: usize) -> bool {
 
 /// #s1125 (Claude Code 2.1.352): the key on the record carrying a call's result that holds text
 /// the client sends the model beside that result. Measured with one value only, a list of one
-/// string, [`KILLED_AT_SHUTDOWN`] (see its row in `RECORD_KEYS_BY_TYPE`).
+/// string, the note [`KILLED_AT_SHUTDOWN`] behind [`KILLED_AT_SHUTDOWN_BREAKS`] (see its row in
+/// `RECORD_KEYS_BY_TYPE`).
 const TOOL_RESULT_FOR_CLAUDE: &str = "toolResultForClaude";
-/// #s1125: the note Claude Code puts after the exit line of a command it killed while it shut
-/// down, three line breaks first, as `toolResultForClaude` holds it: the exit code is the kill's,
-/// and the command may be half done. The same words in the 2.1.351, 2.1.352 and 2.1.353 bundles.
-const KILLED_AT_SHUTDOWN: &str = "\n\n\nThis command was cut off: it was killed while Claude \
+/// #s1125: the words of the note Claude Code puts after a command it killed while it shut down,
+/// without the line breaks before them: the exit code is the kill's, and the command may be half
+/// done. The same words in the 2.1.351, 2.1.352 and 2.1.353 bundles; 2.1.353's string table holds
+/// them with no line break in front.
+const KILLED_AT_SHUTDOWN: &str = "This command was cut off: it was killed while Claude \
     Code was shutting down, so any exit code comes from the kill, not from the command. It will \
     not be rerun automatically and may be half done. Check what it completed before you continue \
     or rerun it. If it could have brought the machine down, for example by using too much memory, \
     do the work another way.";
+/// #s1125, #s1152: the line breaks measured in front of [`KILLED_AT_SHUTDOWN`] in
+/// `toolResultForClaude`. Three after an exit line with no output between (10 records on
+/// hong-devserver); two after the output a command printed before it was killed (1 record,
+/// 2.1.353). The client's join was not read (its code is compiled), so any other count reports.
+const KILLED_AT_SHUTDOWN_BREAKS: [&str; 2] = ["\n\n", "\n\n\n"];
 
 /// #s1125: whether the record carrying a call's result says Claude Code killed the command while
 /// it shut down, by the client's own field: `toolResultForClaude` a list of exactly one string,
-/// [`KILLED_AT_SHUTDOWN`], on a record of one `is_error` result whose text (one string) ends with
-/// it, and which carries `sandboxed` (on Bash results alone, in every store measured). Such a
+/// [`KILLED_AT_SHUTDOWN`] behind exactly two or three line breaks ([`KILLED_AT_SHUTDOWN_BREAKS`],
+/// #s1152), on a record of one `is_error` result whose text (one string) ends with that same
+/// string, and which carries `sandboxed` (on Bash results alone, in every store measured). Such a
 /// command was stopped while it ran and may be half done, so it reads Cancelled, as one the person
-/// stopped does (#s949), never Failed, and its timing is known: it ran until it was killed. Read
-/// from the field, never from the result's text, which a command's own output could end with the
-/// same words. The census knows the key only when this holds (`record_value_known`), so another
-/// string, a longer list or the key on another record reports, and the call reads as before.
+/// stopped does (#s949), never Failed, and its timing is known: it ran until it was killed. That
+/// it printed output first changes nothing (#s1152). Read from the field, never from the result's
+/// text, which a command's own output could end with the same words. The census knows the key
+/// only when this holds (`record_value_known`), so another string, another count of breaks, a
+/// longer list or the key on another record reports, and the call reads as before.
 fn killed_at_shutdown(v: &Value) -> bool {
     let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
         return false;
@@ -8575,14 +8596,25 @@ fn killed_at_shutdown(v: &Value) -> bool {
     let (Some(result), None) = (results.next(), results.next()) else {
         return false;
     };
-    v.get(TOOL_RESULT_FOR_CLAUDE)
+    let Some(note) = v
+        .get(TOOL_RESULT_FOR_CLAUDE)
         .and_then(Value::as_array)
-        .is_some_and(|l| matches!(l.as_slice(), [Value::String(s)] if s == KILLED_AT_SHUTDOWN))
-        && result.get("is_error").and_then(Value::as_bool) == Some(true)
+        .and_then(|l| match l.as_slice() {
+            [Value::String(s)] => Some(s.as_str()),
+            _ => None,
+        })
+        .filter(|s| {
+            s.strip_suffix(KILLED_AT_SHUTDOWN)
+                .is_some_and(|breaks| KILLED_AT_SHUTDOWN_BREAKS.contains(&breaks))
+        })
+    else {
+        return false;
+    };
+    result.get("is_error").and_then(Value::as_bool) == Some(true)
         && result
             .get("content")
             .and_then(Value::as_str)
-            .is_some_and(|t| t.ends_with(KILLED_AT_SHUTDOWN))
+            .is_some_and(|t| t.ends_with(note))
         && v.get("sandboxed").is_some_and(Value::is_boolean)
 }
 
@@ -21917,7 +21949,7 @@ mod tests {
     /// follows two, says nothing. Both parse paths.
     #[test]
     fn a_command_killed_at_shutdown_reads_cancelled() {
-        let words = KILLED_AT_SHUTDOWN.trim_start_matches('\n');
+        let words = KILLED_AT_SHUTDOWN;
         let three = format!("\n\n\n{words}");
         let two_breaks = format!("\n\n{words}");
         let four = format!("\n\n\n\n{words}");
@@ -22039,8 +22071,11 @@ mod tests {
              {seen:?}"
         );
         assert!(
-            seen[1].1.as_deref().is_some_and(|o| o.contains("test a ... ok")
-                && o.contains("killed while Claude Code was shutting down")),
+            seen[1]
+                .1
+                .as_deref()
+                .is_some_and(|o| o.contains("test a ... ok")
+                    && o.contains("killed while Claude Code was shutting down")),
             "p1 keeps the command's output and the client's words: {seen:?}"
         );
         for id in ["p2", "p3", "p4", "k2", "k3", "t1", "t2"] {
@@ -22462,7 +22497,7 @@ mod tests {
     /// follows two, reports.
     #[test]
     fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
-        let words = KILLED_AT_SHUTDOWN.trim_start_matches('\n');
+        let words = KILLED_AT_SHUTDOWN;
         let three = format!("\n\n\n{words}");
         let two_breaks = format!("\n\n{words}");
         let text = format!("Exit code 137{three}");
@@ -22505,7 +22540,10 @@ mod tests {
             let n = format!("{breaks}{words}");
             record(
                 serde_json::json!([n]),
-                one(Value::from(format!("Exit code 137\ntest a ... ok{n}")), true),
+                one(
+                    Value::from(format!("Exit code 137\ntest a ... ok{n}")),
+                    true,
+                ),
                 true,
             )
         };

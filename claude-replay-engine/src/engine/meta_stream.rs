@@ -700,7 +700,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v148: #s1125 — a Claude Code Bash command the client killed while it shut down
 /// (`toolResultForClaude` the one string of its shutdown note, 2.1.352) reads Cancelled, its timing
 /// known, where it read Failed. A v147 fold holds it Failed, so it is folded again.
-pub const FOLD_VERSION: u16 = 148;
+///
+/// v150: #s1152 — the same note behind two line breaks, after the output the command printed
+/// before it was killed (2.1.353), reads Cancelled too, where it read Failed. A v148 fold holds it
+/// Failed, so it is folded again. (v149 is #s1138's, on its own branch.)
+pub const FOLD_VERSION: u16 = 150;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
