@@ -16866,6 +16866,29 @@ mod tests {
         );
     }
 
+    /// #s1155 (Claude Code 2.1.353): a completed web-fetch sub-agent's Agent result whose
+    /// `pageCounts` says one of its two pages could not be read reports no key: the sub-agent's
+    /// transcript draws the failed fetch and its report says which page failed. Removing
+    /// `pageCounts` from `TOOL_RESULT_KNOWN_IGNORED`, or knowing it only with `missed` 0, turns
+    /// this red.
+    #[test]
+    fn a_web_fetch_result_page_counts_is_known() {
+        let result = serde_json::json!({
+            "status": "completed", "prompt": "fetch two pages", "agentId": "a-s1155",
+            "agentType": "web-fetch", "toolsUsed": ["WebFetch"], "harnessNoteCount": 0,
+            "harnessTailCount": 1, "harnessSectionHash": "0123456789abcdef",
+            "canContinueAgent": true,
+            "content": [{"type": "text", "text": "One page read; the other could not be fetched."}],
+            "toolStats": {"readCount": 0}, "totalDurationMs": 4200, "totalTokens": 1800,
+            "totalToolUseCount": 2, "pageCounts": {"tried": 2, "missed": 1}, "adviceNotes": [],
+        });
+        assert_eq!(
+            unknown_tool_result_keys(&result),
+            Vec::<&str>::new(),
+            "a 2.1.353 web-fetch result with a page missed, known: {result}"
+        );
+    }
+
     /// #s134: a request-log line is never the conversation to the monitor's raw-line reads. A
     /// blob carries a message as sent with its JSON nested unescaped, so a tool call's input can
     /// hold `"type":"user"`: by substring, that blob read as a user record (the turn moved on) and
