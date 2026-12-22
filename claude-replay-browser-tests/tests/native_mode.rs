@@ -10,7 +10,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 /// A made-up queued message `height` px high, so the runtime panel covers that much more. It stands in a
 /// queue box of its own: the app redraws its box whenever what it may control changes, and a snapshot that
 /// came late took the row out again, leaving the composer alone on the screen (#s1204, one CI run). The
-/// redraw is made here too, so a row the app can take away fails every time.
+/// redraw is made here too, so a row the app can take away is gone before the case looks.
 fn queue_row(tab: &headless_chrome::Tab, height: u32) {
     eval(
         tab,
@@ -1964,11 +1964,13 @@ fn native_search_steps_move_on_when_the_composer_covers_the_whole_column() {
     );
     queue_row(&tab, 240);
     harness::resize(&tab, 1280.0, 380.0);
-    // The premise: the topmost cover reaches the transcript's top, so nothing is in sight above it.
+    // The premise: the topmost cover reaches the transcript's top, so nothing is in sight above it. Both
+    // covers have to be there: how much of this window is page depends on the browser (237 px on the
+    // build box, 293 on GitHub), and on the shorter page the composer covers the column without the panel.
     let cover = "(() => { const t = document.getElementById('transcript').getBoundingClientRect(); const tops = [document.getElementById('composer'), document.querySelector('.shared-runtime')].filter(e => e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0).map(e => Math.round(e.getBoundingClientRect().top)); return JSON.stringify({ col: [Math.round(t.top), Math.round(t.bottom)], tops, h: innerHeight }); })()";
     until(
         &tab,
-        &format!("(() => {{ const g = JSON.parse({cover}); return g.h <= 380 && g.tops.length > 0 && Math.min(...g.tops) <= g.col[0]; }})()"),
+        &format!("(() => {{ const g = JSON.parse({cover}); return g.h <= 380 && g.tops.length === 2 && Math.min(...g.tops) <= g.col[0]; }})()"),
         "the composer and its runtime panel to reach the transcript's top",
         Duration::from_secs(5),
         cover,
