@@ -322,9 +322,12 @@ const FAR: &str = "/out/far.md";
 #[test]
 fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine() {
     let added = |id: &str| patch(id, add(FAR), json!({}));
-    let own = Some(FAR.to_string());
     let on = |ids: &[&str]| owned("0.160.0", vec![environments(true, ids), added("p1")]);
-    assert_eq!(on(&["local"]), [own.clone()], "this machine alone");
+    assert_eq!(
+        on(&["local"]),
+        [Some(FAR.to_string())],
+        "this machine alone"
+    );
     assert_eq!(on(&["build", "local"]), [None], "one of two");
     assert_eq!(on(&["remote"]), [None], "another machine alone");
 
