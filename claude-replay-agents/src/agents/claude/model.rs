@@ -2569,6 +2569,14 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // other than Edit and Read, or on another record type; (3) a refusal whose text does
             // not state it.
             "toolResultFileRefusal",
+            // #s1185 (client 2.1.355): `{advice}` on a user record carrying the `is_error` result of
+            // a call the client refused before it ran. Measured 2026-12-22 on maunakea: 1 record, a
+            // Bash call in a main session, beside `toolDenialKind` "permission-rule" and
+            // `toolResultRemedy`. The advice, one line, is how the result's text opens, and the card
+            // draws that text. Known only while the text holds it (`refusal_as_measured`). Unread.
+            // REVISIT: a refusal whose text lacks the advice, or a key beside it, reports, and then
+            // the card may owe the reader what the text leaves out.
+            TOOL_REFUSAL,
             // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
             // result the client wrote itself when a call's input failed validation, so the call
             // never ran (`toolUseResult` a string opening "InputValidationError"), beside
@@ -2603,6 +2611,17 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `interruptedByShutdown`, named in the `toolDenialBeforeRun` comment above and left
             // out of this list on purpose, so it keeps reporting as its own row.
             "interruptedByCancel",
+            // #s1195 (client 2.1.354): `true` on an interrupt marker the system caused, though the
+            // marker's own line still says the user did. Measured 2026-12-22 on diablo: 1 record,
+            // the last of a sub-agent's transcript, 20 ms after the session that started it called
+            // TaskStop. The 4 earlier markers in sub-agents there, from clients without the key,
+            // each follow such a call too; the 23 in main sessions carry no such key. Known only on
+            // a sub-agent's marker (`system_interrupt_as_measured`): every prompt in that transcript
+            // is the starting session's, so its page's "user" is that session. Unread. REVISIT: (1)
+            // on a main session's marker it reports, since there the page would say the person
+            // interrupted when the client did, a RENDER question for the owner; (2) in a sub-agent
+            // it is silent whatever the system's reason was, and only a TaskStop was measured.
+            INTERRUPTED_BY_SYSTEM,
             "sourceToolUseID",
             // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
             // body (`isMeta`, `turnCompanion` true, text opening "Base directory for this skill:"),
@@ -3293,6 +3312,13 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `system.tag.<label>` (`note_unknown_record_keys`). REVISIT when a tag on a warning
             // the page draws would word it differently.
             "tag",
+            // #s1196 (client 2.1.355): a date, `YYYY-MM-DD`, on the `informational` warning tagged
+            // `advisor_deprecated`. Measured 2026-12-22 on diablo: 2 records in 2 main sessions,
+            // the date two weeks ahead of both. The warning names that month and day in words, and
+            // the page draws it whole (#238). Known only while it does (`advisor_date_as_measured`).
+            // Unread. REVISIT: the date's year is not compared with anything, so a date a year or
+            // more away is silent while its month and day are the text's.
+            ADVISOR_WARNING_DATE,
             // #s854: the same copy marker as on an `attachment`, whose comment there carries the
             // measurement. On the branch measured, one `system` record had it — the parent's
             // compact boundary, copied with the rest.
@@ -3368,8 +3394,111 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         // or three line breaks (#s1152), the value measured and the one `killed_at_shutdown` reads.
         TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
+        TOOL_REFUSAL => refusal_as_measured(x, record),
+        INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
+        ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
         _ => true,
     }
+}
+
+/// The date in the client's warning that an advisor model is going away (#s1196).
+const ADVISOR_WARNING_DATE: &str = "advisorWarningDate";
+
+/// Whether an `advisorWarningDate` is as measured (#s1196, Claude Code 2.1.355): a `YYYY-MM-DD` on
+/// the `advisor_deprecated` warning, whose own text names that month and day, so the note the page
+/// draws already says it.
+fn advisor_date_as_measured(x: &Value, record: &Value) -> bool {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    // `January 5` for `2027-01-05`; nothing for a date written any other way.
+    let words = |date: &str| {
+        let parts: Vec<&str> = date.split('-').collect();
+        let [year, month, day] = parts[..] else {
+            return None;
+        };
+        let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
+        if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+            return None;
+        }
+        let number = |p: &str| p.parse::<usize>().ok();
+        let month = MONTHS.get(number(month)?.checked_sub(1)?)?;
+        Some(format!("{month} {}", number(day)?))
+    };
+    // `January 1` is not said by a text that says `January 15`.
+    let says = |text: &str, day: &str| {
+        text.match_indices(day)
+            .any(|(at, _)| !text[at + day.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let field = |k: &str| record.get(k).and_then(Value::as_str);
+    field("subtype") == Some("informational")
+        && field("level") == Some("warning")
+        && field("tag") == Some("advisor_deprecated")
+        && x.as_str()
+            .and_then(words)
+            .zip(field("content"))
+            .is_some_and(|(day, text)| says(text, &day))
+}
+
+/// An interrupt marker's word that the system, not the user, cut the turn off (#s1195).
+const INTERRUPTED_BY_SYSTEM: &str = "interruptedBySystem";
+
+/// Whether an `interruptedBySystem` is as measured (#s1195, Claude Code 2.1.354): `true`, in a
+/// sub-agent's transcript, on a record that is one of the client's two interrupt lines and nothing
+/// else.
+fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
+    let text = match record
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    {
+        Some([only]) => only.get("text").and_then(Value::as_str),
+        _ => None,
+    };
+    x.as_bool() == Some(true)
+        && record.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        && matches!(
+            text,
+            Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+        )
+}
+
+/// What the client told the model when it refused a call (#s1185).
+const TOOL_REFUSAL: &str = "toolRefusal";
+
+/// Whether a `toolRefusal` value is in the one shape measured (#s1185, Claude Code 2.1.355): exactly
+/// `{advice}`, a string that the record's own failed result holds, so its card already says it.
+fn refusal_as_measured(x: &Value, record: &Value) -> bool {
+    let advice = x
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get("advice"))
+        .and_then(Value::as_str)
+        .filter(|advice| !advice.trim().is_empty());
+    let results = record.pointer("/message/content").and_then(Value::as_array);
+    advice
+        .zip(results)
+        .is_some_and(|(advice, blocks)| match &blocks[..] {
+            [only] => {
+                only.get("is_error").and_then(Value::as_bool) == Some(true)
+                    && only
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| text.contains(advice))
+            }
+            _ => false,
+        })
 }
 
 /// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
@@ -3418,6 +3547,10 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
 /// trailer as `wording` (the `agentId:` line and its `<usage>`). The report part, its indent
 /// taken off, was the copy's report block exactly, and the card draws that report and the tail
 /// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
+///
+/// With nothing above the frame, client 2.1.355 writes the `note` with length 0 (#s1196; 6
+/// general-purpose results in 6 sessions on diablo, 2026-12-22, each with no tail and no
+/// tools-used line). The other four tile the text as before, and each card drew exactly the report.
 const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
 
 /// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352 and 2.1.353,
@@ -3431,19 +3564,21 @@ const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wor
 /// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
 ///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
 ///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
-///   would draw the whole text, the client's wording with it, so the parts would not agree.
+///   would draw the whole text, the client's wording with it, so the parts would not agree. Its
+///   `note`, and no other part, has length 0 when the frame opens the text, and only then
+///   (#s1196).
 ///
 /// REVISIT (#s1121): (1) an Agent result whose text is more than one block, never met, reports:
-/// where the parts fall across blocks is unmeasured; (2) another order or count of parts, as a
-/// result with no tools-used line or no tail might carry, reports, and is measured against the
-/// card before it is known; (3) a SendMessage hand-back (`inlineHandback`) carrying the key,
-/// never met (the one beside the 9 carried none), reports.
+/// where the parts fall across blocks is unmeasured; (2) another order or count of parts reports,
+/// and is measured against the card before it is known; (3) a SendMessage hand-back
+/// (`inlineHandback`) carrying the key, never met (the one beside the 9 carried none), reports.
 fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
     let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
         return false;
     };
     let mut kinds = Vec::with_capacity(parts.len());
     let mut sum: u64 = 0;
+    let mut empty_note = false;
     for part in parts {
         let Some(obj) = part.as_object().filter(|obj| obj.len() == 2) else {
             return false;
@@ -3454,10 +3589,11 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         let Some(length) = obj
             .get("length")
             .and_then(Value::as_u64)
-            .filter(|&length| length >= 1)
+            .filter(|&length| length >= 1 || kind == "note")
         else {
             return false;
         };
+        empty_note |= length == 0;
         kinds.push(kind);
         sum = sum.saturating_add(length);
     }
@@ -3484,7 +3620,9 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         };
         return framed
             && kinds == AGENT_RESULT_PARTS
-            && text.is_some_and(|text| adds_up(text) && handback_frame_at(text).is_some());
+            && text.is_some_and(|text| {
+                adds_up(text) && handback_frame_at(text).is_some_and(|at| (at == 0) == empty_note)
+            });
     }
     let mode = tur.and_then(|t| t.get("mode"));
     let grep = mode
@@ -4674,6 +4812,16 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // is kept: a RENDER question for the owner, queued with counts and the client version, never
     // decided here.
     "savedFilesNote",
+    // #s1185, Bash (client 2.1.354): how many of the project's memory files the command added and
+    // changed, `{added, updated}`. Measured 2026-12-22 on maunakea: 3 results in 3 main sessions
+    // (one with 1 added, one with 2, one with 1 updated), each of a command that names the memory
+    // folder, which the card shows whole; no result's text speaks of memory. A Write or an Edit of a
+    // memory file carries no such key and has a card of its own. Known only in that shape
+    // (`saved_memories_as_measured`). Unread. REVISIT: whether a Bash card should say how many
+    // memories it saved is a RENDER question for the owner, queued with counts once a command that
+    // saves one does not name the folder, or the key comes on another tool's result (the client
+    // names it beside a sub-agent's `usage` and `toolStats`; none met).
+    SAVED_MEMORIES,
     "scheduledFor",
     "scope",
     "scriptPath",
@@ -5591,7 +5739,8 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
     // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
-    // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result.
+    // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result; #s1185:
+    // `savedMemories` only as measured on a Bash result.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5601,6 +5750,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
                 .any(|&(w, p)| word == Some(w) && phrase == Some(p))
         }
         PAGE_COUNTS => !page_counts_as_measured(tur),
+        SAVED_MEMORIES => !saved_memories_as_measured(tur),
         _ => false,
     };
     obj.keys()
@@ -5631,6 +5781,23 @@ fn page_counts_as_measured(tur: &Value) -> bool {
                 o.len() == 2
                     && tried.is_some_and(|n| n >= 1)
                     && missed.is_some_and(|m| tried.is_some_and(|n| m <= n))
+            })
+}
+
+/// A Bash result's count of the memory files its command saved (#s1185).
+const SAVED_MEMORIES: &str = "savedMemories";
+
+/// Whether a result's `savedMemories` is in the shape measured (#s1185): exactly `{added, updated}`,
+/// whole numbers and not both 0, on a Bash result (one with `stdout`).
+fn saved_memories_as_measured(tur: &Value) -> bool {
+    tur.get("stdout").is_some()
+        && tur
+            .get(SAVED_MEMORIES)
+            .and_then(Value::as_object)
+            .is_some_and(|o| {
+                let count = |k: &str| o.get(k).and_then(Value::as_u64);
+                let both = count("added").zip(count("updated"));
+                o.len() == 2 && both.is_some_and(|(added, updated)| added > 0 || updated > 0)
             })
 }
 
@@ -23505,6 +23672,9 @@ mod tests {
         let mut four = measured.clone();
         four.remove(3);
         four[2].1 += 1;
+        let mut six = measured.clone();
+        six[4].1 -= 1;
+        six.push(("other", 1));
         let mut by_codepoints = wide_parts.clone();
         by_codepoints[2].1 -= 1;
         // A part of no length, the report one longer, so the lengths still add up.
@@ -23560,6 +23730,10 @@ mod tests {
             (
                 "four parts",
                 record(agent(report), blocks(&[&text]), parts(&four)),
+            ),
+            (
+                "a sixth part after the five",
+                record(agent(report), blocks(&[&text]), parts(&six)),
             ),
             (
                 "the Grep words",
@@ -24080,9 +24254,19 @@ mod tests {
         // holds them all. Each is known in its measured record by a case of its own:
         // `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`
         // (#s1113), `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
-        // (#s1115) and `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
-        // (#s1125, a Bash result's one string text).
-        let own_cases = [HOOK_FEEDBACK, TOOL_RESULT_PARTS, TOOL_RESULT_FOR_CLAUDE];
+        // (#s1115), `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
+        // (#s1125, a Bash result's one string text),
+        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's),
+        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line)
+        // and `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's).
+        let own_cases = [
+            HOOK_FEEDBACK,
+            TOOL_RESULT_PARTS,
+            TOOL_RESULT_FOR_CLAUDE,
+            TOOL_REFUSAL,
+            INTERRUPTED_BY_SYSTEM,
+            ADVISOR_WARNING_DATE,
+        ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
             for k in RECORD_KEYS_COMMON
@@ -24183,6 +24367,94 @@ mod tests {
             vec!["staysPartialView"],
             "on a result that is not such an Edit"
         );
+    }
+
+    /// #s1185: `savedMemories`, the count of memory files a Bash command saved, is known in the shape
+    /// measured on client 2.1.354 and reports in any other.
+    #[test]
+    fn a_count_of_saved_memories_is_known_only_as_measured() {
+        let on_bash = |said: Value| {
+            serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false,
+                "noOutputExpected": false, "savedMemories": said})
+        };
+        let reports = |tur: &Value| !unknown_tool_result_keys(tur).is_empty();
+        for (added, updated) in [(1, 0), (2, 0), (0, 1), (1, 1)] {
+            let tur = on_bash(serde_json::json!({"added": added, "updated": updated}));
+            assert!(!reports(&tur), "{tur}");
+        }
+        for said in [
+            serde_json::json!({"added": 0, "updated": 0}),
+            serde_json::json!({"added": 1}),
+            serde_json::json!({"updated": 1}),
+            serde_json::json!({"added": 1, "updated": 0, "removed": 1}),
+            serde_json::json!({"added": "1", "updated": 0}),
+            serde_json::json!({"added": 1, "updated": -1}),
+            serde_json::json!(1),
+            Value::Null,
+        ] {
+            let tur = on_bash(said);
+            assert_eq!(unknown_tool_result_keys(&tur), ["savedMemories"], "{tur}");
+        }
+        let elsewhere = serde_json::json!({"savedMemories": {"added": 1, "updated": 0}});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            ["savedMemories"],
+            "on a result that is not a Bash one"
+        );
+    }
+
+    /// #s1185: `toolRefusal`, what the client told the model on refusing a call, is known while the
+    /// failed result's own text says it, and reports when the card would not.
+    #[test]
+    fn a_refusals_advice_is_known_only_while_its_text_says_it() {
+        const ADVICE: &str = "Ask the person before you try this again.";
+        let result = |text: &str, error: bool| {
+            serde_json::json!({"type": "tool_result", "tool_use_id": "t1", "content": text,
+                "is_error": error})
+        };
+        let told = format!("{ADVICE}\n\nThe rule that stopped it is in the settings.");
+        let record = |refusal: Value, content: Vec<Value>| {
+            serde_json::json!({"type": "user", "toolDenialKind": "permission-rule",
+                "toolRefusal": refusal, "message": {"role": "user", "content": content}})
+        };
+        let advice = || serde_json::json!({"advice": ADVICE});
+        let as_measured = record(advice(), vec![result(&told, true)]);
+        assert_eq!(
+            unknown_record_keys(&as_measured, "user", &[]),
+            Vec::<&str>::new()
+        );
+        for (refusal, content, why) in [
+            (advice(), vec![result("Refused.", true)], "not in the text"),
+            (advice(), vec![result(&told, false)], "not a failed result"),
+            (advice(), vec![], "no result"),
+            (
+                advice(),
+                vec![result(&told, true), result("ok", false)],
+                "one of two results",
+            ),
+            (
+                serde_json::json!({"advice": ADVICE, "host": "x"}),
+                vec![result(&told, true)],
+                "a key beside it",
+            ),
+            (
+                serde_json::json!({"advice": ""}),
+                vec![result(&told, true)],
+                "no advice",
+            ),
+            (
+                serde_json::json!(ADVICE),
+                vec![result(&told, true)],
+                "not an object",
+            ),
+        ] {
+            let record = record(refusal, content);
+            assert_eq!(
+                unknown_record_keys(&record, "user", &[]),
+                ["toolRefusal"],
+                "{why}"
+            );
+        }
     }
 
     /// #s965: client 2.1.341's Stop hook feedback, with `hookKinds` between `rowSource` and
@@ -24321,6 +24593,187 @@ mod tests {
             vec!["interruptedByShutdown"],
             "its sibling is left out on purpose and still reports"
         );
+    }
+
+    /// #s1195: `interruptedBySystem` is known on a sub-agent's interrupt marker, where client
+    /// 2.1.354 was met writing it, and reports anywhere else: above all in a main session, whose
+    /// page would say the person interrupted.
+    #[test]
+    fn an_interrupt_by_the_system_is_known_only_in_a_sub_agent() {
+        const FOR_TOOL: &str = "[Request interrupted by user for tool use]";
+        let said = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let record = |flag: Value, sidechain: bool, content: Vec<Value>| {
+            serde_json::json!({"type": "user", "isSidechain": sidechain, "rowSource": "harness",
+                "interruptedBySystem": flag, "message": {"role": "user", "content": content}})
+        };
+        let yes = || Value::Bool(true);
+        for text in [FOR_TOOL, "[Request interrupted by user]"] {
+            assert_eq!(
+                unknown_record_keys(&record(yes(), true, vec![said(text)]), "user", &[]),
+                Vec::<&str>::new(),
+                "{text}"
+            );
+        }
+        for (flag, sidechain, content, why) in [
+            (yes(), false, vec![said(FOR_TOOL)], "in a main session"),
+            (
+                Value::Bool(false),
+                true,
+                vec![said(FOR_TOOL)],
+                "another value",
+            ),
+            (yes(), true, vec![said("Count the eggs.")], "not a marker"),
+            (
+                yes(),
+                true,
+                vec![said("[Request interrupted by user] and more")],
+                "more than the marker's line",
+            ),
+            (
+                yes(),
+                true,
+                vec![said(FOR_TOOL), said("Count the eggs.")],
+                "words beside the marker",
+            ),
+            (
+                yes(),
+                true,
+                vec![said("Count the eggs."), said(FOR_TOOL)],
+                "words before the marker",
+            ),
+            (yes(), true, vec![], "nothing said"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record(flag, sidechain, content), "user", &[]),
+                ["interruptedBySystem"],
+                "{why}"
+            );
+        }
+        let mut unsaid = record(yes(), true, vec![said(FOR_TOOL)]);
+        unsaid.as_object_mut().unwrap().remove("isSidechain");
+        assert_eq!(
+            unknown_record_keys(&unsaid, "user", &[]),
+            ["interruptedBySystem"],
+            "a record that does not say whose transcript it is in"
+        );
+    }
+
+    /// #s1196: `advisorWarningDate` is known on client 2.1.355's `advisor_deprecated` warning while
+    /// the warning's own text names the day, and reports when the drawn note would not say it.
+    #[test]
+    fn an_advisor_warnings_date_is_known_only_while_its_text_says_it() {
+        const SAID: &str = "This advisor goes away on January 5. Pick another one.";
+        let warning = |date: Value, text: &str| {
+            serde_json::json!({"type": "system", "subtype": "informational", "level": "warning",
+                "isMeta": false, "tag": "advisor_deprecated", "content": text,
+                "advisorWarningDate": date})
+        };
+        let day = || Value::from("2027-01-05");
+        let with = |k: &str, v: &str| {
+            let mut record = warning(day(), SAID);
+            record[k] = Value::from(v);
+            record
+        };
+        for (date, text) in [
+            ("2027-01-05", SAID),
+            ("2027-12-15", "It goes away on December 15."),
+            ("2027-01-01", "Said January 15 at first, now January 1"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&warning(Value::from(date), text), "system", &[]),
+                Vec::<&str>::new(),
+                "{date} beside {text}"
+            );
+        }
+        for (record, why) in [
+            (
+                warning(day(), "This advisor goes away soon."),
+                "not in the text",
+            ),
+            (
+                warning(Value::from("2027-02-05"), SAID),
+                "another month than the text's",
+            ),
+            (
+                warning(Value::from("2027-01-06"), SAID),
+                "another day than the text's",
+            ),
+            (
+                warning(
+                    Value::from("2027-01-01"),
+                    "This advisor goes away on January 15.",
+                ),
+                "a day that only opens the text's",
+            ),
+            (warning(Value::from("2027-00-05"), SAID), "no such month"),
+            (warning(Value::from("2027-1-5"), SAID), "one digit each"),
+            (warning(Value::from("0-01-05"), SAID), "a short year"),
+            (warning(Value::from("2027-001-05"), SAID), "a long month"),
+            (warning(Value::from("2027-01-0005"), SAID), "a long day"),
+            (warning(Value::from("+027-01-05"), SAID), "a signed year"),
+            (warning(Value::from("2027-+1-05"), SAID), "a signed month"),
+            (warning(Value::from("2027-01-+5"), SAID), "a signed day"),
+            (warning(Value::from("2027-01-05-01"), SAID), "a fourth part"),
+            (warning(Value::from("January 5"), SAID), "not a date"),
+            (warning(Value::from(5), SAID), "a number"),
+            (with("level", "notice"), "on a notice, which is not drawn"),
+            (with("tag", "advisor_changed"), "on another warning"),
+            (with("subtype", "status"), "on another system record"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record, "system", &[]),
+                ["advisorWarningDate"],
+                "{why}"
+            );
+        }
+    }
+
+    /// #s1196 (Claude Code 2.1.355): a framed Agent result with nothing above its frame writes its
+    /// `note` part with length 0. That is known where the frame opens the text and nowhere else,
+    /// and no other part may be empty.
+    #[test]
+    fn an_empty_note_part_is_known_only_where_the_frame_opens_the_text() {
+        const FRAME: &str = "[Subagent hand-back] The sub-agent's report follows, indented.\n";
+        const TRAILER: &str = "agentId: a1\n<usage>total_tokens: 12</usage>";
+        const NOTE: &str = "  a line above\n";
+        let reports = |text: &str, lengths: [usize; 5]| {
+            let parts: Vec<Value> = AGENT_RESULT_PARTS
+                .iter()
+                .zip(lengths)
+                .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                .collect();
+            assert_eq!(lengths.iter().sum::<usize>(), text.len(), "the parts tile");
+            let record = serde_json::json!({"type": "user", "version": "2.1.355",
+                "toolResultParts": parts,
+                "toolUseResult": {"status": "completed", "agentId": "a1",
+                    "agentType": "general-purpose", "harnessNoteCount": 0, "harnessTailCount": 0,
+                    "harnessSectionHash": "0123456789abcdef",
+                    "content": [{"type": "text", "text": "tern"}]},
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "t1", "content": [{"type": "text", "text": text}]}]}});
+            !unknown_record_keys(&record, "user", &[]).is_empty()
+        };
+        let (frame, trailer, note) = (FRAME.len(), TRAILER.len(), NOTE.len());
+        let bare = format!("{FRAME}  tern\n{TRAILER}");
+        let noted = format!("{NOTE}{bare}");
+        assert!(!reports(&bare, [0, frame, 6, 1, trailer]), "as measured");
+        assert!(!reports(&noted, [note, frame, 6, 1, trailer]), "with one");
+        assert!(
+            reports(&noted, [0, note + frame, 6, 1, trailer]),
+            "an empty note, with a line above the frame"
+        );
+        assert!(
+            reports(&bare, [1, frame - 1, 6, 1, trailer]),
+            "a note, with nothing above the frame"
+        );
+        for (lengths, why) in [
+            ([0, 0, frame + 6, 1, trailer], "the frame"),
+            ([0, frame + 6, 0, 1, trailer], "the report"),
+            ([0, frame, 7, 0, trailer], "the line break"),
+            ([0, frame, 6, 1 + trailer, 0], "the trailer"),
+        ] {
+            assert!(reports(&bare, lengths), "an empty part: {why}");
+        }
     }
 
     /// #s571: client 2.1.327's stop hook summary carries `failedHookErrorIndexes`, which is known
