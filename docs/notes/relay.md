@@ -45,10 +45,12 @@ what it came to, so a repeat types nothing and answers from the record. The ledg
 file that cannot be read or is not UTF-8, or a line that does not parse but names the id, answers
 `failed` and types nothing; a last line cut short gets its newline before the next record. An id is
 forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a new
-one: a relay's last record looks at the ledger's first line, and once that is 31 days old the ledger is
-written again with each id's last line, the newest 1,000 ids whatever their age (a clock that jumps
-ahead can't empty it) and every line that can't be read, then renamed over the old one, which stays
-if any of that fails. A per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
+one, unless a line that can't be read still names it: that line stays, so the id answers `failed` from
+then on. A relay's last record looks at the ledger's first line (the first not from the future, which a
+clock once ahead leaves), and once that is 31 days old the ledger is written again with each id's last
+line, the newest 15,000 ids whatever their age (a clock that jumps ahead can't empty it: about the 7 days
+agent mail keeps a wake id, at its estimate) and every line that can't be read, then renamed over the old
+one, which stays, with nothing left beside it, if any of that fails. A per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
 another relay is typing into this pane`). Its index is Claude-only and `without_writes`: no cost
 ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over
 ssh PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
@@ -63,6 +65,8 @@ cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
 `the_ledger_fails_closed_and_mends_a_cut_line`,
 `the_ledger_forgets_an_id_thirty_days_after_its_last_record`,
 `a_clock_ahead_leaves_the_newest_ids_in_the_ledger`,
+`a_first_record_from_the_future_does_not_stop_the_trim`,
+`a_ledger_that_cannot_be_replaced_leaves_no_file_beside_it`,
 `a_relay_that_ends_trims_the_ledger_or_leaves_it_whole`,
 `a_failure_after_the_first_byte_is_proven_by_the_transcript`,
 `a_relay_waits_a_bounded_time_for_another_relay_into_its_pane`,

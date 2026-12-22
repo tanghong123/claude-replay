@@ -48,8 +48,10 @@ const REMEMBERED: Duration = Duration::from_secs(30 * 86_400);
 /// writes its ledger again about once a day, not at every relay.
 const TRIM_SLACK: Duration = Duration::from_secs(86_400);
 
-/// The newest ids, kept whatever their age: a clock that jumps ahead can't empty the ledger.
-const NEWEST_KEPT: usize = 1000;
+/// The newest ids, kept whatever their age: a clock that jumps ahead can't empty the ledger. Agent mail
+/// keeps a wake id for 7 days, and at its own estimate (1 MB a day here, two lines an id) this is about
+/// as many ids; the ledger is then near 4 MB.
+const NEWEST_KEPT: usize = 15_000;
 
 /// The waiting line for a pane no grant covers.
 pub const NO_GRANT: &str = "no pane grant: grant this pane on this Mac's monitor page";
@@ -452,14 +454,14 @@ impl Ledger {
     }
 
     /// Forget what is over [`REMEMBERED`] old, under the lock the caller holds. It looks at the first
-    /// record alone until that one is a day past it; then each id keeps its last line, in the order
-    /// they stand, and the ids whose last line is too old go, but for the newest [`NEWEST_KEPT`].
-    /// A line that does not parse, or whose time does not, stays. The new ledger is written beside the
-    /// old one and renamed over it, so a trim that stops part-way leaves the old one whole.
-    /// `true` when it wrote one.
+    /// record alone until that one is a day past it; a record from the future, which a clock once ahead
+    /// leaves, is passed over, as it would stop every trim until its time came. Then each id keeps its
+    /// last line, in the order they stand, and the ids whose last line is too old go, but for the newest
+    /// [`NEWEST_KEPT`]. A line that does not parse, or whose time does not, stays. The new ledger is
+    /// written beside the old one and renamed over it, so a trim that stops part-way leaves the old one
+    /// whole. `true` when it wrote one.
     fn trim(&self, now: u64) -> std::io::Result<bool> {
         use std::io::BufRead;
-        use std::os::unix::fs::OpenOptionsExt;
         // The ledger's times are all `rfc3339_now`'s, one shape, so they compare as text.
         let before =
             |past: Duration| crate::state::rfc3339_from_epoch(now.saturating_sub(past.as_secs()));
@@ -470,7 +472,8 @@ impl Ledger {
         let first = std::io::BufReader::new(std::fs::File::open(&self.path)?)
             .lines()
             .map_while(Result::ok)
-            .find_map(|l| written(&serde_json::from_str(&l).ok()?));
+            .filter_map(|l| written(&serde_json::from_str(&l).ok()?))
+            .find(|at| *at <= before(Duration::ZERO));
         if first.is_none_or(|at| at >= before(REMEMBERED + TRIM_SLACK)) {
             return Ok(false);
         }
@@ -497,7 +500,20 @@ impl Ledger {
         if !forgot {
             return Ok(false);
         }
-        let mut new = self.path.as_os_str().to_owned();
+        let mut out = String::with_capacity(text.len());
+        for line in kept.iter().rev() {
+            out.push_str(line);
+            out.push('\n');
+        }
+        Self::write_over(&self.path, &out)?;
+        Ok(true)
+    }
+
+    /// Write `text` beside `path` and rename it over: `path` holds all of the old or all of the new. A
+    /// write that fails takes its own part-written file away, which on a full disk gives the room back.
+    fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut new = path.as_os_str().to_owned();
         new.push(".new");
         let mut f = std::fs::OpenOptions::new()
             .create(true)
@@ -505,15 +521,14 @@ impl Ledger {
             .truncate(true)
             .mode(0o600)
             .open(&new)?;
-        let mut out = String::with_capacity(text.len());
-        for line in kept.iter().rev() {
-            out.push_str(line);
-            out.push('\n');
+        let done = f
+            .write_all(text.as_bytes())
+            .and_then(|()| f.sync_all())
+            .and_then(|()| std::fs::rename(&new, path));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&new);
         }
-        f.write_all(out.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&new, &self.path)?;
-        Ok(true)
+        done
     }
 
     /// Add one record, under the lock the caller holds. A ledger whose last line was cut short
@@ -1529,8 +1544,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A clock a year ahead can't empty the ledger: the newest 1,000 ids stay whatever their age, and
-    /// a ledger of no more than that is not written again.
+    /// A clock a year ahead can't empty the ledger: the newest ids ([`NEWEST_KEPT`]) stay whatever
+    /// their age, and a ledger of no more than that is not written again.
     #[test]
     fn a_clock_ahead_leaves_the_newest_ids_in_the_ledger() {
         let dir = scratch("trim-clock");
@@ -1557,6 +1572,47 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), NEWEST_KEPT);
         assert_eq!(text.lines().next(), Some(line(3, "delivered").as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A record written while the clock was ahead stands first in the ledger: the trim passes over it to
+    /// the first one of a time gone by, so it still comes, and the record itself stays.
+    #[test]
+    fn a_first_record_from_the_future_does_not_stop_the_trim() {
+        let dir = scratch("trim-future");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let line = |id: &str, at: &str| {
+            json!({"fromBox": "hong", "fromName": "Aries", "id": id, "status": "delivered",
+                "updated": at})
+            .to_string()
+        };
+        let now = 1_797_940_800; // 2026-12-22T12:00:00Z
+        let ahead = line("ahead", "2027-12-22T12:00:00Z");
+        let write = |old: &str| {
+            let mut all = vec![ahead.clone()];
+            all.extend((0..NEWEST_KEPT + 3).map(|k| line(&format!("n{k}"), old)));
+            std::fs::write(&path, all.join("\n") + "\n").unwrap();
+        };
+        write("2026-12-01T12:00:00Z");
+        assert!(!ledger.trim(now).unwrap(), "nothing here is old enough");
+        write("2026-09-22T12:00:00Z");
+        assert!(ledger.trim(now).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 1 + NEWEST_KEPT);
+        assert_eq!(text.lines().next(), Some(ahead.as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A new ledger that can't take the old one's place is taken away, not left beside it.
+    #[test]
+    fn a_ledger_that_cannot_be_replaced_leaves_no_file_beside_it() {
+        let dir = scratch("trim-left");
+        let path = dir.join("relayed.jsonl");
+        std::fs::create_dir(&path).unwrap(); // no file can be renamed over a folder
+        assert!(Ledger::write_over(&path, "{}\n").is_err());
+        assert!(path.is_dir());
+        assert!(!dir.join("relayed.jsonl.new").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
