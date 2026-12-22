@@ -185,7 +185,8 @@ The case, over the real binary: `the_slow_turn_note_is_known_by_its_whole_text`.
 
 The note on corrections (#s1208, 2.1.354 and 2.1.355) is one fixed sentence telling the model to
 check its next step against what the person corrected or asked for earlier. Measured on
-hong-devserver, 2026-12-22: 17 records in 14 sessions, one text, after a prompt a person typed. It
+hong-devserver, 2026-12-22: 17 records in 14 sessions, one text; the 8 whose place was read each came
+after a prompt a person typed. It
 doesn't say what was corrected, so it draws nothing. Its words are not in the 2.1.355 program, where
 the other notes' are, so they can change with no new version: known by the whole text, a reworded
 one reports. The case: `the_corrections_note_is_known_by_its_whole_text`.
@@ -448,10 +449,11 @@ It costs nothing when nothing is new: a recognised shape never reaches it, becau
 own `match` answers first. It never holds content — a kind, a name, a count, a version and one
 locator, safe to paste into an issue.
 
-**An empty line is not a shape** (#s1210). Four files on hong-devserver, 2026-12-22, each held one line,
-the empty object `{}`, written by some test into the real store. It holds nothing, so nothing was
-dropped and it is not reported. A record with any key and no type still is, as `(absent)`, and that
-name goes on no known list. The case: `an_empty_object_is_no_record_type`.
+**A line that is `{}` is not a shape** (#s1210). Four files on hong-devserver, 2026-12-22, each held that
+one line. They look like a test's, though what wrote them wasn't found. It holds nothing, so nothing was
+dropped and it is not reported, in any store the Claude decoder reads; Antigravity's own check still
+reports one. A record with any key and no type is reported as `(absent)`, and so is a line that is no
+object; that name goes on no known list. The case: `an_empty_object_is_no_record_type`.
 
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with

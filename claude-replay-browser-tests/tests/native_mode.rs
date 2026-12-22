@@ -8,9 +8,9 @@ use harness::{
 use std::{sync::atomic::Ordering, time::Duration};
 
 /// A made-up queued message `height` px high, so the runtime panel covers that much more. It stands in a
-/// queue box of its own: the app redraws its box whenever what it may control changes, and a snapshot that
-/// came late took the row out again, leaving the composer alone on the screen (#s1204, one CI run). The
-/// redraw is made here too, so a row the app can take away is gone before the case looks.
+/// queue box of its own: the app redraws its box whenever what it may control changes. On one CI run the row
+/// was gone and the composer stood alone (#s1204), most likely because a snapshot came late. The redraw is
+/// made here too, so a row the app can take away is gone before the case looks.
 fn queue_row(tab: &headless_chrome::Tab, height: u32) {
     eval(
         tab,

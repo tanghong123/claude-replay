@@ -309,9 +309,10 @@ fn the_corrections_note_is_known_by_its_whole_text() {
 }
 
 /// #s1210: a line that is `{}` holds nothing, so a file of it says nothing. A record with any key
-/// and no type still reports as `(absent)`.
+/// and no type still reports as `(absent)`, and so does a line that is no object at all.
 ///
-/// Taking the empty object out of the last arm, or `(absent)` onto a known list, turns this red.
+/// Taking the empty object out of the last arm, `(absent)` onto a known list, or a line that is no
+/// object into the quiet arm turns this red.
 #[test]
 fn an_empty_object_is_no_record_type() {
     let root = scratch("empty-object");
@@ -346,6 +347,22 @@ fn an_empty_object_is_no_record_type() {
     assert_eq!(rows[0]["where"], "record.type");
     assert_eq!(rows[0]["name"], "(absent)");
     assert_eq!(rows[0]["count"], 1, "the empty object is not one of them");
+
+    write(
+        "-work-no-object",
+        "33333333-4444-4555-8666-777777777777",
+        "[]\n0\n",
+    );
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 4 transcript"), "{err}");
+    let rows = self::rows(&out);
+    assert_eq!(rows.len(), 1, "{out}");
+    assert_eq!(rows[0]["name"], "(absent)");
+    assert_eq!(
+        rows[0]["count"], 3,
+        "a list and a number are no records either"
+    );
 }
 
 /// #s882: a key inside `message.usage` outside its census is a `record.key` row named

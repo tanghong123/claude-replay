@@ -2592,9 +2592,11 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // a call the client refused before it ran. Measured 2026-12-22 on maunakea: 1 record, a
             // Bash call in a main session, beside `toolDenialKind` "permission-rule" and
             // `toolResultRemedy`. The advice, one line, is how the result's text opens, and the card
-            // draws that text. Known only while the text holds it (`refusal_as_measured`). Unread.
-            // REVISIT: a refusal whose text lacks the advice, or a key beside it, reports, and then
-            // the card may owe the reader what the text leaves out.
+            // draws that text. Known only while the text holds it. #s1209: also `{only_names_call:
+            // true}` on a call a permission rule refused, 1 record on hong-devserver. Both are judged
+            // in `refusal_as_measured`, which says what each means. Unread. REVISIT: a refusal
+            // whose text lacks the advice, or a key beside either, reports, and then the card may
+            // owe the reader what the text leaves out.
             TOOL_REFUSAL,
             // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
             // result the client wrote itself when a call's input failed validation, so the call
@@ -3497,7 +3499,7 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
 const TOOL_REFUSAL: &str = "toolRefusal";
 
 /// Whether a `toolRefusal` value is in one of the two shapes measured (Claude Code 2.1.355), each an
-/// object of one key on a record that is one failed result. The client describes the field, in its
+/// object of one key on a record that is one failed result with a text. The client describes the field, in its
 /// own program, as its fixed words in the text of a refused call, for a host that shows only the
 /// cause; the card shows the whole text, so neither shape carries anything to draw.
 /// - `{advice}` (#s1185): a string the result's own text holds.
@@ -3520,9 +3522,12 @@ fn refusal_as_measured(x: &Value, record: &Value) -> bool {
     if result.get("is_error").and_then(Value::as_bool) != Some(true) {
         return false;
     }
+    let text = result.get("content").and_then(Value::as_str);
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return false;
+    };
     if let Some(advice) = refusal.get("advice").and_then(Value::as_str) {
-        let text = result.get("content").and_then(Value::as_str);
-        return !advice.trim().is_empty() && text.is_some_and(|text| text.contains(advice));
+        return !advice.trim().is_empty() && text.contains(advice);
     }
     refusal.get("only_names_call").and_then(Value::as_bool) == Some(true)
         && record.get("toolDenialKind").and_then(Value::as_str) == Some("permission-rule")
@@ -24492,7 +24497,7 @@ mod tests {
     /// #s1209: a `toolRefusal` saying only that the result's text names the call and no rule is known
     /// as it was met, alone on a call a permission rule refused, and reports in any other shape.
     /// Taking `only_names_call` out of `refusal_as_measured` turns the first half red; dropping its
-    /// value, the denial's kind or the failed result from the check turns a row of the second.
+    /// value, the denial's kind, the failed result or its text from the check turns a row of the second.
     #[test]
     fn a_tool_refusal_that_only_names_the_call_is_known_only_as_measured() {
         let record = |refusal: Value, kind: Value, error: bool| {
@@ -24513,7 +24518,18 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(first);
+        let holding = |content: Value| {
+            let mut r = record(names(), rule(), true);
+            r["message"]["content"][0]["content"] = content;
+            r
+        };
         for (record, why) in [
+            (holding(Value::Null), "no text"),
+            (holding(Value::from(" \n")), "a blank text"),
+            (
+                holding(serde_json::json!([{"type": "text", "text": "denied"}])),
+                "a list for a text",
+            ),
             (
                 record(serde_json::json!({"only_names_call": false}), rule(), true),
                 "the value false",
