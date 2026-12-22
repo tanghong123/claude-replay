@@ -6032,6 +6032,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #s1186: a long title may wrap, in whichever columns its head has; a short one never gives way.
   assert.doesNotMatch(css.replace(/\/\*[^]*?\*\//g, ""), /grid-template-columns:11px max-content/, "every head's title column can be told to give way");
   assert.match(css, /\.renderer\[data-title="long"\]>\.renderer-head\{--title-col:minmax\(110px,max-content\)\}/, "a long title's does");
+  // #s1191: and its target in full has a row of its own, not what the title leaves.
+  assert.match(css, /\.renderer\[data-title="long"\]\[data-target="full"\]>\.renderer-head>\.renderer-target\{grid-row:2;grid-column:2\/-1\}/, "a long title's full target has its own row");
   console.log("#s23 change badge cases passed");
 }
 

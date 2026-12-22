@@ -21998,6 +21998,110 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
     (transcript.max(transcript_sideways(tab).0), own)
 }
 
+/// A session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
+/// The calls come last so that they are in the page wherever the view's fonts put things: further up, a page that keeps
+/// only what is near the view can hold neither them nor the group to open.
+fn long_tool_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: look at the nests", &now_minus(60));
+    let target = "/w/petrel/".repeat(9);
+    for (id, name, at) in [("tu-long", LONG_TOOL, 58), ("tu-short", "NotebookEdit", 56)] {
+        t += &harness::named_tool_at(id, name, &target, &now_minus(at));
+        t += &harness::tool_result_at(id, &now_minus(at - 1));
+    }
+    t += &assistant_at("Looked.", &now_minus(50));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 21,
+    }
+}
+
+/// #s1191 (the review of #s1186): a call's target shown in full sat beside its tool's name, in what the name left. A
+/// long MCP name leaves nothing on a phone and 5px in a wide window, so the target drew one letter per line in a head
+/// 1,730px tall. Held on both: the target has a row of its own under the name, most of the head's width, and reads as
+/// lines; a call with a short name keeps its target beside it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
+    let _serial = serial();
+    let fx = long_tool_fixture("long-tool-target-app");
+    // A wide window holds the short name's target whole on one line, so only a phone has it in full to compare.
+    let (long, short) = (
+        ("performance_analyze_insight", true),
+        ("NotebookEdit", false),
+    );
+    for (view, phone, tools) in [
+        ("a phone", true, vec![long, short]),
+        ("a wide window", false, vec![long]),
+    ] {
+        let page = if phone {
+            open_phone(Surface::AppShell, &fx, 3913, "")
+        } else {
+            open(Surface::AppShell, &fx, 3914)
+        };
+        let tab = &page.tab;
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        for sel in [
+            ".process-surface.closed [data-process-toggle]",
+            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+        ] {
+            let sel = serde_json::to_string(sel).unwrap();
+            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+            settle();
+        }
+        for (tool, own_row) in tools {
+            let head = format!(
+                "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ \
+                   return h.getClientRects().length && h.querySelector('.renderer-title').textContent.indexOf('{tool}') >= 0; }})[0]"
+            );
+            // Two clicks, the output and then the whole target; each one draws the window again.
+            let mut last = serde_json::Value::Null;
+            for _ in 0..6 {
+                last = eval(tab, &format!("(function(){{ var h = {head}; if (!h) return 'missing'; if (h.parentElement.dataset.target === 'full') return 'full'; h.click(); return 'clicked'; }})()"));
+                if last == serde_json::json!("full") {
+                    break;
+                }
+                settle();
+            }
+            assert_eq!(
+                last,
+                serde_json::json!("full"),
+                "{view}: two clicks on {tool} show its target in full"
+            );
+            let seen = harness::probe(
+                tab,
+                &format!(
+                    "(function(){{ var h = {head}, at = function (s) {{ var r = document.createRange(); r.selectNodeContents(h.querySelector(s)); return r.getBoundingClientRect(); }}; \
+                       var n = at('.renderer-title'), t = at('.renderer-target'), b = h.getBoundingClientRect(); \
+                       return {{ under: t.top >= n.bottom - 1, lines: Math.round(t.height / 20), width: Math.round(t.width), head: Math.round(b.width), tall: Math.round(b.height), \
+                                 past: Math.round(Math.max(n.right, t.right) - b.right) }}; }})()"
+                ),
+            );
+            let n = |k: &str| seen[k].as_i64().unwrap_or(-1);
+            assert_eq!(
+                seen["under"], own_row,
+                "{view}: {tool}'s target is under its name only where the name is long: {seen}"
+            );
+            assert!(
+                n("past") <= 0,
+                "{view}: {tool}'s head holds its words: {seen}"
+            );
+            if own_row {
+                assert!(
+                    (1..=5).contains(&n("lines")) && n("width") * 2 > n("head") && n("tall") < 260,
+                    "{view}: a long name's target reads as lines across the head: {seen}"
+                );
+            }
+        }
+    }
+}
+
 /// #s1186 (the owner, on an iPhone): the whole transcript could be dragged sideways, which left about a
 /// third of the screen blank. A file a compaction carried over had a name nothing could break, 663px
 /// wide in a 440px window, and the transcript scrolled both ways, so any drag that leaned sideways
