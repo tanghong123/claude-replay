@@ -2606,9 +2606,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // TaskStop. The 4 earlier markers in sub-agents there, from clients without the key,
             // each follow such a call too; the 23 in main sessions carry no such key. Known only on
             // a sub-agent's marker (`system_interrupt_as_measured`): every prompt in that transcript
-            // is the starting session's, so its page's "user" is that session. Unread. REVISIT: on
-            // a main session's marker it reports, since there the page would say the person
-            // interrupted when the client did, a RENDER question for the owner.
+            // is the starting session's, so its page's "user" is that session. Unread. REVISIT: (1)
+            // on a main session's marker it reports, since there the page would say the person
+            // interrupted when the client did, a RENDER question for the owner; (2) in a sub-agent
+            // it is silent whatever the system's reason was, and only a TaskStop was measured.
             INTERRUPTED_BY_SYSTEM,
             "sourceToolUseID",
             // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
@@ -3304,7 +3305,8 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `advisor_deprecated`. Measured 2026-12-22 on diablo: 2 records in 2 main sessions,
             // the date two weeks ahead of both. The warning names that month and day in words, and
             // the page draws it whole (#238). Known only while it does (`advisor_date_as_measured`).
-            // Unread.
+            // Unread. REVISIT: the date's year is not compared with anything, so a date a year or
+            // more away is silent while its month and day are the text's.
             ADVISOR_WARNING_DATE,
             // #s854: the same copy marker as on an `attachment`, whose comment there carries the
             // measurement. On the branch measured, one `system` record had it — the parent's
@@ -3409,10 +3411,24 @@ fn advisor_date_as_measured(x: &Value, record: &Value) -> bool {
         "November",
         "December",
     ];
+    // `January 5` for `2027-01-05`; nothing for a date written any other way.
     let words = |date: &str| {
-        let mut parts = date.splitn(3, '-').map(|p| p.parse::<usize>().ok());
-        let (_year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
-        Some(format!("{} {day}", MONTHS.get(month.checked_sub(1)?)?))
+        let parts: Vec<&str> = date.split('-').collect();
+        let [year, month, day] = parts[..] else {
+            return None;
+        };
+        let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
+        if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+            return None;
+        }
+        let number = |p: &str| p.parse::<usize>().ok();
+        let month = MONTHS.get(number(month)?.checked_sub(1)?)?;
+        Some(format!("{month} {}", number(day)?))
+    };
+    // `January 1` is not said by a text that says `January 15`.
+    let says = |text: &str, day: &str| {
+        text.match_indices(day)
+            .any(|(at, _)| !text[at + day.len()..].starts_with(|c: char| c.is_ascii_digit()))
     };
     let field = |k: &str| record.get(k).and_then(Value::as_str);
     field("subtype") == Some("informational")
@@ -3421,7 +3437,7 @@ fn advisor_date_as_measured(x: &Value, record: &Value) -> bool {
         && x.as_str()
             .and_then(words)
             .zip(field("content"))
-            .is_some_and(|(said, text)| text.contains(&said))
+            .is_some_and(|(day, text)| says(text, &day))
 }
 
 /// An interrupt marker's word that the system, not the user, cut the turn off (#s1195).
@@ -23490,6 +23506,9 @@ mod tests {
         let mut four = measured.clone();
         four.remove(3);
         four[2].1 += 1;
+        let mut six = measured.clone();
+        six[4].1 -= 1;
+        six.push(("other", 1));
         let mut by_codepoints = wide_parts.clone();
         by_codepoints[2].1 -= 1;
         // A part of no length, the report one longer, so the lengths still add up.
@@ -23545,6 +23564,10 @@ mod tests {
             (
                 "four parts",
                 record(agent(report), blocks(&[&text]), parts(&four)),
+            ),
+            (
+                "a sixth part after the five",
+                record(agent(report), blocks(&[&text]), parts(&six)),
             ),
             (
                 "the Grep words",
@@ -24445,6 +24468,12 @@ mod tests {
                 vec![said(FOR_TOOL), said("Count the eggs.")],
                 "words beside the marker",
             ),
+            (
+                yes(),
+                true,
+                vec![said("Count the eggs."), said(FOR_TOOL)],
+                "words before the marker",
+            ),
             (yes(), true, vec![], "nothing said"),
         ] {
             assert_eq!(
@@ -24453,6 +24482,13 @@ mod tests {
                 "{why}"
             );
         }
+        let mut unsaid = record(yes(), true, vec![said(FOR_TOOL)]);
+        unsaid.as_object_mut().unwrap().remove("isSidechain");
+        assert_eq!(
+            unknown_record_keys(&unsaid, "user", &[]),
+            ["interruptedBySystem"],
+            "a record that does not say whose transcript it is in"
+        );
     }
 
     /// #s1196: `advisorWarningDate` is known on client 2.1.355's `advisor_deprecated` warning while
@@ -24471,10 +24507,17 @@ mod tests {
             record[k] = Value::from(v);
             record
         };
-        assert_eq!(
-            unknown_record_keys(&warning(day(), SAID), "system", &[]),
-            Vec::<&str>::new()
-        );
+        for (date, text) in [
+            ("2027-01-05", SAID),
+            ("2027-12-15", "It goes away on December 15."),
+            ("2027-01-01", "Said January 15 at first, now January 1"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&warning(Value::from(date), text), "system", &[]),
+                Vec::<&str>::new(),
+                "{date} beside {text}"
+            );
+        }
         for (record, why) in [
             (
                 warning(day(), "This advisor goes away soon."),
@@ -24488,7 +24531,22 @@ mod tests {
                 warning(Value::from("2027-01-06"), SAID),
                 "another day than the text's",
             ),
+            (
+                warning(
+                    Value::from("2027-01-01"),
+                    "This advisor goes away on January 15.",
+                ),
+                "a day that only opens the text's",
+            ),
             (warning(Value::from("2027-00-05"), SAID), "no such month"),
+            (warning(Value::from("2027-1-5"), SAID), "one digit each"),
+            (warning(Value::from("0-01-05"), SAID), "a short year"),
+            (warning(Value::from("2027-001-05"), SAID), "a long month"),
+            (warning(Value::from("2027-01-0005"), SAID), "a long day"),
+            (warning(Value::from("+027-01-05"), SAID), "a signed year"),
+            (warning(Value::from("2027-+1-05"), SAID), "a signed month"),
+            (warning(Value::from("2027-01-+5"), SAID), "a signed day"),
+            (warning(Value::from("2027-01-05-01"), SAID), "a fourth part"),
             (warning(Value::from("January 5"), SAID), "not a date"),
             (warning(Value::from(5), SAID), "a number"),
             (with("level", "notice"), "on a notice, which is not drawn"),

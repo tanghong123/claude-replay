@@ -130,6 +130,21 @@ counts if a `missed` above 0 meets a transcript with no failed fetch, or a repor
 say a page was missed: the card would then hide a failure, as `hiddenRunFailure` was read for
 (#s827).
 
+Five shapes of Claude Code 2.1.354 and 2.1.355 are known the same way, each unread for the reason
+its comment in the code gives:
+- the tool-result key `savedMemories` (#s1185) only as `{added, updated}`, whole numbers and not
+  both 0, on a Bash result (`saved_memories_as_measured`);
+- the record key `toolRefusal` (#s1185) only as `{advice}`, words that the record's own failed
+  result holds (`refusal_as_measured`);
+- the record key `interruptedBySystem` (#s1195) only as `true` on a sub-agent's record that is one
+  of the client's two interrupt lines and nothing else (`system_interrupt_as_measured`). In a main
+  session it reports: the page would say the person interrupted, and whether it should is the
+  owner's question;
+- the record key `advisorWarningDate` (#s1196) only as a `YYYY-MM-DD` on the `advisor_deprecated`
+  warning, while the warning's own text names that month and day (`advisor_date_as_measured`);
+- a `note` part of length 0 in a framed Agent result's `toolResultParts` (#s1196), only where the
+  frame opens the text. No other part may be empty.
+
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
@@ -137,8 +152,13 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 `client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result`,
 `client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape`,
 `client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback`,
-`client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result` and
-`a_web_fetch_result_page_counts_is_known`. Keys known only
+`client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result`,
+`a_web_fetch_result_page_counts_is_known`,
+`a_count_of_saved_memories_is_known_only_as_measured`,
+`a_refusals_advice_is_known_only_while_its_text_says_it`,
+`an_interrupt_by_the_system_is_known_only_in_a_sub_agent`,
+`an_advisor_warnings_date_is_known_only_while_its_text_says_it` and
+`an_empty_note_part_is_known_only_where_the_frame_opens_the_text`. Keys known only
 beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
