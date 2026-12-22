@@ -1936,6 +1936,17 @@ const RECORD_KEYS_COMMON: &[&str] = &[
     "entrypoint",
     "gitBranch",
     "isSidechain",
+    // #s1168 (client 2.1.352): the boolean `true` on every user, assistant, attachment and system
+    // record (39 of 39) of ONE transcript on maunakea, measured 2026-12-22 over that box's store: a
+    // probe of ours (#s1104), by the key's name a session started from inside another. The
+    // 2.1.353 and 2.1.354 clients hold the text `"nestedSession":true` among the strings they look
+    // for in a transcript, which suggests they treat such a session apart in their own list; what
+    // they do with it was not established. Unread, so the session list shows such a session as any
+    // other. REVISIT: (1) a second such session, one somebody works in: whether the list should
+    // mark it, or put it under the session it was started from as it does a side session (#s340),
+    // is then a question for the owner; (2) a value other than true, or the key on some records
+    // of a session and not others (being common, it is known on every record read).
+    "nestedSession",
     "parentUuid",
     "sessionId",
     "sessionKind",
@@ -4388,6 +4399,15 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // a result other than Bash, or with a text that does not say the command was moved; a marker
     // of its own on a backgrounded Bash card stays #s188's RENDER question, which covers it too.
     "backgroundedForAgentReport",
+    // #s1168, Bash (client 2.1.353): the boolean `true` beside `backgroundedToDeliverMessage` on the
+    // same move. Measured 2026-12-22 on maunakea: 11 results in 3 main sessions, each a command
+    // that slept, each followed by a background task's notification, and each with
+    // the client's advice to the model on finishing a pause at the end of its text; none of the
+    // 27 other moved results there has either (5 such sleeps of the same client among them). The
+    // text states the move, as it does without the key, and the card shows it. Unread. REVISIT
+    // if it arrives false, without `backgroundedToDeliverMessage` or on a result other than Bash;
+    // a marker of its own on a backgrounded Bash card stays #s188's RENDER question.
+    "backgroundedAfterJob",
     // #s374, Bash in a sub-agent (clients 2.1.312 to 2.1.318): the boolean `true` on a result whose
     // command the client moved to the background under its cap on a sub-agent's foreground
     // commands, the call itself never asking for it. Measured 2026-11-05 on hong-devserver: 237
@@ -4760,6 +4780,10 @@ const GLOB_SHAPE: &[&str] = &[
 /// client's 419 Edit results, always beside `contentNotInModelContext: true` (#290: the edit's
 /// content was kept out of the model's context), and twice beside `staleRecovered`.
 ///
+/// Once beside `staysPartialView: true` (#s1168, client 2.1.351, maunakea, 2026-12-22: 1 of the
+/// 6,266 Edit results there with nearby lines). By its name, bookkeeping on how much of the file the
+/// model has read; the card draws the same edit.
+///
 /// It is a string, and what the model was shown of the file in place of its content. It holds:
 /// - a header line from the client;
 /// - the file's first three lines, numbered as `cat -n` numbers them;
@@ -4781,6 +4805,7 @@ const EDIT_NEARBY_LINES_SHAPE: &[&str] = &[
     "originalFile",
     "replaceAll",
     "staleRecovered",
+    "staysPartialView",
     "structuredPatch",
     "userModified",
 ];
@@ -5188,6 +5213,8 @@ const SEND_UNCONFIRMED_SHAPE: &[&str] = &["delivery", "message", "success"];
 const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s1007: an Edit's `nearbyLines`, the tail of its own result text (`EDIT_NEARBY_LINES_SHAPE`).
     ("nearbyLines", EDIT_NEARBY_LINES_SHAPE),
+    // #s1168: `staysPartialView` on such an Edit, met once (the shape's own comment).
+    ("staysPartialView", EDIT_NEARBY_LINES_SHAPE),
     // CronCreate returns `{id, humanSchedule, recurring, durable}` and CronDelete `{id}` alone; the
     // result text already states the job id, its schedule in words, whether it recurs and whether
     // it is session-only.
