@@ -23979,9 +23979,15 @@ mod tests {
         // holds them all. Each is known in its measured record by a case of its own:
         // `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`
         // (#s1113), `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
-        // (#s1115) and `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
-        // (#s1125, a Bash result's one string text).
-        let own_cases = [HOOK_FEEDBACK, TOOL_RESULT_PARTS, TOOL_RESULT_FOR_CLAUDE];
+        // (#s1115), `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
+        // (#s1125, a Bash result's one string text) and
+        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's).
+        let own_cases = [
+            HOOK_FEEDBACK,
+            TOOL_RESULT_PARTS,
+            TOOL_RESULT_FOR_CLAUDE,
+            TOOL_REFUSAL,
+        ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
             for k in RECORD_KEYS_COMMON
