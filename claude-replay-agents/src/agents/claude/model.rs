@@ -3300,6 +3300,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `system.tag.<label>` (`note_unknown_record_keys`). REVISIT when a tag on a warning
             // the page draws would word it differently.
             "tag",
+            // #s1196 (client 2.1.355): a date, `YYYY-MM-DD`, on the `informational` warning tagged
+            // `advisor_deprecated`. Measured 2026-12-22 on diablo: 2 records in 2 main sessions,
+            // the date two weeks ahead of both. The warning names that month and day in words, and
+            // the page draws it whole (#238). Known only while it does (`advisor_date_as_measured`).
+            // Unread.
+            ADVISOR_WARNING_DATE,
             // #s854: the same copy marker as on an `attachment`, whose comment there carries the
             // measurement. On the branch measured, one `system` record had it — the parent's
             // compact boundary, copied with the rest.
@@ -3377,8 +3383,45 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
+        ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
         _ => true,
     }
+}
+
+/// The date in the client's warning that an advisor model is going away (#s1196).
+const ADVISOR_WARNING_DATE: &str = "advisorWarningDate";
+
+/// Whether an `advisorWarningDate` is as measured (#s1196, Claude Code 2.1.355): a `YYYY-MM-DD` on
+/// the `advisor_deprecated` warning, whose own text names that month and day, so the note the page
+/// draws already says it.
+fn advisor_date_as_measured(x: &Value, record: &Value) -> bool {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let words = |date: &str| {
+        let mut parts = date.splitn(3, '-').map(|p| p.parse::<usize>().ok());
+        let (_year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+        Some(format!("{} {day}", MONTHS.get(month.checked_sub(1)?)?))
+    };
+    let field = |k: &str| record.get(k).and_then(Value::as_str);
+    field("subtype") == Some("informational")
+        && field("level") == Some("warning")
+        && field("tag") == Some("advisor_deprecated")
+        && x.as_str()
+            .and_then(words)
+            .zip(field("content"))
+            .is_some_and(|(said, text)| text.contains(&said))
 }
 
 /// An interrupt marker's word that the system, not the user, cut the turn off (#s1195).
@@ -3477,6 +3520,10 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
 /// trailer as `wording` (the `agentId:` line and its `<usage>`). The report part, its indent
 /// taken off, was the copy's report block exactly, and the card draws that report and the tail
 /// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
+///
+/// With nothing above the frame, client 2.1.355 writes the `note` with length 0 (#s1196; 6
+/// general-purpose results in 6 sessions on diablo, 2026-12-22, each with no tail and no
+/// tools-used line). The other four tile the text as before, and each card drew exactly the report.
 const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
 
 /// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352 and 2.1.353,
@@ -3490,19 +3537,21 @@ const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wor
 /// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
 ///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
 ///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
-///   would draw the whole text, the client's wording with it, so the parts would not agree.
+///   would draw the whole text, the client's wording with it, so the parts would not agree. Its
+///   `note`, and no other part, has length 0 when the frame opens the text, and only then
+///   (#s1196).
 ///
 /// REVISIT (#s1121): (1) an Agent result whose text is more than one block, never met, reports:
-/// where the parts fall across blocks is unmeasured; (2) another order or count of parts, as a
-/// result with no tools-used line or no tail might carry, reports, and is measured against the
-/// card before it is known; (3) a SendMessage hand-back (`inlineHandback`) carrying the key,
-/// never met (the one beside the 9 carried none), reports.
+/// where the parts fall across blocks is unmeasured; (2) another order or count of parts reports,
+/// and is measured against the card before it is known; (3) a SendMessage hand-back
+/// (`inlineHandback`) carrying the key, never met (the one beside the 9 carried none), reports.
 fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
     let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
         return false;
     };
     let mut kinds = Vec::with_capacity(parts.len());
     let mut sum: u64 = 0;
+    let mut empty_note = false;
     for part in parts {
         let Some(obj) = part.as_object().filter(|obj| obj.len() == 2) else {
             return false;
@@ -3513,10 +3562,11 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         let Some(length) = obj
             .get("length")
             .and_then(Value::as_u64)
-            .filter(|&length| length >= 1)
+            .filter(|&length| length >= 1 || kind == "note")
         else {
             return false;
         };
+        empty_note |= length == 0;
         kinds.push(kind);
         sum = sum.saturating_add(length);
     }
@@ -3543,7 +3593,9 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         };
         return framed
             && kinds == AGENT_RESULT_PARTS
-            && text.is_some_and(|text| adds_up(text) && handback_frame_at(text).is_some());
+            && text.is_some_and(|text| {
+                adds_up(text) && handback_frame_at(text).is_some_and(|at| (at == 0) == empty_note)
+            });
     }
     let mode = tur.and_then(|t| t.get("mode"));
     let grep = mode
@@ -24015,14 +24067,16 @@ mod tests {
         // (#s1113), `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
         // (#s1115), `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
         // (#s1125, a Bash result's one string text),
-        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's) and
-        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line).
+        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's),
+        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line)
+        // and `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
             TOOL_RESULT_FOR_CLAUDE,
             TOOL_REFUSAL,
             INTERRUPTED_BY_SYSTEM,
+            ADVISOR_WARNING_DATE,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
@@ -24398,6 +24452,102 @@ mod tests {
                 ["interruptedBySystem"],
                 "{why}"
             );
+        }
+    }
+
+    /// #s1196: `advisorWarningDate` is known on client 2.1.355's `advisor_deprecated` warning while
+    /// the warning's own text names the day, and reports when the drawn note would not say it.
+    #[test]
+    fn an_advisor_warnings_date_is_known_only_while_its_text_says_it() {
+        const SAID: &str = "This advisor goes away on January 5. Pick another one.";
+        let warning = |date: Value, text: &str| {
+            serde_json::json!({"type": "system", "subtype": "informational", "level": "warning",
+                "isMeta": false, "tag": "advisor_deprecated", "content": text,
+                "advisorWarningDate": date})
+        };
+        let day = || Value::from("2027-01-05");
+        let with = |k: &str, v: &str| {
+            let mut record = warning(day(), SAID);
+            record[k] = Value::from(v);
+            record
+        };
+        assert_eq!(
+            unknown_record_keys(&warning(day(), SAID), "system", &[]),
+            Vec::<&str>::new()
+        );
+        for (record, why) in [
+            (
+                warning(day(), "This advisor goes away soon."),
+                "not in the text",
+            ),
+            (
+                warning(Value::from("2027-02-05"), SAID),
+                "another month than the text's",
+            ),
+            (
+                warning(Value::from("2027-01-06"), SAID),
+                "another day than the text's",
+            ),
+            (warning(Value::from("2027-00-05"), SAID), "no such month"),
+            (warning(Value::from("January 5"), SAID), "not a date"),
+            (warning(Value::from(5), SAID), "a number"),
+            (with("level", "notice"), "on a notice, which is not drawn"),
+            (with("tag", "advisor_changed"), "on another warning"),
+            (with("subtype", "status"), "on another system record"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record, "system", &[]),
+                ["advisorWarningDate"],
+                "{why}"
+            );
+        }
+    }
+
+    /// #s1196 (Claude Code 2.1.355): a framed Agent result with nothing above its frame writes its
+    /// `note` part with length 0. That is known where the frame opens the text and nowhere else,
+    /// and no other part may be empty.
+    #[test]
+    fn an_empty_note_part_is_known_only_where_the_frame_opens_the_text() {
+        const FRAME: &str = "[Subagent hand-back] The sub-agent's report follows, indented.\n";
+        const TRAILER: &str = "agentId: a1\n<usage>total_tokens: 12</usage>";
+        const NOTE: &str = "  a line above\n";
+        let reports = |text: &str, lengths: [usize; 5]| {
+            let parts: Vec<Value> = AGENT_RESULT_PARTS
+                .iter()
+                .zip(lengths)
+                .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                .collect();
+            assert_eq!(lengths.iter().sum::<usize>(), text.len(), "the parts tile");
+            let record = serde_json::json!({"type": "user", "version": "2.1.355",
+                "toolResultParts": parts,
+                "toolUseResult": {"status": "completed", "agentId": "a1",
+                    "agentType": "general-purpose", "harnessNoteCount": 0, "harnessTailCount": 0,
+                    "harnessSectionHash": "0123456789abcdef",
+                    "content": [{"type": "text", "text": "tern"}]},
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "t1", "content": [{"type": "text", "text": text}]}]}});
+            !unknown_record_keys(&record, "user", &[]).is_empty()
+        };
+        let (frame, trailer, note) = (FRAME.len(), TRAILER.len(), NOTE.len());
+        let bare = format!("{FRAME}  tern\n{TRAILER}");
+        let noted = format!("{NOTE}{bare}");
+        assert!(!reports(&bare, [0, frame, 6, 1, trailer]), "as measured");
+        assert!(!reports(&noted, [note, frame, 6, 1, trailer]), "with one");
+        assert!(
+            reports(&noted, [0, note + frame, 6, 1, trailer]),
+            "an empty note, with a line above the frame"
+        );
+        assert!(
+            reports(&bare, [1, frame - 1, 6, 1, trailer]),
+            "a note, with nothing above the frame"
+        );
+        for (lengths, why) in [
+            ([0, 0, frame + 6, 1, trailer], "the frame"),
+            ([0, frame + 6, 0, 1, trailer], "the report"),
+            ([0, frame, 7, 0, trailer], "the line break"),
+            ([0, frame, 6, 1 + trailer, 0], "the trailer"),
+        ] {
+            assert!(reports(&bare, lengths), "an empty part: {why}");
         }
     }
 
