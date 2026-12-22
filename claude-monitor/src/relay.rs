@@ -1641,11 +1641,13 @@ mod tests {
             .collect();
         let mine = json!({"fromBox": "hong", "fromName": "Aries", "id": "mine",
             "status": "delivered", "updated": crate::state::rfc3339_now()});
-        // With `mine`, one id fewer than are worth a new ledger can go: nothing is written again.
-        std::fs::write(&path, old[1..].join("\n") + "\n").unwrap();
+        // With `mine`, one id fewer than are worth a new ledger can go: nothing is written again. Each
+        // has two lines, as a relay leaves, so there are lines enough for the ids to be counted.
+        let twice: Vec<&str> = old[1..].iter().flat_map(|l| [l.as_str(); 2]).collect();
+        std::fs::write(&path, twice.join("\n") + "\n").unwrap();
         ledger.finish(&mine).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.lines().count(), old.len());
+        assert_eq!(text.lines().count(), twice.len() + 1);
         // One more, and it is.
         std::fs::write(&path, old.join("\n") + "\n").unwrap();
         // Nothing can be written where the new ledger would stand.
