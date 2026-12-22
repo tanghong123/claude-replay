@@ -77,22 +77,23 @@ Its daemon will wake an agent through `agent-monitor relay` on that agent's own 
 not built yet), and keeps copies of these rules: the answers' first words and reasons and their exit
 statuses; a repeat known by from-box, from-name and id together, never by `--to`, and answered from the
 first one's record or, where that is `typing` or `unknown`, from the transcript (#s1215, which also adds to
-the end of a repeat's `unknown` reason); an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
-what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
-you change any of them, say so on agent mail's own task, aries#s1645. The ledger is never trimmed today, and
-bounding it (#s1203) changes how long an id keeps its answer, so that rule is proposed there first.
+the end of a repeat's `unknown` reason); an id's 64 characters and which ones it may hold (`id_ok`); what
+`clean_body` drops and what `escape_tags` writes; and the 2,000 characters, counted after the first and
+before the second. Before you change any of them, say so on agent mail's own task, aries#s1645. The ledger
+is never trimmed today, and bounding it (#s1203) changes how long an id keeps its answer, so that rule is
+proposed there first.
 
 **A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the
 first, `typing`, and the message may be with the agent, unsent in its input, or nowhere. A repeat of an
 id whose record says `typing` or `unknown` looks for the message in the transcript the record's `sid`
-names. It never types, and it asks herdr and tmux nothing.
+names, and only in that one (a session that went on under a new id is not followed). It types nothing.
 - **Found:** it keeps a `delivered` record (the last one again, with its new status) and answers
   `delivered: already, at <time>`, exit 0, as any repeat of a delivered id. The next one answers from
   that record.
 - **Not found**, or the transcript is gone or can't be read: `unknown: typed before at <time>, not seen
-  to start; the text may still stand unsent in the session's input`, exit 4. Nothing clears that text: the
-  next message to the session then waits on the draft (`waiting: the session's input holds an unsent
-  draft`) until someone sends or clears it there.
+  to start; the text may still stand unsent in the session's input`, exit 4. Nothing clears such
+  text: while it stands there, the next message to the session waits on it (`waiting: the session's
+  input holds an unsent draft`) until someone sends or clears it.
 - **A `failed` record stays `failed`,** whatever the transcript shows.
 
 Found means the message itself, not a mention of it (`arrived_in`):
@@ -105,7 +106,8 @@ Found means the message itself, not a mention of it (`arrived_in`):
   No offset is kept: the time holds for a transcript written again since, and for a record from before
   this rule.
 - A message still in the client's queue counts, as it does for the first run's proof, unless it was taken
-  back out (`popAll`, which puts it in the input again, or a `remove` with no pickup).
+  back out (`popAll`, which puts it in the input again, or a `remove` with no pickup). So one
+  queued in a session that ends before it takes it up reads `delivered`, by either proof.
 
 It reads at most the last 256 MB, a line at a time, and parses only the lines that hold the id. A last
 line cut short is not read, so a repeat a moment later may find it. The ledger's lock is not held while it

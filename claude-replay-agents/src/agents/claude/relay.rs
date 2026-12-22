@@ -94,8 +94,8 @@ pub fn message_in_record(line: &str) -> Option<(String, Relay)> {
     })
 }
 
-/// The relayed message a prompt's text is, on the same terms ([`read`]): for a prompt the client
-/// has queued, which is no turn yet.
+/// The relayed message a prompt's text is, on the same terms: for a prompt the client has
+/// queued, which is no turn yet.
 pub fn message_in_prompt(text: &str) -> Option<(String, Relay)> {
     read(text, || text.to_string()).map(|r| (r.from, r.relay))
 }
