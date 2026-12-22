@@ -118,7 +118,7 @@ carries it (an `Edit`, a `Read`, another `Write`); a call naming it before the `
 declined `Write`, one whose result does not say `create` (or is marked an error though it does), a
 file the session only edited and one a shell command wrote carry nothing. The
 adapter says which calls name a file, which may create one and what their result says when they
-did (`Shaping::file_call`; Codex's patch tool is #s1139). The Qoder family, which writes Claude's
+did (`Shaping::file_call`). The Qoder family, which writes Claude's
 format, is left out (`QODER_SHAPING`): its stores were not measured. The fold keeps the created
 paths and the meta stream carries the committed ones (`created_files`), and `FOLD_VERSION` 149 and
 `RECORD_SCHEMA` 43 made the caches again. A path named in prose opens from the best offer a head made for it
@@ -140,6 +140,24 @@ point, the full parse, a cache from before the field, the QoderWork family marki
 `a_file_the_session_created_is_stamped_as_created`, the links in
 `a_mentioned_file_is_served_under_the_allowlist_ceiling` and the moved copy in
 `remap_reveal_follows_a_moved_repo_to_its_live_location`.
+
+**A file a Codex patch added counts the same way** (#s1139, `claude-replay-agents/tests/own_files_codex.rs`
+and `a_file_a_codex_patch_added_is_stamped_as_created`). From 0.147 on Codex records a finished
+patch as a `FileChange` item, which the adapter draws as one edit per file; after each file it
+ADDED it writes an empty result only the fold reads (`FILE_ADDED`), and that is what creates the
+file. One difference from Claude: Codex's "Add File" silently replaces a file already there, and its
+record looks the same either way (its source at 0.147, 0.160 and 0.174: the patch knows the
+overwritten content and drops it, and the turn's diff is not saved). Hong chose to count every file
+Codex added all the same (#s1160): what it wrote is whole in the transcript, what it replaced is
+gone. Nothing is created by a patch that failed, was declined, was rejected or carries no status; by
+an update, a move (where the file went is not the session's) or a delete; by a path that is not
+absolute (it is relative to the patch's own folder, which may not be the session's) or that holds a
+line break (the card's header line would name another file); or by a patch run on another machine,
+which clients from 2026-12-20 on record (`environment_cwd`). Known gaps: an older client does not
+say a patch ran elsewhere, so a file of that name here would open as the session's; and a session
+from before 0.147, whose patch is one call with only prose to say it worked, creates nothing. When
+it was built no Codex session on the three Macs (74) held such a record, so it rests on Codex's
+source and hand-written cases.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file

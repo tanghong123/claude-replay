@@ -1,4 +1,5 @@
 use claude_replay_engine::seam::CoverageField;
+use claude_replay_engine::seam::CreatedBy;
 use claude_replay_engine::seam::{
     epoch_secs, note_unknown, parse_marker, parse_path_timed_for, relativize, AgentStatus,
     AssistantPhase, Attachment, AttachmentContent, AttachmentKind, Block, CompactTrigger,
@@ -30,6 +31,9 @@ const EXPLORE_DETAIL: &str = "__codex_explore_detail";
 /// Marks a result the adapter wrote about an edit (a rename, a rejected patch): the one output
 /// an edit card keeps (#s21). Never in a transcript; `tur` is `Null` for every Codex record.
 const EDIT_NOTE: &str = "__codex_edit_note";
+/// Marks the empty result the adapter writes after a file a finished patch added (#s1139), which
+/// draws nothing: what [`file_call`] reads as "this call created its file". Never in a transcript.
+const FILE_ADDED: &str = "__codex_file_added";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CodexLinePreprocessor {
@@ -660,6 +664,7 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
                 return None;
             }
             let event_id = item.get("id").and_then(Value::as_str).unwrap_or("edit");
+            let applied_here = patch_applied_here(item);
             let mut messages = vec![Message::LineStart(ts)];
             for (index, (path, change)) in changes.iter().enumerate() {
                 let kind = change
@@ -702,6 +707,13 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
                         tool_use_id: id,
                         text: format!("Moved to {}", relativize(to, fallback_cwd)),
                         tur: serde_json::json!({ EDIT_NOTE: true }),
+                        is_error: None,
+                    });
+                } else if kind == "add" && applied_here && names_one_file(path) {
+                    messages.push(Message::ToolResult {
+                        tool_use_id: id,
+                        text: String::new(),
+                        tur: serde_json::json!({ FILE_ADDED: true }),
                         is_error: None,
                     });
                 }
@@ -769,6 +781,26 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
         }
         _ => None,
     }
+}
+
+/// Whether a finished `FileChange` was applied, on this machine (#s1139). Codex gives every
+/// finished one a status (`completed`, `failed`, `declined`; read in its source at 0.147, 0.160 and
+/// 0.174), so one with none is not taken for applied. A patch can run on another machine, whose
+/// paths name nothing here: a client from 2026-12-20 on says where (`environment_cwd`, its
+/// `environment_id` `local` for this one); an older one does not say.
+fn patch_applied_here(item: &Value) -> bool {
+    item.get("status").and_then(Value::as_str) == Some("completed")
+        && item
+            .get("environment_cwd")
+            .filter(|cwd| !cwd.is_null())
+            .is_none_or(|cwd| cwd.get("environment_id").and_then(Value::as_str) == Some("local"))
+}
+
+/// Whether a patch's path names one file here whatever reads it (#s1139): absolute, since a
+/// relative one is relative to the patch's own folder, and on one line, since the patch's header
+/// line is where [`file_call`] reads it and would name another file.
+fn names_one_file(path: &str) -> bool {
+    path.starts_with('/') && !path.contains(['\n', '\r'])
 }
 
 /// Codex already parsed the shell script into the exact actions its TUI calls “Explored”. An
@@ -1226,9 +1258,31 @@ pub(crate) const CODEX_SHAPING: Shaping = Shaping {
     finish_turns: codex_finish,
     // A Codex call carries the duration its rollout records (`execution.duration`).
     time_call: None,
-    // Its patch tool's added files are #s1139.
-    file_call: None,
+    file_call: Some(file_call),
 };
+
+/// #s1139 (Hong's choices on #s1137 and #s1160): the file a Codex patch names, and whether it may
+/// have created it. A patch that ADDS a file holds the whole of it, so the transcript shows all of
+/// it, and it did where the adapter says so ([`FILE_ADDED`]). Codex does not record whether the
+/// file it added replaced one already there, and Hong chose to count every one. A patch that
+/// updates, moves or deletes a file names it without creating it. From 0.147 on each file of a
+/// patch is a call of its own; before it, a patch is one call named by its first file, and only its
+/// prose says it went through, so it creates nothing.
+fn file_call(name: &str, input: &Value, _cwd: &str) -> Option<(String, Option<CreatedBy>)> {
+    if name != "apply_patch" {
+        return None;
+    }
+    let patch = input
+        .as_str()
+        .or_else(|| input.get("patch").and_then(Value::as_str))?;
+    let path = patch_target(patch).filter(|path| names_one_file(path))?;
+    Some((path, Some(added_a_file)))
+}
+
+/// [`file_call`]'s test: the adapter's own word, after the patch's result, that it added the file.
+fn added_a_file(tur: &Value) -> bool {
+    tur.get(FILE_ADDED).and_then(Value::as_bool) == Some(true)
+}
 
 /// **Layer 1 — Codex tokenize.** Map Codex's `response_item` line shapes to the canonical
 /// message log (design §3.2). Pure line-shaping — no back-patch / grouping (that is the

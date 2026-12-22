@@ -705,7 +705,10 @@ pub const COMPACT_AFTER: usize = 256;
 /// Claude `Write` whose result was no error) carries it (`ToolUse::own_file`), from that call on,
 /// and a page hands the file over; a record carries the committed paths (`created_files`). A v148
 /// fold marks no call, so it is folded again.
-pub const FOLD_VERSION: u16 = 149;
+///
+/// v150: #s1139 (Hong's choice on #s1160) — a call naming a file a Codex patch added carries it as
+/// a Claude `Write`'s does. A v149 fold marks no Codex call, so it is folded again.
+pub const FOLD_VERSION: u16 = 150;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
