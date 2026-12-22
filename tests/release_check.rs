@@ -118,20 +118,25 @@ fn the_next_version_must_be_above_every_tag_and_untagged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// How many `awk` processes the guard starts in `dir`, by the shell's own trace.
+/// How many `awk` processes the guard starts in `dir`: the script runs in a shell where `awk` is a
+/// function that adds a line to a file, then runs the real one. Not by `sh -x` (#s1188): the two
+/// sides of a pipe write their trace to one stderr at once, so a line can land inside another. Nor
+/// by a stand-in on PATH: a script this process has just written can fail to start on Linux
+/// (ETXTBSY).
 fn awks(dir: &Path) -> usize {
+    let calls = dir.join("awk-calls");
     let out = Command::new("sh")
-        .arg("-x")
+        .arg("-c")
+        .arg(r#"awk() { echo awk >>"$AWK_CALLS"; command awk "$@"; }; . "$0""#)
         .arg(script())
         .args(["--next", "9.0.0"])
+        .env("AWK_CALLS", &calls)
         .current_dir(dir)
         .output()
-        .expect("sh -x scripts/release-check.sh");
+        .expect("scripts/release-check.sh in a shell that counts its awks");
     assert!(out.status.success(), "{out:?}");
-    String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .filter(|l| l.starts_with('+') && l.trim_start_matches('+').trim_start().starts_with("awk"))
-        .count()
+    let calls = std::fs::read_to_string(&calls).expect("the guard starts an awk");
+    calls.lines().count()
 }
 
 #[test]
@@ -142,9 +147,11 @@ fn the_guard_starts_no_more_processes_for_more_tags() {
     let many: Vec<String> = (1..40).map(|n| format!("v0.{n}.0")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     let many = repo("many-tags", "1.0.0", &many);
-    let (a, b) = (awks(&few), awks(&many));
-    assert!(a > 0, "the trace names the guard's awks");
-    assert_eq!(a, b, "2 tags and 39 tags take the same processes");
+    assert_eq!(
+        awks(&few),
+        awks(&many),
+        "2 tags and 39 tags take the same processes"
+    );
     let _ = std::fs::remove_dir_all(&few);
     let _ = std::fs::remove_dir_all(&many);
 }
