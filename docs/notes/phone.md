@@ -120,6 +120,19 @@ The transcript's foot is padded by the dock's static height
 (`--phone-dock-h`, never a measured value a keyboard would move under a glide), and the search's
 landing treats the dock as an obstacle.
 
+**The transcript moves up and down only** (#s1186, Hong, on his iPhone: "The whole transcript can be
+dragged sideways", about a third of the screen blank). It was `overflow:auto` on both axes, so one
+thing wider than the column let any drag that leaned sideways take the whole column with it. There it
+was a file a compaction had carried over (`.pointer-run-file`): a path is one word with nowhere to
+break, and an item of a wrapping row is never narrower than its longest word (663px in a 440px
+window). So a name there breaks anywhere; `.transcript` is `overflow-x:hidden`, at every width; and
+since the focus, a search of the browser's own or a script can still slide such a box,
+`Viewport.keepUpright` puts it back to 0 and notes it in the viewport history. What is meant to pan
+(a code block, a table) has a box of its own that does. Something too wide is now cut at the right
+edge instead of reachable by a drag, so give anything new that can hold a long word
+`overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
+names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
+
 **Held sideways the right pane is a second COLUMN** (#s49, the owner): with a wide phone's list shown
 it covers the session's area beside the list (the session keeps its width beneath, so nothing
 remeasures; the dock goes under it; the handle by the title stays above it, the pane's head making

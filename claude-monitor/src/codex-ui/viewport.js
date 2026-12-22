@@ -148,6 +148,19 @@ export class Viewport extends VirtualWindow {
     addEventListener("pagehide", () => this.remember(), { signal: this.life.signal });
   }
 
+  /** The transcript moves up and down only (#s1186). Its `overflow-x:hidden` stops a finger and a wheel,
+   *  but the focus, a search of the browser's own or a script can still slide such a box to show what is
+   *  wider than the column, and nothing would let the reader slide it back. The history says it
+   *  happened and how wide the content was. */
+  onScroll(event) { this.keepUpright(); super.onScroll(event); }
+  keepUpright() {
+    const { scrollLeft } = this.scroller;
+    if (!scrollLeft) return;
+    const { scrollWidth, clientWidth } = this.scroller;
+    this.scroller.scrollLeft = 0;
+    this.noteAction("sideways", { scrollLeft: Math.round(scrollLeft), scrollWidth, clientWidth });
+  }
+
   /** The view is unmounted (#s429 stage 7): everything the engine and this page started outside the
    *  scroller stops (its listeners on the window, its observers, its timers), and nothing it was
    *  waiting to do runs. The reader's place was remembered first, as a page leaving remembers it. */

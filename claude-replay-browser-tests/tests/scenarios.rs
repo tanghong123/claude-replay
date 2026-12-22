@@ -21898,6 +21898,174 @@ fn app_shell_carried_files_collapse_and_wear_no_card() {
     );
 }
 
+/// A session whose compaction carried over two files, one with a name nothing can break (no space, no
+/// hyphen, about twice a phone's width), and which ends on a wide code block and a wide table (#s1186).
+fn long_name_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("question: keep going after the compaction", &now_minus(200));
+    t += &harness::compaction_at(&now_minus(198));
+    let long = format!("{}.md", ["skua_rollout_notes"; 6].join("_"));
+    for (i, f) in ["notes/tern.md", long.as_str()].iter().enumerate() {
+        t += &harness::carried_file_at(&format!("/w/{f}"), f, &now_minus(196 - i as u64));
+    }
+    let wide = ["petrel_station_reading"; 4].join("_");
+    t += &assistant_at(
+        &format!(
+            "The wide ones.\\n\\n```\\nlet {wide} = {wide};\\nshort\\n```\\n\\n| {wide} | {wide} |\\n|---|---|\\n| one | two |\\n"
+        ),
+        &now_minus(188),
+    );
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// Where the transcript stands sideways: its `scrollLeft`, `scrollWidth` and `clientWidth`.
+fn transcript_sideways(tab: &headless_chrome::Tab) -> (i64, i64, i64) {
+    let at = harness::probe(
+        tab,
+        "(function(){ var t = document.getElementById('transcript'); return [Math.round(t.scrollLeft), t.scrollWidth, t.clientWidth]; })()",
+    );
+    let n = |i: usize| at[i].as_i64().unwrap_or(-1);
+    (n(0), n(1), n(2))
+}
+
+/// A finger dragged 160px to the left on the middle of the last element `sel` selects. The furthest
+/// `scrollLeft` seen on the way of the transcript, and of the element itself.
+fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
+    use headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption as Kind;
+    let sel = serde_json::to_string(sel).unwrap();
+    let at = harness::probe(
+        tab,
+        &format!(
+            "(function(){{ var e = [].slice.call(document.querySelectorAll({sel})).pop(); if (!e) return null; \
+               window.__pulled = e; var r = e.getBoundingClientRect(); return [r.top + r.height / 2, r.top, r.bottom, innerHeight]; }})()"
+        ),
+    );
+    let y = at[0]
+        .as_f64()
+        .unwrap_or_else(|| panic!("no {sel} to drag on"));
+    assert!(
+        y > 60.0 && y < at[3].as_f64().unwrap_or(0.0) - 60.0,
+        "{sel} is on the screen for a finger: {at}"
+    );
+    let (mut transcript, mut own) = (0, 0);
+    touch_event(tab, Kind::TouchStart, &[(280.0, y, 1.0)]);
+    for step in 1..=10 {
+        touch_event(
+            tab,
+            Kind::TouchMove,
+            &[(280.0 - 16.0 * f64::from(step), y, 1.0)],
+        );
+        std::thread::sleep(Duration::from_millis(30));
+        let seen = harness::probe(
+            tab,
+            "[Math.round(document.getElementById('transcript').scrollLeft), Math.round(window.__pulled.scrollLeft)]",
+        );
+        transcript = transcript.max(seen[0].as_i64().unwrap_or(0));
+        own = own.max(seen[1].as_i64().unwrap_or(0));
+    }
+    touch_event(tab, Kind::TouchEnd, &[]);
+    settle();
+    (transcript.max(transcript_sideways(tab).0), own)
+}
+
+/// #s1186 (the owner, on an iPhone): the whole transcript could be dragged sideways, which left about a
+/// third of the screen blank. A file a compaction carried over had a name nothing could break, 663px
+/// wide in a 440px window, and the transcript scrolled both ways, so any drag that leaned sideways
+/// moved the whole column. Held here on a phone: the name takes its lines inside the column; a finger
+/// cannot move the transcript sideways even where something IS too wide (a planted block, as the next
+/// such thing will be); a script or the focus that moves it is put back, and the saved history says
+/// so and how the scroller stood; and a wide code block and a wide table still pan in their own boxes.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_s_transcript_never_moves_sideways() {
+    let _serial = serial();
+    let fx = long_name_fixture("sideways-phone-app");
+    let page = open_phone(Surface::AppShell, &fx, 3998, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let mut missed = Vec::new();
+    let run = harness::probe(
+        tab,
+        "(function(){ var t = document.getElementById('transcript').getBoundingClientRect(), f = [].slice.call(document.querySelectorAll('.pointer-run-file')); \
+           return { files: f.length, past: Math.round(Math.max.apply(null, f.map(function (e) { return e.getBoundingClientRect().right; })) - t.right) }; })()",
+    );
+    assert_eq!(run["files"], 2, "the run of carried files is drawn: {run}");
+    let (_, width, client) = transcript_sideways(tab);
+    if width != client || run["past"].as_i64().unwrap_or(1) > 0 {
+        missed.push(format!(
+            "a carried file's name runs past the column: the transcript is {width}px wide in {client}px, {run}"
+        ));
+    }
+
+    // Something too wide, whatever it is: a finger still cannot move the column.
+    eval(
+        tab,
+        "(function(){ var d = document.createElement('div'); d.id = 'plantedWide'; d.style.cssText = 'width:900px;height:4px'; \
+           document.querySelector('#transcript .virtual-window').lastElementChild.append(d); return 1; })()",
+    );
+    settle();
+    let (_, width, _) = transcript_sideways(tab);
+    assert!(
+        width >= 900,
+        "the planted block widens the transcript: {width}"
+    );
+    let (moved, _) = finger_to_the_left(tab, "#transcript .turn.assistant p");
+    if moved != 0 {
+        missed.push(format!(
+            "a finger moved the whole transcript {moved}px sideways"
+        ));
+    }
+
+    // The focus or a script can still move a box a finger cannot: it goes back, and the history says so.
+    eval(
+        tab,
+        "(function(){ document.getElementById('transcript').scrollLeft = 120; return 1; })()",
+    );
+    settle();
+    let (left, _, _) = transcript_sideways(tab);
+    if left != 0 {
+        missed.push(format!(
+            "a sideways move by a script stayed: scrollLeft {left}"
+        ));
+    }
+    let noted: Vec<serde_json::Value> = history(tab, "actions")
+        .into_iter()
+        .filter(|a| a["kind"] == "sideways")
+        .collect();
+    if !noted
+        .iter()
+        .any(|a| a["target"]["scrollLeft"] == 120 && a["target"]["scrollWidth"] == width)
+    {
+        missed.push(format!("the history does not say it moved: {noted:?}"));
+    }
+    let frame = harness::probe(tab, "window.__viewportHistory.export().frame");
+    if frame["scrollLeft"] != 0 || frame["scrollWidth"] != width || frame["clientWidth"] != client {
+        missed.push(format!(
+            "the saved history does not say how the scroller stood sideways: {frame}"
+        ));
+    }
+
+    // What is meant to pan still does, in its own box.
+    for sel in ["#transcript pre", "#transcript .markdown-table-scroll"] {
+        let (moved, own) = finger_to_the_left(tab, sel);
+        if own < 60 || moved != 0 {
+            missed.push(format!(
+                "{sel} pans {own}px in its own box, and the transcript {moved}px"
+            ));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
 /// A session that ran `/context` (#235). The client records a slash command on a
 /// `system`/`local_command` record and its stdout on the next one; the server parses that stdout
 /// into a `ctx` report. Written as the client writes it, so the parse path is the real one.
