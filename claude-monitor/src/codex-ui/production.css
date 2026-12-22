@@ -1362,7 +1362,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1186: the title's column takes its whole text before anything else, and an MCP tool's name is one word: at an
    iPhone's 390px a 50-character one ran 35px past the screen's edge and a 76-character one 222px, and which tool it
    was is at the end. A title past 24 characters (`data-title`, components.js) may give way and take lines instead,
-   never under 110px. A shorter one fits every head, and keeps its column so that it is never broken in a full one. */
+   never under 110px. A shorter one keeps its column as it was, so that a full head never breaks "NotebookEdit". */
 .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
 .renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}

@@ -21907,7 +21907,7 @@ fn long_name_fixture(name: &str) -> Fixture {
     let stores = Stores::new(&base);
     let mut t = long_session(12, Shape::default());
     t += &harness::peer_record(
-        &["skua-HD"; 9].join("_"),
+        &["skua_HD"; 9].join("_"),
         "the bench is free",
         &now_minus(214),
     );
@@ -22044,7 +22044,7 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
              var r = document.createRange(); r.selectNodeContents(e); var q = r.getBoundingClientRect(); \
              return { left: Math.round(q.left - b.left), right: Math.round(b.left + t.clientWidth - q.right), lines: Math.round(q.height / 18) }; }); }; \
            return { tool: of('.renderer-title', 'performance_analyze_insight'), short: of('.renderer-title', 'NotebookEdit'), \
-             peer: of('.peer-from', 'skua-HD_'), changed: of('.turn-notice-file', 'tern_changed') }; })()",
+             peer: of('.peer-from', 'skua_HD_'), changed: of('.turn-notice-file', 'tern_changed') }; })()",
     );
     for (what, lines) in [("tool", 2), ("short", 1), ("peer", 2), ("changed", 2)] {
         let at = &heads[what][0];
@@ -22062,6 +22062,10 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
             "with the calls open the transcript is {width}px wide in {client}px"
         ));
     }
+
+    // Opening the calls moved the end of the session down: back to it, where the fingers go.
+    jump_to_end(tab, Surface::AppShell);
+    settle();
 
     // Something too wide, whatever it is: a finger still cannot move the column.
     eval(
