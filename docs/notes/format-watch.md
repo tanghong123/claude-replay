@@ -446,15 +446,12 @@ The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engin
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
 It costs nothing when nothing is new: a recognised shape never reaches it, because the adapter's
 own `match` answers first. It never holds content — a kind, a name, a count, a version and one
-locator, safe to paste into an issue when the locator is a session id.
+locator, safe to paste into an issue.
 
-**A row always says where to look** (#s1210). Its example is the record's session id; a record that
-names no session gives the PATH of its transcript, which the sweep sets before it parses each file
-(`unknown::reading`). Four rows with neither were found only by a second sweep. Those four were one
-line each, the empty object `{}`, written by some test into the real store: `{}` holds nothing, so
-it is not reported. A record with any key and no type still is, as `(absent)`, and that name goes on
-no known list. The case:
-`an_empty_object_is_no_record_type_and_a_row_with_no_session_names_its_file`.
+**An empty line is not a shape** (#s1210). Four files on hong-devserver, 2026-12-22, each held one line,
+the empty object `{}`, written by some test into the real store. It holds nothing, so nothing was
+dropped and it is not reported. A record with any key and no type still is, as `(absent)`, and that
+name goes on no known list. The case: `an_empty_object_is_no_record_type`.
 
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with
