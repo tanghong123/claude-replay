@@ -112,12 +112,18 @@ it, and a command's own output could end with those words. Five unread keys of C
 
 One unread key of Claude Code 2.1.353 is known the same way. On a completed web-fetch sub-agent's
 Agent result, the tool-result key `pageCounts` (#s1123) is known only as `{tried, missed}`, with
-`tried` a whole number of at least 1 and `missed` 0 (`page_counts_as_measured`). On the 7 results
-measured on denali, by counts and types only, `tried` was the number of distinct pages the
-sub-agent fetched, and `missed` was 0 in every one. The Agents pane draws each fetch, and the
-result's `toolStats` and `totalToolUseCount` are not drawn either. A page missed, another key or
-value, or another agent type or status reports. Whether a card should say that a page could not be
-read is the owner's question, once one is met.
+`tried` a whole number of at least 1 and `missed` a whole number no larger than `tried`
+(`page_counts_as_measured`). On the 7 results measured on denali, by counts and types only, `tried`
+was the number of distinct pages the sub-agent fetched, and `missed` was 0 in every one. The Agents
+pane draws each fetch, and the result's `toolStats` and `totalToolUseCount` are not drawn either.
+The first page missed was met on diablo (#s1155, 2026-12-21: `missed` 1 of `tried` 2, on one of 13
+results). That sub-agent's transcript holds exactly one failed WebFetch, which the Agents pane
+draws, and the report the card shows says a page could not be fetched, so the count adds nothing
+to draw. More pages missed than tried, another key or value, or another agent type or status
+reports. The owner's question, whether a card should say a page could not be read, comes back with
+counts if a `missed` above 0 meets a transcript with no failed fetch, or a report that does not
+say a page was missed: the card would then hide a failure, as `hiddenRunFailure` was read for
+(#s827).
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
@@ -125,8 +131,9 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 `client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep`,
 `client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result`,
 `client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape`,
-`client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback` and
-`client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result`. Keys known only
+`client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback`,
+`client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result` and
+`a_web_fetch_result_page_counts_is_known`. Keys known only
 beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
