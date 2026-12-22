@@ -1697,11 +1697,40 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// aries-black, with this content every time: a self-closing marker the client tells the MODEL,
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
-/// attachment arm claims a record only when its content is exactly this marker, or the time-gap
-/// sentence below (`is_time_gap_reminder`), and any other content under the type still reaches the
-/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these two, or
-/// the record in a main transcript with something a reader would want named.
+/// attachment arm claims a record only when its content is exactly this marker, the slow-command
+/// note (`SLOW_COMMAND_REMINDER`) or the time-gap sentence (`is_time_gap_reminder`) below, and any
+/// other content under the type still reaches the unknown sweep. REVISIT (a RENDER question for
+/// the owner): a content other than these three, or the record in a main transcript with something
+/// a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
+
+/// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
+/// client text telling the MODEL that one of its commands was slow and how to make the next ones
+/// finish sooner. The record is `{type, onlyAsSystemMessage: true, slowTurn: true, content}`
+/// (`slowTurn` is new; the marker's and the time-gap note's records have no such key), with
+/// `rendered` and `renderedRole: system` as for the marker. Measured on denali, 2026-12-22: 24
+/// records in 5 transcripts, none on a sidechain, the text the same in every one. It names no
+/// command, no duration and nothing of the session, and #s993 already shows each call's time, so
+/// nothing is drawn, as for `batching_reminder_sent` and the time-gap note. On the one record
+/// whose neighbours were read it came 7 ms after a Bash result that took about 17 seconds; what
+/// makes a command slow to the client was not measured.
+///
+/// Known by the WHOLE text, never a prefix and never by `slowTurn`, so a reworded note still
+/// reaches the sweep. REVISIT (a RENDER question for the owner): `slowTurn` on a record whose text
+/// names a command, a duration or anything of the session; `slowTurn` false, or on another
+/// attachment type. The sweep names the first by its text. It does not watch an attachment's keys,
+/// so the second is heard only when the content or the type is new too.
+const SLOW_COMMAND_REMINDER: &str = "\
+    One of your commands was slow. From now on, make slow commands finish sooner. Still run \
+    every test and check you normally would, just as often, including the slow ones. Split \
+    slow commands, such as test suites, into parts that don't depend on each other and run \
+    them at the same time in one tool call. When you write a script to check or measure \
+    something, make it finish in about a minute, unless you need a longer run to get a \
+    reliable answer. Don't save time in a way that could overload the computer, damage the \
+    user's project, or make the results less reliable. Before deleting something you didn't \
+    create, look at what it contains, and ask first if it holds anything the user didn't \
+    mention. Still ask for authorization when you normally would, and keep working if the \
+    user asked you to.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -7809,11 +7838,16 @@ fn decode_record(
                 == Some("critical_system_reminder")
                 && a.and_then(|a| a.get("content"))
                     .and_then(Value::as_str)
-                    .is_some_and(|c| c == CRITICAL_REMINDER_MARKER || is_time_gap_reminder(c))
+                    .is_some_and(|c| {
+                        c == CRITICAL_REMINDER_MARKER
+                            || c == SLOW_COMMAND_REMINDER
+                            || is_time_gap_reminder(c)
+                    })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
-                // a tool call's results came minutes after the call. Nothing drawn, nothing
-                // reported; another content under the type falls through to the sweep below.
+                // a tool call's results came minutes after the call; #s1164: its note that a
+                // command was slow. Nothing drawn, nothing reported; another content under the
+                // type falls through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
