@@ -544,20 +544,15 @@ fn a_queued_block_is_each_of_its_messages_once_across_every_resume_point() {
     }
 }
 
-/// #s1187: a commit that ends inside a block's own record. Two prompts of his wait, one from before
-/// the block and one from while its last message is answered; when the first is taken, all but the
-/// block's last message is committed. A resume there would start at the record after, and lose that
-/// last message and its answer, so there is none until the second is taken too and the commit ends
-/// between two records again.
-#[test]
-fn a_commit_that_ends_inside_a_block_is_no_resume_point() {
-    claude_inbox::install_key_source(zero_key);
-    let whole = block(&[message("dash-81"), message("dash-82"), message("dash-83")]);
-    let lines = [
+/// A session in which two prompts of his wait in the queue, "wait one" from before he sends `text`
+/// and "wait two" from after its answer, and leave it one after the other as he goes on. A turn
+/// with a prompt still waiting in it is not committed, nor is any after it.
+fn two_waiting(text: &str) -> [String; 14] {
+    [
         prompt("count the terns", 1),
         reply(1),
         queued("enqueue", "wait one", 2),
-        prompt(&whole, 3),
+        prompt(text, 3),
         reply(3),
         queued("enqueue", "wait two", 4),
         prompt("and the skuas", 5),
@@ -568,7 +563,21 @@ fn a_commit_that_ends_inside_a_block_is_no_resume_point() {
         queued("remove", "wait two", 8),
         prompt("that is all", 9),
         reply(9),
-    ];
+    ]
+}
+
+/// #s1187: a commit that ends inside a block's own record. When "wait one" leaves the queue, all but
+/// the block's last message is committed. A resume there would start at the next prompt, and lose
+/// that last message and its answer, so there is none until "wait two" leaves too and the commit
+/// ends between two records again.
+#[test]
+fn a_commit_that_ends_inside_a_block_is_no_resume_point() {
+    claude_inbox::install_key_source(zero_key);
+    let lines = two_waiting(&block(&[
+        message("dash-81"),
+        message("dash-82"),
+        message("dash-83"),
+    ]));
     // The state this is about: after the ninth line the commit ends between the second and third.
     let mut acc = SessionAccumulator::new(&ClaudeAdapter);
     let mut offset = 0;
@@ -582,6 +591,18 @@ fn a_commit_that_ends_inside_a_block_is_no_resume_point() {
     let (expected, resumed) = every_resume_point(&lines);
     assert_eq!(inbox_ids(&expected), ["dash-81", "dash-82", "dash-83"]);
     assert_eq!(resumed.first().map(|r| r.0), Some(12), "{resumed:?}");
+}
+
+/// #s1192: the same session with one message where that has a block. The commit as "wait one" leaves
+/// now ends between two records, so it is a resume point at once, at the message's own record, with
+/// the message's turn and the next prompt's both open.
+#[test]
+fn a_commit_before_two_open_turns_is_a_resume_point() {
+    claude_inbox::install_key_source(zero_key);
+    let lines = two_waiting(&message("dash-81"));
+    let (expected, resumed) = every_resume_point(&lines);
+    assert_eq!(inbox_ids(&expected), ["dash-81"]);
+    assert_eq!(resumed.first().map(|r| r.0), Some(9), "{resumed:?}");
 }
 
 /// No partial acceptance: one bad message, or anything but one newline between two, and the turn
