@@ -128,7 +128,9 @@ break, and an item of a wrapping row is never narrower than its longest word (66
 window). So a name there breaks anywhere; `.transcript` is `overflow-x:hidden`, at every width; and
 since the focus, a search of the browser's own or a script can still slide such a box,
 `Viewport.keepUpright` puts it back to 0 and notes it in the viewport history. What is meant to pan
-(a code block, a table) has a box of its own that does. Something too wide is now cut at the right
+(a code block, a table) has a box of its own that does. A tool's long name (an MCP one can be 76
+characters, 222px past the edge) takes lines in its head: past 24 characters its column may give way
+(`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. Something too wide is now cut at the right
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.

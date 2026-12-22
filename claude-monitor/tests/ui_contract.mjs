@@ -5922,6 +5922,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(components, /state\.folds\.set\(id, !next\.open\);\n\s*actions\.note\?\.\("fold", \{ key: id, open: next\.open \}\);/, "…and so does a renderer head");
   assert.match(viewSrc, /if \(event\.target\.closest\("\[data-history-save\]"\)\) \{ saveHistory\(\); return; \}/, "the shell's control is in the Reading popover");
   assert.match(viewSrc, /const out = viewport\.exportHistory\(\);/, "…and exports");
+  assert.match(readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8"), /^\.transcript\{overflow-x:hidden\}$/m, "#s1186: no finger moves the transcript sideways");
   // #s1186: how the scroller stood sideways goes with the export, on both frames, and a move sideways
   // of the shell's transcript is put back and noted; one that stands at 0 writes and notes nothing.
   assert.equal((engine.match(/^    sideways: \(\) => sidewaysOf\((?:el\(\)|scroller)\),$/gm) || []).length, 2, "both frames say how they stand sideways");
@@ -6027,7 +6028,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal((comp.match(/\$\{targetHtml\}\$\{openFilesHtml\(view\)\}\$\{changeBadgeHtml\(view\.change\)\}/g) || []).length, 2, "both heads carry the badge, after the target (and a send's Open all, #s222)");
   assert.match(comp, /const hidden = Math\.max\(0, groups\.length - visibleLimit\);/, "the cap counts every event again");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
-  assert.match(css, /\.renderer>\.renderer-head:has\(>\.renderer-change\)\{grid-template-columns:11px max-content minmax\(0,max-content\) max-content minmax\(max-content,1fr\)\}/, "the badge has a column of its own, and the state keeps its width beside it (#s381)");
+  assert.match(css, /\.renderer>\.renderer-head:has\(>\.renderer-change\)\{grid-template-columns:11px var\(--title-col,max-content\) minmax\(0,max-content\) max-content minmax\(max-content,1fr\)\}/, "the badge has a column of its own, and the state keeps its width beside it (#s381)");
+  // #s1186: a long title may wrap, in whichever columns its head has; a short one never gives way.
+  assert.doesNotMatch(css.replace(/\/\*[^]*?\*\//g, ""), /grid-template-columns:11px max-content/, "every head's title column can be told to give way");
+  assert.match(css, /\.renderer\[data-title="long"\]>\.renderer-head\{--title-col:minmax\(110px,max-content\)\}/, "a long title's does");
   console.log("#s23 change badge cases passed");
 }
 

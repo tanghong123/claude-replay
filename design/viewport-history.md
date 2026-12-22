@@ -56,6 +56,7 @@ a new one is pushed; a count cap per stream is the backstop, never the bound. Ev
 | `command` | `{kind: cause, index, key, top, intent, smooth}` — the move the page asked for, with its target. |
 | `readerReshaped` | `{kind: "reshaped"}` |
 | the page, `noteAction(kind, target)` | `{kind, target}` — a fold toggle (`fold`, the record key and whether it opened), a control (`control`, its id), a filter or a search step. The page names what only it knows; the engine timestamps and stores. |
+| the app shell, `keepUpright` | `{kind: "sideways", target: {scrollLeft, scrollWidth, clientWidth}}` — the transcript had moved sideways, and was put back (§4, #s1186). |
 
 ### 2.2 States — the engine after each transaction
 
@@ -99,7 +100,8 @@ page); and the replay diffs by TURN, the way the scenarios do.
 
 ### 2.5 Cost
 
-No layout reads (§2.2). One small object per entry; coalescing keeps the actions stream at the
+No layout reads (§2.2), but for a `sideways` action's two widths, read only when the scroller has moved sideways.
+One small object per entry; coalescing keeps the actions stream at the
 number of gestures. Caps: 2 000 actions, 4 000 states, 2 000 deltas — a live session at one
 transaction a second is 3 600 states an hour, so the time bound is what normally applies. Worst case
 under two megabytes.
