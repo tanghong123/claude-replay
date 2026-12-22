@@ -198,7 +198,10 @@ an empty answer), and `liveness(agent, id)` answers `Alive` (each process's pid 
 from the monitor), a parked pane's record (#s294) to no session, and only while the job's engine is
 seen running the session its eight digits begin; a Codex one by the rollout it holds open. A Claude
 process is a `claude` in any case but the desktop app's own `…/Claude.app/Contents/MacOS/Claude`,
-or an interpreter running a `claude` or Claude Code's `cli.js` (npm). `Ended` is earned: only
+or an interpreter running a `claude` or Claude Code's `cli.js` (npm). Neither is one whose first
+argument is `--chrome-native-host` (#s1159): Chrome keeps it running for the Claude in Chrome
+extension, it runs no session and writes no record, and counted as untied it left every session not
+found running `Unknown`, so agent-metrics could move no badge off an ended one. `Ended` is earned: only
 Claude answers it, and only when every probe answered (a starts `ps` that leaves out the look's own
 pid gave no answer) and every Claude process that could run this user's sessions was tied (root's
 counts; a look as root ends nothing), since one untied process could be running any session; Codex
