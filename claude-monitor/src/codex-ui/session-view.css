@@ -1324,6 +1324,10 @@
 #sessionView:where(.pl-pane-over).preview-off{grid-template-columns:minmax(0,1fr) 0 0}
 :where(#sessionView) .markdown-table-scroll{width:100%;max-width:100%;margin:14px 0 18px;overflow-x:auto;border-radius:10px}
 :where(#sessionView) .markdown-table-scroll>table{display:table!important;width:100%!important;min-width:100%;margin:0!important;overflow:visible!important}
+#sessionView .markdown-table-scroll th,#sessionView .markdown-table-scroll td{overflow-wrap:break-word}
+#sessionView .markdown-table-scroll [data-cell="long"]{overflow-wrap:anywhere}
+:where(#sessionView) .markdown-table-scroll [data-cell="long"]{min-width:calc(16ch + 24px)}
+:where(#sessionView) .markdown-table-scroll [data-cell="cjk"]{min-width:calc(4em + 24px)}
 :where(#sessionView) .transcript{overflow-anchor:none}
 :where(#sessionView) .virtual-pad{width:1px;pointer-events:none}
 :where(#sessionView) .virtual-window{display:block}

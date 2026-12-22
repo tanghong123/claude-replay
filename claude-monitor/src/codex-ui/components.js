@@ -12,6 +12,15 @@ import { headStepOf, headStepState, nextHeadStep } from "./shared/tool-head.js";
 import { fmtTime, turnReading } from "./shared/time.js";
 import { inboxChips, INBOX_DO_LABEL, relayHead } from "./shared/inbox.js";
 
+/** Which floor of its own a table's cell needs (#s1205). Its words stay whole, so a table with many columns scrolls in
+ *  its box instead of standing one letter to a line. Two kinds of text can't go by that alone: one with a word past 24
+ *  characters (a path), which still breaks anywhere, and Chinese, Japanese or Korean, which may break after any
+ *  character. */
+export const cellKind = text => {
+  if ((text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length >= 4) return "cjk";
+  return /\S{25}/.test(text) ? "long" : "";
+};
+
 const element = html => {
   const template = document.createElement("template");
   template.innerHTML = html.trim();
@@ -21,6 +30,10 @@ const element = html => {
     scroll.className = "markdown-table-scroll";
     table.before(scroll);
     scroll.append(table);
+    for (const cell of table.querySelectorAll("th,td")) {
+      const kind = cellKind(cell.textContent);
+      if (kind) cell.dataset.cell = kind;
+    }
   }
   return root;
 };
