@@ -344,6 +344,18 @@ fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine
     );
     assert_eq!(later, [Some(NOTES.to_string()), None, Some(NOTES.into())]);
 
+    // Turns later too, where a page picks the session up below the record that named it.
+    let mut turns = vec![environments(true, &["build", "local"])];
+    for _ in 0..3 {
+        turns.extend([
+            message("assistant", "noted"),
+            done(),
+            message("user", "next"),
+        ]);
+    }
+    turns.push(added("p1"));
+    assert_eq!(owned("0.160.0", turns), [None], "turns later");
+
     // A record that says where it ran is taken at its word.
     let place = |id: &str| json!({"environment_cwd": {"environment_id": id, "path": "file:///w"}});
     let said = owned(
@@ -414,8 +426,8 @@ fn a_patch_whose_text_names_another_machine_creates_nothing_here() {
     assert_eq!(two, [None, None]);
 }
 
-/// A sub-agent's rollout opens with a copy of its parent's records, and records its environments
-/// again only when they differ: what the parent's say of them holds for it.
+/// A sub-agent's rollout opens with a copy of its parent's records. What they say of its
+/// environments holds for it, whether or not its own records say it again.
 #[test]
 fn a_sub_agent_has_the_machines_its_parent_had() {
     let started = claude_replay_engine::seam::epoch_secs(&at(0)).unwrap();
