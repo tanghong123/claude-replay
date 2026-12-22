@@ -7974,7 +7974,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 /* #s1205: which floor of its own a table cell needs. The rules it feeds are held in a browser (scenarios.rs). */
 {
   for (const plain of ["", "station 12", "2026-12-22T17:00:00Z", "a".repeat(24), "观测站"]) assert.equal(cellKind(plain), "", plain);
-  for (const long of ["a".repeat(25), "see /w/petrel/skua_rollout_notes.md twice"]) assert.equal(cellKind(long), "long", long);
-  for (const cjk of ["观测站点0", "ペトレル", "바다제비들", "观测站点 /w/petrel/skua_rollout_notes_and_more.md"]) assert.equal(cellKind(cjk), "cjk", cjk);
+  // A path beside Chinese, or right against it, still has to break: marked `cjk` it widened its table by its whole length.
+  for (const long of ["a".repeat(25), "see /w/petrel/skua_rollout_notes.md twice", "观测站点 /w/petrel/skua_rollout_notes_and_more.md", "观测站点见/w/petrel/skua_rollout_notes.md。"]) assert.equal(cellKind(long), "long", long);
+  for (const cjk of ["观测站点0", "ペトレル", "바다제비들", "风暴之后，各观测站点的数量与上一季保持一致，没有发现新的差异。", "观测站点 station_12（已核对）"]) assert.equal(cellKind(cjk), "cjk", cjk);
   console.log("#s1205 table cell cases passed");
 }
