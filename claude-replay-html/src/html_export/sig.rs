@@ -318,20 +318,23 @@ fn listed(dirs: &[PathBuf], real: &Path) -> bool {
 fn home() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(h) = TEST_HOME.with(|t| t.borrow().clone()) {
-        return resolved_home(h);
+        return home_from(Some(h));
     }
     // Named in full: the import above is for the key and the policy alone, and a test build
     // (this crate's, or a dependent's with `hermetic-tests`) leaves it out.
     static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    HOME.get_or_init(|| resolved_home(std::env::var_os("HOME")?))
+    HOME.get_or_init(|| home_from(std::env::var_os("HOME")))
         .clone()
 }
 
-/// `$HOME` as the folder it names: a home reached by a link is compared as the folder the link
-/// reaches, so the guard cannot be stepped around by a link. (A trailing `/` needs no resolving:
-/// `Path::starts_with` compares whole components, so `/u/me/` is `/u/me` to it either way.)
-fn resolved_home(h: std::ffi::OsString) -> Option<PathBuf> {
-    PathBuf::from(h).canonicalize().ok()
+/// The home folder a value of `$HOME` names, resolved: a home reached by a link is compared as
+/// the folder the link reaches, so the guard cannot be stepped around by a link. `None` when it
+/// is unset or names no folder. (A trailing `/` needs no resolving: `Path::starts_with` compares
+/// whole components, so `/u/me/` is `/u/me` to it either way.) The process's own read goes
+/// through it, so a case can hold that read to resolving with a linked value (#s1148): the build
+/// box's `$HOME` is already canonical, and no case may set the process's.
+fn home_from(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    PathBuf::from(var?).canonicalize().ok()
 }
 
 // A case's own home folder for `home`, so a case can put the guard through `decide` and
@@ -989,16 +992,44 @@ mod tests {
     }
 
     /// The home folder a case reads when it gives none is the process's own `$HOME`, resolved
-    /// (#s1143): every other case gives a scratch one, so this is the one that holds `home` to
-    /// reading it. Read-only: it never sets `$HOME`, which every case shares.
+    /// (#s1143). Cases that never give one read it too (the refusals outside the worktree rule);
+    /// this is the one that checks the value. Read-only: it never sets `$HOME`, which every case
+    /// shares.
     #[test]
     fn the_home_folder_is_the_processs_own_resolved() {
-        let own = std::env::var_os("HOME").and_then(resolved_home);
+        let own = home_from(std::env::var_os("HOME"));
         assert!(
             own.is_some(),
             "cargo test runs with a HOME that names a folder"
         );
         assert_eq!(home(), own);
+    }
+
+    /// A `$HOME` reached by a link is read as the folder it reaches, and one that is unset or
+    /// names no folder is no home at all (#s1148). The process's own read goes through
+    /// `home_from`, and the build box's `$HOME` is already canonical, so this is the case that
+    /// fails when that read stops resolving.
+    #[test]
+    fn a_linked_home_is_read_as_the_folder_it_reaches() {
+        let dir = scratch("home-from");
+        let real = dir.join("real-home");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("linked-home");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let real = real.canonicalize().unwrap();
+        assert_eq!(home_from(Some(link.into_os_string())), Some(real.clone()));
+        assert_eq!(
+            home_from(Some(dir.join("real-home/").into_os_string())),
+            Some(real),
+            "a trailing slash names the same folder"
+        );
+        assert_eq!(home_from(None), None, "HOME unset");
+        assert_eq!(
+            home_from(Some(dir.join("no-such-home").into_os_string())),
+            None,
+            "HOME naming no folder"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A worktree that holds the home folder opens nothing, so a checkout of a listed repository
