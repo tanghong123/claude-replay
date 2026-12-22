@@ -21998,13 +21998,13 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
     (transcript.max(transcript_sideways(tab).0), own)
 }
 
-/// A short session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
+/// A session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
 /// The calls come last so that they are in the page wherever the view's fonts put things: further up, a page that keeps
 /// only what is near the view can hold neither them nor the group to open.
 fn long_tool_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
-    let mut t = long_session(2, Shape::default());
+    let mut t = long_session(20, Shape::default());
     t += &user_at("question: look at the nests", &now_minus(60));
     let target = "/w/petrel/".repeat(9);
     for (id, name, at) in [("tu-long", LONG_TOOL, 58), ("tu-short", "NotebookEdit", 56)] {
@@ -22016,7 +22016,7 @@ fn long_tool_fixture(name: &str) -> Fixture {
     Fixture {
         base,
         path,
-        turns: 3,
+        turns: 21,
     }
 }
 
