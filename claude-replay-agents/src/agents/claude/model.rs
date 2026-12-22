@@ -22017,7 +22017,8 @@ mod tests {
     /// result as before. #s1152 (2.1.353): a command that printed output before it was killed
     /// carries the note behind two line breaks, after that output, and reads Cancelled the same
     /// way; the note behind four line breaks or none, or a three-break key over a text whose note
-    /// follows two, says nothing. Both parse paths.
+    /// follows two, says nothing. #s1172: a two-break key over a text whose note follows three
+    /// reads Cancelled, since that text ends with the key's string. Both parse paths.
     #[test]
     fn a_command_killed_at_shutdown_reads_cancelled() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22081,6 +22082,10 @@ mod tests {
             // A three-break key over a text whose note follows two: the text does not end with it.
             call(&["p4"]),
             result_of(&["p4"], &printed, for_claude(&three)),
+            // #s1172, the reverse: a two-break key over a text whose note follows three. The text
+            // ends with it.
+            call(&["p5"]),
+            result(&["p5"], for_claude(&two_breaks)),
             // 2.1.347's: the same text, no key.
             call(&["k2"]),
             result(&["k2"], serde_json::json!({})),
@@ -22098,7 +22103,7 @@ mod tests {
         let streamed = parse(&jsonl);
         let reference = parse_main(jsonl.lines(), &mut Vec::new());
         assert_eq!(streamed, reference, "the two parse paths agree");
-        const IDS: [&str; 9] = ["k1", "p1", "p2", "p3", "p4", "k2", "k3", "t1", "t2"];
+        const IDS: [&str; 10] = ["k1", "p1", "p2", "p3", "p4", "p5", "k2", "k3", "t1", "t2"];
         let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
             .into_iter()
             .flat_map(|b| match b {
@@ -22148,6 +22153,13 @@ mod tests {
                 .is_some_and(|o| o.contains("test a ... ok")
                     && o.contains("killed while Claude Code was shutting down")),
             "p1 keeps the command's output and the client's words: {seen:?}"
+        );
+        let e = exec("p5");
+        assert_eq!(
+            (e.status, e.stop_timing_unknown),
+            (Some(ToolStatus::Cancelled), false),
+            "p5, a two-break key over a text whose note follows three, is Cancelled with its \
+             timing known: {seen:?}"
         );
         for id in ["p2", "p3", "p4", "k2", "k3", "t1", "t2"] {
             let e = exec(id);
@@ -22569,7 +22581,8 @@ mod tests {
     /// a result not marked `is_error`, two results, text in blocks or no `sandboxed` reports.
     /// #s1152 (2.1.353): the note behind two line breaks, after the output the command printed,
     /// is known the same way; behind four or one, or a three-break key over a text whose note
-    /// follows two, reports.
+    /// follows two, reports. #s1172: a two-break key over a text whose note follows three is
+    /// known, since that text ends with the key's string.
     #[test]
     fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22609,6 +22622,12 @@ mod tests {
             unknown_record_keys(&r, "user", &[]),
             Vec::<&str>::new(),
             "2.1.353's shape, the note behind two breaks after the output, is known: {r}"
+        );
+        let r = record(serde_json::json!([two_breaks]), measured(), true);
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "a two-break note over a text whose note follows three is known: {r}"
         );
         // The note's breaks, in the key and the text alike.
         let behind = |breaks: &str| {
