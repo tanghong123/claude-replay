@@ -373,7 +373,24 @@ fn a_session_that_does_not_say_its_machines_creates_nothing() {
         "only the date"
     );
     let later = change(json!({"environments": here(), "current_date": "2026-12-22"}));
-    assert_eq!(own(vec![none.clone(), later]), [Some(FAR.to_string())]);
+    assert_eq!(
+        own(vec![none.clone(), later.clone()]),
+        [Some(FAR.to_string())]
+    );
+    // The same with a turn's end between the two, where a page picks the session up (#s1181).
+    let turn = [
+        message("assistant", "noted"),
+        done(),
+        message("user", "next"),
+    ];
+    let mut apart = vec![none.clone()];
+    apart.extend(turn);
+    apart.push(later);
+    assert_eq!(own(apart), [Some(FAR.to_string())], "a turn apart");
+    // A record that does not say it is whole is not (#s1181).
+    let unsaid = json!({"type": "world_state",
+                        "payload": {"state": {"environments": {"environments": here()}}}});
+    assert_eq!(own(vec![unsaid]), [None], "not said to be whole");
 
     // Said, then taken back; and what is not a map says nothing.
     let local = || environments(true, &["local"]);
@@ -412,6 +429,17 @@ fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine
         "a name that starts alike"
     );
 
+    // Detached again, as a whole record has it: a patch may still be running there (#s1181).
+    let detached = owned(
+        "0.160.0",
+        vec![
+            environments(true, &["build", "local"]),
+            environments(true, &["local"]),
+            added("p1"),
+        ],
+    );
+    assert_eq!(detached, [None], "another one before");
+
     // Attached while it runs: what was added before still counts, nothing after it does.
     let later = owned(
         "0.160.0",
@@ -448,6 +476,37 @@ fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine
         ],
     );
     assert_eq!(said, [None, Some(NOTES.to_string())]);
+}
+
+/// Codex 0.178 has a feature, off by default, that lists the machines by name in a `roster` beside
+/// an empty map (#s1181). One named only there is another machine all the same, and stays one when
+/// the feature goes off and the next record names this machine alone by id. The list by itself does
+/// not say this machine is here: it holds names the model was shown, which can be aliases.
+#[test]
+fn a_machine_named_only_in_the_roster_is_another_one() {
+    let roster = |names: &[&str]| {
+        json!({"type": "world_state", "payload": {"full": true, "state": {
+            "environments": {"roster": names, "environments": {}}}}})
+    };
+    let off = || {
+        change(json!({"roster": null, "environments": {
+            "local": {"cwd": "/w", "shell": "zsh", "status": "available"}}}))
+    };
+    let added = || patch("p1", add(FAR), json!({}));
+    let then_off = |names: &[&str]| owned("0.178.0", vec![roster(names), off(), added()]);
+    assert_eq!(then_off(&["local"]), [Some(FAR.to_string())]);
+    assert_eq!(then_off(&["build", "local"]), [None], "one of two");
+    assert_eq!(then_off(&["build"]), [None], "another machine alone");
+    assert_eq!(
+        then_off(&["local-2"]),
+        [None],
+        "a name that starts as this one's"
+    );
+    assert_eq!(
+        owned("0.178.0", vec![roster(&["local"]), added()]),
+        [None],
+        "the list alone"
+    );
 }
 
 /// The patch's own text can name the machine too, in whatever form the call carries it.

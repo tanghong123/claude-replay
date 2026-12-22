@@ -870,18 +870,26 @@ impl Machines {
 }
 
 /// Whether a record names an environment other than this machine's (#s1139). Read in Codex's
-/// source at 0.147. Two places name one: the `world_state` record ([`Machines`]), and a patch's own
-/// text when there are several (`*** Environment ID: `, right after `*** Begin Patch`). The text is
-/// looked for in the call as written, since the `exec` wrapper's JavaScript may quote it any way or
-/// fill the name in: anything but `local` spelled out counts as another, text that only quotes the
-/// marker included. A shell command that runs `apply_patch` names its environment in an argument of
-/// its own, which only the `world_state` record covers.
+/// source at 0.147 and 0.178. Three places name one: a `world_state` record's environments by id
+/// ([`Machines`]); its `roster`, a list of names that a 0.178 feature, off by default, writes beside
+/// an empty map (#s1181); and a patch's own text when there are several (`*** Environment ID: `,
+/// right after `*** Begin Patch`). The text is looked for in the call as written, since the `exec`
+/// wrapper's JavaScript may quote it any way or fill the name in: anything but `local` spelled out
+/// counts as another, text that only quotes the marker included. A shell command that runs
+/// `apply_patch` names its environment in an argument of its own, which only the `world_state`
+/// record covers.
 fn names_another_environment(value: &Value) -> bool {
     match value.get("type").and_then(Value::as_str) {
-        Some("world_state") => value
-            .pointer("/payload/state/environments/environments")
-            .and_then(Value::as_object)
-            .is_some_and(|all| all.keys().any(|id| id != LOCAL_ENVIRONMENT)),
+        Some("world_state") => {
+            let said = &value["payload"]["state"]["environments"];
+            let by_id = said["environments"].as_object();
+            let listed = said["roster"].as_array();
+            by_id.is_some_and(|all| all.keys().any(|id| id != LOCAL_ENVIRONMENT))
+                || listed.is_some_and(|all| {
+                    all.iter()
+                        .any(|name| name.as_str() != Some(LOCAL_ENVIRONMENT))
+                })
+        }
         Some("response_item") => {
             let payload = &value["payload"];
             matches!(
