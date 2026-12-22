@@ -23970,10 +23970,11 @@ mod tests {
         );
     }
 
-    /// #s1168: three keys of clients 2.1.351 to 2.1.353, each known where it was met and nowhere
-    /// else: `nestedSession` on the four record types read, `backgroundedAfterJob` on a Bash result
-    /// the client moved to the background, `staysPartialView` on an Edit result carrying its
-    /// nearby lines. A key beside them that nobody has met is still reported.
+    /// #s1168: three keys of clients 2.1.351 to 2.1.353, each known in the shape it was met in:
+    /// `nestedSession` on the four record types read, `backgroundedAfterJob` on a Bash result the
+    /// client moved to the background, `staysPartialView` on an Edit result. It was met beside
+    /// nearby lines, but like its neighbours it is quiet on an Edit without them too: the shape is a
+    /// list of keys, and none is required. A key beside them that nobody has met is still reported.
     #[test]
     fn a_nested_session_and_two_result_flags_are_known_where_they_were_met() {
         for ty in ["user", "assistant", "attachment", "system"] {
