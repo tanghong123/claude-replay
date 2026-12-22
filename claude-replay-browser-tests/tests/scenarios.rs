@@ -21911,10 +21911,11 @@ fn long_name_fixture(name: &str) -> Fixture {
         t += &harness::carried_file_at(&format!("/w/{f}"), f, &now_minus(196 - i as u64));
     }
     let wide = ["petrel_station_reading"; 4].join("_");
+    // A cell wraps down to single letters, so only many columns make a table wider than its box.
+    let row = |word: &str| format!("| {} |\\n", [word; 24].join(" | "));
+    let table = format!("{}|{}\\n{}", row("station"), "---|".repeat(24), row("100"));
     t += &assistant_at(
-        &format!(
-            "The wide ones.\\n\\n```\\nlet {wide} = {wide};\\nshort\\n```\\n\\n| {wide} | {wide} |\\n|---|---|\\n| one | two |\\n"
-        ),
+        &format!("The wide ones.\\n\\n```\\nlet {wide} = {wide};\\nshort\\n```\\n\\n{table}"),
         &now_minus(188),
     );
     let path = stores.claude_session(SID, &t);
@@ -22056,6 +22057,14 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
 
     // What is meant to pan still does, in its own box.
     for sel in ["#transcript pre", "#transcript .markdown-table-scroll"] {
+        let over = harness::probe(
+            tab,
+            &format!("(function(){{ var e = [].slice.call(document.querySelectorAll({sel:?})).pop(); return e.scrollWidth - e.clientWidth; }})()"),
+        );
+        assert!(
+            over.as_i64().unwrap_or(0) >= 100,
+            "the last {sel} is wider than its box: by {over}px"
+        );
         let (moved, own) = finger_to_the_left(tab, sel);
         if own < 60 || moved != 0 {
             missed.push(format!(
