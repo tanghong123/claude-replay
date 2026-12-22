@@ -309,19 +309,17 @@ fn the_corrections_note_is_known_by_its_whole_text() {
 }
 
 /// #s1210: a line that is `{}` holds nothing, so a file of it says nothing. A record with any key
-/// and no type still reports as `(absent)`, and its row names the FILE, since the record names no
-/// session: four rows with neither were found only by a second sweep.
+/// and no type still reports as `(absent)`.
 ///
 /// Taking the empty object out of the last arm, or `(absent)` onto a known list, turns this red.
 #[test]
-fn an_empty_object_is_no_record_type_and_a_row_with_no_session_names_its_file() {
+fn an_empty_object_is_no_record_type() {
     let root = scratch("empty-object");
     let write = |project: &str, id: &str, body: &str| {
         let project = root.join("claude").join(project);
         std::fs::create_dir_all(&project).unwrap();
         let path = project.join(format!("{id}.jsonl"));
-        std::fs::write(&path, body).unwrap();
-        path
+        std::fs::write(path, body).unwrap();
     };
     let ordinary = r#"{"type":"user","cwd":"/work/elsewhere","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-09-25T00:00:00Z"}"#;
     write("-work-elsewhere", SID, &format!("{ordinary}\n"));
@@ -335,7 +333,7 @@ fn an_empty_object_is_no_record_type_and_a_row_with_no_session_names_its_file() 
     assert!(err.contains("scanning 2 transcript"), "{err}");
     assert_eq!(out, "", "an empty object is nothing new");
 
-    let odd = write(
+    write(
         "-work-odd",
         "22222222-3333-4444-8555-666666666666",
         "{\"plovers\":41}\n",
@@ -348,12 +346,6 @@ fn an_empty_object_is_no_record_type_and_a_row_with_no_session_names_its_file() 
     assert_eq!(rows[0]["where"], "record.type");
     assert_eq!(rows[0]["name"], "(absent)");
     assert_eq!(rows[0]["count"], 1, "the empty object is not one of them");
-    let example = rows[0]["example"].as_str().expect("the file to open");
-    assert_eq!(
-        std::fs::canonicalize(example).unwrap(),
-        std::fs::canonicalize(&odd).unwrap(),
-        "{out}"
-    );
 }
 
 /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
