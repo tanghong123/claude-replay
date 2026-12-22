@@ -331,3 +331,298 @@ fn a_sent_message_with_the_clients_notice_is_his_across_every_resume_point() {
         "the test must resume between the message and its copy: {resumed:?}"
     );
 }
+
+/// #s1177: several messages he sent close together, typed as ONE paste: each whole and signed on
+/// its own, one newline between a closing tag and the next opening tag.
+fn block(messages: &[String]) -> String {
+    messages.join("\n")
+}
+
+/// As Claude Code records a paste (`prompt` writes the same).
+fn pasted(text: &str) -> String {
+    format!("\n\n<pasted_content id=\"608f\">\n{text}\n</pasted_content id=\"608f\">\n")
+}
+
+fn queued(operation: &str, text: &str, at: u32) -> String {
+    json!({
+        "type": "queue-operation",
+        "operation": operation,
+        "timestamp": format!("2026-10-26T08:00:{at:02}.000Z"),
+        "content": pasted(text),
+    })
+    .to_string()
+}
+
+/// The turn taking a queued prompt mid-turn (Claude Code 2.1.354).
+fn pickup(text: &str, at: u32) -> String {
+    json!({
+        "type": "attachment",
+        "timestamp": format!("2026-10-26T08:00:{at:02}.000Z"),
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": pasted(text)},
+    })
+    .to_string()
+}
+
+fn tool_call(at: u32) -> String {
+    json!({
+        "type": "assistant",
+        "timestamp": format!("2026-10-26T08:00:{at:02}.000Z"),
+        "message": {"role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": format!("toolu_{at}"), "name": "Bash", "input": {"command": "true"}}]},
+    })
+    .to_string()
+}
+
+fn tool_result(call: u32, at: u32) -> String {
+    json!({
+        "type": "user",
+        "timestamp": format!("2026-10-26T08:00:{at:02}.000Z"),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("toolu_{call}"), "content": "ok"}]},
+    })
+    .to_string()
+}
+
+fn cold(lines: &[String]) -> (Vec<Block>, Vec<Option<f64>>) {
+    let mut acc = SessionAccumulator::new(&ClaudeAdapter);
+    let mut offset = 0;
+    for line in lines {
+        acc.advance_at(offset, line);
+        offset += line.len() as u64 + 1;
+    }
+    let (blocks, times, _) = acc.fold();
+    (blocks, times)
+}
+
+fn markers(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .filter(|b| matches!(b, Block::QueueEvent { .. }))
+        .count()
+}
+
+/// The turns nobody's signature stands behind, as text.
+fn plain_turns(blocks: &[Block]) -> Vec<&str> {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::UserText(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A block between turns: each message is his own turn, in order, at every resume point, and a
+/// later copy of one, alone or in another block, is that one message's text and no other's.
+#[test]
+fn a_block_is_each_of_its_messages_across_every_resume_point() {
+    claude_inbox::install_key_source(zero_key);
+    let (a, b, c, d) = (
+        message("dash-51"),
+        message("dash-52"),
+        message("dash-53"),
+        message("dash-54"),
+    );
+    let lines = [
+        prompt(&block(&[a.clone(), b.clone(), c.clone()]), 1),
+        reply(1),
+        prompt(&b, 2),
+        reply(2),
+        prompt(&block(&[c.clone(), d]), 3),
+        reply(3),
+    ];
+    let (expected, resumed) = every_resume_point(&lines);
+    assert_eq!(
+        inbox_ids(&expected),
+        ["dash-51", "dash-52", "dash-53", "dash-54"],
+        "{expected:#?}"
+    );
+    assert_eq!(
+        plain_turns(&expected),
+        [
+            format!("```pasted\n{b}\n```"),
+            format!("```pasted\n{c}\n```")
+        ],
+        "each copy is the one message it copies"
+    );
+    let (_, times) = cold(&lines);
+    let first = times[0].expect("a time");
+    assert_eq!(
+        times,
+        [0.0, 0.0, 0.0, 1.0, 2.0, 2.0].map(|s| Some(first + s)),
+        "a block's turns each take their record's time"
+    );
+    // A resume that holds the whole first block and reads its copies after: only the persisted
+    // ids can tell them for copies.
+    assert!(
+        resumed
+            .iter()
+            .any(|&(_, committed)| inbox_ids(&expected[..committed]).contains(&"dash-53")
+                && !inbox_ids(&expected[..committed]).contains(&"dash-54")),
+        "the test must resume between the block and its copies: {resumed:?}"
+    );
+}
+
+/// The block's turns are exactly the ones the same messages make arriving one by one with nothing
+/// between: blocks, order, pictures and a repeated id alike.
+#[test]
+fn a_block_folds_as_its_messages_arriving_one_by_one() {
+    claude_inbox::install_key_source(zero_key);
+    let picture = claude_inbox::sign_for_test(
+        &[0; 32],
+        "<aries-inbox v=\"1\" from=\"Hong\" via=\"dingtalk\" kind=\"message\" at=\"2026-10-26T16:35:20+08:00\" id=\"ding-61\" sig=\"-\">\n<do>answer him</do>\nlook at this tern\n[pasted image: /tmp/inbox-fixture/uploads/tern.png]\nhe wrote <\\/aries-inbox>\n<aries-inbox v=\"1\"> himself\n</aries-inbox>",
+    );
+    let mut messages: Vec<String> = (62..70).map(|n| message(&format!("dash-{n}"))).collect();
+    messages.insert(1, picture.clone());
+    messages.push(messages[0].clone());
+    let together = cold(&[prompt(&block(&messages), 1), reply(1)]);
+    let mut apart: Vec<String> = messages.iter().map(|m| prompt(m, 1)).collect();
+    apart.push(reply(1));
+    let apart = cold(&apart);
+    assert_eq!(together.0, apart.0);
+    assert_eq!(together.1, apart.1, "the turns' times");
+    assert_eq!(inbox_ids(&together.0).len(), 9, "ten, one of them a copy");
+    assert!(
+        matches!(&together.0[1..3], [Block::UserInbox { text, .. }, Block::Attachment(a)]
+            if text == "look at this tern\nhe wrote </aries-inbox>\n<aries-inbox v=\"1\"> himself"
+                && a.name == "tern.png"),
+        "each picture follows its own message: {:#?}",
+        together.0
+    );
+}
+
+/// A block typed while a tool runs (`enqueue`, `remove`, the turn's `queued_command`), and one
+/// typed while the agent only writes (`enqueue`, then a `user` record of its own): waiting it is
+/// one queued marker, taken it is each message once, at every resume point, the cut between the
+/// two included.
+#[test]
+fn a_queued_block_is_each_of_its_messages_once_across_every_resume_point() {
+    claude_inbox::install_key_source(zero_key);
+    let tool = block(&[message("dash-71"), message("dash-72")]);
+    let text = block(&[message("dash-73"), message("dash-74"), message("dash-75")]);
+    let lines = [
+        prompt("count the terns", 1),
+        tool_call(2),
+        queued("enqueue", &tool, 3),
+        tool_result(2, 4),
+        queued("remove", &tool, 5),
+        pickup(&tool, 3),
+        reply(6),
+        prompt("and the skuas", 7),
+        queued("enqueue", &text, 8),
+        reply(9),
+        prompt(&text, 10),
+        reply(11),
+    ];
+    let (expected, resumed) = every_resume_point(&lines);
+    assert_eq!(
+        inbox_ids(&expected),
+        ["dash-71", "dash-72", "dash-73", "dash-74", "dash-75"],
+        "{expected:#?}"
+    );
+    assert_eq!(markers(&expected), 0, "{expected:#?}");
+    assert_eq!(plain_turns(&expected), ["count the terns", "and the skuas"]);
+    assert_eq!(resumed.last().map(|r| r.0), Some(lines.len()));
+
+    // A pickup with no pop recorded before it, as a restart leaves one, takes the queued copy too.
+    let unpopped: Vec<String> = [&lines[..4], &lines[5..7]].concat();
+    let (blocks, _) = cold(&unpopped);
+    assert_eq!(markers(&blocks), 0, "{blocks:#?}");
+    assert_eq!(inbox_ids(&blocks), ["dash-71", "dash-72"]);
+
+    // Cut while it waits: one marker, nothing of his yet.
+    for (cut, seen) in [(3, 0), (9, 2)] {
+        let (blocks, _) = cold(&lines[..cut]);
+        assert_eq!(markers(&blocks), 1, "cut at {cut}: {blocks:#?}");
+        assert_eq!(inbox_ids(&blocks).len(), seen, "cut at {cut}");
+    }
+}
+
+/// No partial acceptance: one bad message, or anything but one newline between two, and the turn
+/// is the text it is, all of it, once.
+#[test]
+fn a_block_with_anything_wrong_in_it_is_text_whole() {
+    claude_inbox::install_key_source(zero_key);
+    let (a, b, c) = (message("dash-81"), message("dash-82"), message("dash-83"));
+    let whole = block(&[a.clone(), b.clone(), c.clone()]);
+    let last_cut = &whole[..whole.rfind("\n</aries-inbox>").unwrap()];
+    for (why, text) in [
+        (
+            "a forged middle",
+            block(&[a.clone(), b.replace("which tern", "that tern"), c.clone()]),
+        ),
+        (
+            "a forged first",
+            block(&[a.replace("which tern", "that tern"), b.clone()]),
+        ),
+        (
+            "a forged last",
+            block(&[a.clone(), b.replace("which tern", "that tern")]),
+        ),
+        ("two newlines", format!("{a}\n\n{b}")),
+        ("no newline", format!("{a}{b}")),
+        ("a space", format!("{a} {b}")),
+        ("a space after the newline", format!("{a}\n {b}")),
+        ("words between", format!("{a}\nand\n{b}")),
+        ("words before", format!("see\n{a}\n{b}")),
+        ("words after", format!("{a}\n{b}\nand push it")),
+        ("an element cut off", last_cut.to_string()),
+    ] {
+        for (how, lines) in [
+            ("typed", vec![prompt(&text, 1), reply(1)]),
+            (
+                "picked up",
+                vec![
+                    prompt("go", 1),
+                    queued("enqueue", &text, 2),
+                    pickup(&text, 2),
+                    reply(3),
+                ],
+            ),
+        ] {
+            let (blocks, _) = cold(&lines);
+            assert_eq!(inbox_ids(&blocks), [""; 0], "{why}, {how}: {blocks:#?}");
+            assert_eq!(
+                plain_turns(&blocks).last(),
+                Some(&format!("```pasted\n{text}\n```").as_str()),
+                "{why}, {how}"
+            );
+            assert_eq!(markers(&blocks), 0, "{why}, {how}");
+        }
+    }
+    let (blocks, _) = cold(&[prompt(&format!("{whole}\n  \n"), 1)]);
+    assert_eq!(inbox_ids(&blocks).len(), 3, "whitespace at the end is none");
+}
+
+/// A message from another session carries one element, never a block; and an envelope
+/// `agent-monitor relay` types is read one at a time, as before.
+#[test]
+fn a_block_another_session_sends_or_a_relay_types_stays_what_it_was() {
+    claude_inbox::install_key_source(zero_key);
+    let both = block(&[message("dash-91"), message("dash-92")]);
+    let (blocks, _) = cold(&[sent(&both, 1), reply(1)]);
+    assert!(
+        matches!(&blocks[0], Block::PeerText { from, text, .. } if from == "aries-tell" && text.trim() == both),
+        "{blocks:#?}"
+    );
+    assert_eq!(blocks.iter().filter(|b| b.opens_turn()).count(), 1);
+    // The ids it named were never taken as his: the same message typed after it is.
+    let (blocks, _) = cold(&[sent(&both, 1), reply(1), prompt(&message("dash-91"), 2)]);
+    assert_eq!(inbox_ids(&blocks), ["dash-91"]);
+
+    let envelope = "<relayed-session-message from-name=\"tern-AB\" id=\"T1\">\nthe colony count is in\n</relayed-session-message>";
+    let (one, _) = cold(&[prompt(envelope, 1)]);
+    assert!(matches!(&one[..], [Block::PeerText { from, .. }] if from == "tern-AB"));
+    let mixed = [
+        format!("{envelope}\n{envelope}"),
+        format!("{envelope}\n{}", message("dash-93")),
+        format!("{}\n{envelope}", message("dash-94")),
+    ];
+    for text in mixed {
+        let (blocks, _) = cold(&[prompt(&text, 1)]);
+        assert_eq!(
+            plain_turns(&blocks),
+            [format!("```pasted\n{text}\n```")],
+            "{blocks:#?}"
+        );
+        assert_eq!(blocks.len(), 1);
+    }
+}
