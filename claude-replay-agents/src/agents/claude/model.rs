@@ -19270,6 +19270,55 @@ mod tests {
         }
     }
 
+    /// #s1165: the Qoder app's `modelError` (client 1.1.102-hotfix.6), the structured cause beside a
+    /// failed answer's text, is known to the family's adapters (and the Qoder store's) and still
+    /// new on a Claude Code record. Removing the entry turns this red. The failure is drawn from
+    /// the record's text alone: the object's `kind` says `invalid_request` for a server that was
+    /// draining, which passes by itself, so it must never add the mark that a retry cannot fix it.
+    #[test]
+    fn model_error_is_known_to_the_family_but_new_to_claude_code() {
+        use crate::agents::qoderwork::discover::{
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
+        };
+        let line = r#"{"parentUuid":"u-s1165","isSidechain":false,"type":"assistant","isApiErrorMessage":true,"error":"unknown","errorDetails":"423 the nest box is closing","modelError":{"kind":"invalid_request","status":423,"providerSource":"qoder","causeCodes":["101400","423"]},"message":{"id":"m-s1165","role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: 423 the nest box is closing"}]},"uuid":"a-s1165","timestamp":"2026-12-21T13:44:49Z","sessionId":"s-s1165","version":"1.1.102-hotfix.6"}"#;
+        let failed: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            unknown_record_keys(&failed, "assistant", FAMILY_RECORD_KEYS),
+            Vec::<&str>::new(),
+            "for the family, a failed answer"
+        );
+        assert_eq!(
+            unknown_record_keys(&failed, "assistant", &[]),
+            vec!["modelError"],
+            "on a Claude Code record the key is new"
+        );
+        let (mut cwd, mut out) = (String::new(), Vec::new());
+        decode_line_known(
+            line,
+            &mut cwd,
+            &mut out,
+            FAMILY_RECORD_TYPES,
+            FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
+            FAMILY_SYSTEM_SUBTYPES,
+        );
+        let notes: Vec<_> = out
+            .into_iter()
+            .filter_map(|m| match m {
+                Message::SystemNote { text, kind } => Some((text, kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            vec![(
+                "API Error: 423 the nest box is closing".to_string(),
+                NoteKind::Failure
+            )],
+            "drawn as the failure its text names, with no mark from `modelError.kind`"
+        );
+    }
+
     /// #s377: the QoderWork family's `api_retry` folds, for the family's adapters (and the Qoder
     /// store's, #s468) alone, to the one failure note Claude Code's `api_error` folds to, in the
     /// same words; through Claude's own decoder it draws nothing and is still reported as a new
