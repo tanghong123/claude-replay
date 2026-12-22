@@ -9575,11 +9575,9 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     for m in m {
                         let queued = Some((&mut queue, &mut suppress));
                         match m {
-                            Message::QueueOp { content, .. } => pop_queued(
-                                &content.unwrap_or_default(),
-                                &mut queue,
-                                &mut suppress,
-                            ),
+                            Message::QueueOp { content, .. } => {
+                                pop_queued(&content.unwrap_or_default(), &mut queue, &mut suppress)
+                            }
                             Message::AccountNotice { .. } => {
                                 push_notice(m, &mut out, queued, &mut notice_ids)
                             }
@@ -13647,9 +13645,7 @@ mod tests {
             .collect();
         assert_eq!(
             turns,
-            [
-                "dash-i1", "dash-i2", "dash-m1", "dash-m2", "dash-a1", "copy", "dash-a2", "forged"
-            ],
+            ["dash-i1", "dash-i2", "dash-m1", "dash-m2", "dash-a1", "copy", "dash-a2", "forged"],
             "{streamed:#?}"
         );
         assert!(

@@ -455,8 +455,10 @@ fn a_block_is_each_of_its_messages_across_every_resume_point() {
     assert!(
         resumed
             .iter()
-            .any(|&(_, committed)| inbox_ids(&expected[..committed]).contains(&"dash-53")
-                && !inbox_ids(&expected[..committed]).contains(&"dash-54")),
+            .any(
+                |&(_, committed)| inbox_ids(&expected[..committed]).contains(&"dash-53")
+                    && !inbox_ids(&expected[..committed]).contains(&"dash-54")
+            ),
         "the test must resume between the block and its copies: {resumed:?}"
     );
 }

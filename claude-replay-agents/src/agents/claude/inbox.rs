@@ -487,14 +487,19 @@ pub(crate) mod tests {
             assert_eq!(all.len(), 2, "{turn:?}");
             for (v, element) in all.iter().zip([A, B]) {
                 let alone = verified(element).expect("alone");
-                assert_eq!(v.element, element, "the element as typed, nothing beside it");
+                assert_eq!(
+                    v.element, element,
+                    "the element as typed, nothing beside it"
+                );
                 assert_eq!(
                     (&v.words, &v.inbox, &v.images),
                     (&alone.words, &alone.inbox, &alone.images)
                 );
             }
         }
-        let ten: Vec<String> = (0..10).map(|n| signed(&format!("m{n}"), "a tern")).collect();
+        let ten: Vec<String> = (0..10)
+            .map(|n| signed(&format!("m{n}"), "a tern"))
+            .collect();
         let want: Vec<String> = (0..10).map(|n| format!("m{n}")).collect();
         assert_eq!(ids(&ten.join("\n")), Some(want));
         // The rule of the first id is the fold's: here a copy verifies like any other.

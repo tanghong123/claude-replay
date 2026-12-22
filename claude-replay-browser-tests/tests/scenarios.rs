@@ -31837,11 +31837,7 @@ fn scenario_a_block_of_relayed_messages_is_a_card_each(
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
     let (rows, card, words) = match surface {
-        Surface::Classic => (
-            "#turnlist .side-item",
-            "#stream .uturn.inbox",
-            ".uturn-md",
-        ),
+        Surface::Classic => ("#turnlist .side-item", "#stream .uturn.inbox", ".uturn-md"),
         Surface::AppShell => (
             "#navigatorTurns .outline-turn-row",
             ".turn.user.inbox",
