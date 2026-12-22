@@ -130,11 +130,22 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
-**An attachment type that is a generic envelope is known by its content** (#s452, #s991, #s1127).
-`critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm claims a record
-only when its content is the marker #s452 measured or the client's time-gap note
-(`is_time_gap_reminder`); any other content reports under the type's name, so a row for that name
-can mean new content under a type already known. The note has two wordings: #s991's
+**An attachment type that is a generic envelope is known by its content** (#s452, #s991, #s1127,
+#s1164). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm claims a
+record only when its content is the marker #s452 measured, the client's slow-command note
+(`SLOW_COMMAND_REMINDER`) or its time-gap note (`is_time_gap_reminder`); any other content reports
+under the type's name, so a row for that name can mean new content under a type already known.
+
+The slow-command note (#s1164, Claude Code 2.1.354) is one fixed text telling the model to make slow
+commands finish sooner, on a record that also carries `slowTurn: true`. Measured on denali,
+2026-12-22: 24 records in 5 transcripts, one text. It names no command, no duration and nothing of
+the session, so it draws nothing. It is known by its whole text, never a prefix and never by
+`slowTurn`, so a reworded note reports. The sweep does not watch an attachment's keys: the same text
+with `slowTurn` false, or `slowTurn` on another known type, passes in silence. Whether to draw a note
+that names a command, a duration or anything of the session is the owner's question, once one is met.
+The case, over the real binary: `the_slow_turn_note_is_known_by_its_whole_text`.
+
+The time-gap note has two wordings: #s991's
 "N minutes passed between your tool call and these results. The current time is N minutes later
 than when you made the call." (2.1.340 on), and 2.1.353's "These results are from just now. Any
 time that you saw as current before you made the call is now N minutes in the past." Both take
