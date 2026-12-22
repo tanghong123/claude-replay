@@ -150,7 +150,7 @@ may render is `<state>/render-policy.json`; what leaves the machine may have its
   shell that failed to LINK passed every static gate and was caught only here. Everything is
   `#[ignore]`d; the gate is
   `cargo build --release -p claude-monitor --features claude-monitor/codex-native && cargo test -p claude-replay-browser-tests -- --ignored --skip known_red`
-  (a local Chrome; CI runs the same split into five `browser` legs on separate runners, #s448, whose one result is the check `browser (real Chrome)`).
+  (a local Chrome; CI shares the same cases out over the `browser` legs, `scripts/browser-leg.sh`, whose one result is the check `browser (real Chrome)`).
   The suite runs on Linux (`scripts/browser-suite.sh`). A Mac runs only the cases with a macOS
   half (`scripts/browser-mac-only.sh`): once a day on main (#s837), and for a change to
   macOS-specific code. Writing a case, the harness and its hazards: `docs/notes/browser-tests.md`.

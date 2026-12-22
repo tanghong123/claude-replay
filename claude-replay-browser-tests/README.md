@@ -8,8 +8,8 @@ cargo build --release -p claude-monitor --features claude-monitor/codex-native
 cargo test -p claude-replay-browser-tests -- --ignored --skip known_red
 ```
 
-It needs a local Chrome (headless_chrome finds it on PATH). CI runs the same command in its
-`browser` job.
+It needs a local Chrome (headless_chrome finds it on PATH). CI runs the same cases in
+its `browser` job, shared out over several runners (`scripts/browser-leg.sh`).
 
 ## Layout
 

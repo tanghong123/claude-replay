@@ -86,7 +86,12 @@ OUTSIDE `default-members` — its `headless_chrome` dep is the heaviest thing th
 compiles, so the LOCAL root gates (`cargo test`, `cargo clippy --all-targets`) never resolve
 it; CI's `cargo test --all` compiles it, its clippy step lints it with `--all` (#318), and the
 `browser` job runs it (its one result, `browser (real Chrome)`, is a required check on main
-since 2026-11-30, Hong's choice on #s787 after #s770 measured it). Read Chrome's console
+since 2026-11-30, Hong's choice on #s787 after #s770 measured it). The job has eight legs, each on
+a runner of its own and each `scripts/browser-leg.sh <index> <count>` (#s1171): a leg lists the
+whole suite, sorts it by binary and name and takes every eighth case from its index, so the legs
+stay even as files grow, and a new case or file runs in exactly one. It fails when a listing fails
+or a binary ran another number of cases than it was handed. `--list` prints a leg's share and runs
+nothing (`scripts/browser-leg.sh --list 3 8`), which tells you the leg a case is in. Read Chrome's console
 before diagnosing a "timed out waiting for …" on a shell:
 `chrome --headless=new --enable-logging=stderr --v=0 <url>` prints `CONSOLE … Uncaught …`.
 **The width study (#s517)** is a study, not a gate: `cargo run -p claude-replay-browser-tests
