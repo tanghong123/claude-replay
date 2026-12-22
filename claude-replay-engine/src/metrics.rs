@@ -2361,6 +2361,9 @@ mod price_tests {
             ("gpt-5.6-luna", p("0.2", "0.25", "0.02", "1.2")),
             // Priced before first use (#s379): the Cyber table's 30m write is the write rate.
             ("gpt-6-cyber", p("20", "25", "2", "100")),
+            // Priced before first use (#s1166), as Codex writes the id and as the catalog does.
+            ("gpt-6.2-cyber", p("40", "50", "2", "200")),
+            ("gpt-6-2-cyber", p("40", "50", "2", "200")),
             ("gpt-5.6-cyber", p("12.5", "15.625", "1.25", "75")),
             ("gpt-daybreak-red-latest", p("12.5", "15.625", "1.25", "75")),
             // Listed with no cache-write rate, so it no longer shares gpt-5.6-cyber's row. The
@@ -3116,6 +3119,47 @@ mod request_pricing_tests {
                 (cost.unwrap() - 244.0).abs() < 1e-10 && estimated,
                 "{tier:?}: no tier rule, long standard rates, an estimate"
             );
+        }
+    }
+
+    /// #s1166: gpt-6.2-cyber, priced before first use from the pricing page's Cyber table and its
+    /// model page (both read raw 2026-12-22T03:45Z, and they agree): $40 / $50 30m write / $2
+    /// cached / $200, and over 272K input tokens $80 / $100 / $4 / $300, the rule every
+    /// long-context OpenAI row follows. A row of its own: its cached input is 0.05x the input
+    /// where gpt-6-cyber's is 0.1x. No tier table lists it, so a Fast, Flex, Batch or Ultrafast
+    /// request prices at standard, as an estimate.
+    #[test]
+    fn gpt_6_2_cyber_prices_through_its_own_row() {
+        let table = PriceTable::default();
+        let tokens = TokenCounts {
+            input: 1_000_000,
+            cache_creation: 1_000_000,
+            cache_read: 1_000_000,
+            output: 1_000_000,
+            ..Default::default()
+        };
+        let short = 40.0 + 50.0 + 2.0 + 200.0;
+        let long = 80.0 + 100.0 + 4.0 + 300.0;
+        for (is_long, standard) in [(false, short), (true, long)] {
+            for (tier, estimate) in [
+                (ServiceTier::Standard, false),
+                (ServiceTier::Fast, true),
+                (ServiceTier::Flex, true),
+                (ServiceTier::Batch, true),
+                (ServiceTier::Ultrafast, true),
+            ] {
+                let class = RequestPricing {
+                    tier,
+                    long_context: Some(is_long),
+                    tier_confirmed: true,
+                };
+                let (cost, estimated) = class.cost_with(&table, "gpt-6.2-cyber", tokens);
+                assert!(
+                    (cost.unwrap() - standard).abs() < 1e-10,
+                    "{tier:?} long={is_long}: {cost:?}"
+                );
+                assert_eq!(estimated, estimate, "{tier:?} long={is_long}");
+            }
         }
     }
 
