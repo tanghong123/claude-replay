@@ -2600,6 +2600,16 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `interruptedByShutdown`, named in the `toolDenialBeforeRun` comment above and left
             // out of this list on purpose, so it keeps reporting as its own row.
             "interruptedByCancel",
+            // #s1195 (client 2.1.354): `true` on an interrupt marker the system caused, though the
+            // marker's own line still says the user did. Measured 2026-12-22 on diablo: 1 record,
+            // the last of a sub-agent's transcript, 20 ms after the session that started it called
+            // TaskStop. The 4 earlier markers in sub-agents there, from clients without the key,
+            // each follow such a call too; the 23 in main sessions carry no such key. Known only on
+            // a sub-agent's marker (`system_interrupt_as_measured`): every prompt in that transcript
+            // is the starting session's, so its page's "user" is that session. Unread. REVISIT: on
+            // a main session's marker it reports, since there the page would say the person
+            // interrupted when the client did, a RENDER question for the owner.
+            INTERRUPTED_BY_SYSTEM,
             "sourceToolUseID",
             // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
             // body (`isMeta`, `turnCompanion` true, text opening "Base directory for this skill:"),
@@ -3366,8 +3376,32 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
+        INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
         _ => true,
     }
+}
+
+/// An interrupt marker's word that the system, not the user, cut the turn off (#s1195).
+const INTERRUPTED_BY_SYSTEM: &str = "interruptedBySystem";
+
+/// Whether an `interruptedBySystem` is as measured (#s1195, Claude Code 2.1.354): `true`, in a
+/// sub-agent's transcript, on a record that is one of the client's two interrupt lines and nothing
+/// else.
+fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
+    let text = match record
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    {
+        Some([only]) => only.get("text").and_then(Value::as_str),
+        _ => None,
+    };
+    x.as_bool() == Some(true)
+        && record.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        && matches!(
+            text,
+            Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+        )
 }
 
 /// What the client told the model when it refused a call (#s1185).
@@ -23980,13 +24014,15 @@ mod tests {
         // `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`
         // (#s1113), `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
         // (#s1115), `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
-        // (#s1125, a Bash result's one string text) and
-        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's).
+        // (#s1125, a Bash result's one string text),
+        // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's) and
+        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
             TOOL_RESULT_FOR_CLAUDE,
             TOOL_REFUSAL,
+            INTERRUPTED_BY_SYSTEM,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
@@ -24313,6 +24349,56 @@ mod tests {
             vec!["interruptedByShutdown"],
             "its sibling is left out on purpose and still reports"
         );
+    }
+
+    /// #s1195: `interruptedBySystem` is known on a sub-agent's interrupt marker, where client
+    /// 2.1.354 was met writing it, and reports anywhere else: above all in a main session, whose
+    /// page would say the person interrupted.
+    #[test]
+    fn an_interrupt_by_the_system_is_known_only_in_a_sub_agent() {
+        const FOR_TOOL: &str = "[Request interrupted by user for tool use]";
+        let said = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let record = |flag: Value, sidechain: bool, content: Vec<Value>| {
+            serde_json::json!({"type": "user", "isSidechain": sidechain, "rowSource": "harness",
+                "interruptedBySystem": flag, "message": {"role": "user", "content": content}})
+        };
+        let yes = || Value::Bool(true);
+        for text in [FOR_TOOL, "[Request interrupted by user]"] {
+            assert_eq!(
+                unknown_record_keys(&record(yes(), true, vec![said(text)]), "user", &[]),
+                Vec::<&str>::new(),
+                "{text}"
+            );
+        }
+        for (flag, sidechain, content, why) in [
+            (yes(), false, vec![said(FOR_TOOL)], "in a main session"),
+            (
+                Value::Bool(false),
+                true,
+                vec![said(FOR_TOOL)],
+                "another value",
+            ),
+            (yes(), true, vec![said("Count the eggs.")], "not a marker"),
+            (
+                yes(),
+                true,
+                vec![said("[Request interrupted by user] and more")],
+                "more than the marker's line",
+            ),
+            (
+                yes(),
+                true,
+                vec![said(FOR_TOOL), said("Count the eggs.")],
+                "words beside the marker",
+            ),
+            (yes(), true, vec![], "nothing said"),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record(flag, sidechain, content), "user", &[]),
+                ["interruptedBySystem"],
+                "{why}"
+            );
+        }
     }
 
     /// #s571: client 2.1.327's stop hook summary carries `failedHookErrorIndexes`, which is known
