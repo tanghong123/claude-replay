@@ -2458,12 +2458,13 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // an exit line ("Exit code 137" on all five), three line breaks and the client's note
             // that it killed the command while shutting down (`KILLED_AT_SHUTDOWN`, the same
             // words in the 2.1.351 to 2.1.353 bundles); `toolUseResult` is that text behind
-            // "Error: ". The key is a list of one string, the note with its three line breaks,
-            // the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it. READ
-            // (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
+            // "Error: ". On these five the key is a list of one string, the note with its three
+            // line breaks, the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it.
+            // READ (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
             // while it ran (#s949): its exit code is the kill's, and it may be half done. Its
-            // timing is known, since it ran until it was killed. Known only in that shape, by the
-            // same test, so another string reports and the call reads as before. The bundles
+            // timing is known, since it ran until it was killed. Known only as that test reads it,
+            // which since #s1152 (below) takes the note behind two line breaks as well as three,
+            // so another string reports and the call reads as before. The bundles
             // hold the key's name in their string table only, so what else the client may write
             // into it was not read. Five lines after each record, an `api-request-blob` (the
             // sub-agent's next message as sent, after a resume on 2.1.353) holds the same exit
