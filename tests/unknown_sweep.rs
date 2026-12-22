@@ -119,6 +119,141 @@ fn a_new_top_level_key_is_reported_and_a_known_one_is_not() {
     assert_eq!(rows[0]["example"], SID);
 }
 
+/// #s1164: the note Claude Code 2.1.354 writes the model after a slow command, whole: one fixed
+/// client text, copied by a script from a real record. A copy of its own, so the case also holds
+/// the adapter's.
+const SLOW_NOTE: &str = "\
+    One of your commands was slow. From now on, make slow commands finish sooner. Still run \
+    every test and check you normally would, just as often, including the slow ones. Split \
+    slow commands, such as test suites, into parts that don't depend on each other and run \
+    them at the same time in one tool call. When you write a script to check or measure \
+    something, make it finish in about a minute, unless you need a longer run to get a \
+    reliable answer. Don't save time in a way that could overload the computer, damage the \
+    user's project, or make the results less reliable. Before deleting something you didn't \
+    create, look at what it contains, and ask first if it holds anything the user didn't \
+    mention. Still ask for authorization when you normally would, and keep working if the \
+    user asked you to.";
+
+/// A Claude store under `root` whose one session makes a Bash call and answers after it, with one
+/// `critical_system_reminder` per `notes` between the result and the answer, as 2.1.354 writes it.
+fn store_with_slow_turn_notes(root: &Path, notes: &[&str]) -> PathBuf {
+    let project = root.join("claude").join("-work-elsewhere");
+    std::fs::create_dir_all(&project).unwrap();
+    let record = |uuid: &str, parent: Option<&str>, more: serde_json::Value| {
+        let mut r = serde_json::json!({
+            "cwd": "/work/elsewhere", "sessionId": SID, "version": "2.1.354", "uuid": uuid,
+            "parentUuid": parent, "isSidechain": false, "timestamp": "2026-12-22T01:00:00.000Z",
+        });
+        r.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        r.to_string()
+    };
+    let mut lines = vec![
+        record(
+            "u1",
+            None,
+            serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "tally the plover counts"}}),
+        ),
+        record(
+            "a1",
+            Some("u1"),
+            serde_json::json!({"type": "assistant", "message": {"id": "m1", "role": "assistant",
+                "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_s1",
+                "name": "Bash", "input": {"command": "./tally"}}]}}),
+        ),
+        record(
+            "r1",
+            Some("a1"),
+            serde_json::json!({"type": "user", "message": {"role": "user", "content":
+                [{"type": "tool_result", "tool_use_id": "toolu_s1", "content": "41"}]}}),
+        ),
+    ];
+    for (i, note) in notes.iter().enumerate() {
+        lines.push(record(
+            &format!("n{i}"),
+            Some("r1"),
+            serde_json::json!({"type": "attachment",
+                "attachment": {"type": "critical_system_reminder", "onlyAsSystemMessage": true,
+                    "slowTurn": true, "content": note},
+                "rendered": [{"content": format!("<system-reminder>{note}</system-reminder>")}],
+                "renderedRole": "system"}),
+        ));
+    }
+    lines.push(record(
+        "a2",
+        Some("r1"),
+        serde_json::json!({"type": "assistant", "message": {"id": "m2", "role": "assistant",
+            "content": [{"type": "text", "text": "The counts are in."}]}}),
+    ));
+    let path = project.join(format!("{SID}.jsonl"));
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    path
+}
+
+/// #s1164: a `critical_system_reminder` holding the client's slow-command note is known by its
+/// WHOLE text: not reported, and the session draws exactly what it draws without the record. The
+/// same record with the text changed anywhere, its `slowTurn` still true, is reported each time
+/// and draws nothing either. Here rather than beside the type's unit case, whose example and
+/// counts in the process-wide registry a second case would race.
+///
+/// Dropping the text from the attachment arm turns the first half red; matching a prefix of it, or
+/// `slowTurn` alone, or listing the type in `ATTACHMENT_TYPES_KNOWN`, turns the second.
+#[test]
+fn the_slow_turn_note_is_known_by_its_whole_text() {
+    let drawn = |root: &Path, path: &Path| {
+        let (out, err, ok) = run(
+            root,
+            root,
+            &[path.to_str().unwrap(), "--dump", "-", "--json", "--full"],
+        );
+        assert!(ok, "{err}");
+        assert!(out.contains("The counts are in."), "{out}");
+        out
+    };
+    let bare = scratch("slow-turn-bare");
+    let without = drawn(&bare, &store_with_slow_turn_notes(&bare, &[]));
+
+    let root = scratch("slow-turn");
+    let path = store_with_slow_turn_notes(&root, &[SLOW_NOTE]);
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 1 transcript"), "{err}");
+    assert_eq!(out, "", "the note is known");
+    assert_eq!(drawn(&root, &path), without, "and draws nothing");
+
+    let opening = SLOW_NOTE.split_once(" Still ").unwrap().0;
+    let changed = [
+        // Its first two sentences alone, the whole with more after or before it, and one short.
+        opening.to_string(),
+        format!("{SLOW_NOTE} And more."),
+        format!("First. {SLOW_NOTE}"),
+        SLOW_NOTE.strip_suffix('.').unwrap().to_string(),
+        // A word changed in the middle, and a text that names the command and its time.
+        SLOW_NOTE.replacen("about a minute", "about an hour", 1),
+        SLOW_NOTE.replacen("One of your commands was", "./tally took 17 s, which is", 1),
+        String::new(),
+    ];
+    let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+    assert!(!changed.contains(&SLOW_NOTE), "each one is changed");
+    let root = scratch("slow-turn-changed");
+    let path = store_with_slow_turn_notes(&root, &changed);
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    let rows = rows(&out);
+    assert_eq!(rows.len(), 1, "{out}");
+    assert_eq!(rows[0]["where"], "attachment.type");
+    assert_eq!(rows[0]["name"], "critical_system_reminder");
+    assert_eq!(rows[0]["count"], changed.len(), "every changed text: {out}");
+    assert_eq!(rows[0]["version"], "2.1.354");
+    assert_eq!(
+        drawn(&root, &path),
+        without,
+        "reported, and still not drawn"
+    );
+}
+
 /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
 /// `assistant.usage.<key>`; the known keys beside it, and a null `fallback_credit`, are not.
 #[test]

@@ -275,8 +275,23 @@ fn a_call_whose_session_ended_under_it_is_cancelled_across_every_resume_point() 
 /// Cancelled with its timing known from a cold fold and from every resume point, never Failed.
 #[test]
 fn a_command_killed_at_shutdown_is_cancelled_across_every_resume_point() {
-    let note = "\n\n\nThis command was cut off: it was killed while Claude Code was shutting down, so any exit code comes from the kill, not from the command. It will not be rerun automatically and may be half done. Check what it completed before you continue or rerun it. If it could have brought the machine down, for example by using too much memory, do the work another way.";
-    let text = format!("Exit code 137{note}");
+    killed_at_shutdown_across_resumes("Exit code 137", "\n\n\n");
+}
+
+/// #s1172: so does one that printed output before it was killed, whose note follows that output
+/// behind two line breaks, not three (#s1152, Claude Code 2.1.353).
+#[test]
+fn a_command_killed_at_shutdown_after_output_is_cancelled_across_every_resume_point() {
+    killed_at_shutdown_across_resumes("Exit code 137\nrunning 4 tests\ntest first ... ok", "\n\n");
+}
+
+/// Two calls whose result is `before`, then `breaks` and the client's shutdown note, the key
+/// holding the note behind the same breaks: Cancelled at every resume point, their timing known
+/// and their text kept.
+fn killed_at_shutdown_across_resumes(before: &str, breaks: &str) {
+    let words = "This command was cut off: it was killed while Claude Code was shutting down, so any exit code comes from the kill, not from the command. It will not be rerun automatically and may be half done. Check what it completed before you continue or rerun it. If it could have brought the machine down, for example by using too much memory, do the work another way.";
+    let note = format!("{breaks}{words}");
+    let text = format!("{before}{note}");
     let keys = json!({"toolResultForClaude": [note], "sandboxed": false});
     let tur = format!("Error: {text}");
     let [a1, a2] = refused("b1", 2, &text, &tur, keys.clone());
@@ -312,6 +327,14 @@ fn a_command_killed_at_shutdown_is_cancelled_across_every_resume_point() {
     let mut unknown = Vec::new();
     timing_unknown(&expected, &mut unknown);
     assert_eq!(unknown, [false, false], "{expected:#?}");
+    for (_, output) in calls(&expected) {
+        assert!(
+            output
+                .as_deref()
+                .is_some_and(|o| o.contains(before) && o.contains(words)),
+            "the call keeps its output and the client's words: {output:?}"
+        );
+    }
     assert!(
         resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
         "the test must resume after the first killed call committed: {resumed:?}"

@@ -2300,6 +2300,8 @@ mod price_tests {
             ("claude-mythos-5-2", p("8", "10", "0.2", "40")),
             ("claude-fable-5-1", p("10", "12.5", "0.25", "50")),
             ("claude-mythos-5", p("10", "12.5", "1", "50")),
+            ("claude-opus-5-6", p("4", "5", "0.2", "20")),
+            ("claude-opus-5.6", p("4", "5", "0.2", "20")),
             ("claude-opus-5-5", p("4", "5", "0.2", "20")),
             ("claude-opus-5.5", p("4", "5", "0.2", "20")),
             ("claude-opus-5", p("5", "6.25", "0.5", "25")),
@@ -2310,6 +2312,8 @@ mod price_tests {
                 p("15", "18.75", "1.5", "75"),
             ),
             ("claude-sonnet-5", p("2", "2.5", "0.2", "10")),
+            ("claude-sonnet-5-6", p("2", "2.5", "0.1", "10")),
+            ("claude-sonnet-5.6", p("2", "2.5", "0.1", "10")),
             ("claude-sonnet-5-5", p("2", "2.5", "0.1", "10")),
             ("claude-sonnet-5.5", p("2", "2.5", "0.1", "10")),
             // The standard rates; over 100,000 prompt tokens 5x (#s47, `long_prompt_tests`).
@@ -2361,6 +2365,9 @@ mod price_tests {
             ("gpt-5.6-luna", p("0.2", "0.25", "0.02", "1.2")),
             // Priced before first use (#s379): the Cyber table's 30m write is the write rate.
             ("gpt-6-cyber", p("20", "25", "2", "100")),
+            // Priced before first use (#s1166), as Codex writes the id and as the catalog does.
+            ("gpt-6.2-cyber", p("40", "50", "2", "200")),
+            ("gpt-6-2-cyber", p("40", "50", "2", "200")),
             ("gpt-5.6-cyber", p("12.5", "15.625", "1.25", "75")),
             ("gpt-daybreak-red-latest", p("12.5", "15.625", "1.25", "75")),
             // Listed with no cache-write rate, so it no longer shares gpt-5.6-cyber's row. The
@@ -3119,12 +3126,55 @@ mod request_pricing_tests {
         }
     }
 
+    /// #s1166: gpt-6.2-cyber, priced before first use from the pricing page's Cyber table and its
+    /// model page (both read raw 2026-12-22T03:45Z, and they agree): $40 / $50 30m write / $2
+    /// cached / $200, and over 272K input tokens $80 / $100 / $4 / $300, the rule every
+    /// long-context OpenAI row follows. A row of its own: its cached input is 0.05x the input
+    /// where gpt-6-cyber's is 0.1x. No tier table lists it, so a Fast, Flex, Batch or Ultrafast
+    /// request prices at standard, as an estimate.
+    #[test]
+    fn gpt_6_2_cyber_prices_through_its_own_row() {
+        let table = PriceTable::default();
+        let tokens = TokenCounts {
+            input: 1_000_000,
+            cache_creation: 1_000_000,
+            cache_read: 1_000_000,
+            output: 1_000_000,
+            ..Default::default()
+        };
+        let short = 40.0 + 50.0 + 2.0 + 200.0;
+        let long = 80.0 + 100.0 + 4.0 + 300.0;
+        for (is_long, standard) in [(false, short), (true, long)] {
+            for (tier, estimate) in [
+                (ServiceTier::Standard, false),
+                (ServiceTier::Fast, true),
+                (ServiceTier::Flex, true),
+                (ServiceTier::Batch, true),
+                (ServiceTier::Ultrafast, true),
+            ] {
+                let class = RequestPricing {
+                    tier,
+                    long_context: Some(is_long),
+                    tier_confirmed: true,
+                };
+                let (cost, estimated) = class.cost_with(&table, "gpt-6.2-cyber", tokens);
+                assert!(
+                    (cost.unwrap() - standard).abs() < 1e-10,
+                    "{tier:?} long={is_long}: {cost:?}"
+                );
+                assert_eq!(estimated, estimate, "{tier:?} long={is_long}");
+            }
+        }
+    }
+
     /// #s78, Anthropic fast mode (the pricing page's Fast mode pricing section, read raw
     /// 2026-10-10): Opus 5.5 at $8 / $40 against $4 / $20, Opus 5 and Opus 4.8 at $10 / $50
     /// against $5 / $25, and since #s445 (read 2026-11-10) Fable 5.2 and Mythos 5.2 at $16 / $80
-    /// against $8 / $40, the caching multipliers on top — 2x on every class, across the whole
-    /// context window. Opus 4.7, 4.6 and 4.5 share Opus 4.8's standard rates but no fast rule: a
-    /// Fast request there prices at standard, as an estimate. `prices_fast` says which is which.
+    /// against $8 / $40, and since #s1156 (read 2026-12-21) Opus 5.6 at $8 / $40 against $4 / $20,
+    /// the caching multipliers on top — 2x on every class, across the whole context window. Opus
+    /// 4.7, 4.6 and 4.5 share Opus 4.8's standard rates but no fast rule, and Sonnet 5.6 has none
+    /// either: a Fast request there prices at standard, as an estimate. `prices_fast` says which
+    /// is which.
     #[test]
     fn fast_mode_is_twice_standard_where_the_page_offers_it() {
         let table = PriceTable::default();
@@ -3147,6 +3197,7 @@ mod request_pricing_tests {
         for (model, standard_usd) in [
             ("claude-fable-5-2", 8.0 + 10.0 + 0.2 + 40.0),
             ("claude-mythos-5-2", 8.0 + 10.0 + 0.2 + 40.0),
+            ("claude-opus-5-6", 4.0 + 5.0 + 0.2 + 20.0),
             ("claude-opus-5-5", 4.0 + 5.0 + 0.2 + 20.0),
             ("claude-opus-5", 5.0 + 6.25 + 0.5 + 25.0),
             ("claude-opus-4-8", 5.0 + 6.25 + 0.5 + 25.0),
@@ -3164,11 +3215,16 @@ mod request_pricing_tests {
                 "{model}: fast {f:?}"
             );
         }
-        for model in ["claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5"] {
+        for (model, standard_usd) in [
+            ("claude-opus-4-7", 36.75),
+            ("claude-opus-4-6", 36.75),
+            ("claude-opus-4-5", 36.75),
+            ("claude-sonnet-5-6", 2.0 + 2.5 + 0.1 + 10.0),
+        ] {
             assert!(!prices_fast(model), "{model}");
             let (f, _) = fast.cost_with(&table, model, tokens);
             assert!(
-                (f.unwrap() - 36.75).abs() < 1e-9,
+                (f.unwrap() - standard_usd).abs() < 1e-9,
                 "{model}: no fast rule, standard rates"
             );
         }
@@ -3738,7 +3794,7 @@ mod cache_1h_tests {
                 20.0,
             ),
             (&["claude-fable-5-2", "claude-mythos-5-2"], 16.0),
-            (&["claude-opus-5-5"], 8.0),
+            (&["claude-opus-5-6", "claude-opus-5-5"], 8.0),
             (
                 &[
                     "claude-opus-5",
@@ -3750,7 +3806,10 @@ mod cache_1h_tests {
                 10.0,
             ),
             (&["claude-opus-4-1", "claude-opus-4"], 30.0),
-            (&["claude-sonnet-5-5", "claude-sonnet-5"], 4.0),
+            (
+                &["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"],
+                4.0,
+            ),
             (
                 &["claude-sonnet-4-6", "claude-sonnet-4-5", "claude-sonnet-4"],
                 6.0,

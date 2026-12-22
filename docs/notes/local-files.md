@@ -39,9 +39,10 @@ worktree counts at all, and the listed folders still open (#s1143): the guard fa
 case that opens a worktree gives `sig::with_home` a scratch home. Cases that give none read the
 process's own (the refusals outside the worktree rule);
 `the_home_folder_is_the_processs_own_resolved` is the one that checks it, and
-`a_linked_home_is_read_as_the_folder_it_reaches` holds that read to resolving a linked `$HOME`
-(#s1148). A `.git` that is a link to a real worktree's counts for nothing either (review #s1136):
-read through, a link in `~/.ssh` borrowed the worktree's record and opened the keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
+`a_linked_home_is_read_as_the_folder_it_reaches` holds `home_from`, which that read goes through, to
+resolving a linked `$HOME` (#s1148). A `.git` that is a link to a real worktree's counts for nothing
+either (review #s1136): read through, a link in `~/.ssh` borrowed the worktree's record and opened
+the keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
 `RECORD_SCHEMA` 42 drew the cached pages again.
 Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
@@ -120,7 +121,7 @@ carries it (an `Edit`, a `Read`, another `Write`); a call naming it before the `
 declined `Write`, one whose result does not say `create` (or is marked an error though it does), a
 file the session only edited and one a shell command wrote carry nothing. The
 adapter says which calls name a file, which may create one and what their result says when they
-did (`Shaping::file_call`; Codex's patch tool is #s1139). The Qoder family, which writes Claude's
+did (`Shaping::file_call`). The Qoder family, which writes Claude's
 format, is left out (`QODER_SHAPING`): its stores were not measured. The fold keeps the created
 paths and the meta stream carries the committed ones (`created_files`), and `FOLD_VERSION` 149 and
 `RECORD_SCHEMA` 43 made the caches again. A path named in prose opens from the best offer a head made for it
@@ -142,6 +143,37 @@ point, the full parse, a cache from before the field, the QoderWork family marki
 `a_file_the_session_created_is_stamped_as_created`, the links in
 `a_mentioned_file_is_served_under_the_allowlist_ceiling` and the moved copy in
 `remap_reveal_follows_a_moved_repo_to_its_live_location`.
+
+**A file a Codex patch added counts the same way** (#s1139, `claude-replay-agents/tests/own_files_codex.rs`
+and `a_file_a_codex_patch_added_is_stamped_as_created`). From 0.147 on Codex records a finished
+patch as a `FileChange` item, which the adapter draws as one edit per file; after each file it
+ADDED it writes an empty result only the fold reads (`FILE_ADDED`), and that is what creates the
+file. One difference from Claude: Codex's "Add File" silently replaces a file already there, and its
+record looks the same either way (its source at 0.147, 0.160 and 0.174: the patch knows the
+overwritten content and drops it, and the turn's diff is not saved). Hong chose to count every file
+Codex added all the same (#s1160): what it wrote is whole in the transcript, what it replaced is
+gone. Nothing is created by a patch that failed, was declined, was rejected or carries no status; by
+an update, a move (where the file went is not the session's) or a delete; by a path that is not
+absolute (it is relative to the patch's own folder, which may not be the session's) or that holds a
+line break (the card's header line would name another file); or by a patch run on another machine.
+Clients from 2026-12-20 on record on the patch where it ran (`environment_cwd`). An older one does
+not, so its patch counts only while the session is known to have this machine alone, whose id is
+`local` (`Machines`). That is what its `world_state` records say: a whole one names every machine by
+id, and one after it names what changed, so a partial record says which there are only after a whole
+one in the same transcript. Silence creates nothing: a fork that points at its parent's transcript
+(`history_base`), where the parent's other machine goes unsaid until a whole record comes, and a
+session whose environment context is off. Nor does anything such a client adds once another machine
+is named, there or in a patch's own text (`*** Environment ID: `), not even a file it added here: its
+record cannot say which is which. A machine is named in a `world_state` record by id, or by name in
+the `roster` that a feature of 0.178, off by default, writes beside an empty map (#s1181). All 26
+sessions from 0.145 on across the three Macs name this one alone. Known gaps, where a file Codex
+added here still doesn't open: a session from before 0.147, whose patch is one call with only prose
+to say it worked; and, by a client from 0.147 to 2026-12-20, a fork that points at its parent's
+transcript, until its first whole record; a session whose environment context is off; and one whose
+records hold only a roster, `local` alone in it included, since its names can be aliases. The marks
+came with `FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built no Codex
+session on the three Macs (74) held such a record, so it rests on Codex's source and hand-written
+cases.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file

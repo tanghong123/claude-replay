@@ -187,6 +187,22 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // #s784 to weigh. REVISIT: more than one id (several summarization calls in one compaction,
     // which the fold counts as one call), or the key on a record other than `compact_boundary`.
     "modelRequestIds",
+    // #s1165 (the Qoder desktop app, client 1.1.102-hotfix.6, measured 2026-12-22 on denali over
+    // that box's whole Qoder store): the structured cause of a failed answer, on the
+    // `isApiErrorMessage` record beside `error` ("unknown") and `errorDetails`: an object of four
+    // keys, `{kind: "invalid_request", status: 423, providerSource: "qoder", causeCodes:
+    // ["101400", "423"]}`. Met on ONE record, in a main session. Unread: the record's own text,
+    // which the page draws as the failure note, already names the status and the cause (a server
+    // that was draining), and the rest is the provider's bookkeeping. `kind` in particular must
+    // not reach `retry_cannot_fix`: it says `invalid_request` here for a failure that passes by
+    // itself. Kept to the family's list, so a Claude Code record carrying it is still news.
+    // REVISIT: (1) a failure a retry cannot fix (billing, credits, quota) whose class is only in
+    // `kind` while `error` says "unknown": `retry_cannot_fix` reads `resendCannotCure` and `error`
+    // "billing_error" alone, so the page would lose the mark the owner chose on #s483 (#s484);
+    // (2) a record whose text is empty or names no cause, where this would be the only cause left;
+    // (3) the key on a record not flagged `isApiErrorMessage`; (4) a new key inside the object,
+    // which this census of top-level keys does not see.
+    "modelError",
 ];
 
 /// The keys the family writes inside an answer's `message.usage` beyond Claude Code's own (#s882),

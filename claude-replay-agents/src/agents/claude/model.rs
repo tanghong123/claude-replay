@@ -1708,11 +1708,40 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// aries-black, with this content every time: a self-closing marker the client tells the MODEL,
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
-/// attachment arm claims a record only when its content is exactly this marker, or the time-gap
-/// sentence below (`is_time_gap_reminder`), and any other content under the type still reaches the
-/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these two, or
-/// the record in a main transcript with something a reader would want named.
+/// attachment arm claims a record only when its content is exactly this marker, the slow-command
+/// note (`SLOW_COMMAND_REMINDER`) or the time-gap sentence (`is_time_gap_reminder`) below, and any
+/// other content under the type still reaches the unknown sweep. REVISIT (a RENDER question for
+/// the owner): a content other than these three, or the record in a main transcript with something
+/// a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
+
+/// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
+/// client text telling the MODEL that one of its commands was slow and how to make the next ones
+/// finish sooner. The record is `{type, onlyAsSystemMessage: true, slowTurn: true, content}`
+/// (`slowTurn` is new; the marker's and the time-gap note's records have no such key), with
+/// `rendered` and `renderedRole: system` as for the marker. Measured on denali, 2026-12-22: 24
+/// records in 5 transcripts, none on a sidechain, the text the same in every one. It names no
+/// command, no duration and nothing of the session, and #s993 already shows each call's time, so
+/// nothing is drawn, as for `batching_reminder_sent` and the time-gap note. On the one record
+/// whose neighbours were read it came 7 ms after a Bash result that took about 17 seconds; what
+/// makes a command slow to the client was not measured.
+///
+/// Known by the WHOLE text, never a prefix and never by `slowTurn`, so a reworded note still
+/// reaches the sweep. REVISIT (a RENDER question for the owner): `slowTurn` on a record whose text
+/// names a command, a duration or anything of the session; `slowTurn` false, or on another
+/// attachment type. The sweep names the first by its text. It does not watch an attachment's keys,
+/// so the second is heard only when the content or the type is new too.
+const SLOW_COMMAND_REMINDER: &str = "\
+    One of your commands was slow. From now on, make slow commands finish sooner. Still run \
+    every test and check you normally would, just as often, including the slow ones. Split \
+    slow commands, such as test suites, into parts that don't depend on each other and run \
+    them at the same time in one tool call. When you write a script to check or measure \
+    something, make it finish in about a minute, unless you need a longer run to get a \
+    reliable answer. Don't save time in a way that could overload the computer, damage the \
+    user's project, or make the results less reliable. Before deleting something you didn't \
+    create, look at what it contains, and ask first if it holds anything the user didn't \
+    mention. Still ask for authorization when you normally would, and keep working if the \
+    user asked you to.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -1947,6 +1976,17 @@ const RECORD_KEYS_COMMON: &[&str] = &[
     "entrypoint",
     "gitBranch",
     "isSidechain",
+    // #s1168 (client 2.1.352): the boolean `true` on every user, assistant, attachment and system
+    // record (39 of 39) of ONE transcript on maunakea, measured 2026-12-22 over that box's store: a
+    // probe of ours (#s1104), by the key's name a session started from inside another. The
+    // 2.1.353 and 2.1.354 clients hold the text `"nestedSession":true` among the strings they look
+    // for in a transcript, which suggests they treat such a session apart in their own list; what
+    // they do with it was not established. Unread, so the session list shows such a session as any
+    // other. REVISIT: (1) a second such session, one somebody works in: whether the list should
+    // mark it, or put it under the session it was started from as it does a side session (#s340),
+    // is then a question for the owner; (2) a value other than true, or the key on some records
+    // of a session and not others (being common, it is known on every record read).
+    "nestedSession",
     "parentUuid",
     "sessionId",
     "sessionKind",
@@ -2469,12 +2509,13 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // an exit line ("Exit code 137" on all five), three line breaks and the client's note
             // that it killed the command while shutting down (`KILLED_AT_SHUTDOWN`, the same
             // words in the 2.1.351 to 2.1.353 bundles); `toolUseResult` is that text behind
-            // "Error: ". The key is a list of one string, the note with its three line breaks,
-            // the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it. READ
-            // (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
+            // "Error: ". On these five the key is a list of one string, the note with its three
+            // line breaks, the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it.
+            // READ (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
             // while it ran (#s949): its exit code is the kill's, and it may be half done. Its
-            // timing is known, since it ran until it was killed. Known only in that shape, by the
-            // same test, so another string reports and the call reads as before. The bundles
+            // timing is known, since it ran until it was killed. Known only as that test reads it,
+            // which since #s1152 (below) takes the note behind two line breaks as well as three,
+            // so another string reports and the call reads as before. The bundles
             // hold the key's name in their string table only, so what else the client may write
             // into it was not read. Five lines after each record, an `api-request-blob` (the
             // sub-agent's next message as sent, after a resume on 2.1.353) holds the same exit
@@ -4399,6 +4440,15 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // a result other than Bash, or with a text that does not say the command was moved; a marker
     // of its own on a backgrounded Bash card stays #s188's RENDER question, which covers it too.
     "backgroundedForAgentReport",
+    // #s1168, Bash (client 2.1.353): the boolean `true` beside `backgroundedToDeliverMessage` on the
+    // same move. Measured 2026-12-22 on maunakea: 11 results in 3 main sessions, each a command
+    // that slept, each followed by a background task's notification, and each with
+    // the client's advice to the model on finishing a pause at the end of its text; none of the
+    // 27 other moved results there has either (5 such sleeps of the same client among them). The
+    // text states the move, as it does without the key, and the card shows it. Unread. REVISIT
+    // if it arrives false, without `backgroundedToDeliverMessage` or on a result other than Bash;
+    // a marker of its own on a backgrounded Bash card stays #s188's RENDER question.
+    "backgroundedAfterJob",
     // #s374, Bash in a sub-agent (clients 2.1.312 to 2.1.318): the boolean `true` on a result whose
     // command the client moved to the background under its cap on a sub-agent's foreground
     // commands, the call itself never asking for it. Measured 2026-11-05 on hong-devserver: 237
@@ -4771,6 +4821,10 @@ const GLOB_SHAPE: &[&str] = &[
 /// client's 419 Edit results, always beside `contentNotInModelContext: true` (#290: the edit's
 /// content was kept out of the model's context), and twice beside `staleRecovered`.
 ///
+/// Once beside `staysPartialView: true` (#s1168, client 2.1.351, maunakea, 2026-12-22: 1 of the
+/// 6,266 Edit results there with nearby lines). By its name, bookkeeping on how much of the file the
+/// model has read; the card draws the same edit.
+///
 /// It is a string, and what the model was shown of the file in place of its content. It holds:
 /// - a header line from the client;
 /// - the file's first three lines, numbered as `cat -n` numbers them;
@@ -4792,6 +4846,7 @@ const EDIT_NEARBY_LINES_SHAPE: &[&str] = &[
     "originalFile",
     "replaceAll",
     "staleRecovered",
+    "staysPartialView",
     "structuredPatch",
     "userModified",
 ];
@@ -5199,6 +5254,8 @@ const SEND_UNCONFIRMED_SHAPE: &[&str] = &["delivery", "message", "success"];
 const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s1007: an Edit's `nearbyLines`, the tail of its own result text (`EDIT_NEARBY_LINES_SHAPE`).
     ("nearbyLines", EDIT_NEARBY_LINES_SHAPE),
+    // #s1168: `staysPartialView` on such an Edit, met once (the shape's own comment).
+    ("staysPartialView", EDIT_NEARBY_LINES_SHAPE),
     // CronCreate returns `{id, humanSchedule, recurring, durable}` and CronDelete `{id}` alone; the
     // result text already states the job id, its schedule in words, whether it recurs and whether
     // it is session-only.
@@ -7797,11 +7854,16 @@ fn decode_record(
                 == Some("critical_system_reminder")
                 && a.and_then(|a| a.get("content"))
                     .and_then(Value::as_str)
-                    .is_some_and(|c| c == CRITICAL_REMINDER_MARKER || is_time_gap_reminder(c))
+                    .is_some_and(|c| {
+                        c == CRITICAL_REMINDER_MARKER
+                            || c == SLOW_COMMAND_REMINDER
+                            || is_time_gap_reminder(c)
+                    })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
-                // a tool call's results came minutes after the call. Nothing drawn, nothing
-                // reported; another content under the type falls through to the sweep below.
+                // a tool call's results came minutes after the call; #s1164: its note that a
+                // command was slow. Nothing drawn, nothing reported; another content under the
+                // type falls through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
@@ -19436,6 +19498,55 @@ mod tests {
         }
     }
 
+    /// #s1165: the Qoder app's `modelError` (client 1.1.102-hotfix.6), the structured cause beside a
+    /// failed answer's text, is known to the family's adapters (and the Qoder store's) and still
+    /// new on a Claude Code record. Removing the entry turns this red. The failure is drawn from
+    /// the record's text alone: the object's `kind` says `invalid_request` for a server that was
+    /// draining, which passes by itself, so it must never add the mark that a retry cannot fix it.
+    #[test]
+    fn model_error_is_known_to_the_family_but_new_to_claude_code() {
+        use crate::agents::qoderwork::discover::{
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
+        };
+        let line = r#"{"parentUuid":"u-s1165","isSidechain":false,"type":"assistant","isApiErrorMessage":true,"error":"unknown","errorDetails":"423 the nest box is closing","modelError":{"kind":"invalid_request","status":423,"providerSource":"qoder","causeCodes":["101400","423"]},"message":{"id":"m-s1165","role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: 423 the nest box is closing"}]},"uuid":"a-s1165","timestamp":"2026-12-21T13:44:49Z","sessionId":"s-s1165","version":"1.1.102-hotfix.6"}"#;
+        let failed: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            unknown_record_keys(&failed, "assistant", FAMILY_RECORD_KEYS),
+            Vec::<&str>::new(),
+            "for the family, a failed answer"
+        );
+        assert_eq!(
+            unknown_record_keys(&failed, "assistant", &[]),
+            vec!["modelError"],
+            "on a Claude Code record the key is new"
+        );
+        let (mut cwd, mut out) = (String::new(), Vec::new());
+        decode_line_known(
+            line,
+            &mut cwd,
+            &mut out,
+            FAMILY_RECORD_TYPES,
+            FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
+            FAMILY_SYSTEM_SUBTYPES,
+        );
+        let notes: Vec<_> = out
+            .into_iter()
+            .filter_map(|m| match m {
+                Message::SystemNote { text, kind } => Some((text, kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            vec![(
+                "API Error: 423 the nest box is closing".to_string(),
+                NoteKind::Failure
+            )],
+            "drawn as the failure its text names, with no mark from `modelError.kind`"
+        );
+    }
+
     /// #s377: the QoderWork family's `api_retry` folds, for the family's adapters (and the Qoder
     /// store's, #s468) alone, to the one failure note Claude Code's `api_error` folds to, in the
     /// same words; through Claude's own decoder it draws nothing and is still reported as a new
@@ -22182,7 +22293,8 @@ mod tests {
     /// result as before. #s1152 (2.1.353): a command that printed output before it was killed
     /// carries the note behind two line breaks, after that output, and reads Cancelled the same
     /// way; the note behind four line breaks or none, or a three-break key over a text whose note
-    /// follows two, says nothing. Both parse paths.
+    /// follows two, says nothing. #s1172: a two-break key over a text whose note follows three
+    /// reads Cancelled, since that text ends with the key's string. Both parse paths.
     #[test]
     fn a_command_killed_at_shutdown_reads_cancelled() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22246,6 +22358,10 @@ mod tests {
             // A three-break key over a text whose note follows two: the text does not end with it.
             call(&["p4"]),
             result_of(&["p4"], &printed, for_claude(&three)),
+            // #s1172, the reverse: a two-break key over a text whose note follows three. The text
+            // ends with it.
+            call(&["p5"]),
+            result(&["p5"], for_claude(&two_breaks)),
             // 2.1.347's: the same text, no key.
             call(&["k2"]),
             result(&["k2"], serde_json::json!({})),
@@ -22263,7 +22379,7 @@ mod tests {
         let streamed = parse(&jsonl);
         let reference = parse_main(jsonl.lines(), &mut Vec::new());
         assert_eq!(streamed, reference, "the two parse paths agree");
-        const IDS: [&str; 9] = ["k1", "p1", "p2", "p3", "p4", "k2", "k3", "t1", "t2"];
+        const IDS: [&str; 10] = ["k1", "p1", "p2", "p3", "p4", "p5", "k2", "k3", "t1", "t2"];
         let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
             .into_iter()
             .flat_map(|b| match b {
@@ -22313,6 +22429,13 @@ mod tests {
                 .is_some_and(|o| o.contains("test a ... ok")
                     && o.contains("killed while Claude Code was shutting down")),
             "p1 keeps the command's output and the client's words: {seen:?}"
+        );
+        let e = exec("p5");
+        assert_eq!(
+            (e.status, e.stop_timing_unknown),
+            (Some(ToolStatus::Cancelled), false),
+            "p5, a two-break key over a text whose note follows three, is Cancelled with its \
+             timing known: {seen:?}"
         );
         for id in ["p2", "p3", "p4", "k2", "k3", "t1", "t2"] {
             let e = exec(id);
@@ -22429,6 +22552,9 @@ mod tests {
             serde_json::json!({"tried": "3", "missed": 0}),
             serde_json::json!({"tried": 3, "missed": null}),
             serde_json::json!({"tried": 3, "missed": false}),
+            // #s1172: a count written as a string, or as a float though it is whole.
+            serde_json::json!({"tried": 3, "missed": "1"}),
+            serde_json::json!({"tried": 3, "missed": 1.0}),
             serde_json::json!({"tried": 3}),
             serde_json::json!({"missed": 0}),
             serde_json::json!({"tried": 3, "missed": 0, "skipped": 0}),
@@ -22731,7 +22857,8 @@ mod tests {
     /// a result not marked `is_error`, two results, text in blocks or no `sandboxed` reports.
     /// #s1152 (2.1.353): the note behind two line breaks, after the output the command printed,
     /// is known the same way; behind four or one, or a three-break key over a text whose note
-    /// follows two, reports.
+    /// follows two, reports. #s1172: a two-break key over a text whose note follows three is
+    /// known, since that text ends with the key's string.
     #[test]
     fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22771,6 +22898,12 @@ mod tests {
             unknown_record_keys(&r, "user", &[]),
             Vec::<&str>::new(),
             "2.1.353's shape, the note behind two breaks after the output, is known: {r}"
+        );
+        let r = record(serde_json::json!([two_breaks]), measured(), true);
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "a two-break note over a text whose note follows three is known: {r}"
         );
         // The note's breaks, in the key and the text alike.
         let behind = |breaks: &str| {
@@ -24000,6 +24133,54 @@ mod tests {
         assert_eq!(
             unknown_record_keys(&assistant, "assistant", &[]),
             Vec::<&str>::new()
+        );
+    }
+
+    /// #s1168: three keys of clients 2.1.351 to 2.1.353, each known where it was met and nowhere
+    /// else: `nestedSession` on the four record types read, `backgroundedAfterJob` on a Bash result
+    /// the client moved to the background, `staysPartialView` on an Edit result carrying its
+    /// nearby lines. A key beside them that nobody has met is still reported.
+    #[test]
+    fn a_nested_session_and_two_result_flags_are_known_where_they_were_met() {
+        for ty in ["user", "assistant", "attachment", "system"] {
+            let record = serde_json::json!({"type": ty, "nestedSession": true, "aKeyS1168": 1});
+            assert_eq!(
+                unknown_record_keys(&record, ty, &[]),
+                vec!["aKeyS1168"],
+                "{ty}"
+            );
+        }
+        let moved = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false, "backgroundTaskId": "bq7x2k",
+            "backgroundOutputPath": "/private/tmp/claude-502/-w/s1/tasks/bq7x2k.output",
+            "backgroundedToDeliverMessage": true, "backgroundedAfterJob": true});
+        assert_eq!(
+            unknown_tool_result_keys(&moved),
+            Vec::<&str>::new(),
+            "{moved}"
+        );
+        let mut edit = serde_json::json!({"filePath": "/w/a.rs", "oldString": "1",
+            "newString": "2", "originalFile": null, "structuredPatch": [], "userModified": false,
+            "replaceAll": false, "contentNotInModelContext": true, "staysPartialView": true,
+            "nearbyLines": "\n\nA header line.\n     1\tfn a() {}"});
+        assert_eq!(
+            unknown_tool_result_keys(&edit),
+            Vec::<&str>::new(),
+            "{edit}"
+        );
+        edit["aKeyS1168"] = Value::from(1);
+        let mut reported = unknown_tool_result_keys(&edit);
+        reported.sort_unstable();
+        assert_eq!(
+            reported,
+            vec!["aKeyS1168", "nearbyLines", "staysPartialView"],
+            "beside a key nobody has met"
+        );
+        let elsewhere = serde_json::json!({"stdout": "ok", "staysPartialView": true});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            vec!["staysPartialView"],
+            "on a result that is not such an Edit"
         );
     }
 

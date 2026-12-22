@@ -54,32 +54,28 @@ jobs:
   # check on main since 2026-11-30 (#s787; CLAUDE.md, "Browser (real Chrome)").
   # `known_red_<task>` cases are queued bugs' repros and are skipped by the gate on purpose.
   #
-  # The suite runs as LEGS on separate runners (#s448): every case takes `serial()`, so on one
-  # runner the job is the sum of every file, and it had grown to about 110 min (scenarios 49,
-  # browser_follow 23, the rest 34). The legs below are named by the `BROWSER_LEG_*` variables;
-  # the `rest` leg runs every test target none of them names, read from tests/*.rs at run time,
-  # so a new file always runs somewhere. The scenarios halves use one string as a filter and as a
-  # `--skip`, so they are exact complements. `browser (real Chrome)` below is the one result.
+  # The suite runs as LEGS on separate runners (#s448): every case takes `serial()`, so one runner
+  # takes the sum of them all, about 230 min on 2026-12-21. The legs were groups of files, and
+  # they drifted apart as files grew: that day `follow` took 88 min and the others 20 to 50. Now
+  # every leg lists the whole suite, sorts it and deals the cases out one by one, keeping those
+  # that fall to its own index (`scripts/browser-leg.sh`, #s1171): the shares stay even, and a new
+  # case or file runs in exactly one leg. For more legs or fewer, change the list below and
+  # nothing else: the script is given the matrix's own index and total.
+  # `browser (real Chrome)` below is the one result.
   browser:
     name: browser leg (${{ matrix.leg }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        leg: [scenarios-app, scenarios-rest, follow, misc, rest]
-    env:
-      BROWSER_LEG_SCENARIOS: scenarios
-      BROWSER_LEG_FOLLOW: browser_follow
-      BROWSER_LEG_MISC: sandbox records_by_turn quoted_replies mermaid
-      # The scenarios halves: the cases whose name holds this string, then every other one.
-      SCENARIOS_SPLIT: app_
+        leg: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          # One leg saves the cache the others restore: the rest leg, which builds the most.
-          save-if: ${{ matrix.leg == 'rest' }}
+          # One leg saves the cache the others restore: the first, which builds the most.
+          save-if: ${{ strategy.job-index == 0 }}
       - name: Chrome
         run: google-chrome --version
       # The mdrev cases (#270) run the pinned mdrev's CLI (#274) — the monitor's notes, and
@@ -95,34 +91,15 @@ jobs:
       - name: Build the monitors
         run: cargo build --release -p claude-monitor --features claude-monitor/codex-native
       - name: Native runtime and monitor contracts
-        if: matrix.leg == 'rest'
+        if: strategy.job-index == 0
         run: cargo test -p claude-monitor-codex -p claude-monitor --features claude-monitor/codex-native
-      - name: Browser suite (${{ matrix.leg }})
+      - name: Browser suite (leg ${{ matrix.leg }})
         # headless_chrome honours $CHROME, then searches PATH for google-chrome-stable & co.
         env:
           CHROME: /usr/bin/google-chrome
-          LEG: ${{ matrix.leg }}
-        run: |
-          set -euo pipefail
-          targets() { for t in $1; do printf -- '--test %s ' "$t"; done; }
-          case "$LEG" in
-            scenarios-app)  args="$(targets "$BROWSER_LEG_SCENARIOS") -- --ignored --skip known_red $SCENARIOS_SPLIT" ;;
-            scenarios-rest) args="$(targets "$BROWSER_LEG_SCENARIOS") -- --ignored --skip known_red --skip $SCENARIOS_SPLIT" ;;
-            follow)         args="$(targets "$BROWSER_LEG_FOLLOW") -- --ignored --skip known_red" ;;
-            misc)           args="$(targets "$BROWSER_LEG_MISC") -- --ignored --skip known_red" ;;
-            rest)
-              named=" $(for v in $(compgen -v BROWSER_LEG_); do printf '%s ' "${!v}"; done)"
-              rest=""
-              for f in claude-replay-browser-tests/tests/*.rs; do
-                t="$(basename "$f" .rs)"
-                case "$named" in *" $t "*) ;; *) rest="$rest $t" ;; esac
-              done
-              echo "the rest leg runs:$rest"
-              args="--lib $(targets "$rest") -- --ignored --skip known_red" ;;
-            *) echo "unknown leg $LEG"; exit 1 ;;
-          esac
-          echo "cargo test -p claude-replay-browser-tests $args"
-          cargo test -p claude-replay-browser-tests $args
+          LEG_INDEX: ${{ strategy.job-index }}
+          LEG_COUNT: ${{ strategy.job-total }}
+        run: bash scripts/browser-leg.sh "$LEG_INDEX" "$LEG_COUNT"
 
   # The browser suite's one result, under the name the legs replaced: it passes only when every
   # leg passed (a leg skipped or cancelled fails it too).

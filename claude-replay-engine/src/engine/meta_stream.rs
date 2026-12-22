@@ -710,9 +710,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// before it was killed (2.1.353), reads Cancelled too, where it read Failed. A v149 fold holds it
 /// Failed, so it is folded again.
 ///
+/// v151: #s1139 (Hong's choice on #s1160) — a call naming a file a Codex patch added carries it as
+/// a Claude `Write`'s does. A v150 fold marks no Codex call, so it is folded again.
+///
 /// v152: #s1177 — several relayed messages from the person typed as one paste, each whole and
-/// signed on its own, are each a `UserInbox` turn of theirs, where a v150 fold holds the whole paste
-/// as one `UserText`, so it is folded again. (v151 is another branch's.)
+/// signed on its own, are each a `UserInbox` turn of theirs, where a v151 fold holds the whole paste
+/// as one `UserText`, so it is folded again.
 pub const FOLD_VERSION: u16 = 152;
 
 impl Versions {
