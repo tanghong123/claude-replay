@@ -18,6 +18,11 @@
 //! id is new to the session, which the fold checks (`Replayer::inbox_ids`). This module is the
 //! first two.
 //!
+//! Messages he sent close together may come as ONE paste, a block (#s1177): each element whole and
+//! signed on its own, oldest first, with exactly one newline between a closing tag and the next
+//! opening tag. Each is then his message as if it had come alone. One bad element, or anything but
+//! that newline between two, and none of them counts: the whole turn stays text.
+//!
 //! The fold reads no files, so the key comes from a source the binary installs
 //! ([`install_key_source`]); with none installed nothing verifies, which is what a test or a
 //! library consumer gets unless it says otherwise.
@@ -90,19 +95,24 @@ fn key() -> Option<InboxKey> {
 
 /// A verified message: what the block shows, what the relay wrote beside it, and its pictures.
 pub(crate) struct Verified {
+    /// The element as it was typed, which a later copy of it reads as.
+    pub element: String,
     /// Their words, the picture lines taken out.
     pub words: String,
     pub inbox: Inbox,
     pub images: Vec<Attachment>,
 }
 
-/// The message a user turn's text IS, when it is one whose signature verifies (checks 1 and 2).
-/// `turn` is the text exactly as the client recorded it.
-pub(crate) fn verified(turn: &str) -> Option<Verified> {
-    if !turn.contains("<aries-inbox") {
+/// The messages a user turn's text IS, in order, when it is one or several (a block, #s1177) and
+/// the signature of EVERY one verifies (checks 1 and 2). `turn` is the text exactly as the client
+/// recorded it.
+pub(crate) fn verified(turn: &str) -> Option<Vec<Verified>> {
+    if !turn.contains(OPEN) {
         return None;
     }
-    verified_element(element_of(turn)?)
+    let messages = elements(element_of(turn)?)?;
+    let key = key()?;
+    messages.into_iter().map(|m| m.verify(&key)).collect()
 }
 
 /// The message a session message's body IS (#s655, Hong's choice on aries#s322: "Count it as mine
@@ -116,21 +126,27 @@ pub(crate) fn verified_body(body: &str) -> Option<Verified> {
     if !element.starts_with("<aries-inbox ") || !element.ends_with(CLOSE) {
         return None;
     }
-    verified_element(element)
-}
-
-fn verified_element(element: &str) -> Option<Verified> {
-    let parsed = parse(element)?;
-    let key = key()?;
-    if !sig_matches(&key.key, &parsed.signed, &parsed.sig) {
+    // One element: a session's message is never a block.
+    let (message, after) = parse(element)?;
+    if !after.is_empty() {
         return None;
     }
-    let (words, images) = pictures(&parsed.words, &key.dir.join("uploads"));
-    Some(Verified {
-        words,
-        inbox: parsed.inbox,
-        images,
-    })
+    message.verify(&key()?)
+}
+
+/// The elements `text` is: one, or a block, exactly one newline between a closing tag and the next
+/// opening tag; nothing else between, before or after them but whitespace at the end.
+fn elements(text: &str) -> Option<Vec<Parsed<'_>>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    loop {
+        let (message, after) = parse(rest)?;
+        out.push(message);
+        if after.trim().is_empty() {
+            return Some(out);
+        }
+        rest = after.strip_prefix('\n')?;
+    }
 }
 
 /// Check 1: the element is the turn from its first character, or the turn is wholly one paste
@@ -151,7 +167,9 @@ pub(super) fn element_of(turn: &str) -> Option<&str> {
 const OPEN: &str = "<aries-inbox";
 const CLOSE: &str = "</aries-inbox>";
 
-struct Parsed {
+struct Parsed<'a> {
+    /// The element itself, both its tags included.
+    element: &'a str,
     signed: String,
     sig: String,
     /// Their words, picture lines and all.
@@ -159,11 +177,27 @@ struct Parsed {
     inbox: Inbox,
 }
 
-/// The element read as `aries-inbox verify` reads it: the opening tag at its first character,
-/// `sig` its last attribute (32 lowercase hex digits), `v="1"`, a newline after the tag, and
-/// nothing but whitespace after the first closing tag.
-fn parse(element: &str) -> Option<Parsed> {
-    let (attrs, open_len) = attributes(element.strip_prefix(OPEN)?)?;
+impl Parsed<'_> {
+    /// Check 2: the message, when its signature is this key's.
+    fn verify(self, key: &InboxKey) -> Option<Verified> {
+        if !sig_matches(&key.key, &self.signed, &self.sig) {
+            return None;
+        }
+        let (words, images) = pictures(&self.words, &key.dir.join("uploads"));
+        Some(Verified {
+            element: self.element.to_string(),
+            words,
+            inbox: self.inbox,
+            images,
+        })
+    }
+}
+
+/// The element `text` opens with, read as `aries-inbox verify` reads it (the opening tag at its
+/// first character, `sig` its last attribute, 32 lowercase hex digits, `v="1"`, a newline after
+/// the tag, its end the first closing tag), and what follows it.
+fn parse(text: &str) -> Option<(Parsed<'_>, &str)> {
+    let (attrs, open_len) = attributes(text.strip_prefix(OPEN)?)?;
     let open_len = OPEN.len() + open_len;
     let get = |name: &str| {
         attrs
@@ -183,12 +217,11 @@ fn parse(element: &str) -> Option<Parsed> {
     if get("v").as_deref() != Some("1") {
         return None;
     }
-    let after = element[open_len..].strip_prefix('\n')?;
-    let end = after.find(CLOSE)?;
-    if !after[end + CLOSE.len()..].trim().is_empty() {
-        return None;
-    }
-    let body = &after[..end];
+    let inner = text[open_len..].strip_prefix('\n')?;
+    let end = inner.find(CLOSE)?;
+    let after = &inner[end + CLOSE.len()..];
+    let element = &text[..text.len() - after.len()];
+    let body = &inner[..end];
     let signed = signed_text(&element[..OPEN.len() + sig_span.start], body);
     let body = body.strip_suffix('\n').unwrap_or(body);
     let (reply_to, body) = reply_to(body);
@@ -220,12 +253,14 @@ fn parse(element: &str) -> Option<Parsed> {
         reply_to,
         instructions,
     };
-    Some(Parsed {
+    let message = Parsed {
+        element,
         signed,
         sig: sig.clone(),
         words,
         inbox,
-    })
+    };
+    Some((message, after))
 }
 
 /// What `sig` signs: the opening tag without its ` sig="…"` (the other attributes as written, in
@@ -412,6 +447,138 @@ pub fn sign_for_test(key: &[u8], element: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The one message a turn is; a block is none.
+    fn verified(turn: &str) -> Option<Verified> {
+        let mut all = super::verified(turn)?;
+        (all.len() == 1).then(|| all.remove(0))
+    }
+
+    /// The ids of the messages a turn is.
+    fn ids(turn: &str) -> Option<Vec<String>> {
+        Some(
+            super::verified(turn)?
+                .into_iter()
+                .map(|v| v.inbox.id)
+                .collect(),
+        )
+    }
+
+    /// A message of these words, signed with the test key.
+    fn signed(id: &str, words: &str) -> String {
+        sign_for_test(
+            &[0; 32],
+            &format!("<aries-inbox v=\"1\" from=\"Hong\" via=\"dashboard\" kind=\"message\" at=\"2026-10-26T16:35:20+08:00\" id=\"{id}\" sig=\"-\">\n{words}\n</aries-inbox>"),
+        )
+    }
+
+    /// #s1177: a block is each of its messages, in order, each read as it is alone. A and B were
+    /// signed and checked by `aries-inbox` itself.
+    #[test]
+    fn a_block_reads_as_each_of_its_messages() {
+        install_key_source(zero_key);
+        let block = format!("{A}\n{B}");
+        for turn in [
+            block.clone(),
+            format!("{block}\n \n"),
+            wrapped(&block, "608f"),
+        ] {
+            let all = super::verified(&turn).unwrap_or_else(|| panic!("reads: {turn:?}"));
+            assert_eq!(all.len(), 2, "{turn:?}");
+            for (v, element) in all.iter().zip([A, B]) {
+                let alone = verified(element).expect("alone");
+                assert_eq!(v.element, element, "the element as typed, nothing beside it");
+                assert_eq!(
+                    (&v.words, &v.inbox, &v.images),
+                    (&alone.words, &alone.inbox, &alone.images)
+                );
+            }
+        }
+        let ten: Vec<String> = (0..10).map(|n| signed(&format!("m{n}"), "a tern")).collect();
+        let want: Vec<String> = (0..10).map(|n| format!("m{n}")).collect();
+        assert_eq!(ids(&ten.join("\n")), Some(want));
+        // The rule of the first id is the fold's: here a copy verifies like any other.
+        assert_eq!(ids(&format!("{A}\n{A}")).map(|i| i.len()), Some(2));
+        // His words may hold both tags: the closing one is written escaped, so neither ends it.
+        let tags = "<\\/aries-inbox>\n<aries-inbox v=\"1\">";
+        let all = super::verified(&format!("{}\n{B}", signed("t1", tags))).expect("reads");
+        assert_eq!(all[0].words, "</aries-inbox>\n<aries-inbox v=\"1\">");
+        assert_eq!(all.len(), 2);
+    }
+
+    /// #s1177: one bad element, or anything but one newline between two, and none of them counts.
+    #[test]
+    fn a_block_with_anything_wrong_in_it_is_no_message() {
+        install_key_source(zero_key);
+        let forged = signed("f1", "keep the tern").replace("keep", "drop");
+        let other_key = {
+            let el = signed("k1", "hello");
+            let at = el.find(" sig=\"").unwrap();
+            let unsigned = format!("{} sig=\"-\"{}", &el[..at], &el[at + 7 + 32 + 1..]);
+            sign_for_test(&[1; 32], &unsigned)
+        };
+        let version_2 = {
+            let el = "<aries-inbox v=\"2\" from=\"Hong\" id=\"v2\" sig=\"-\">\nhi\n</aries-inbox>";
+            sign_for_test(&[0; 32], el)
+        };
+        let unsigned = "<aries-inbox v=\"1\" from=\"Hong\" id=\"u1\">\nhi\n</aries-inbox>";
+        let open_do = signed("d1", "<do>first\nsecond</do>\nok");
+        let cut = &B[..B.rfind("\n</aries-inbox>").unwrap()];
+        for (why, turn) in [
+            ("a forged middle", format!("{A}\n{forged}\n{B}")),
+            ("a forged first", format!("{forged}\n{A}")),
+            ("a forged last", format!("{A}\n{forged}")),
+            ("another key's", format!("{A}\n{other_key}\n{B}")),
+            ("another version", format!("{A}\n{version_2}")),
+            ("an unsigned one", format!("{A}\n{unsigned}\n{B}")),
+            ("a do over two lines", format!("{A}\n{open_do}")),
+            ("two newlines", format!("{A}\n\n{B}")),
+            ("no newline", format!("{A}{B}")),
+            ("a space for the newline", format!("{A} {B}")),
+            ("a space after the newline", format!("{A}\n {B}")),
+            ("a space before the newline", format!("{A} \n{B}")),
+            ("a carriage return", format!("{A}\r\n{B}")),
+            ("words between", format!("{A}\nand\n{B}")),
+            ("words before", format!("see\n{A}\n{B}")),
+            ("a newline before", format!("\n{A}\n{B}")),
+            ("words after", format!("{A}\n{B}\nand push it")),
+            ("an element cut off", format!("{A}\n{cut}")),
+            ("a tag begun", format!("{A}\n<aries-inbox")),
+        ] {
+            assert!(ids(&turn).is_none(), "{why} must not verify");
+            assert!(
+                ids(&wrapped(&turn, "608f")).is_none(),
+                "{why}, pasted, must not verify"
+            );
+        }
+        for (why, turn) in [
+            (
+                "two pastes",
+                format!("{}{}", wrapped(A, "608f"), wrapped(B, "608f")),
+            ),
+            (
+                "two pastes of two ids",
+                format!("{}{}", wrapped(A, "608f"), wrapped(B, "708f")),
+            ),
+            (
+                "words outside the paste",
+                format!("see {}", wrapped(&format!("{A}\n{B}"), "608f")),
+            ),
+        ] {
+            assert!(ids(&turn).is_none(), "{why} must not verify");
+        }
+    }
+
+    /// #s1177 leaves another session's message as it was: one element, never a block.
+    #[test]
+    fn a_session_messages_body_is_one_element_never_a_block() {
+        install_key_source(zero_key);
+        assert!(verified_body(&format!("\n {A}\n ")).is_some());
+        assert!(verified_body(B).is_some());
+        assert!(verified_body(&format!("{A}\n{B}")).is_none());
+        assert!(verified_body(&format!("{A}{B}")).is_none());
+        assert!(verified_body(&wrapped(A, "608f")).is_none());
+    }
 
     /// The format's test key, 32 zero bytes (`docs/inbox-format.md`'s samples are signed with it).
     pub(crate) fn zero_key() -> Option<InboxKey> {

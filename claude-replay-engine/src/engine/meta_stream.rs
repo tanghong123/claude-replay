@@ -709,7 +709,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v150: #s1152 — v148's shutdown note behind two line breaks, after the output the command printed
 /// before it was killed (2.1.353), reads Cancelled too, where it read Failed. A v149 fold holds it
 /// Failed, so it is folded again.
-pub const FOLD_VERSION: u16 = 150;
+///
+/// v152: #s1177 — several relayed messages from the person typed as one paste, each whole and
+/// signed on its own, are each a `UserInbox` turn of theirs, where a v150 fold holds the whole paste
+/// as one `UserText`, so it is folded again. (v151 is another branch's.)
+pub const FOLD_VERSION: u16 = 152;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

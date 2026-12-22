@@ -31785,6 +31785,123 @@ fn app_shell_shows_a_relayed_message_as_his_card_and_a_copy_as_text() {
     scenario_a_relayed_message_is_his_card_and_a_copy_is_text(&page.tab, Surface::AppShell, &fx);
 }
 
+/// Twelve turns, then three of Hong's messages typed as one paste, answered: one record — #s1177.
+fn inbox_block_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    stores.aries_key();
+    let one = |id: &str, words: &str| {
+        claude_replay_core::claude_inbox::sign_for_test(
+            &[0; 32],
+            &format!(
+                "<aries-inbox v=\"1\" from=\"Hong\" via=\"dashboard\" kind=\"message\" at=\"{}\" id=\"{id}\" sig=\"-\">\n\
+                 <do>answer him</do>\n\
+                 {words}\n\
+                 </aries-inbox>",
+                now_minus(61),
+            ),
+        )
+    };
+    let block = [
+        one("dash-b1", "count the terns on the north ledge"),
+        one("dash-b2", "and the skuas"),
+        one("dash-b3", "then ring me"),
+    ]
+    .join("\n");
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": now_minus(60), "origin": {"kind": "human"},
+            "message": {"role": "user", "content": format!("\n\n<pasted_content id=\"608f\">\n{block}\n</pasted_content id=\"608f\">\n")}
+        })
+    );
+    transcript += &assistant_at("all three noted", &now_minus(55));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 15,
+    }
+}
+
+/// #s1177: messages he sent close together come as one paste, one transcript record: each is his
+/// card and a row of its own in the turn list, in order, none over another, and none of the
+/// markup shows. Written once, run on both pages.
+fn scenario_a_block_of_relayed_messages_is_a_card_each(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (rows, card, words) = match surface {
+        Surface::Classic => (
+            "#turnlist .side-item",
+            "#stream .uturn.inbox",
+            ".uturn-md",
+        ),
+        Surface::AppShell => (
+            "#navigatorTurns .outline-turn-row",
+            ".turn.user.inbox",
+            ".prompt-copy-shell",
+        ),
+    };
+    let got = eval(
+        tab,
+        &format!(
+            "(function(){{ var cards = [...document.querySelectorAll('{card}')]; \
+             var box = cards.map(c => c.getBoundingClientRect()); \
+             var rows = [...document.querySelectorAll('{rows}')].map(r => r.textContent); \
+             return JSON.stringify({{ words: cards.map(c => {{ var w = c.querySelector('{words}'); return w ? w.textContent.trim() : null; }}), \
+               apart: box.every((b, i) => b.height > 0 && (i === 0 || b.top >= box[i - 1].bottom)), \
+               raw: cards.some(c => c.textContent.includes('aries-inbox')), n: rows.length, last: rows.slice(-3) }}); }})()"
+        ),
+    );
+    let got: serde_json::Value = serde_json::from_str(got.as_str().unwrap_or("null")).unwrap();
+    let want = [
+        "count the terns on the north ledge",
+        "and the skuas",
+        "then ring me",
+    ];
+    assert_eq!(
+        got["words"],
+        serde_json::json!(want),
+        "{surface:?}: a card for each, in order: {got}"
+    );
+    assert_eq!(got["apart"], true, "{surface:?}: one under another: {got}");
+    assert_eq!(got["raw"], false, "{surface:?}: no markup shows: {got}");
+    assert_eq!(got["n"], fx.turns, "{surface:?}: each is a turn: {got}");
+    for (row, words) in got["last"].as_array().unwrap().iter().zip(want) {
+        assert!(
+            row.as_str().unwrap_or("").contains(words),
+            "{surface:?}: its row in the turn list says {words:?}: {got}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_shows_a_block_of_relayed_messages_as_a_card_each() {
+    let _serial = serial();
+    let fx = inbox_block_fixture("scenario-inbox-block-classic");
+    claude_replay_core::claude_inbox::install_key_source(
+        claude_replay_core::claude_inbox::key_from_state_dir,
+    );
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_block_of_relayed_messages_is_a_card_each(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_shows_a_block_of_relayed_messages_as_a_card_each() {
+    let _serial = serial();
+    let fx = inbox_block_fixture("scenario-inbox-block-app");
+    let page = open(Surface::AppShell, &fx, 3298);
+    scenario_a_block_of_relayed_messages_is_a_card_each(&page.tab, Surface::AppShell, &fx);
+}
+
 /// The headline of the notice in `notice_fixture`.
 const NOTICE_HEADLINE: &str = "This session moved from Claude account A to B at 07:18.";
 
