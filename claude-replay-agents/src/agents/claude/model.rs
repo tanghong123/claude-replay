@@ -22264,6 +22264,9 @@ mod tests {
             serde_json::json!({"tried": "3", "missed": 0}),
             serde_json::json!({"tried": 3, "missed": null}),
             serde_json::json!({"tried": 3, "missed": false}),
+            // #s1172: a count written as a string, or as a float though it is whole.
+            serde_json::json!({"tried": 3, "missed": "1"}),
+            serde_json::json!({"tried": 3, "missed": 1.0}),
             serde_json::json!({"tried": 3}),
             serde_json::json!({"missed": 0}),
             serde_json::json!({"tried": 3, "missed": 0, "skipped": 0}),
