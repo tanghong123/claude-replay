@@ -656,7 +656,8 @@ pub enum Block {
         resumes: Option<String>,
         /// The file this call names, absolute, when the SESSION created it whole (#s1138, Hong's
         /// choice on #s1137: "Open files the session created itself"): set on the call that
-        /// created it (Claude's `Write`, once its result joined as no error) and on every later
+        /// created it (Claude's `Write`, once its result joined as no error; a file a Codex patch
+        /// added, #s1139) and on every later
         /// call naming the same path in the same transcript. A page hands such a file over as it
         /// does one the session sent ([`crate::model::Attachment::given`] is the person's half):
         /// its first content is already in the transcript whole. The adapter says which calls

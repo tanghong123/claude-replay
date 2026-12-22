@@ -1294,7 +1294,8 @@ enum Given {
     Mentioned,
     /// Sent to the reader, or attached by them (#374): `Cap::Handed`.
     Handed,
-    /// Created whole by the session's own `Write` (#s1138): `Cap::Created`.
+    /// Created whole by the session: its own `Write` (#s1138), or a file its Codex patch added
+    /// (#s1139): `Cap::Created`.
     Created,
 }
 

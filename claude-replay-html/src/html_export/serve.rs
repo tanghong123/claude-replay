@@ -590,8 +590,9 @@ impl SessionService {
     /// * A `Cap::Handed` stamp (#374) is minted only for a file the transcript HANDED to the reader
     ///   — sent with `SendUserFile`, or attached to a prompt — and no allowlist withholds it; only
     ///   `never` does.
-    /// * A `Cap::Created` stamp (#s1138) is minted for a file the session created whole with its
-    ///   own `Write`, and served as a handed one is, unless the path is now a link.
+    /// * A `Cap::Created` stamp (#s1138, #s1139) is minted for a file the session created whole
+    ///   (Claude's `Write`, a file a Codex patch added), and served as a handed one is, unless the
+    ///   path is now a link.
     ///
     /// Containment used to be required of every `File` path, and refused the owner a file a
     /// session had just edited: it ran in `~/code/knack` and worked in a linked worktree at

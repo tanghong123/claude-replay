@@ -152,12 +152,17 @@ Codex added all the same (#s1160): what it wrote is whole in the transcript, wha
 gone. Nothing is created by a patch that failed, was declined, was rejected or carries no status; by
 an update, a move (where the file went is not the session's) or a delete; by a path that is not
 absolute (it is relative to the patch's own folder, which may not be the session's) or that holds a
-line break (the card's header line would name another file); or by a patch run on another machine,
-which clients from 2026-12-20 on record (`environment_cwd`). Known gaps: an older client does not
-say a patch ran elsewhere, so a file of that name here would open as the session's; and a session
-from before 0.147, whose patch is one call with only prose to say it worked, creates nothing. When
-it was built no Codex session on the three Macs (74) held such a record, so it rests on Codex's
-source and hand-written cases.
+line break (the card's header line would name another file); or by a patch run on another machine.
+Clients from 2026-12-20 on record on the patch where it ran (`environment_cwd`). An older one does
+not, so its patch counts only while the session has named no machine but this one, whose id is
+`local` (`names_another_environment`): in its `world_state` records, which hold every environment by
+id, one alone included, and which all 26 sessions from 0.145 on across the three Macs carry; or in a
+patch's own text (`*** Environment ID: `). Once another is named, nothing such a client adds after
+it counts, not even a file it added here: its record cannot say which is which. Known gap: a session
+from before 0.147, whose patch is one call with only prose to say it worked, creates nothing. The
+marks came with `FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built
+no Codex session on the three Macs (74) held such a record, so it rests on Codex's source and
+hand-written cases.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file

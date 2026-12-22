@@ -34,6 +34,8 @@ const EDIT_NOTE: &str = "__codex_edit_note";
 /// Marks the empty result the adapter writes after a file a finished patch added (#s1139), which
 /// draws nothing: what [`file_call`] reads as "this call created its file". Never in a transcript.
 const FILE_ADDED: &str = "__codex_file_added";
+/// The id Codex gives this machine among a session's environments (its reserved local id).
+const LOCAL_ENVIRONMENT: &str = "local";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CodexLinePreprocessor {
@@ -61,6 +63,13 @@ pub(crate) struct CodexLinePreprocessor {
     /// failed". Rides the cursor for the same reason `transport_calls` does.
     #[serde(default)]
     unmirrored_patches: HashMap<String, Vec<String>>,
+    /// Whether the transcript has said the session has an environment other than this machine's
+    /// (#s1139, [`names_another_environment`]). From then on a finished patch that does not say
+    /// where it ran is not taken for one that ran here. It never goes back: a machine detached
+    /// later may still be running a patch. Rides the cursor, since the record that says so is
+    /// far above most resume points.
+    #[serde(default)]
+    other_environment: bool,
     /// Latest accepted session cwd, used to relativize paths in `FileChange` events.
     #[serde(default)]
     cwd: String,
@@ -115,6 +124,10 @@ impl LinePreprocessor for CodexLinePreprocessor {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return PreprocessedLine::Include;
         };
+
+        // Before the parent's records a child rollout opens with are skipped: the child's own may
+        // name its environments only where they changed.
+        self.other_environment = self.other_environment || names_another_environment(&value);
 
         if value.get("type").and_then(Value::as_str) == Some("session_meta") {
             if let Some(spawn) = value.pointer("/payload/source/subagent/thread_spawn") {
@@ -312,7 +325,9 @@ impl LinePreprocessor for CodexLinePreprocessor {
         }
 
         if self.semantic_exec {
-            if let Some(messages) = semantic_exec_messages(&value, &self.cwd) {
+            if let Some(messages) =
+                semantic_exec_messages(&value, &self.cwd, self.other_environment)
+            {
                 return PreprocessedLine::Messages(messages);
             }
         }
@@ -579,8 +594,13 @@ fn quote_bare_js_keys(input: &str) -> String {
 
 /// Map the TUI-facing Codex event vocabulary onto the canonical Claude-shaped tool
 /// vocabulary. This is deliberately adapter-local: presenters only ever see Bash/Edit blocks
-/// or canonical Read/Grep/LS activity spans.
-fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Message>> {
+/// or canonical Read/Grep/LS activity spans. `other_environment` is the preprocessor's, for a
+/// patch that does not say where it ran.
+fn semantic_exec_messages(
+    value: &Value,
+    fallback_cwd: &str,
+    other_environment: bool,
+) -> Option<Vec<Message>> {
     if value.get("type").and_then(Value::as_str) != Some("event_msg")
         || value.pointer("/payload/type").and_then(Value::as_str) != Some("item_completed")
     {
@@ -664,7 +684,7 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
                 return None;
             }
             let event_id = item.get("id").and_then(Value::as_str).unwrap_or("edit");
-            let applied_here = patch_applied_here(item);
+            let applied_here = patch_applied_here(item, other_environment);
             let mut messages = vec![Message::LineStart(ts)];
             for (index, (path, change)) in changes.iter().enumerate() {
                 let kind = change
@@ -786,14 +806,57 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
 /// Whether a finished `FileChange` was applied, on this machine (#s1139). Codex gives every
 /// finished one a status (`completed`, `failed`, `declined`; read in its source at 0.147, 0.160 and
 /// 0.174), so one with none is not taken for applied. A patch can run on another machine, whose
-/// paths name nothing here: a client from 2026-12-20 on says where (`environment_cwd`, its
-/// `environment_id` `local` for this one); an older one does not say.
-fn patch_applied_here(item: &Value) -> bool {
+/// paths name nothing here. A client from 2026-12-20 on says where (`environment_cwd`, its
+/// `environment_id` `local` for this one). An older one does not say it here, so its patch counts
+/// only while the session has named no other machine (`other_environment`).
+fn patch_applied_here(item: &Value, other_environment: bool) -> bool {
     item.get("status").and_then(Value::as_str) == Some("completed")
-        && item
-            .get("environment_cwd")
-            .filter(|cwd| !cwd.is_null())
-            .is_none_or(|cwd| cwd.get("environment_id").and_then(Value::as_str) == Some("local"))
+        && match item.get("environment_cwd").filter(|cwd| !cwd.is_null()) {
+            Some(cwd) => {
+                cwd.get("environment_id").and_then(Value::as_str) == Some(LOCAL_ENVIRONMENT)
+            }
+            None => !other_environment,
+        }
+}
+
+/// Whether a record says the session has an environment other than this machine's (#s1139). Read in
+/// Codex's source at 0.147. The `world_state` record holds every environment the session has, by
+/// id, whole at first and then what changed (`full`), one alone included; the 26 sessions from
+/// 0.145 on across three Macs (2026-12-22) all carry it, each naming `local` alone. A patch also
+/// names its environment in its own text when there are several (`*** Environment ID: `, right after
+/// `*** Begin Patch`), looked for in the call as written, since the `exec` wrapper's JavaScript may
+/// quote it any way or fill the name in: anything but `local` spelled out counts as another, text
+/// that only quotes the marker included. A shell command that runs `apply_patch` names its
+/// environment in an argument of its own, which only the `world_state` record covers.
+fn names_another_environment(value: &Value) -> bool {
+    match value.get("type").and_then(Value::as_str) {
+        Some("world_state") => value
+            .pointer("/payload/state/environments/environments")
+            .and_then(Value::as_object)
+            .is_some_and(|all| all.keys().any(|id| id != LOCAL_ENVIRONMENT)),
+        Some("response_item") => {
+            let payload = &value["payload"];
+            matches!(
+                payload.get("type").and_then(Value::as_str),
+                Some("custom_tool_call" | "function_call")
+            ) && ["input", "arguments"]
+                .iter()
+                .filter_map(|key| payload.get(key).and_then(Value::as_str))
+                .any(patch_names_another_environment)
+        }
+        _ => false,
+    }
+}
+
+/// [`names_another_environment`]'s reading of a call's text.
+fn patch_names_another_environment(call: &str) -> bool {
+    call.split("*** Environment ID:").skip(1).any(|rest| {
+        let id = rest
+            .trim_start_matches(' ')
+            .split(|c: char| c.is_whitespace() || matches!(c, '\\' | '"' | '\'' | '`'))
+            .next();
+        id != Some(LOCAL_ENVIRONMENT)
+    })
 }
 
 /// Whether a patch's path names one file here whatever reads it (#s1139): absolute, since a
@@ -1267,7 +1330,8 @@ pub(crate) const CODEX_SHAPING: Shaping = Shaping {
 /// file it added replaced one already there, and Hong chose to count every one. A patch that
 /// updates, moves or deletes a file names it without creating it. From 0.147 on each file of a
 /// patch is a call of its own; before it, a patch is one call named by its first file, and only its
-/// prose says it went through, so it creates nothing.
+/// prose says it went through, so it creates nothing. Only a call that adds its file is given the
+/// test: the fold holds one until its result comes, and an update has none.
 fn file_call(name: &str, input: &Value, _cwd: &str) -> Option<(String, Option<CreatedBy>)> {
     if name != "apply_patch" {
         return None;
@@ -1276,7 +1340,10 @@ fn file_call(name: &str, input: &Value, _cwd: &str) -> Option<(String, Option<Cr
         .as_str()
         .or_else(|| input.get("patch").and_then(Value::as_str))?;
     let path = patch_target(patch).filter(|path| names_one_file(path))?;
-    Some((path, Some(added_a_file)))
+    let adds = patch
+        .lines()
+        .any(|line| line.strip_prefix("*** Add File: ") == Some(path.as_str()));
+    Some((path, adds.then_some(added_a_file as CreatedBy)))
 }
 
 /// [`file_call`]'s test: the adapter's own word, after the patch's result, that it added the file.

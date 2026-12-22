@@ -479,11 +479,11 @@ pub(crate) enum Cap {
     /// is the intent the render allowlist and containment stand in for when a transcript merely
     /// MENTIONS a path. Minted by [`may_hand`]'s rule, so `never` still mints nothing.
     Handed,
-    /// Serve the bytes of a file the session CREATED whole with its own `Write`, and of every
-    /// later call naming it (#s1138, Hong's choice on #s1137). Handed over as a sent file is, by
-    /// [`may_hand`]'s rule, but its own capability so the route can tell the two apart: a created
-    /// path that is now a link is served as a mention is, under the ceiling, while a sent or
-    /// attached file keeps [`Cap::Handed`]'s rule as it stood.
+    /// Serve the bytes of a file the session CREATED whole (Claude's `Write`, a file a Codex patch
+    /// added), and of every later call naming it (#s1138, Hong's choice on #s1137). Handed over as
+    /// a sent file is, by [`may_hand`]'s rule, but its own capability so the route can tell the two
+    /// apart: a created path that is now a link is served as a mention is, under the ceiling, while
+    /// a sent or attached file keeps [`Cap::Handed`]'s rule as it stood.
     Created,
 }
 
