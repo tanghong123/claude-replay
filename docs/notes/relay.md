@@ -43,8 +43,12 @@ transcript decides between `delivered` and `unknown` (`after_typing`). Each rela
 first byte (the hook `before_first_byte`, on a herdr server already connected to) and then with
 what it came to, so a repeat types nothing and answers from the record. The ledger fails closed: a
 file that cannot be read or is not UTF-8, or a line that does not parse but names the id, answers
-`failed` and types nothing; a last line cut short gets its newline before the next record. A
-per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
+`failed` and types nothing; a last line cut short gets its newline before the next record. An id is
+forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a new
+one: a relay's last record looks at the ledger's first line, and once that is 31 days old the ledger is
+written again with each id's last line, the newest 1,000 ids whatever their age (a clock that jumps
+ahead can't empty it) and every line that can't be read, then renamed over the old one, which stays
+if any of that fails. A per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
 another relay is typing into this pane`). Its index is Claude-only and `without_writes`: no cost
 ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over
 ssh PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
@@ -57,6 +61,9 @@ cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
 `the_agent_is_typed_to_only_while_idle`, `the_grant_switch_asks_the_grant_only_while_on`,
 `the_ledger_answers_a_repeat_from_the_last_record_of_its_key`,
 `the_ledger_fails_closed_and_mends_a_cut_line`,
+`the_ledger_forgets_an_id_thirty_days_after_its_last_record`,
+`a_clock_ahead_leaves_the_newest_ids_in_the_ledger`,
+`a_relay_that_ends_trims_the_ledger_or_leaves_it_whole`,
 `a_failure_after_the_first_byte_is_proven_by_the_transcript`,
 `a_relay_waits_a_bounded_time_for_another_relay_into_its_pane`,
 `a_named_session_types_only_into_the_pane_of_the_process_that_gave_the_name`,

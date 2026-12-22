@@ -40,6 +40,17 @@ const PROOF_WINDOW: Duration = Duration::from_secs(15);
 /// The most stdin is read for a body: far past the limit, so an over-long body is told as one.
 const STDIN_LIMIT: u64 = 64 * 1024;
 
+/// How long an id keeps its answer after its last record. Agent mail relies on it (aries#s3485): say so
+/// there before it gets shorter.
+const REMEMBERED: Duration = Duration::from_secs(30 * 86_400);
+
+/// How much older than that the ledger's first line may get before the ledger is trimmed, so a busy Mac
+/// writes its ledger again about once a day, not at every relay.
+const TRIM_SLACK: Duration = Duration::from_secs(86_400);
+
+/// The newest ids, kept whatever their age: a clock that jumps ahead can't empty the ledger.
+const NEWEST_KEPT: usize = 1000;
+
 /// The waiting line for a pane no grant covers.
 pub const NO_GRANT: &str = "no pane grant: grant this pane on this Mac's monitor page";
 
@@ -363,7 +374,7 @@ pub fn named_outcome(name: &str, r: NamedRefusal) -> Outcome {
 
 /// Where a relay keeps what it typed: `<state dir>/relayed.jsonl`, one JSON line per change,
 /// the last line for a key the one that speaks, under a file lock beside it. The body is never
-/// kept.
+/// kept. An id is forgotten once its last record is over [`REMEMBERED`] old ([`Ledger::trim`]).
 pub struct Ledger {
     path: PathBuf,
 }
@@ -424,20 +435,85 @@ impl Ledger {
             Err(e) => return Err(unreadable(e.to_string())),
         };
         let text = String::from_utf8(bytes).map_err(|_| unreadable("not UTF-8".into()))?;
-        for line in text.lines().rev() {
+        // An id is plain ASCII (`id_ok`), so its record holds it as it is: no other line is parsed.
+        for line in text.lines().rev().filter(|l| l.contains(key.id.as_str())) {
             match serde_json::from_str::<Value>(line) {
                 Ok(v) if key.matches(&v) => return Ok(Some(v)),
                 Ok(_) => {}
-                Err(_) if line.contains(key.id.as_str()) => {
+                Err(_) => {
                     return Err(unreadable(format!(
                         "a line naming id {} does not parse",
                         key.id
                     )))
                 }
-                Err(_) => {}
             }
         }
         Ok(None)
+    }
+
+    /// Forget what is over [`REMEMBERED`] old, under the lock the caller holds. It looks at the first
+    /// record alone until that one is a day past it; then each id keeps its last line, in the order
+    /// they stand, and the ids whose last line is too old go, but for the newest [`NEWEST_KEPT`].
+    /// A line that does not parse, or whose time does not, stays. The new ledger is written beside the
+    /// old one and renamed over it, so a trim that stops part-way leaves the old one whole.
+    /// `true` when it wrote one.
+    fn trim(&self, now: u64) -> std::io::Result<bool> {
+        use std::io::BufRead;
+        use std::os::unix::fs::OpenOptionsExt;
+        // The ledger's times are all `rfc3339_now`'s, one shape, so they compare as text.
+        let before =
+            |past: Duration| crate::state::rfc3339_from_epoch(now.saturating_sub(past.as_secs()));
+        let written = |v: &Value| {
+            let at = v.get("updated").or_else(|| v.get("at"))?.as_str()?;
+            (at.len() == 20 && at.ends_with('Z')).then(|| at.to_owned())
+        };
+        let first = std::io::BufReader::new(std::fs::File::open(&self.path)?)
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| written(&serde_json::from_str(&l).ok()?));
+        if first.is_none_or(|at| at >= before(REMEMBERED + TRIM_SLACK)) {
+            return Ok(false);
+        }
+        let text = std::fs::read_to_string(&self.path)?;
+        let cutoff = before(REMEMBERED);
+        let mut seen = std::collections::HashSet::new();
+        let mut forgot = false;
+        let mut kept: Vec<&str> = Vec::new();
+        for line in text.lines().rev() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                kept.push(line);
+                continue;
+            };
+            let part = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+            if !seen.insert((part("fromBox"), part("fromName"), part("id"))) {
+                continue;
+            }
+            if seen.len() > NEWEST_KEPT && written(&v).is_some_and(|at| at < cutoff) {
+                forgot = true;
+                continue;
+            }
+            kept.push(line);
+        }
+        if !forgot {
+            return Ok(false);
+        }
+        let mut new = self.path.as_os_str().to_owned();
+        new.push(".new");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&new)?;
+        let mut out = String::with_capacity(text.len());
+        for line in kept.iter().rev() {
+            out.push_str(line);
+            out.push('\n');
+        }
+        f.write_all(out.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&new, &self.path)?;
+        Ok(true)
     }
 
     /// Add one record, under the lock the caller holds. A ledger whose last line was cut short
@@ -468,10 +544,18 @@ impl Ledger {
         f.write_all(line.as_bytes())
     }
 
-    /// [`Ledger::append`] under its own lock.
-    fn append_locked(&self, record: &Value) -> std::io::Result<()> {
+    /// The last record of a relay, under a lock of its own, and then the trim. A trim that fails
+    /// is said on stderr and changes nothing: the old ledger still answers.
+    fn finish(&self, record: &Value) -> std::io::Result<()> {
         let _lock = self.lock()?;
-        self.append(record)
+        self.append(record)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if let Err(e) = self.trim(now) {
+            eprintln!("agent-monitor relay: the ledger could not be trimmed: {e}");
+        }
+        Ok(())
     }
 }
 
@@ -881,7 +965,7 @@ fn attempt(
         )
     });
     let at = typed_at.borrow().clone();
-    if let Err(e) = ledger.append_locked(&record(a, &at, status, &target, via)) {
+    if let Err(e) = ledger.finish(&record(a, &at, status, &target, via)) {
         eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
     }
     outcome
@@ -1376,6 +1460,136 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The ledger forgets an id 30 days after its last record, never sooner, and only once its first
+    /// line is a day past that: each id keeps its last line, the order stands, a line that can't be
+    /// read stays, and a repeat of an id still held answers as before.
+    #[test]
+    fn the_ledger_forgets_an_id_thirty_days_after_its_last_record() {
+        let dir = scratch("trim");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let now = 1_797_940_800; // 2026-12-22T12:00:00Z
+        let line = |id: &str, status: &str, day: &str| {
+            json!({"fromBox": "hong", "fromName": "Aries", "id": id, "at": "2026-11-01T00:00:00Z",
+                "status": status, "updated": format!("{day}T12:00:00Z")})
+            .to_string()
+        };
+        let newest: Vec<String> = (0..NEWEST_KEPT)
+            .map(|k| line(&format!("n{k}"), "delivered", "2026-12-22"))
+            .collect();
+        let write = |head: &[String]| {
+            let all: Vec<&str> = head.iter().chain(&newest).map(String::as_str).collect();
+            std::fs::write(&path, all.join("\n") + "\n").unwrap();
+        };
+        // 31 days to the second is not yet a day past; one second more is.
+        assert_eq!(
+            crate::state::rfc3339_from_epoch(now),
+            "2026-12-22T12:00:00Z"
+        );
+        write(&[line("a", "delivered", "2026-11-21")]);
+        assert!(!ledger.trim(now).unwrap());
+        assert!(ledger.trim(now + 1).unwrap());
+        // `gone` is too old; `back` began as long ago and was written about since; `edge` is 30 days
+        // old to the second; `odd` has no time that reads.
+        let head = [
+            line("gone", "typing", "2026-11-20"),
+            line("back", "typing", "2026-11-20"),
+            line("gone", "delivered", "2026-11-20"),
+            "{\"id\":\"cut\",\"stat".to_string(),
+            line("edge", "failed", "2026-11-22"),
+            json!({"fromBox": "hong", "fromName": "Aries", "id": "odd", "at": "?"}).to_string(),
+            line("back", "delivered", "2026-12-01"),
+        ];
+        write(&head);
+        assert!(ledger.trim(now).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let left: Vec<&str> = text.lines().collect();
+        assert_eq!(left[..4], [&head[3], &head[4], &head[5], &head[6]]);
+        assert_eq!(left.len(), 4 + NEWEST_KEPT);
+        assert!(text.ends_with('\n'));
+        let key = |id: &str| Key {
+            from_box: "hong".into(),
+            from_name: "Aries".into(),
+            id: id.into(),
+        };
+        assert_eq!(ledger.find(&key("gone")), Ok(None));
+        for (id, word) in [
+            ("back", "delivered: "),
+            ("edge", "failed: "),
+            ("n0", "delivered: "),
+        ] {
+            let said = answer_from(&ledger.find(&key(id)).unwrap().unwrap()).line();
+            assert!(said.starts_with(word), "{id}: {said}");
+        }
+        assert!(ledger.find(&key("cut")).is_err(), "still fails closed");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!dir.join("relayed.jsonl.new").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A clock a year ahead can't empty the ledger: the newest 1,000 ids stay whatever their age, and
+    /// a ledger of no more than that is not written again.
+    #[test]
+    fn a_clock_ahead_leaves_the_newest_ids_in_the_ledger() {
+        let dir = scratch("trim-clock");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let line = |k: usize, status: &str| {
+            json!({"fromBox": "hong", "fromName": "Aries", "id": format!("n{k}"), "status": status,
+                "updated": "2026-12-22T12:00:00Z"})
+            .to_string()
+        };
+        let write = |ids: usize| {
+            let all: Vec<String> = (0..ids)
+                .flat_map(|k| [line(k, "typing"), line(k, "delivered")])
+                .collect();
+            std::fs::write(&path, all.join("\n") + "\n").unwrap();
+        };
+        let ahead = 1_829_476_800; // 2027-12-22T12:00:00Z
+        write(NEWEST_KEPT);
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(!ledger.trim(ahead).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        write(NEWEST_KEPT + 3);
+        assert!(ledger.trim(ahead).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), NEWEST_KEPT);
+        assert_eq!(text.lines().next(), Some(line(3, "delivered").as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A relay's last record trims the ledger, and a trim that can't write leaves the ledger as it
+    /// was and the record in it.
+    #[test]
+    fn a_relay_that_ends_trims_the_ledger_or_leaves_it_whole() {
+        let dir = scratch("trim-end");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let old: Vec<String> = (0..=NEWEST_KEPT)
+            .map(|k| {
+                json!({"fromBox": "hong", "fromName": "Aries", "id": format!("o{k}"),
+                    "status": "delivered", "updated": "2020-01-01T00:00:00Z"})
+                .to_string()
+            })
+            .collect();
+        std::fs::write(&path, old.join("\n") + "\n").unwrap();
+        let mine = json!({"fromBox": "hong", "fromName": "Aries", "id": "mine",
+            "status": "delivered", "updated": crate::state::rfc3339_now()});
+        // Nothing can be written where the new ledger would stand.
+        std::fs::create_dir(dir.join("relayed.jsonl.new")).unwrap();
+        ledger.finish(&mine).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), old.len() + 1);
+        std::fs::remove_dir(dir.join("relayed.jsonl.new")).unwrap();
+        ledger.finish(&mine).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), NEWEST_KEPT);
+        assert_eq!(text.lines().last(), Some(mine.to_string().as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The ledger's lock holds a second taker until the first lets go.
     #[test]
     fn the_ledger_lock_holds_a_second_relay_until_the_first_is_done() {
@@ -1412,7 +1626,7 @@ mod tests {
         };
         let a = parse_args(&args(&[])).unwrap();
         Ledger::in_state(&world.state)
-            .append_locked(
+            .finish(
                 &json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
                 "at": "2026-12-03T10:00:01Z", "status": "delivered"}),
             )
