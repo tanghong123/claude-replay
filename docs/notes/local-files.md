@@ -157,15 +157,19 @@ an update, a move (where the file went is not the session's) or a delete; by a p
 absolute (it is relative to the patch's own folder, which may not be the session's) or that holds a
 line break (the card's header line would name another file); or by a patch run on another machine.
 Clients from 2026-12-20 on record on the patch where it ran (`environment_cwd`). An older one does
-not, so its patch counts only while the session has named no machine but this one, whose id is
-`local` (`names_another_environment`): in its `world_state` records, which hold every environment by
-id, one alone included, and which all 26 sessions from 0.145 on across the three Macs carry; or in a
-patch's own text (`*** Environment ID: `). Once another is named, nothing such a client adds after
-it counts, not even a file it added here: its record cannot say which is which. Known gap: a session
-from before 0.147, whose patch is one call with only prose to say it worked, creates nothing. The
-marks came with `FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built
-no Codex session on the three Macs (74) held such a record, so it rests on Codex's source and
-hand-written cases.
+not, so its patch counts only while the session is known to have this machine alone, whose id is
+`local` (`Machines`). That is what its `world_state` records say: a whole one names every machine by
+id, and one after it names what changed, so a partial record says which there are only after a whole
+one in the same transcript. Silence creates nothing: a fork that points at its parent's transcript
+(`history_base`), where the parent's other machine goes unsaid until a whole record comes, and a
+session whose environment context is off. Nor does anything such a client adds once another machine
+is named, there or in a patch's own text (`*** Environment ID: `), not even a file it added here: its
+record cannot say which is which. All 26 sessions from 0.145 on across the three Macs name this one
+alone. Known gaps, where a file Codex added here still doesn't open: a session from before 0.147,
+whose patch is one call with only prose to say it worked; and a fork that points at its parent's
+transcript, by a client from 0.147 to 2026-12-20, until its first whole record. The marks came with
+`FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built no Codex session
+on the three Macs (74) held such a record, so it rests on Codex's source and hand-written cases.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file

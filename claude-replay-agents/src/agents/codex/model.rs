@@ -63,13 +63,10 @@ pub(crate) struct CodexLinePreprocessor {
     /// failed". Rides the cursor for the same reason `transport_calls` does.
     #[serde(default)]
     unmirrored_patches: HashMap<String, Vec<String>>,
-    /// Whether the transcript has said the session has an environment other than this machine's
-    /// (#s1139, [`names_another_environment`]). From then on a finished patch that does not say
-    /// where it ran is not taken for one that ran here. It never goes back: a machine detached
-    /// later may still be running a patch. Rides the cursor, since the record that says so is
-    /// far above most resume points.
+    /// Which machines the transcript has said the session has (#s1139). Rides the cursor, since
+    /// the record that says so is far above most resume points.
     #[serde(default)]
-    other_environment: bool,
+    machines: Machines,
     /// Latest accepted session cwd, used to relativize paths in `FileChange` events.
     #[serde(default)]
     cwd: String,
@@ -127,7 +124,7 @@ impl LinePreprocessor for CodexLinePreprocessor {
 
         // Before the parent's records a child rollout opens with are skipped: the child's own may
         // name its environments only where they changed.
-        self.other_environment = self.other_environment || names_another_environment(&value);
+        self.machines.read(&value);
 
         if value.get("type").and_then(Value::as_str) == Some("session_meta") {
             if let Some(spawn) = value.pointer("/payload/source/subagent/thread_spawn") {
@@ -326,7 +323,7 @@ impl LinePreprocessor for CodexLinePreprocessor {
 
         if self.semantic_exec {
             if let Some(messages) =
-                semantic_exec_messages(&value, &self.cwd, self.other_environment)
+                semantic_exec_messages(&value, &self.cwd, self.machines.this_one_alone())
             {
                 return PreprocessedLine::Messages(messages);
             }
@@ -594,12 +591,12 @@ fn quote_bare_js_keys(input: &str) -> String {
 
 /// Map the TUI-facing Codex event vocabulary onto the canonical Claude-shaped tool
 /// vocabulary. This is deliberately adapter-local: presenters only ever see Bash/Edit blocks
-/// or canonical Read/Grep/LS activity spans. `other_environment` is the preprocessor's, for a
+/// or canonical Read/Grep/LS activity spans. `this_machine_alone` is the preprocessor's, for a
 /// patch that does not say where it ran.
 fn semantic_exec_messages(
     value: &Value,
     fallback_cwd: &str,
-    other_environment: bool,
+    this_machine_alone: bool,
 ) -> Option<Vec<Message>> {
     if value.get("type").and_then(Value::as_str) != Some("event_msg")
         || value.pointer("/payload/type").and_then(Value::as_str) != Some("item_completed")
@@ -684,7 +681,7 @@ fn semantic_exec_messages(
                 return None;
             }
             let event_id = item.get("id").and_then(Value::as_str).unwrap_or("edit");
-            let applied_here = patch_applied_here(item, other_environment);
+            let applied_here = patch_applied_here(item, this_machine_alone);
             let mut messages = vec![Message::LineStart(ts)];
             for (index, (path, change)) in changes.iter().enumerate() {
                 let kind = change
@@ -808,26 +805,77 @@ fn semantic_exec_messages(
 /// 0.174), so one with none is not taken for applied. A patch can run on another machine, whose
 /// paths name nothing here. A client from 2026-12-20 on says where (`environment_cwd`, its
 /// `environment_id` `local` for this one). An older one does not say it here, so its patch counts
-/// only while the session has named no other machine (`other_environment`).
-fn patch_applied_here(item: &Value, other_environment: bool) -> bool {
+/// only while the session is known to have this machine alone ([`Machines`]).
+fn patch_applied_here(item: &Value, this_machine_alone: bool) -> bool {
     item.get("status").and_then(Value::as_str) == Some("completed")
         && match item.get("environment_cwd").filter(|cwd| !cwd.is_null()) {
             Some(cwd) => {
                 cwd.get("environment_id").and_then(Value::as_str) == Some(LOCAL_ENVIRONMENT)
             }
-            None => !other_environment,
+            None => this_machine_alone,
         }
 }
 
-/// Whether a record says the session has an environment other than this machine's (#s1139). Read in
-/// Codex's source at 0.147. The `world_state` record holds every environment the session has, by
-/// id, whole at first and then what changed (`full`), one alone included; the 26 sessions from
-/// 0.145 on across three Macs (2026-12-22) all carry it, each naming `local` alone. A patch also
-/// names its environment in its own text when there are several (`*** Environment ID: `, right after
-/// `*** Begin Patch`), looked for in the call as written, since the `exec` wrapper's JavaScript may
-/// quote it any way or fill the name in: anything but `local` spelled out counts as another, text
-/// that only quotes the marker included. A shell command that runs `apply_patch` names its
-/// environment in an argument of its own, which only the `world_state` record covers.
+/// Which machines a transcript has said its session has (#s1139). Codex calls them environments,
+/// and its `world_state` record holds them by id: every one of them where the record is whole
+/// (`full`), and otherwise a merge patch, only what changed (its source at 0.147). So a partial
+/// record says which there are only after a whole one in the same transcript. A fork that points at
+/// its parent's (`history_base`) opens with partial ones over what the parent's said, which is not
+/// here, and may name this machine while the parent's other one goes unsaid. A session whose
+/// environment context is off never says. Silence is never taken for this machine alone.
+///
+/// On three Macs (2026-12-22) all 26 sessions from 0.145 on say it, each naming `local` alone: 19
+/// in their first record, and 7 of `codex exec` 0.178 in a partial one after a whole one that had
+/// no such section.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Machines {
+    /// A whole record has come, so what a partial one names is a change to something known.
+    whole: bool,
+    /// This machine is one of them, as last said since then.
+    this_one: bool,
+    /// Another has been named, whole record or not. It never goes back: a machine detached later
+    /// may still be running a patch.
+    another: bool,
+}
+
+impl Machines {
+    fn this_one_alone(&self) -> bool {
+        self.this_one && !self.another
+    }
+
+    fn read(&mut self, value: &Value) {
+        self.another = self.another || names_another_environment(value);
+        if value.get("type").and_then(Value::as_str) != Some("world_state") {
+            return;
+        }
+        let full = value.pointer("/payload/full").and_then(Value::as_bool) == Some(true);
+        self.whole = self.whole || full;
+        if !self.whole {
+            return;
+        }
+        let mut said = value.pointer("/payload/state").unwrap_or(&Value::Null);
+        for key in ["environments", "environments", LOCAL_ENVIRONMENT] {
+            match said.get(key) {
+                Some(next) => said = next,
+                // Nothing said of it: gone from a whole record, or with what held it, and as it
+                // was after a partial one.
+                None => {
+                    self.this_one = self.this_one && !full && said.is_object();
+                    return;
+                }
+            }
+        }
+        self.this_one = said.is_object();
+    }
+}
+
+/// Whether a record names an environment other than this machine's (#s1139). Read in Codex's
+/// source at 0.147. Two places name one: the `world_state` record ([`Machines`]), and a patch's own
+/// text when there are several (`*** Environment ID: `, right after `*** Begin Patch`). The text is
+/// looked for in the call as written, since the `exec` wrapper's JavaScript may quote it any way or
+/// fill the name in: anything but `local` spelled out counts as another, text that only quotes the
+/// marker included. A shell command that runs `apply_patch` names its environment in an argument of
+/// its own, which only the `world_state` record covers.
 fn names_another_environment(value: &Value) -> bool {
     match value.get("type").and_then(Value::as_str) {
         Some("world_state") => value
