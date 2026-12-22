@@ -1,14 +1,14 @@
 # agent-monitor
 
 Every coding-agent session on this machine on one web page. Sessions from Claude Code,
-Codex, Qoder, QoderWork, Qwenwork and Antigravity CLI sit in one tree, so you see at a glance **who is
-running, who is waiting for you and why it stopped**; open one to see what that agent is
+Codex, Qoder, QoderWork, Qwenwork and Antigravity sit in one tree, so you see at a glance **who
+is running, who is waiting for you and why it stopped**; open one to see what that agent is
 doing, and from a paired phone follow them all and reply to the one that is waiting.
 
 Reading sessions only reads: it opens the transcripts each agent already writes to disk,
 installs no hooks, changes no commands, and serves on the loopback address; closing it leaves
-those agents running as before. Writing to a session (write mode, Codex native mode) is
-separate, and needs a paired monitor and a switch you turn on.
+those agents running as before. Writing to a session from the page (write mode, Codex native
+mode) is separate, and needs a paired monitor and a switch you turn on.
 
 ![agent-monitor: a Claude Code session in the "payments" project is awaiting a reply, with the question it asked](docs/images/agent-monitor.png)
 
@@ -29,7 +29,7 @@ and does not use its own `--port`. A separate monitor needs a root of its own,
 this machine's sessions by agent, then by project. By default it shows the recently active
 and the blocked ones.
 
-Antigravity CLI (`agy`) sessions are available for read-only viewing. Use
+Antigravity sessions, from its CLI (`agy`) and its desktop app, are for reading only. Use
 `agent-monitor --agents antigravity` to filter the monitor, or
 `agent-replay --agent antigravity <conversation-id>` to open one session.
 
@@ -45,8 +45,8 @@ monitor) and `--agent` (agent-replay) take the names in the second column.
 | Codex | `codex` | `~/.codex/sessions/`, `~/.codex/archived_sessions/` | `CODEX_HOME`, or `CODEX_SESSIONS_DIR` for the sessions folder alone |
 | Qoder | `qoder` | `~/.qoder/projects/` | `QODER_PROJECTS_DIR` |
 | QoderWork | `qoderwork` | `~/.qoderwork/projects/` | `QODERWORK_PROJECTS_DIR` |
-| Qwenwork | `qwenwork` | `~/.qwenworkcn/projects/` | `QWENWORK_PROJECTS_DIR` |
-| Antigravity | `antigravity` (or `agy`) | `~/.gemini/antigravity-cli/brain/` (the CLI) and `~/.gemini/antigravity/brain/` (the IDE) | `ANTIGRAVITY_CLI_HOME`, a home whose `brain/` is read in place of both |
+| Qwenwork | `qwenwork` | `~/.qwenworkcn/projects/`, and the app's own database for chats on its opencode engine | `QWENWORK_PROJECTS_DIR` |
+| Antigravity | `antigravity` (or `agy`) | `~/.gemini/antigravity-cli/brain/` (the CLI) and `~/.gemini/antigravity/brain/` (the desktop app) | `ANTIGRAVITY_CLI_HOME`, a home whose `brain/` is read in place of both |
 
 An agent the monitor reads and finds no session for has no group in the tree. The foot of
 the session list then names it in one line ("No sessions found for Antigravity"), in Chinese
@@ -69,48 +69,59 @@ monitor there), or in a form this version does not read.
 ## What it does
 
 - **Who is waiting for you.** Each session is *active*, *blocked* or *idle*, and a blocked
-  one carries its reason (awaiting your permission, for example); a session in a herdr pane
-  takes the state herdr itself reports. The filter offers recently active, blocked, idle, and
-  hidden sessions. The tree groups sessions by agent, then by
-  project; One list by activity in the filter menu shows them as one list ordered by
-  activity instead, and remembers the choice.
+  one carries its reason (awaiting your permission, or a turn that failed, for example); a
+  session in a herdr pane takes the state herdr itself reports. An agent's or a project's head
+  shows a red dot while a session under it waits on you and you have not seen that wait. The
+  filter offers recently active, blocked, idle, and hidden sessions.
+- **Arrange the list.** The tree groups sessions by agent, then by project. The filter menu
+  can show one list ordered by activity instead, or follow the Claude app, the Codex app or
+  herdr: the same sessions in that app's sections and order, with the rest in a last group.
+  It only reads the app's own list, and remembers your choice.
 - **Passive observation.** No hook, no plugin and no special way to start an agent: it reads
   the session files each agent already writes and recognizes running agents from the process
   list, so a session started in a terminal, in the background or in a desktop app appears as
   it is.
 - **Read a session.** The outline beside the record lists its turns, tasks and sub-agents.
-  Choose a turn to jump to it, open a task's card, or descend into a sub-agent's own record.
+  Choose a turn to jump to it, open a task's card, or descend into a sub-agent's own record; a
+  sub-agent still waiting on background work of its own reads as waiting, not finished. `[` and
+  `]` step from turn to turn. With the outline folded, its glyphs open each list as an overlay.
   Once you scroll the Turns list yourself, new records leave it where you put it; scrolling
   the transcript, choosing a turn or jumping to the end resumes following.
+- **See what went wrong, and how long it took.** A turn, and a folded run of tool calls, count
+  the calls that did not go through, each by its own word: failed, declined (you said no),
+  cancelled, or blocked (a hook or a permission rule stopped it). Pressing the count goes to
+  each in turn. Where the agent recorded the times, a call says how long it took, and each
+  prompt how long its turn worked and how fast the answers came.
 - **Built for long sessions.** A session reads as one continuous transcript, never paged: the
-  page renders only what is near the viewport, and a large session opens on its latest
-  512 KB while the earlier turns load behind it. Every turn is numbered, and the title bar
+  page renders only what is near the viewport. A large session opens on its latest 512 KB, then
+  the page gets the whole session's list of turns and reads the earlier ones behind it, those
+  near the screen first. Read from another machine (a phone over the tailnet, say), it stops at
+  about 16 MB and reads the rest when you go there. Every turn is numbered, and the title bar
   shows which one you are reading. A turn's tool calls and thinking fold into one
   agent-process block, each step expandable on its own or all at once. A streaming parser and
   a validated cache let sessions of hundreds of megabytes open in seconds; the cache is the
   monitor's, on the disk of the machine it runs on, so reopening a session, even after a
-  restart, parses only what was written since. Read across a network (a phone over the
-  tailnet, say), the page first gets the whole session's list of turns, then reads it turn by
-  turn, those near the screen first, stopping at about 16 MB and reading the rest when you go
-  there.
+  restart, parses only what was written since.
 - **Fast, precise search.** It searches as you type, across the whole session rather than the
   part on screen: in a 600-turn session of about 8 MB of text, each keystroke updates the
   match count for the whole session in typically about 10 ms (about 20 ms for whole words,
   measured on an Apple M4 Pro); a session with over about 10 MB of text searches on Enter, as
-  does one read across a network while its earlier turns are still loading, where the monitor
-  answers for the part not yet loaded. A
-  prefix at the start of the box is a filter grammar: `u` your turns, `a` the agent's
-  replies, `t` thinking, `o` tools, and the letters combine (`ua:`); `o(…)` narrows the tools
-  (`o(B)` is Bash, `o(Bash,Read)` two tools); `w` matches whole words only; a colon ends the
-  prefix, as in `w: tag`.
+  does one whose earlier turns are still loading, where the monitor answers for the part not
+  yet loaded. `⌘F` (`Ctrl+F` off a Mac) opens the session's search; a second press is the
+  browser's own find. A prefix at the start of the box is a filter grammar: `u` your turns,
+  `a` the agent's replies, `t` thinking, `o` tools, and the letters combine (`ua:`); `o(…)`
+  narrows the tools (`o(B)` is Bash, `o(Bash,Read)` two tools); `w` matches whole words only; a
+  colon ends the prefix, as in `w: tag`.
 - **File preview.** A text file a session mentions opens in a preview pane, in the bundled
-  mdrev viewer, highlighted by language with numbered lines. On a machine joined to an mdrev
-  service you can add, edit, close and delete your own notes there, while shared review with
-  colleagues happens in the detached Markdown tab (↗ in the pane's head), or a phone's Review
-  sheet. An HTML page renders as a
-  sandboxed page on a paired monitor, and as text on an unpaired one. Consecutive images form
-  one group: click one to open it in the pane, or Open all for the whole group. A finger's
-  double-tap zooms in and back to fit; a mouse double-click switches between 1:1 and fit.
+  mdrev viewer, highlighted by language with numbered lines. A file that Claude Code's Write
+  tool created, or Codex's patch tool added, opens wherever it lives. On a machine joined to an
+  mdrev service you can add, edit, close and delete your own notes there. Shared review with
+  colleagues happens in the detached Markdown tab (↗ in the pane's head) or, on a phone, in the
+  sheet that Review with others opens from the pane's More menu, shown only where shared review
+  is set up. An HTML page renders as a sandboxed page on a paired monitor, and as text on an
+  unpaired one. Consecutive images form one group: click one to open it in the pane, or Open
+  all for the whole group. A finger's double-tap zooms in and back to fit; a mouse double-click
+  switches between 1:1 and fit.
 - **Keeps the reading context.** A message from another session gets a turn of its own,
   pasted text carries a label, quoted replies read as quotations, and Mermaid diagrams draw
   inline. A reply you cut off mid-stream says so, and a file the agent had read that changed on
@@ -121,26 +132,36 @@ monitor there), or in a form this version does not read.
 - **Write mode.** On a paired monitor, and only after you turn it on and grant it, you can
   reply to a session that is waiting for you from the page. Typing into a session in a tmux or
   herdr pane takes a grant for that pane, and can also require a passcode set only in a
-  terminal. A Claude Code session in a herdr pane can also take images: PNG, JPEG, WebP or GIF,
-  at most four, each up to 4 MiB and 8 MiB in all.
+  terminal. Nothing is typed while the agent there is suspended (Ctrl-Z) or in the background.
+  A Claude Code session in a herdr pane can also take images: PNG, JPEG, WebP or GIF, at most
+  four, each up to 4 MiB and 8 MiB in all.
 - **Answer Claude from the page.** When a Claude Code session in a herdr pane stops on a
   question, a permission prompt or a plan, the compose button wears an amber dot, and the box
   shows what Claude asks: tap a choice, tick several and choose Next, or write an answer or
   feedback on the plan. It takes the same grant as write mode. Choices that change settings
   ("don't ask again", "switch to auto mode") stay in the terminal, and an answer goes only to
   the dialog you were shown: if the pane shows another, nothing is typed.
+- **Messages between agents.** `agent-monitor relay`, run in a terminal or over SSH, types one
+  message of at most 2,000 characters into the live Claude Code session you name, which reads
+  it as another session's message. It types only while that agent is idle, with an empty input
+  box and no dialog open, and never twice for one id. It needs no pairing and no grant: whoever
+  can run it already acts as this machine's own user.
 - **Codex native mode.** Release binaries include it from 1.400.0: on a paired monitor, turn
   on Write and then Codex native to start or continue Codex conversations through a local
   Codex app-server, with text and images, interrupts, approvals and questions
   ([below](#codex-native-mode--optional-shared-runtime)).
 - **One interface.** The app shell is the page. The classic page it once switched with, deprecated
   since 1.376.0, is retired, and so is `/session`, the session view it framed.
+- **Parts for another page.** The session list and the session view can be mounted in a page of
+  your own, over the routes in [`docs/backend-contract.md`](docs/backend-contract.md). Such a
+  page can show several machines' sessions in one list that says which machine each is on.
 
 ## Pairing, phone and write mode
 
 ```bash
 agent-monitor --pair           # once: mint a 0600 token; the monitor requires it from now on
 agent-monitor --pair-phone     # let a phone on your tailnet in: single-use QR code + short code, 5 minutes
+agent-monitor --pair-code      # print the code that pairs a browser on this machine (terminal only)
 agent-monitor --set-passcode   # optional: require a passcode before write mode types into a pane (terminal only)
 ```
 
@@ -148,9 +169,11 @@ The address carrying the token is printed only to a terminal; logs and pipes get
 address. `--pair` against a monitor already running unpaired pairs it at once, with no restart:
 the running monitor takes the new token and requires it from its next request on, and its log
 says it is now paired. A browser on the monitor's own machine can pair from the page instead
-(`/pair`, then Show a code): on a monitor not yet paired that pairs the monitor too, and the
-page says so before it asks. On Linux a local request verified as the same OS user passes
-without the token; macOS cannot verify one, so there every request needs it.
+(`/pair`, then Show a code): the code shows in a dialog on a Mac, works once and lasts five
+minutes. Where no dialog can show (Linux, say), `agent-monitor --pair-code` prints it. Either
+way, on a monitor not yet paired the code pairs the monitor too, and the page says so before it
+asks. On Linux a local request verified as the same OS user passes without the token; macOS
+cannot verify one, so there every request needs it.
 
 Pair the monitor before serving it with `tailscale serve`. While `tailscale serve` relays
 anything to its port, an unpaired monitor on macOS refuses every request it cannot verify,
@@ -176,17 +199,20 @@ Funnel, or another application sharing the address, rules it out.
 ## Privacy
 
 No usage data is collected. What it derives from transcripts is cached on this machine
-(`~/.cache/agent-monitor`, or `$AGENT_MONITOR_CACHE`). The monitor's own process opens
-connections only to the loopback address (`127.0.0.1`, or `::1` for a Codex endpoint) or,
-for Codex native, an owner-only Unix socket. Other connections come from programs it runs:
-`tailscale` (read only, to its local daemon), the bundled `mdrev-cli` and its notification
-tools, and a Codex app-server it starts.
+(`~/.cache/agent-monitor`, or `$AGENT_MONITOR_CACHE`). A Qwenwork chat on its opencode engine is
+kept only in that app's database, so a copy of each is written under
+`~/.cache/claude-replay/qwenwork-opencode`, readable by you alone, and removed once the chat is
+deleted in Qwenwork. The monitor's own process opens connections only to the loopback address
+(`127.0.0.1`, or `::1` for a Codex endpoint) or to a Unix socket on this machine: herdr's, to
+type into its panes, and an owner-only one for Codex native. Other connections come from
+programs it runs: `tailscale` (read only, to its local daemon), the bundled `mdrev-cli` and its
+notification tools, and a Codex app-server it starts.
 
 Content leaves the machine only if you choose to:
 - **A phone.** The page on a phone over your tailnet; secrets in what is sent there can be
   masked.
-- **mdrev's shared review.** Used from the detached Markdown tab or the phone's Review sheet,
-  it reaches the project's review store and any notification destinations you configured.
+- **mdrev's shared review.** Used from the detached Markdown tab or a phone's Review with others
+  sheet, it reaches the project's review store and any notification destinations you configured.
   With mdrev's viewer key, opening a Markdown file in that tab or on a phone reads the
   project's review state first. That read stays on this machine, unless the store has moved
   since this machine paired with it: then `mdrev-cli` contacts its new address to follow it,
@@ -201,8 +227,10 @@ Content leaves the machine only if you choose to:
 
 Images write mode sends to a herdr pane are saved in the local cache, readable by you alone,
 and are not deleted automatically, because the session's transcript names that file as the
-image's source. Codex native also receives the text, images and actions you submit. Its action
-receipts (status and ids, no conversation text) stay on this machine for 30 days.
+image's source. `agent-monitor relay` keeps a record of each delivery on this machine, never the
+message itself. Codex native also receives the text, images and actions you submit. Its action
+receipts (status and ids, no conversation text) stay on this machine: a finished one is kept
+for 30 days, then only its id remains.
 `agent-monitor-fleet`, a separate tool, reaches the hosts you configure over SSH.
 
 ## Also in this repository
