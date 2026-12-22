@@ -160,6 +160,12 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
    heard it, since the view's box had not moved: the next change scaled every height from the column
    before it (CI's browser leg on Linux). The width now never depends on the content. */
 .transcript{scrollbar-gutter:stable}
+/* #s1186 (Hong, on his iPhone: "The whole transcript can be dragged sideways"): it scrolled both ways, so
+   one thing wider than the column let any drag that leaned sideways take the whole column with it. It
+   scrolls up and down only. What is meant to pan (a code block, a table) has a box of its own that does.
+   `hidden` stops the reader's drag and wheel, not the focus or a script: `Viewport.keepUpright` puts
+   those back. Not `clip`, which a box that scrolls on its other axis reads as `hidden`. */
+.transcript{overflow-x:hidden}
 /* #s236 (Hong: the compose box said too much, and "writes to live tmux" for a herdr pane): the head is the
    session's name alone, the foot ONE line from `composeTargetLine` (amber for a live pane; on a
    desktop it sits in the caption row beside the name, #s245), and the
@@ -1485,7 +1491,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    chevron, no buttons: the furniture is what made four of these read as four stripped updates. */
 .pointer-run{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;padding:3px 2px;color:var(--faint);font-size:11px}
 .pointer-run-lead{color:var(--sub);font-variant-numeric:tabular-nums}
-.pointer-run-file{font:11px/1.5 var(--mono);color:var(--faint);border-bottom:1px dotted var(--line)}
+/* #s1186: a path is often one word with nowhere to break, and an item of a wrapping row is never narrower
+   than its longest word: one name 663px wide widened the whole transcript of a phone. It breaks anywhere. */
+.pointer-run-file{min-width:0;overflow-wrap:anywhere;font:11px/1.5 var(--mono);color:var(--faint);border-bottom:1px dotted var(--line)}
 .pointer-run-file[data-reference-path]{cursor:pointer}
 .pointer-run-file[data-reference-path]:hover{color:var(--ink);border-bottom-color:currentColor}
 /* A LONE pointer keeps its own line — `noninteractive` already draws head-only — but the kind

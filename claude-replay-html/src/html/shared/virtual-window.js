@@ -2823,7 +2823,7 @@ class VirtualWindow {
   /** The export (§4 there): the frame's parameters, the session's SHAPE — each engine item's kind,
    *  measured height, turn and record range, and the record-level kinds when an item spans records
    *  — and the three streams with the violations. Kinds, heights, indices, turns and timings: no
-   *  text, no ids, no path. The one layout read here (`clientHeight`) is the reader's own export,
+   *  text, no ids, no path. The layout read here (the frame's own sizes) is the reader's own export,
    *  not the push path. */
   exportHistory() {
     const items = [];
@@ -2848,7 +2848,9 @@ class VirtualWindow {
       // `wheelGlides` (#s1131): the browser loses a write under a wheel, and the engine absorbs it.
       // The page names no browser (`version` is the server's, and the app's own pages have none), so
       // this says which of the two paths a wheel took.
-      frame: { clientHeight: Math.round(this.frame.clientHeight()), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides },
+      // `scrollLeft`, `scrollWidth` and `clientWidth` (#s1186): a report that the page slid sideways
+      // could not be read from its history, which named nothing but the height.
+      frame: { clientHeight: Math.round(this.frame.clientHeight()), ...this.frame.sideways?.(), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides },
       session: { count: this.count, items, records: spans ? records : null },
       actions: this.history.actions.slice(),
       states: this.history.states.slice(),
@@ -3417,6 +3419,9 @@ class VirtualWindow {
   }
 }
 
+/** How a scrolling element stands sideways (#s1186), for the export. */
+const sidewaysOf = el => ({ scrollLeft: Math.round(el.scrollLeft), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+
 /** The element-scroller frame: a div that scrolls its own content. */
 /** The same contract over the DOCUMENT scroller (#140 step 4). The classic page scrolls the page
  *  itself, not a box inside it, and the differences are all real ones rather than aliases:
@@ -3432,6 +3437,7 @@ function documentFrame() {
     // toward the same offset when the engine asks for a smooth move.
     scrollTo: (y, smooth) => { if (smooth) window.scrollTo({ top: y, behavior: "smooth" }); else el().scrollTop = y; },
     clientHeight: () => el().clientHeight,
+    sideways: () => sidewaysOf(el()),
     scrollHeight: () => el().scrollHeight,
     // The furthest the document's offset can go, the bound of every write (#s767): not always
     // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight`. Measured on
@@ -3490,6 +3496,7 @@ function elementFrame(scroller) {
     scrollTop: () => scroller.scrollTop,
     scrollTo: (y, smooth) => { if (smooth) scroller.scrollTo({ top: y, behavior: "smooth" }); else scroller.scrollTop = y; },
     clientHeight: () => scroller.clientHeight,
+    sideways: () => sidewaysOf(scroller),
     maxTop: () => Math.max(0, scroller.scrollHeight - scroller.clientHeight),
     scrollHeight: () => scroller.scrollHeight,
     viewportTop: () => scroller.getBoundingClientRect().top,

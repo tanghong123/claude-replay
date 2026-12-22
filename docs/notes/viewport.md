@@ -39,7 +39,8 @@ or what its scroll handler last read, never a fresh layout read — and the turn
 `deltas` (the shape of every records change: the count before and after, the first rewritten
 index, the kinds it brought in, the last record before and after with its measured height).
 `window.__viewportHistory.export()` — the ⧗ button on the classic top bar, "Viewport history —
-Save" in the shell's Reading popover — is the bug report: the frame's parameters, the session's
+Save" in the shell's Reading popover — is the bug report: the frame's parameters (with how the
+scroller stands sideways, `scrollLeft`, `scrollWidth` and `clientWidth`, #s1186), the session's
 SHAPE (each engine item's kind, measured height, turn and record range, and the record-level
 kinds where a shell unit spans records), the three streams and the violations; kinds, heights,
 indices, turns and timings, never content. Bounded by time (`historyMs`, an hour; `?historyMs=<n>`

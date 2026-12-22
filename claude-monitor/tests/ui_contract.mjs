@@ -5922,6 +5922,22 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(components, /state\.folds\.set\(id, !next\.open\);\n\s*actions\.note\?\.\("fold", \{ key: id, open: next\.open \}\);/, "…and so does a renderer head");
   assert.match(viewSrc, /if \(event\.target\.closest\("\[data-history-save\]"\)\) \{ saveHistory\(\); return; \}/, "the shell's control is in the Reading popover");
   assert.match(viewSrc, /const out = viewport\.exportHistory\(\);/, "…and exports");
+  // #s1186: how the scroller stood sideways goes with the export, on both frames, and a move sideways
+  // of the shell's transcript is put back and noted; one that stands at 0 writes and notes nothing.
+  assert.equal((engine.match(/^    sideways: \(\) => sidewaysOf\((?:el\(\)|scroller)\),$/gm) || []).length, 2, "both frames say how they stand sideways");
+  assert.match(engine, /frame: \{ clientHeight: Math\.round\(this\.frame\.clientHeight\(\)\), \.\.\.this\.frame\.sideways\?\.\(\),/, "…and the export carries it");
+  {
+    const body = shell.match(/^  keepUpright\(\) \{\n([\s\S]*?)\n  \}$/m);
+    assert.ok(body, "the shell puts a sideways move back");
+    assert.match(shell, /^  onScroll\(event\) \{ this\.keepUpright\(\); super\.onScroll\(event\); \}$/m, "…on every scroll the engine hears");
+    const writes = [], notes = [];
+    const at = left => ({ scroller: { get scrollLeft() { return left; }, set scrollLeft(v) { writes.push(v); }, scrollWidth: 700, clientWidth: 440 }, noteAction: (kind, target) => notes.push([kind, target]) });
+    const keepUpright = new Function(body[1]);
+    keepUpright.call(at(0));
+    assert.deepEqual([writes, notes], [[], []], "upright, nothing is written or noted");
+    keepUpright.call(at(144.6));
+    assert.deepEqual([writes, notes], [[0], [["sideways", { scrollLeft: 145, scrollWidth: 700, clientWidth: 440 }]]], "moved, it goes back and the history says from where");
+  }
   assert.match(viewSrc, /if \(button && !button\.closest\("#transcript"\)\) viewport\.noteAction\("control", button\.id\);/, "every control pressed outside the transcript is an action, by id");
   console.log("#197 history cases passed");
 }
