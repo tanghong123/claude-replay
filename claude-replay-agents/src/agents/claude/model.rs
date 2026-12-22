@@ -2558,6 +2558,14 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // other than Edit and Read, or on another record type; (3) a refusal whose text does
             // not state it.
             "toolResultFileRefusal",
+            // #s1185 (client 2.1.355): `{advice}` on a user record carrying the `is_error` result of
+            // a call the client refused before it ran. Measured 2026-12-22 on maunakea: 1 record, a
+            // Bash call in a main session, beside `toolDenialKind` "permission-rule" and
+            // `toolResultRemedy`. The advice, one line, is how the result's text opens, and the card
+            // draws that text. Known only while the text holds it (`refusal_as_measured`). Unread.
+            // REVISIT: a refusal whose text lacks the advice, or a key beside it, reports, and then
+            // the card may owe the reader what the text leaves out.
+            TOOL_REFUSAL,
             // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
             // result the client wrote itself when a call's input failed validation, so the call
             // never ran (`toolUseResult` a string opening "InputValidationError"), beside
@@ -3357,8 +3365,36 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         // or three line breaks (#s1152), the value measured and the one `killed_at_shutdown` reads.
         TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
+        TOOL_REFUSAL => refusal_as_measured(x, record),
         _ => true,
     }
+}
+
+/// What the client told the model when it refused a call (#s1185).
+const TOOL_REFUSAL: &str = "toolRefusal";
+
+/// Whether a `toolRefusal` value is in the one shape measured (#s1185, Claude Code 2.1.355): exactly
+/// `{advice}`, a string that the record's own failed result holds, so its card already says it.
+fn refusal_as_measured(x: &Value, record: &Value) -> bool {
+    let advice = x
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get("advice"))
+        .and_then(Value::as_str)
+        .filter(|advice| !advice.trim().is_empty());
+    let results = record.pointer("/message/content").and_then(Value::as_array);
+    advice
+        .zip(results)
+        .is_some_and(|(advice, blocks)| match &blocks[..] {
+            [only] => {
+                only.get("is_error").and_then(Value::as_bool) == Some(true)
+                    && only
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| text.contains(advice))
+            }
+            _ => false,
+        })
 }
 
 /// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
@@ -4663,6 +4699,16 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // is kept: a RENDER question for the owner, queued with counts and the client version, never
     // decided here.
     "savedFilesNote",
+    // #s1185, Bash (client 2.1.354): how many of the project's memory files the command added and
+    // changed, `{added, updated}`. Measured 2026-12-22 on maunakea: 3 results in 3 main sessions
+    // (one with 1 added, one with 2, one with 1 updated), each of a command that names the memory
+    // folder, which the card shows whole; no result's text speaks of memory. A Write or an Edit of a
+    // memory file carries no such key and has a card of its own. Known only in that shape
+    // (`saved_memories_as_measured`). Unread. REVISIT: whether a Bash card should say how many
+    // memories it saved is a RENDER question for the owner, queued with counts once a command that
+    // saves one does not name the folder, or the key comes on another tool's result (the client
+    // names it beside a sub-agent's `usage` and `toolStats`; none met).
+    SAVED_MEMORIES,
     "scheduledFor",
     "scope",
     "scriptPath",
@@ -5580,7 +5626,8 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
     // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
-    // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result.
+    // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result; #s1185:
+    // `savedMemories` only as measured on a Bash result.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5590,6 +5637,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
                 .any(|&(w, p)| word == Some(w) && phrase == Some(p))
         }
         PAGE_COUNTS => !page_counts_as_measured(tur),
+        SAVED_MEMORIES => !saved_memories_as_measured(tur),
         _ => false,
     };
     obj.keys()
@@ -5620,6 +5668,23 @@ fn page_counts_as_measured(tur: &Value) -> bool {
                 o.len() == 2
                     && tried.is_some_and(|n| n >= 1)
                     && missed.is_some_and(|m| tried.is_some_and(|n| m <= n))
+            })
+}
+
+/// A Bash result's count of the memory files its command saved (#s1185).
+const SAVED_MEMORIES: &str = "savedMemories";
+
+/// Whether a result's `savedMemories` is in the shape measured (#s1185): exactly `{added, updated}`,
+/// whole numbers and not both 0, on a Bash result (one with `stdout`).
+fn saved_memories_as_measured(tur: &Value) -> bool {
+    tur.get("stdout").is_some()
+        && tur
+            .get(SAVED_MEMORIES)
+            .and_then(Value::as_object)
+            .is_some_and(|o| {
+                let count = |k: &str| o.get(k).and_then(Value::as_u64);
+                let both = count("added").zip(count("updated"));
+                o.len() == 2 && both.is_some_and(|(added, updated)| added > 0 || updated > 0)
             })
 }
 
@@ -24016,6 +24081,94 @@ mod tests {
             vec!["staysPartialView"],
             "on a result that is not such an Edit"
         );
+    }
+
+    /// #s1185: `savedMemories`, the count of memory files a Bash command saved, is known in the shape
+    /// measured on client 2.1.354 and reports in any other.
+    #[test]
+    fn a_count_of_saved_memories_is_known_only_as_measured() {
+        let on_bash = |said: Value| {
+            serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false,
+                "noOutputExpected": false, "savedMemories": said})
+        };
+        let reports = |tur: &Value| !unknown_tool_result_keys(tur).is_empty();
+        for (added, updated) in [(1, 0), (2, 0), (0, 1), (1, 1)] {
+            let tur = on_bash(serde_json::json!({"added": added, "updated": updated}));
+            assert!(!reports(&tur), "{tur}");
+        }
+        for said in [
+            serde_json::json!({"added": 0, "updated": 0}),
+            serde_json::json!({"added": 1}),
+            serde_json::json!({"updated": 1}),
+            serde_json::json!({"added": 1, "updated": 0, "removed": 1}),
+            serde_json::json!({"added": "1", "updated": 0}),
+            serde_json::json!({"added": 1, "updated": -1}),
+            serde_json::json!(1),
+            Value::Null,
+        ] {
+            let tur = on_bash(said);
+            assert_eq!(unknown_tool_result_keys(&tur), ["savedMemories"], "{tur}");
+        }
+        let elsewhere = serde_json::json!({"savedMemories": {"added": 1, "updated": 0}});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            ["savedMemories"],
+            "on a result that is not a Bash one"
+        );
+    }
+
+    /// #s1185: `toolRefusal`, what the client told the model on refusing a call, is known while the
+    /// failed result's own text says it, and reports when the card would not.
+    #[test]
+    fn a_refusals_advice_is_known_only_while_its_text_says_it() {
+        const ADVICE: &str = "Ask the person before you try this again.";
+        let result = |text: &str, error: bool| {
+            serde_json::json!({"type": "tool_result", "tool_use_id": "t1", "content": text,
+                "is_error": error})
+        };
+        let told = format!("{ADVICE}\n\nThe rule that stopped it is in the settings.");
+        let record = |refusal: Value, content: Vec<Value>| {
+            serde_json::json!({"type": "user", "toolDenialKind": "permission-rule",
+                "toolRefusal": refusal, "message": {"role": "user", "content": content}})
+        };
+        let advice = || serde_json::json!({"advice": ADVICE});
+        let as_measured = record(advice(), vec![result(&told, true)]);
+        assert_eq!(
+            unknown_record_keys(&as_measured, "user", &[]),
+            Vec::<&str>::new()
+        );
+        for (refusal, content, why) in [
+            (advice(), vec![result("Refused.", true)], "not in the text"),
+            (advice(), vec![result(&told, false)], "not a failed result"),
+            (advice(), vec![], "no result"),
+            (
+                advice(),
+                vec![result(&told, true), result("ok", false)],
+                "one of two results",
+            ),
+            (
+                serde_json::json!({"advice": ADVICE, "host": "x"}),
+                vec![result(&told, true)],
+                "a key beside it",
+            ),
+            (
+                serde_json::json!({"advice": ""}),
+                vec![result(&told, true)],
+                "no advice",
+            ),
+            (
+                serde_json::json!(ADVICE),
+                vec![result(&told, true)],
+                "not an object",
+            ),
+        ] {
+            let record = record(refusal, content);
+            assert_eq!(
+                unknown_record_keys(&record, "user", &[]),
+                ["toolRefusal"],
+                "{why}"
+            );
+        }
     }
 
     /// #s965: client 2.1.341's Stop hook feedback, with `hookKinds` between `rowSource` and
