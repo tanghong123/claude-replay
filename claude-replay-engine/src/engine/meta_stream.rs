@@ -706,9 +706,13 @@ pub const COMPACT_AFTER: usize = 256;
 /// and a page hands the file over; a record carries the committed paths (`created_files`). A v148
 /// fold marks no call, so it is folded again.
 ///
-/// v150: #s1139 (Hong's choice on #s1160) — a call naming a file a Codex patch added carries it as
-/// a Claude `Write`'s does. A v149 fold marks no Codex call, so it is folded again.
-pub const FOLD_VERSION: u16 = 150;
+/// v150: #s1152 — v148's shutdown note behind two line breaks, after the output the command printed
+/// before it was killed (2.1.353), reads Cancelled too, where it read Failed. A v149 fold holds it
+/// Failed, so it is folded again.
+///
+/// v151: #s1139 (Hong's choice on #s1160) — a call naming a file a Codex patch added carries it as
+/// a Claude `Write`'s does. A v150 fold marks no Codex call, so it is folded again.
+pub const FOLD_VERSION: u16 = 151;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

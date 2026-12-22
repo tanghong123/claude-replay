@@ -1782,7 +1782,8 @@ fn builtin_prices() -> &'static BTreeMap<String, ModelPrice> {
 
 /// The model keys the embedded catalog prices, sorted: every id `pricing.json` lists, each alias
 /// and dated id apart, already in the spelling a lookup compares (lower case, dots as dashes).
-/// Each one prices through [`PriceTable::resolve`] on a table that overrides nothing.
+/// Each one prices through [`PriceTable::resolve`] on [`PriceTable::default()`] as the catalog
+/// does.
 ///
 /// The built-in catalog only: a [`PriceTable`]'s own rates ([`PriceTable::set`]) are not in it.
 /// A consumer that hashes the rates it prices with can list the catalog from here rather than
@@ -2511,6 +2512,57 @@ mod price_tests {
         }
         for model in ["gemini-4-helium", "gemini-helium-max"] {
             assert_eq!(resolve(&table, model), None, "{model}");
+        }
+    }
+
+    /// #s1156: Claude Opus 5.6 and Claude Sonnet 5.6, priced before first use from the pricing
+    /// page (read raw 2026-12-21T21:28Z, its markdown copy and its HTML): Opus 5.6 $4 input / $5
+    /// 5m write / $0.20 cache hit / $20 output, Sonnet 5.6 $2 / $2.50 / $0.10 / $10, Batch half on
+    /// both. The fast mode table lists Opus 5.6 at $8 / $40, 2x (on Claude Models on Google Cloud,
+    /// Anthropic managed), so a fast request on it prices at 2x as Opus 5.5's does. Sonnet 5.6 is
+    /// not in that table, so a fast request on it, as a Flex one on either, prices at Standard as
+    /// an estimate. Each takes a row of its own: Opus 5.5's fast platforms differ from Opus 5.6's,
+    /// and Sonnet 5.5's row has no request rule, so Batch there would be an estimate.
+    #[test]
+    fn claude_opus_5_6_and_sonnet_5_6_price_at_their_published_rates() {
+        let table = PriceTable::new();
+        assert_eq!(
+            resolve(&table, "claude-opus-5-6"),
+            Some(p("4", "5", "0.2", "20"))
+        );
+        assert_eq!(
+            resolve(&table, "claude-sonnet-5-6"),
+            Some(p("2", "2.5", "0.1", "10"))
+        );
+        let tokens = TokenCounts {
+            input: 1_000_000,
+            cache_creation: 1_000_000,
+            cache_read: 1_000_000,
+            output: 1_000_000,
+            ..Default::default()
+        };
+        for (model, standard, fast) in [
+            ("claude-opus-5-6", 4.0 + 5.0 + 0.2 + 20.0, Some(2.0)),
+            ("claude-sonnet-5-6", 2.0 + 2.5 + 0.1 + 10.0, None),
+        ] {
+            for (tier, factor, estimate) in [
+                (ServiceTier::Standard, 1.0, false),
+                (ServiceTier::Fast, fast.unwrap_or(1.0), fast.is_none()),
+                (ServiceTier::Batch, 0.5, false),
+                (ServiceTier::Flex, 1.0, true),
+            ] {
+                let context = RequestPricing {
+                    tier,
+                    long_context: None,
+                    tier_confirmed: true,
+                };
+                let (cost, estimated) = context.cost_with(&table, model, tokens);
+                assert!(
+                    (cost.unwrap() - standard * factor).abs() < 1e-9,
+                    "{model} {tier:?}: {cost:?}"
+                );
+                assert_eq!(estimated, estimate, "{model} {tier:?}");
+            }
         }
     }
 
@@ -3881,11 +3933,13 @@ mod residency_tests {
         "claude-mythos-5-1",
         "claude-fable-5",
         "claude-mythos-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
         "claude-opus-4-8",
         "claude-opus-4-7",
         "claude-opus-4-6",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-sonnet-4-6",
@@ -4159,8 +4213,14 @@ mod residency_tests {
     }
 
     /// The public list of the catalog's keys (#s1149) is every key the catalog prices, sorted,
-    /// each in the spelling a lookup compares and pricing through a plain table as the catalog
-    /// does; a table's own override is not in it.
+    /// each in the spelling a lookup compares and pricing through `PriceTable::default()` as the
+    /// catalog does.
+    ///
+    /// The first two asserts tie the list to the catalog as it is kept today, and they catch every
+    /// mutant of the function (#s1151). The rest state the promise a consumer hashes over
+    /// without leaning on how the catalog is kept, so they still hold it if the map's type or the
+    /// keys' spelling changes under it (#s1153). That a table's own overrides are not listed needs
+    /// no case: the function never sees a table.
     #[test]
     fn the_catalog_s_keys_are_listed_as_a_lookup_spells_them() {
         let keys: Vec<&str> = builtin_model_keys().collect();
@@ -4173,7 +4233,7 @@ mod residency_tests {
                 .collect::<Vec<_>>()
         );
         assert!(keys.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
-        assert!(keys.contains(&"claude-opus-4-6"));
+        assert!(keys.contains(&"claude-opus-4-6"), "not empty");
         let plain = PriceTable::default();
         for key in &keys {
             assert_eq!(
@@ -4187,15 +4247,6 @@ mod residency_tests {
                 "{key}: prices as the catalog does"
             );
         }
-        let mut overridden = PriceTable::default();
-        overridden.set(
-            &ModelContext::new("house-model-1"),
-            builtin_prices()["claude-opus-4-6"].clone(),
-        );
-        assert!(overridden
-            .resolve(&ModelContext::new("house-model-1"))
-            .is_some());
-        assert!(!builtin_model_keys().any(|k| k == "house-model-1"));
     }
 
     #[test]

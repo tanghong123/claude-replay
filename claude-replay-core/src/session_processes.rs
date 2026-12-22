@@ -22,8 +22,9 @@
 //! A process is Claude Code's by its executable, `claude` in any case but the Claude desktop
 //! app's own (`…/Claude.app/Contents/MacOS/Claude`, which runs no session: the app runs each
 //! session it hosts as a `claude` it ships), or by the script an interpreter runs (`node`,
-//! `nodejs`, `bun` or `deno` running a `claude` or Claude Code's `cli.js`: an npm install). Codex's is its exact
-//! name, `codex`.
+//! `nodejs`, `bun` or `deno` running a `claude` or Claude Code's `cli.js`: an npm install). One whose
+//! first argument is `--chrome-native-host` is Chrome's native messaging host, which runs no
+//! session either (#s1159). Codex's is its exact name, `codex`.
 //!
 //! **Ended is earned.** A Claude session reads ended only when the look saw every Claude process
 //! that could be running this user's sessions and tied each one: the process table, the
@@ -458,6 +459,12 @@ fn nearest_agent(run: &RunProbe<'_>, is_file: &dyn Fn(&str) -> bool, me: u32) ->
     None
 }
 
+/// The first argument of a Claude Code that Chrome started as the native messaging host of the
+/// Claude in Chrome extension (#s1159, measured with 2.1.354: `…/bin/claude --chrome-native-host`,
+/// Chrome its parent). It runs no session and writes no record, and it lives as long as Chrome
+/// keeps it: taken for a `claude` with no record, it left every absent Claude session unknown.
+const CHROME_HOST_FLAG: &str = "--chrome-native-host";
+
 /// The agent a process (its command line, as `ps` joins it) is, among those the look reads.
 ///
 /// Claude Code is an executable named `claude` in any case (a case-blind file system runs it
@@ -469,6 +476,8 @@ fn nearest_agent(run: &RunProbe<'_>, is_file: &dyn Fn(&str) -> bool, me: u32) ->
 /// every absent Claude session unknown on a Mac running it. Claude Code installed by npm runs as
 /// its interpreter (`node /opt/homebrew/bin/claude …`), so a `node`, `bun` or `deno` whose script
 /// is a `claude` or Claude Code's `cli.js` is Claude's too. Codex is an executable named `codex`.
+///
+/// Nor is a Claude Code started as Chrome's native messaging host ([`CHROME_HOST_FLAG`]).
 fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
     let exe = probe::exe_path(argv, is_file);
     let base = exe.rsplit('/').next().unwrap_or("");
@@ -476,7 +485,9 @@ fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
         return Some(Agent::CODEX);
     }
     if base.eq_ignore_ascii_case("claude") {
-        return (!exe.ends_with(".app/Contents/MacOS/Claude")).then_some(Agent::CLAUDE);
+        let args = argv.trim_start().get(exe.len()..).unwrap_or("");
+        let host = args.split_whitespace().next() == Some(CHROME_HOST_FLAG);
+        return (!host && !exe.ends_with(".app/Contents/MacOS/Claude")).then_some(Agent::CLAUDE);
     }
     if matches!(base, "node" | "nodejs" | "bun" | "deno") {
         // `exe_path` reads from the line's first word, so its length counts from there. The script
@@ -484,16 +495,19 @@ fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
         // (`node -r ./preload.js …/cli.js`). A word naming `claude` that is the script's own
         // argument instead only leaves this user's sessions unknown.
         let rest = argv.trim_start().get(exe.len()..).unwrap_or("");
-        let claude = rest
-            .split_whitespace()
-            .filter(|word| !word.starts_with('-'))
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let script = words
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| !word.starts_with('-'))
             .take(3)
-            .any(|word| {
+            .find(|(_, word)| {
                 let name = word.rsplit('/').next().unwrap_or("");
                 name.eq_ignore_ascii_case("claude") || word.contains("claude-code/cli.")
             });
-        if claude {
-            return Some(Agent::CLAUDE);
+        if let Some((at, _)) = script {
+            let host = words.get(at + 1) == Some(&CHROME_HOST_FLAG);
+            return (!host).then_some(Agent::CLAUDE);
         }
     }
     None
@@ -1055,6 +1069,41 @@ mod tests {
             me: ME,
         });
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
+    }
+
+    /// #s1159: Claude Code as Chrome's native messaging host runs no session and writes no record,
+    /// so it leaves no absent session unknown. Only the flag as the first argument says so.
+    #[test]
+    fn claude_code_as_chrome_s_native_host_runs_no_session() {
+        let world = World::new("native-host");
+        world.record(4242, SID);
+        for host in [
+            "/Users/x/.local/bin/claude --chrome-native-host",
+            "node /opt/homebrew/bin/claude --chrome-native-host",
+            "node --no-warnings /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js --chrome-native-host",
+        ] {
+            let found = world.look(&Probes::of(&[(4242, "claude"), (4250, host)]));
+            assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]), "{host}");
+            assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended, "{host}");
+            // On its own it is no Claude process at all.
+            let found = world.look(&Probes::of(&[(4250, host)]));
+            assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended, "{host}");
+        }
+        // A session whose prompt names the flag, or a longer flag, with no record of its own: it
+        // could be running any session.
+        for argv in [
+            "/Users/x/.local/bin/claude -p what is --chrome-native-host",
+            "/Users/x/.local/bin/claude --chrome-native-host-log x",
+            "node /opt/homebrew/bin/claude -p what is --chrome-native-host",
+            "node --chrome-native-host /opt/homebrew/bin/claude",
+        ] {
+            let found = world.look(&Probes::of(&[(4242, "claude"), (4250, argv)]));
+            assert_eq!(
+                found.liveness(Agent::CLAUDE, OTHER),
+                Liveness::Unknown,
+                "{argv}"
+            );
+        }
     }
 
     /// The parent chain probe's text: (pid, parent, command line) rows, padded as `ps` pads them.
