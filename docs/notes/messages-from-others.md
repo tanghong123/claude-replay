@@ -101,7 +101,8 @@ two, and none of them counts, so the whole turn stays the text it is (`inbox.rs`
   turn index, the outline, search and `--json` show is what the same messages arriving one by one
   with nothing between would show; the work that follows counts toward the last);
 - the first-id rule goes message by message, within one block too: a repeated one is that one
-  message's text (fenced as its own paste would be), never the block's;
+  message's text, never the block's: the text of the turn it would have been alone, with the
+  block's own paste around it (`inbox_messages`);
 - a block queued mid-turn waits as ONE `⧗ queued` marker, since the client queues it whole
   (measured on Claude Code 2.1.354: `enqueue`, then either the turn's `queued_command` or, after a
   turn that only wrote text, a `user` record). So its messages are led by a queue `Remove` of the

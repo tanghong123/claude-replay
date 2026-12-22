@@ -343,6 +343,12 @@ fn pasted(text: &str) -> String {
     format!("\n\n<pasted_content id=\"608f\">\n{text}\n</pasted_content id=\"608f\">\n")
 }
 
+/// The text a turn that is one paste reads as: the paste fenced, the client's own newlines round
+/// it kept.
+fn as_text(text: &str) -> String {
+    format!("\n\n```pasted\n{text}\n```\n")
+}
+
 fn queued(operation: &str, text: &str, at: u32) -> String {
     json!({
         "type": "queue-operation",
@@ -437,11 +443,8 @@ fn a_block_is_each_of_its_messages_across_every_resume_point() {
     );
     assert_eq!(
         plain_turns(&expected),
-        [
-            format!("```pasted\n{b}\n```"),
-            format!("```pasted\n{c}\n```")
-        ],
-        "each copy is the one message it copies"
+        [as_text(&b), as_text(&c)],
+        "each copy, alone or in a block, is the one message it copies"
     );
     let (_, times) = cold(&lines);
     let first = times[0].expect("a time");
@@ -521,7 +524,10 @@ fn a_queued_block_is_each_of_its_messages_once_across_every_resume_point() {
         "{expected:#?}"
     );
     assert_eq!(markers(&expected), 0, "{expected:#?}");
-    assert_eq!(plain_turns(&expected), ["count the terns", "and the skuas"]);
+    assert_eq!(
+        plain_turns(&expected),
+        [as_text("count the terns"), as_text("and the skuas")]
+    );
     assert_eq!(resumed.last().map(|r| r.0), Some(lines.len()));
 
     // A pickup with no pop recorded before it, as a restart leaves one, takes the queued copy too.
@@ -584,7 +590,7 @@ fn a_block_with_anything_wrong_in_it_is_text_whole() {
             assert_eq!(inbox_ids(&blocks), [""; 0], "{why}, {how}: {blocks:#?}");
             assert_eq!(
                 plain_turns(&blocks).last(),
-                Some(&format!("```pasted\n{text}\n```").as_str()),
+                Some(&as_text(&text).as_str()),
                 "{why}, {how}"
             );
             assert_eq!(markers(&blocks), 0, "{why}, {how}");
@@ -620,11 +626,7 @@ fn a_block_another_session_sends_or_a_relay_types_stays_what_it_was() {
     ];
     for text in mixed {
         let (blocks, _) = cold(&[prompt(&text, 1)]);
-        assert_eq!(
-            plain_turns(&blocks),
-            [format!("```pasted\n{text}\n```")],
-            "{blocks:#?}"
-        );
+        assert_eq!(plain_turns(&blocks), [as_text(&text)], "{blocks:#?}");
         assert_eq!(blocks.len(), 1);
     }
 }

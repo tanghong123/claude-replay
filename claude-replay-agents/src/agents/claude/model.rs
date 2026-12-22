@@ -7435,10 +7435,10 @@ fn decode_record(
             if let Some(m) = (injected == Injected::No && relayable(v))
                 .then(|| {
                     let s = content.as_str()?;
-                    let text = || fence_pasted(&strip_caveat(s)).into_owned();
+                    let text = |t: &str| fence_pasted(&strip_caveat(t)).into_owned();
                     inbox_messages(s, text).or_else(|| {
-                        notice_message(s, text, false)
-                            .or_else(|| relay_message(s, text))
+                        notice_message(s, || text(s), false)
+                            .or_else(|| relay_message(s, || text(s)))
                             .map(|m| vec![m])
                     })
                 })
@@ -7715,10 +7715,10 @@ fn decode_record(
                         );
                     } else if let Some(m) = (!meta && relayable(v) && a.is_some_and(relayable))
                         .then(|| {
-                            let text = || fence_pasted(p).into_owned();
+                            let text = |t: &str| fence_pasted(t).into_owned();
                             inbox_messages(p, text).or_else(|| {
-                                notice_message(p, text, true)
-                                    .or_else(|| relay_message(p, text))
+                                notice_message(p, || text(p), true)
+                                    .or_else(|| relay_message(p, || text(p)))
                                     .map(|m| vec![m])
                             })
                         })
@@ -9563,10 +9563,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 if let Some(m) = (injection == Injected::No && relayable(&v))
                     .then(|| {
                         let s = content.as_str()?;
-                        let text = || fence_pasted(&strip_caveat(s)).into_owned();
+                        let text = |t: &str| fence_pasted(&strip_caveat(t)).into_owned();
                         inbox_messages(s, text).or_else(|| {
-                            notice_message(s, text, false)
-                                .or_else(|| relay_message(s, text))
+                            notice_message(s, || text(s), false)
+                                .or_else(|| relay_message(s, || text(s)))
                                 .map(|m| vec![m])
                         })
                     })
@@ -9963,10 +9963,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 // agent-monitor relay typed.
                                 None => match (!meta && relayable(&v) && a.is_some_and(relayable))
                                     .then(|| {
-                                        let text = || p.to_string();
+                                        let text = |t: &str| fence_pasted(t).into_owned();
                                         inbox_messages(raw, text).or_else(|| {
-                                            notice_message(raw, text, true)
-                                                .or_else(|| relay_message(raw, text))
+                                            notice_message(raw, || text(raw), true)
+                                                .or_else(|| relay_message(raw, || text(raw)))
                                                 .map(|m| vec![m])
                                         })
                                     })
@@ -10937,13 +10937,14 @@ fn relayable(v: &Value) -> bool {
 
 /// A relayed message from the person (#s272), when `raw` is one whose signature verifies: the
 /// prompt the fold makes their turn, carrying the text it would otherwise be — what an ordinary
-/// prompt's text is, and what a queued copy of it was queued under (#52). The fold takes only the
-/// first message with an id as theirs.
+/// prompt's text is, and what a queued copy of it was queued under (#52); `text` reads a turn as
+/// that. The fold takes only the first message with an id as theirs.
 ///
 /// Or a block of them (#s1177), several typed as one paste: each its own message, as if it had come
-/// alone, so a repeated id reads as that one message's text and never the block's. The block was
-/// queued whole, so the queue's one copy is taken first, by the whole turn's text.
-fn inbox_messages(raw: &str, text: impl FnOnce() -> String) -> Option<Vec<Message>> {
+/// alone, so a repeated id reads as that one message's text and never the block's: the text of the
+/// turn it would have been, the same paste around it. The block was queued whole, so the queue's
+/// one copy is taken first, by the whole turn's text.
+fn inbox_messages(raw: &str, text: impl Fn(&str) -> String) -> Option<Vec<Message>> {
     let all = super::inbox::verified(raw)?;
     let message = |v: super::inbox::Verified, text: String| Message::UserInbox {
         text,
@@ -10954,16 +10955,14 @@ fn inbox_messages(raw: &str, text: impl FnOnce() -> String) -> Option<Vec<Messag
     };
     if all.len() == 1 {
         let one = all.into_iter().next()?;
-        return Some(vec![message(one, text())]);
+        return Some(vec![message(one, text(raw))]);
     }
-    let pasted = raw.trim_start().starts_with("<pasted_content");
-    let mut out = vec![taken_from_queue(&text())];
+    let (first, last) = (&all.first()?.element, &all.last()?.element);
+    let head = &raw[..raw.find(first.as_str())?];
+    let tail = &raw[raw.rfind(last.as_str())? + last.len()..];
+    let mut out = vec![taken_from_queue(&text(raw))];
     out.extend(all.into_iter().map(|v| {
-        let alone = if pasted {
-            pasted_fence(&v.element)
-        } else {
-            fence_pasted(&v.element).into_owned()
-        };
+        let alone = text(&format!("{head}{}{tail}", v.element));
         message(v, alone)
     }));
     Some(out)
@@ -11166,11 +11165,18 @@ pub(super) fn fence_pasted(s: &str) -> std::borrow::Cow<'_, str> {
         let Some((inner, after)) = pasted_parts(&rest[at..]) else {
             break;
         };
+        let inner = inner.trim_matches('\n');
+        let run = inner.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let fence = "`".repeat(run.max(2) + 1);
         out.push_str(&rest[..at]);
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&pasted_fence(inner));
+        out.push_str(&fence);
+        out.push_str("pasted\n");
+        out.push_str(inner);
+        out.push('\n');
+        out.push_str(&fence);
         rest = after;
         if !rest.is_empty() && !rest.starts_with('\n') {
             out.push('\n');
@@ -11178,14 +11184,6 @@ pub(super) fn fence_pasted(s: &str) -> std::borrow::Cow<'_, str> {
     }
     out.push_str(rest);
     std::borrow::Cow::Owned(out)
-}
-
-/// One paste's text as [`fence_pasted`] writes it.
-fn pasted_fence(inner: &str) -> String {
-    let inner = inner.trim_matches('\n');
-    let run = inner.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(run.max(2) + 1);
-    format!("{fence}pasted\n{inner}\n{fence}")
 }
 
 /// Find a native transport tag outside complete pasted payloads, which are literal content.
