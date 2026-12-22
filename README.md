@@ -70,7 +70,7 @@ monitor there), or in a form this version does not read.
 
 - **Who is waiting for you.** Each session is *active*, *blocked* or *idle*, and a blocked
   one carries its reason (awaiting your permission, or a turn that failed, for example); a
-  session in a herdr pane takes the state herdr itself reports. An agent's or a project's head
+  session in a pane of herdr, a terminal multiplexer, takes the state herdr itself reports. An agent's or a project's head
   shows a red dot while a session under it waits on you and you have not seen that wait. The
   filter offers recently active, blocked, idle, and hidden sessions.
 - **Arrange the list.** The tree groups sessions by agent, then by project. The filter menu
@@ -80,19 +80,20 @@ monitor there), or in a form this version does not read.
 - **Passive observation.** No hook, no plugin and no special way to start an agent: it reads
   the session files each agent already writes and recognizes running agents from the process
   list, so a session started in a terminal, in the background or in a desktop app appears as
-  it is. For a session that uses the `taskq` command, it also runs that command to read what
-  the queue recorded; those reads change nothing and fetch nothing.
+  it is. For a session that uses `taskq`, a command-line task queue, it also runs that command
+  to read what the queue recorded; those reads change nothing and fetch nothing.
 - **Read a session.** The outline beside the record lists its turns, tasks and sub-agents.
   Choose a turn to jump to it, open a task's card, or descend into a sub-agent's own record; a
   sub-agent still waiting on background work of its own reads as waiting, not finished. `[` and
-  `]` step from turn to turn. With the outline folded, its glyphs open each list as an overlay.
+  `]` step from turn to turn. With the outline folded to a narrow strip, each of its icons
+  opens that list over the page.
   Once you scroll the Turns list yourself, new records leave it where you put it; scrolling
   the transcript, choosing a turn or jumping to the end resumes following.
 - **See what went wrong, and how long it took.** A turn, and a folded run of tool calls, count
-  the calls that did not go through, each by its own word: failed, declined (you said no),
-  cancelled, or blocked (a hook or a permission rule stopped it). Pressing the count goes to
-  each in turn. Where the agent recorded the times, a call says how long it took, and each
-  prompt how long its turn worked and how fast the answers came.
+  the calls that did not go through, each by its own word: failed, killed, declined (you said
+  no), cancelled, or blocked (a hook or a permission rule stopped it). Pressing the count goes
+  to each in turn. Where the agent recorded the times, a call says how long it took, and each
+  prompt how long its turn worked and how many tokens a second the answers came at.
 - **Built for long sessions.** A session reads as one continuous transcript, never paged: the
   page renders only what is near the viewport. A large session opens on its latest 512 KB, then
   the page gets the whole session's list of turns and reads the earlier ones behind it, those
@@ -116,8 +117,8 @@ monitor there), or in a form this version does not read.
 - **File preview.** A text file a session mentions opens in a preview pane, in the bundled
   mdrev viewer, highlighted by language with numbered lines. A file the session itself created
   opens wherever it lives: one Claude Code's Write tool made, or one a Codex patch (0.147 or
-  later) added on this machine. On a machine joined to an mdrev service you can add, edit,
-  close and delete your own notes there. Shared review with colleagues happens in the detached
+  later) added on this machine. In a Markdown file you can add, edit, close and delete your
+  own notes there (this needs Node 20 or later). Shared review with colleagues happens in the detached
   Markdown tab (↗ in the pane's head) or, on a phone, in the sheet that Review with others
   opens from the pane's More menu, shown only where shared review is set up. An HTML page
   renders as a sandboxed page on a paired monitor, and as text on an unpaired one. Consecutive
@@ -135,6 +136,8 @@ monitor there), or in a form this version does not read.
   reply to a session that is waiting for you from the page. Typing into a session in a tmux or
   herdr pane takes a grant for that pane, and can also require a passcode set only in a
   terminal. Nothing is typed while the agent there is suspended (Ctrl-Z) or in the background.
+  A reply to a Claude Code or Codex session that has finished resumes it with that agent's own
+  command, for one turn that runs without asking permission.
   A Claude Code session in a herdr pane can also take images: PNG, JPEG, WebP or GIF, at most
   four, each up to 4 MiB and 8 MiB in all.
 - **Answer Claude from the page.** When a Claude Code session in a herdr pane stops on a
@@ -144,9 +147,10 @@ monitor there), or in a form this version does not read.
   ("don't ask again", "switch to auto mode") stay in the terminal, and an answer goes only to
   the dialog you were shown: if the pane shows another, nothing is typed.
 - **Messages between agents.** `agent-monitor relay`, run in a terminal or over SSH, types one
-  message of at most 2,000 characters into the live Claude Code session you name, which reads
-  it as another session's message. It types only while that agent is idle, with an empty input
-  box and no dialog open, and never twice for one id. It needs no pairing and no grant: whoever
+  message of at most 2,000 characters into a live Claude Code session in a tmux or herdr pane,
+  found by the name you gave it (`--name` or `/rename`), which reads it as another session's
+  message. It types only while that agent is idle, with an empty input box and no dialog open,
+  and never twice for one sender's id. It needs no pairing and no grant: whoever
   can run it already acts as this machine's own user.
 - **Codex native mode.** Release binaries include it from 1.400.0: on a paired monitor, turn
   on Write and then Codex native to start or continue Codex conversations through a local
@@ -208,8 +212,12 @@ deleted in Qwenwork. The monitor's own process opens connections only to the loo
 (`127.0.0.1`, or `::1` for a Codex endpoint) or to a Unix socket on this machine: herdr's, to
 type into its panes, and an owner-only one for Codex native. Other connections come from
 programs it runs: `tailscale` (read only, to its local daemon), `herdr` and `tmux` (each to its
-own server on this machine), the bundled `mdrev-cli` and its notification tools, and a Codex
-app-server it starts.
+own server on this machine), the bundled `mdrev-cli` and its notification tools, a Codex
+app-server it starts and, when you reply to a session that has finished, that agent's own command
+(`claude` or `codex`), which contacts its model provider as usual.
+
+Notes you add to a Markdown file are saved in a `.mdrev/` folder at the root of its repository, or
+beside the file when it is in none.
 
 Content leaves the machine only if you choose to:
 - **A phone.** The page on a phone over your tailnet; secrets in what is sent there can be
@@ -233,7 +241,7 @@ and are not deleted automatically, because the session's transcript names that f
 image's source. `agent-monitor relay` keeps a record of each delivery on this machine, never the
 message itself. Codex native also receives the text, images and actions you submit. Its action
 receipts (status and ids, no conversation text) stay on this machine: a finished one is kept
-for 30 days, then only its id remains.
+for 30 days, then only its id and a hash of the request remain.
 `agent-monitor-fleet`, a separate tool, reaches the hosts you configure over SSH.
 
 ## Also in this repository
@@ -663,7 +671,7 @@ cargo test --test tmux_smoke -- --ignored   # opt-in end-to-end via private tmux
 > [API reference](https://tanghong123.github.io/claude-replay/) — rebuilt on every push.
 
 - **[docs/architecture.md](docs/architecture.md)** — the system design: the three-layer
-  engine (decode → fold → present), the two-crate boundary, the data model, and the
+  engine (decode → fold → present), the crate boundaries, the data model, and the
   per-agent `TranscriptAdapter` seam. (Also as a standalone graphics-rich page:
   [docs/architecture.html](docs/architecture.html) — open locally / host it.)
 - **[docs/developer-guide.md](docs/developer-guide.md)** — build & test (incl. headless TUI
@@ -691,8 +699,9 @@ bottom up:
 
 - **`claude-replay-engine/`**: the machinery that knows no agent. The data model, the fold that
   builds blocks from a transcript, sessions and stores, following a growing file, and the
-  `TranscriptAdapter` trait. Adding an agent needs this crate alone.
-- **`claude-replay-agents/`**: one adapter family per agent, and the registry that lists them.
+  `TranscriptAdapter` trait. An adapter for a new agent is written against this crate alone.
+- **`claude-replay-agents/`**: the built-in agents' adapters, and the registry that lists them. A
+  new agent's adapter goes here.
 - **`claude-replay-core/`**: the engine joined to that registry, as one library. No terminal,
   HTML or command-line dependency.
 - **`claude-replay-present/`**: what every frontend shares. The session cache, plain-text
