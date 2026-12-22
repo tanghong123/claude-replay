@@ -2498,12 +2498,13 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // an exit line ("Exit code 137" on all five), three line breaks and the client's note
             // that it killed the command while shutting down (`KILLED_AT_SHUTDOWN`, the same
             // words in the 2.1.351 to 2.1.353 bundles); `toolUseResult` is that text behind
-            // "Error: ". The key is a list of one string, the note with its three line breaks,
-            // the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it. READ
-            // (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
+            // "Error: ". On these five the key is a list of one string, the note with its three
+            // line breaks, the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it.
+            // READ (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
             // while it ran (#s949): its exit code is the kill's, and it may be half done. Its
-            // timing is known, since it ran until it was killed. Known only in that shape, by the
-            // same test, so another string reports and the call reads as before. The bundles
+            // timing is known, since it ran until it was killed. Known only as that test reads it,
+            // which since #s1152 (below) takes the note behind two line breaks as well as three,
+            // so another string reports and the call reads as before. The bundles
             // hold the key's name in their string table only, so what else the client may write
             // into it was not read. Five lines after each record, an `api-request-blob` (the
             // sub-agent's next message as sent, after a resume on 2.1.353) holds the same exit
@@ -22126,7 +22127,8 @@ mod tests {
     /// result as before. #s1152 (2.1.353): a command that printed output before it was killed
     /// carries the note behind two line breaks, after that output, and reads Cancelled the same
     /// way; the note behind four line breaks or none, or a three-break key over a text whose note
-    /// follows two, says nothing. Both parse paths.
+    /// follows two, says nothing. #s1172: a two-break key over a text whose note follows three
+    /// reads Cancelled, since that text ends with the key's string. Both parse paths.
     #[test]
     fn a_command_killed_at_shutdown_reads_cancelled() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22190,6 +22192,10 @@ mod tests {
             // A three-break key over a text whose note follows two: the text does not end with it.
             call(&["p4"]),
             result_of(&["p4"], &printed, for_claude(&three)),
+            // #s1172, the reverse: a two-break key over a text whose note follows three. The text
+            // ends with it.
+            call(&["p5"]),
+            result(&["p5"], for_claude(&two_breaks)),
             // 2.1.347's: the same text, no key.
             call(&["k2"]),
             result(&["k2"], serde_json::json!({})),
@@ -22207,7 +22213,7 @@ mod tests {
         let streamed = parse(&jsonl);
         let reference = parse_main(jsonl.lines(), &mut Vec::new());
         assert_eq!(streamed, reference, "the two parse paths agree");
-        const IDS: [&str; 9] = ["k1", "p1", "p2", "p3", "p4", "k2", "k3", "t1", "t2"];
+        const IDS: [&str; 10] = ["k1", "p1", "p2", "p3", "p4", "p5", "k2", "k3", "t1", "t2"];
         let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
             .into_iter()
             .flat_map(|b| match b {
@@ -22257,6 +22263,13 @@ mod tests {
                 .is_some_and(|o| o.contains("test a ... ok")
                     && o.contains("killed while Claude Code was shutting down")),
             "p1 keeps the command's output and the client's words: {seen:?}"
+        );
+        let e = exec("p5");
+        assert_eq!(
+            (e.status, e.stop_timing_unknown),
+            (Some(ToolStatus::Cancelled), false),
+            "p5, a two-break key over a text whose note follows three, is Cancelled with its \
+             timing known: {seen:?}"
         );
         for id in ["p2", "p3", "p4", "k2", "k3", "t1", "t2"] {
             let e = exec(id);
@@ -22373,6 +22386,9 @@ mod tests {
             serde_json::json!({"tried": "3", "missed": 0}),
             serde_json::json!({"tried": 3, "missed": null}),
             serde_json::json!({"tried": 3, "missed": false}),
+            // #s1172: a count written as a string, or as a float though it is whole.
+            serde_json::json!({"tried": 3, "missed": "1"}),
+            serde_json::json!({"tried": 3, "missed": 1.0}),
             serde_json::json!({"tried": 3}),
             serde_json::json!({"missed": 0}),
             serde_json::json!({"tried": 3, "missed": 0, "skipped": 0}),
@@ -22675,7 +22691,8 @@ mod tests {
     /// a result not marked `is_error`, two results, text in blocks or no `sandboxed` reports.
     /// #s1152 (2.1.353): the note behind two line breaks, after the output the command printed,
     /// is known the same way; behind four or one, or a three-break key over a text whose note
-    /// follows two, reports.
+    /// follows two, reports. #s1172: a two-break key over a text whose note follows three is
+    /// known, since that text ends with the key's string.
     #[test]
     fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
         let words = KILLED_AT_SHUTDOWN;
@@ -22715,6 +22732,12 @@ mod tests {
             unknown_record_keys(&r, "user", &[]),
             Vec::<&str>::new(),
             "2.1.353's shape, the note behind two breaks after the output, is known: {r}"
+        );
+        let r = record(serde_json::json!([two_breaks]), measured(), true);
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "a two-break note over a text whose note follows three is known: {r}"
         );
         // The note's breaks, in the key and the text alike.
         let behind = |breaks: &str| {
