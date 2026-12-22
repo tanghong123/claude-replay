@@ -2514,6 +2514,57 @@ mod price_tests {
         }
     }
 
+    /// #s1156: Claude Opus 5.6 and Claude Sonnet 5.6, priced before first use from the pricing
+    /// page (read raw 2026-12-21T21:28Z, its markdown copy and its HTML): Opus 5.6 $4 input / $5
+    /// 5m write / $0.20 cache hit / $20 output, Sonnet 5.6 $2 / $2.50 / $0.10 / $10, Batch half on
+    /// both. The fast mode table lists Opus 5.6 at $8 / $40, 2x (on Claude Models on Google Cloud,
+    /// Anthropic managed), so a fast request on it prices at 2x as Opus 5.5's does. Sonnet 5.6 is
+    /// not in that table, so a fast request on it, as a Flex one on either, prices at Standard as
+    /// an estimate. Each takes a row of its own: Opus 5.5's fast platforms differ from Opus 5.6's,
+    /// and Sonnet 5.5's row has no request rule, so Batch there would be an estimate.
+    #[test]
+    fn claude_opus_5_6_and_sonnet_5_6_price_at_their_published_rates() {
+        let table = PriceTable::new();
+        assert_eq!(
+            resolve(&table, "claude-opus-5-6"),
+            Some(p("4", "5", "0.2", "20"))
+        );
+        assert_eq!(
+            resolve(&table, "claude-sonnet-5-6"),
+            Some(p("2", "2.5", "0.1", "10"))
+        );
+        let tokens = TokenCounts {
+            input: 1_000_000,
+            cache_creation: 1_000_000,
+            cache_read: 1_000_000,
+            output: 1_000_000,
+            ..Default::default()
+        };
+        for (model, standard, fast) in [
+            ("claude-opus-5-6", 4.0 + 5.0 + 0.2 + 20.0, Some(2.0)),
+            ("claude-sonnet-5-6", 2.0 + 2.5 + 0.1 + 10.0, None),
+        ] {
+            for (tier, factor, estimate) in [
+                (ServiceTier::Standard, 1.0, false),
+                (ServiceTier::Fast, fast.unwrap_or(1.0), fast.is_none()),
+                (ServiceTier::Batch, 0.5, false),
+                (ServiceTier::Flex, 1.0, true),
+            ] {
+                let context = RequestPricing {
+                    tier,
+                    long_context: None,
+                    tier_confirmed: true,
+                };
+                let (cost, estimated) = context.cost_with(&table, model, tokens);
+                assert!(
+                    (cost.unwrap() - standard * factor).abs() < 1e-9,
+                    "{model} {tier:?}: {cost:?}"
+                );
+                assert_eq!(estimated, estimate, "{model} {tier:?}");
+            }
+        }
+    }
+
     #[test]
     fn zero_token_model_buckets_have_no_cost_state() {
         let per_model = BTreeMap::from([
@@ -3881,11 +3932,13 @@ mod residency_tests {
         "claude-mythos-5-1",
         "claude-fable-5",
         "claude-mythos-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
         "claude-opus-4-8",
         "claude-opus-4-7",
         "claude-opus-4-6",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-sonnet-4-6",
