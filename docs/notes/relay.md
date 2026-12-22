@@ -44,16 +44,18 @@ first byte (the hook `before_first_byte`, on a herdr server already connected to
 what it came to, so a repeat types nothing and answers from the record. The ledger fails closed: a
 file that cannot be read or is not UTF-8, or a line that does not parse but names the id, answers
 `failed` and types nothing; a last line cut short gets its newline before the next record. An id is
-forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a new
-one, unless a line that can't be read still names it: that line stays, so the id answers `failed` from
-then on. A relay's last record looks at the ledger's first line (the first not from the future, which a
-clock once ahead leaves), and once that is 31 days old the ledger is written again with each id's last
-line, the newest 15,000 ids whatever their age (a clock that jumps ahead can't empty it: about the 7 days
-agent mail keeps a wake id, at its estimate) and every line that can't be read, then renamed over the old
-one, which stays, with nothing left beside it, if any of that fails. A per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
+forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a
+new one, unless a line that can't be read still names it: that line stays, so the id answers `failed`
+from then on. A relay's last record looks at the ledger's first line (the first not from the future,
+which a clock once ahead leaves), and once that is 31 days old and at least 500 ids can go
+(`TRIM_LEAST`: a full ledger on a quiet Mac would else be written at every relay) it is written again
+with each id's last line, the newest 15,000 ids whatever their age (a clock that jumps ahead can't
+empty it: about the 7 days agent mail keeps a wake id, at its estimate) and every line that can't be
+read, then renamed over the old one, which stays, with nothing left beside it, if any of that fails. A
+per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
 another relay is typing into this pane`). Its index is Claude-only and `without_writes`: no cost
-ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over
-ssh PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
+ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over ssh
+PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
 callers run it through a login shell or with `/opt/homebrew/bin` on PATH. Known, so a caller bounds
 its own retries: a probe that keeps going over its time, a herdr hold before the first byte (a
 draft, a dialog, herdr busy) and a record whose status cannot be read (`waiting: the agent is

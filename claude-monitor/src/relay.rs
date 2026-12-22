@@ -53,6 +53,11 @@ const TRIM_SLACK: Duration = Duration::from_secs(86_400);
 /// as many ids; the ledger is then near 4 MB.
 const NEWEST_KEPT: usize = 15_000;
 
+/// The fewest ids the ledger is written again to forget. Once it holds [`NEWEST_KEPT`] ids on a Mac that
+/// relays little, its first line is always old and each relay lets one id go: without this, each would
+/// write the whole ledger.
+const TRIM_LEAST: usize = 500;
+
 /// The waiting line for a pane no grant covers.
 pub const NO_GRANT: &str = "no pane grant: grant this pane on this Mac's monitor page";
 
@@ -459,8 +464,8 @@ impl Ledger {
     /// last line, in the order they stand, and the ids whose last line is too old go, but for the newest
     /// [`NEWEST_KEPT`]. A line that does not parse, or whose time does not, stays. The new ledger is
     /// written beside the old one and renamed over it, so a trim that stops part-way leaves the old one
-    /// whole. `true` when it wrote one.
-    fn trim(&self, now: u64) -> std::io::Result<bool> {
+    /// whole. Fewer ids than `least` to forget, and it writes none. `true` when it wrote one.
+    fn trim(&self, now: u64, least: usize) -> std::io::Result<bool> {
         use std::io::BufRead;
         // The ledger's times are all `rfc3339_now`'s, one shape, so they compare as text.
         let before =
@@ -478,9 +483,13 @@ impl Ledger {
             return Ok(false);
         }
         let text = std::fs::read_to_string(&self.path)?;
+        // Each id has a line, so in fewer lines than this too few ids can go: no need to read them.
+        if text.lines().count() < NEWEST_KEPT + least {
+            return Ok(false);
+        }
         let cutoff = before(REMEMBERED);
         let mut seen = std::collections::HashSet::new();
-        let mut forgot = false;
+        let mut forgot = 0;
         let mut kept: Vec<&str> = Vec::new();
         for line in text.lines().rev() {
             let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -492,12 +501,12 @@ impl Ledger {
                 continue;
             }
             if seen.len() > NEWEST_KEPT && written(&v).is_some_and(|at| at < cutoff) {
-                forgot = true;
+                forgot += 1;
                 continue;
             }
             kept.push(line);
         }
-        if !forgot {
+        if forgot < least {
             return Ok(false);
         }
         let mut out = String::with_capacity(text.len());
@@ -567,7 +576,7 @@ impl Ledger {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        if let Err(e) = self.trim(now) {
+        if let Err(e) = self.trim(now, TRIM_LEAST) {
             eprintln!("agent-monitor relay: the ledger could not be trimmed: {e}");
         }
         Ok(())
@@ -1502,8 +1511,8 @@ mod tests {
             "2026-12-22T12:00:00Z"
         );
         write(&[line("a", "delivered", "2026-11-21")]);
-        assert!(!ledger.trim(now).unwrap());
-        assert!(ledger.trim(now + 1).unwrap());
+        assert!(!ledger.trim(now, 1).unwrap());
+        assert!(ledger.trim(now + 1, 1).unwrap());
         // `gone` is too old; `back` began as long ago and was written about since; `edge` is 30 days
         // old to the second; `odd` has no time that reads.
         let head = [
@@ -1516,7 +1525,7 @@ mod tests {
             line("back", "delivered", "2026-12-01"),
         ];
         write(&head);
-        assert!(ledger.trim(now).unwrap());
+        assert!(ledger.trim(now, 1).unwrap());
         let text = std::fs::read_to_string(&path).unwrap();
         let left: Vec<&str> = text.lines().collect();
         assert_eq!(left[..4], [&head[3], &head[4], &head[5], &head[6]]);
@@ -1565,10 +1574,10 @@ mod tests {
         let ahead = 1_829_476_800; // 2027-12-22T12:00:00Z
         write(NEWEST_KEPT);
         let before = std::fs::read_to_string(&path).unwrap();
-        assert!(!ledger.trim(ahead).unwrap());
+        assert!(!ledger.trim(ahead, 1).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         write(NEWEST_KEPT + 3);
-        assert!(ledger.trim(ahead).unwrap());
+        assert!(ledger.trim(ahead, 1).unwrap());
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), NEWEST_KEPT);
         assert_eq!(text.lines().next(), Some(line(3, "delivered").as_str()));
@@ -1595,9 +1604,9 @@ mod tests {
             std::fs::write(&path, all.join("\n") + "\n").unwrap();
         };
         write("2026-12-01T12:00:00Z");
-        assert!(!ledger.trim(now).unwrap(), "nothing here is old enough");
+        assert!(!ledger.trim(now, 1).unwrap(), "nothing here is old enough");
         write("2026-09-22T12:00:00Z");
-        assert!(ledger.trim(now).unwrap());
+        assert!(ledger.trim(now, 1).unwrap());
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 1 + NEWEST_KEPT);
         assert_eq!(text.lines().next(), Some(ahead.as_str()));
@@ -1616,23 +1625,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A relay's last record trims the ledger, and a trim that can't write leaves the ledger as it
-    /// was and the record in it.
+    /// A relay's last record trims the ledger once [`TRIM_LEAST`] ids can go, not for fewer, and a trim
+    /// that can't write leaves the ledger as it was and the record in it.
     #[test]
     fn a_relay_that_ends_trims_the_ledger_or_leaves_it_whole() {
         let dir = scratch("trim-end");
         let ledger = Ledger::in_state(&dir);
         let path = dir.join("relayed.jsonl");
-        let old: Vec<String> = (0..=NEWEST_KEPT)
+        let old: Vec<String> = (0..NEWEST_KEPT + TRIM_LEAST - 1)
             .map(|k| {
                 json!({"fromBox": "hong", "fromName": "Aries", "id": format!("o{k}"),
                     "status": "delivered", "updated": "2020-01-01T00:00:00Z"})
                 .to_string()
             })
             .collect();
-        std::fs::write(&path, old.join("\n") + "\n").unwrap();
         let mine = json!({"fromBox": "hong", "fromName": "Aries", "id": "mine",
             "status": "delivered", "updated": crate::state::rfc3339_now()});
+        // With `mine`, one id fewer than are worth a new ledger can go: nothing is written again.
+        std::fs::write(&path, old[1..].join("\n") + "\n").unwrap();
+        ledger.finish(&mine).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), old.len());
+        // One more, and it is.
+        std::fs::write(&path, old.join("\n") + "\n").unwrap();
         // Nothing can be written where the new ledger would stand.
         std::fs::create_dir(dir.join("relayed.jsonl.new")).unwrap();
         ledger.finish(&mine).unwrap();
