@@ -23886,6 +23886,54 @@ mod tests {
         );
     }
 
+    /// #s1168: three keys of clients 2.1.351 to 2.1.353, each known where it was met and nowhere
+    /// else: `nestedSession` on the four record types read, `backgroundedAfterJob` on a Bash result
+    /// the client moved to the background, `staysPartialView` on an Edit result carrying its
+    /// nearby lines. A key beside them that nobody has met is still reported.
+    #[test]
+    fn a_nested_session_and_two_result_flags_are_known_where_they_were_met() {
+        for ty in ["user", "assistant", "attachment", "system"] {
+            let record = serde_json::json!({"type": ty, "nestedSession": true, "aKeyS1168": 1});
+            assert_eq!(
+                unknown_record_keys(&record, ty, &[]),
+                vec!["aKeyS1168"],
+                "{ty}"
+            );
+        }
+        let moved = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false, "backgroundTaskId": "bq7x2k",
+            "backgroundOutputPath": "/private/tmp/claude-502/-w/s1/tasks/bq7x2k.output",
+            "backgroundedToDeliverMessage": true, "backgroundedAfterJob": true});
+        assert_eq!(
+            unknown_tool_result_keys(&moved),
+            Vec::<&str>::new(),
+            "{moved}"
+        );
+        let mut edit = serde_json::json!({"filePath": "/w/a.rs", "oldString": "1",
+            "newString": "2", "originalFile": null, "structuredPatch": [], "userModified": false,
+            "replaceAll": false, "contentNotInModelContext": true, "staysPartialView": true,
+            "nearbyLines": "\n\nA header line.\n     1\tfn a() {}"});
+        assert_eq!(
+            unknown_tool_result_keys(&edit),
+            Vec::<&str>::new(),
+            "{edit}"
+        );
+        edit["aKeyS1168"] = Value::from(1);
+        let mut reported = unknown_tool_result_keys(&edit);
+        reported.sort_unstable();
+        assert_eq!(
+            reported,
+            vec!["aKeyS1168", "nearbyLines", "staysPartialView"],
+            "beside a key nobody has met"
+        );
+        let elsewhere = serde_json::json!({"stdout": "ok", "staysPartialView": true});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            vec!["staysPartialView"],
+            "on a result that is not such an Edit"
+        );
+    }
+
     /// #s965: client 2.1.341's Stop hook feedback, with `hookKinds` between `rowSource` and
     /// `hookText` and the new lead, reports nothing, while a key beside it that nobody has met
     /// still does. Removing `hookKinds` from the user list turns this red; the census test above
