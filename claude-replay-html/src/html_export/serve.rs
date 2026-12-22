@@ -186,7 +186,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // record naming one is rendered again.
     // v43: #s1138 — a call naming a file the session created itself offers it with a `Created`
     // stamp, where it carried the render policy's, so every record naming one is rendered again.
-    const RECORD_SCHEMA: u16 = 43;
+    // v44: #s1139 — a call naming a file a Codex patch added offers it with a `Created` stamp too,
+    // so every record naming one is rendered again.
+    const RECORD_SCHEMA: u16 = 44;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -588,8 +590,9 @@ impl SessionService {
     /// * A `Cap::Handed` stamp (#374) is minted only for a file the transcript HANDED to the reader
     ///   — sent with `SendUserFile`, or attached to a prompt — and no allowlist withholds it; only
     ///   `never` does.
-    /// * A `Cap::Created` stamp (#s1138) is minted for a file the session created whole with its
-    ///   own `Write`, and served as a handed one is, unless the path is now a link.
+    /// * A `Cap::Created` stamp (#s1138, #s1139) is minted for a file the session created whole
+    ///   (Claude's `Write`, a file a Codex patch added), and served as a handed one is, unless the
+    ///   path is now a link.
     ///
     /// Containment used to be required of every `File` path, and refused the owner a file a
     /// session had just edited: it ran in `~/code/knack` and worked in a linked worktree at
