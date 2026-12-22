@@ -39,9 +39,10 @@ worktree counts at all, and the listed folders still open (#s1143): the guard fa
 case that opens a worktree gives `sig::with_home` a scratch home. Cases that give none read the
 process's own (the refusals outside the worktree rule);
 `the_home_folder_is_the_processs_own_resolved` is the one that checks it, and
-`a_linked_home_is_read_as_the_folder_it_reaches` holds that read to resolving a linked `$HOME`
-(#s1148). A `.git` that is a link to a real worktree's counts for nothing either (review #s1136):
-read through, a link in `~/.ssh` borrowed the worktree's record and opened the keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
+`a_linked_home_is_read_as_the_folder_it_reaches` holds `home_from`, which that read goes through, to
+resolving a linked `$HOME` (#s1148). A `.git` that is a link to a real worktree's counts for nothing
+either (review #s1136): read through, a link in `~/.ssh` borrowed the worktree's record and opened
+the keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
 `RECORD_SCHEMA` 42 drew the cached pages again.
 Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the

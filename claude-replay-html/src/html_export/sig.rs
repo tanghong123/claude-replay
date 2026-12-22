@@ -1007,8 +1007,8 @@ mod tests {
 
     /// A `$HOME` reached by a link is read as the folder it reaches, and one that is unset or
     /// names no folder is no home at all (#s1148). The process's own read goes through
-    /// `home_from`, and the build box's `$HOME` is already canonical, so this is the case that
-    /// fails when that read stops resolving.
+    /// `home_from`, and the build box's `$HOME` is already canonical, so this case holds
+    /// `home_from` to resolving; that `home()` still calls it is not checked here.
     #[test]
     fn a_linked_home_is_read_as_the_folder_it_reaches() {
         let dir = scratch("home-from");
