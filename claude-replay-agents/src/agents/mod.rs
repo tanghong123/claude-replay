@@ -16,7 +16,7 @@ pub mod claude {
     pub(crate) mod metrics;
     pub(crate) mod model;
     pub mod notice;
-    pub(crate) mod relay;
+    pub mod relay;
     pub(crate) mod reply;
 }
 pub mod codex {
