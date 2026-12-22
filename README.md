@@ -80,7 +80,8 @@ monitor there), or in a form this version does not read.
 - **Passive observation.** No hook, no plugin and no special way to start an agent: it reads
   the session files each agent already writes and recognizes running agents from the process
   list, so a session started in a terminal, in the background or in a desktop app appears as
-  it is.
+  it is. For a session that uses the `taskq` command, it also runs that command to read what
+  the queue recorded; those reads change nothing and fetch nothing.
 - **Read a session.** The outline beside the record lists its turns, tasks and sub-agents.
   Choose a turn to jump to it, open a task's card, or descend into a sub-agent's own record; a
   sub-agent still waiting on background work of its own reads as waiting, not finished. `[` and
@@ -113,15 +114,16 @@ monitor there), or in a form this version does not read.
   narrows the tools (`o(B)` is Bash, `o(Bash,Read)` two tools); `w` matches whole words only; a
   colon ends the prefix, as in `w: tag`.
 - **File preview.** A text file a session mentions opens in a preview pane, in the bundled
-  mdrev viewer, highlighted by language with numbered lines. A file that Claude Code's Write
-  tool created, or Codex's patch tool added, opens wherever it lives. On a machine joined to an
-  mdrev service you can add, edit, close and delete your own notes there. Shared review with
-  colleagues happens in the detached Markdown tab (↗ in the pane's head) or, on a phone, in the
-  sheet that Review with others opens from the pane's More menu, shown only where shared review
-  is set up. An HTML page renders as a sandboxed page on a paired monitor, and as text on an
-  unpaired one. Consecutive images form one group: click one to open it in the pane, or Open
-  all for the whole group. A finger's double-tap zooms in and back to fit; a mouse double-click
-  switches between 1:1 and fit.
+  mdrev viewer, highlighted by language with numbered lines. A file the session itself created
+  opens wherever it lives: one Claude Code's Write tool made, or one a Codex patch (0.147 or
+  later) added on this machine. On a machine joined to an mdrev service you can add, edit,
+  close and delete your own notes there. Shared review with colleagues happens in the detached
+  Markdown tab (↗ in the pane's head) or, on a phone, in the sheet that Review with others
+  opens from the pane's More menu, shown only where shared review is set up. An HTML page
+  renders as a sandboxed page on a paired monitor, and as text on an unpaired one. Consecutive
+  images form one group: click one to open it in the pane, or Open all for the whole group. A
+  finger's double-tap zooms in and back to fit; a mouse double-click switches between 1:1 and
+  fit.
 - **Keeps the reading context.** A message from another session gets a turn of its own,
   pasted text carries a label, quoted replies read as quotations, and Mermaid diagrams draw
   inline. A reply you cut off mid-stream says so, and a file the agent had read that changed on
@@ -205,8 +207,9 @@ kept only in that app's database, so a copy of each is written under
 deleted in Qwenwork. The monitor's own process opens connections only to the loopback address
 (`127.0.0.1`, or `::1` for a Codex endpoint) or to a Unix socket on this machine: herdr's, to
 type into its panes, and an owner-only one for Codex native. Other connections come from
-programs it runs: `tailscale` (read only, to its local daemon), the bundled `mdrev-cli` and its
-notification tools, and a Codex app-server it starts.
+programs it runs: `tailscale` (read only, to its local daemon), `herdr` and `tmux` (each to its
+own server on this machine), the bundled `mdrev-cli` and its notification tools, and a Codex
+app-server it starts.
 
 Content leaves the machine only if you choose to:
 - **A phone.** The page on a phone over your tailnet; secrets in what is sent there can be
@@ -682,28 +685,31 @@ cargo test --test tmux_smoke -- --ignored   # opt-in end-to-end via private tmux
 
 ### Source layout
 
-A Cargo **workspace** with two crates, split so the parsing engine is reusable and its
-agent-neutrality is compiler-enforced:
+A Cargo **workspace**, layered so that the parsing engine can be reused without a terminal or a
+web page, and so that the compiler keeps each agent's own code out of the shared engine. From the
+bottom up:
 
-- **`claude-replay-core/`** — the agent-agnostic engine. Its only dependencies are
-  `serde_json` + `anyhow` (no TUI/HTML/CLI), so nothing here can reach into presentation.
-  - **Shared engine:** `model.rs` (the `Block` data-model vocabulary + block classification —
-    `block_kind`/`fold_key`) · `engine/` (`replay` = the L2 `Replayer`/`Shaping` fold +
-    `parse_stream` driver that *builds* blocks · `message` · `session` · `index` · `store` ·
-    `path` · `time`) · `metrics.rs` (the `Metrics` value + pricing) · `discover.rs` (the
-    `Candidate` type, `detect_agent`, `session_cwd`, `session_id`, `subagent_source`,
-    `resolve_any`) · `follow.rs` · `tail.rs` · `agent.rs` · `adapter.rs` (the `TranscriptAdapter`
-    trait + registry — the single per-agent seam).
-  - **Per-agent adapters** (symmetric — each is Layer 1 only, feeding the shared engine):
-    `claude_model.rs` / `codex_model.rs` (tokenizer + `Shaping`), `claude_metrics.rs` /
-    `codex_metrics.rs` (token/cost folding), `claude_discover.rs` / `codex_discover.rs`
-    (that agent's transcript store). Adding an agent is a new `*_model`/`*_metrics`/
-    `*_discover` trio plus one `impl TranscriptAdapter` row in `adapter.rs` — the shared
-    engine stays untouched.
-- **`claude-replay`** (root crate) — the ratatui viewer + HTML export + clap CLI, plus the
-  `agent-jdi` binary. `markdown`/`render`/`wrap`/`view`/`app`/`theme`/`highlight`/`picker` ·
-  `html_export/` (`mod`=render core, `bundle`=offline writers, `serve`=live server) ·
-  `jdi/` (see [`src/jdi/DESIGN.md`](src/jdi/DESIGN.md)).
+- **`claude-replay-engine/`**: the machinery that knows no agent. The data model, the fold that
+  builds blocks from a transcript, sessions and stores, following a growing file, and the
+  `TranscriptAdapter` trait. Adding an agent needs this crate alone.
+- **`claude-replay-agents/`**: one adapter family per agent, and the registry that lists them.
+- **`claude-replay-core/`**: the engine joined to that registry, as one library. No terminal,
+  HTML or command-line dependency.
+- **`claude-replay-present/`**: what every frontend shares. The session cache, plain-text
+  summaries, syntax highlighting and the common options.
+- **`claude-replay-tui/`**: the terminal viewer.
+- **`claude-replay-html/`**: the HTML export, the live page server, and the session view's
+  shared page code.
+- **`claude-replay`** (the root crate): the `agent-replay` command, and `agent-jdi`
+  (see [`src/jdi/DESIGN.md`](src/jdi/DESIGN.md)).
+- **`claude-monitor/`**: `agent-monitor`, the page with every session on this machine. Beside it,
+  **`claude-monitor-codex/`** runs Codex native mode, and **`claude-monitor-fleet/`** is
+  `agent-monitor-fleet`.
+- **`claude-replay-browser-tests/`**: the tests that drive the pages in headless Chrome, left out
+  of an ordinary build.
+- **`vendor/mdrev/`**: the bundled Markdown viewer, one released version, unmodified.
+
+`CLAUDE.md` and `docs/notes/code-map.md` say where each module lives.
 
 The golden visual-parity fixtures **and** the comparison harness live in a separate
 private repo, `claude-replay-eval` (they contain real Claude session content and are
