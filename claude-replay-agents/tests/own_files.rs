@@ -6,10 +6,13 @@
 //! say it created one, a file the session only edited, one a shell command wrote. That has to
 //! hold for a cold fold and for a durable resume taken at any point, the created files carried
 //! across the resume as the meta stream carries them.
+mod support;
+
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::model::Block;
 use claude_replay_engine::{adapter::TranscriptAdapter, SessionAccumulator};
 use serde_json::{json, Value};
+use support::{calls, every_resume_point};
 
 const CWD: &str = "/w";
 
@@ -271,77 +274,9 @@ const EXPECTED: &[(&str, Option<&str>)] = &[
     ("Edit", None),
 ];
 
-/// Every file call in the blocks, in order, wherever a span folded it.
-fn calls(blocks: &[Block], out: &mut Vec<(String, Option<String>)>) {
-    for b in blocks {
-        match b {
-            Block::ToolUse { name, own_file, .. }
-                if matches!(
-                    name.as_str(),
-                    "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit"
-                ) =>
-            {
-                out.push((name.clone(), own_file.clone()))
-            }
-            Block::Thinking { tools, .. } => calls(tools, out),
-            Block::Withdrawn { reply, .. } => calls(reply, out),
-            _ => {}
-        }
-    }
-}
-
-/// Folds `lines` cold, then resumed at every point a durable resume can take, and checks each
-/// resume folds to the cold blocks; returns the cold blocks and how many resumes were taken.
-fn every_resume_point(lines: &[String]) -> (Vec<Block>, usize) {
-    use claude_replay_engine::engine::{meta_stream::align, session::InMemoryStore};
-    let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
-    let mut cold = SessionAccumulator::new(adapter);
-    let mut offset = 0;
-    for line in lines {
-        cold.advance_at(offset, line);
-        offset += line.len() as u64 + 1;
-    }
-    let expected = cold.fold().0;
-    let mut resumed = 0;
-    for split in 1..=lines.len() {
-        let mut acc = SessionAccumulator::new(adapter);
-        let mut records = Vec::new();
-        let mut offset = 0;
-        for line in &lines[..split] {
-            acc.advance_at(offset, line);
-            offset += line.len() as u64 + 1;
-            records.extend(acc.drain_meta());
-        }
-        let committed = acc.committed_tail(0);
-        let Some(aligned) = align(&records, committed.len()).unwrap() else {
-            continue;
-        };
-        // Through the bytes a cache holds, so a field that does not survive them shows.
-        let saved = serde_json::to_vec(&committed).unwrap();
-        let loaded: Vec<Block> = serde_json::from_slice(&saved).unwrap();
-        let mut run = SessionAccumulator::restore(
-            adapter,
-            InMemoryStore,
-            loaded[..aligned.committed].to_vec(),
-            aligned.meta,
-            &aligned.resume,
-        );
-        let mut offset = 0;
-        for line in lines {
-            if offset >= aligned.resume.replay_from {
-                run.advance_at(offset, line);
-            }
-            offset += line.len() as u64 + 1;
-        }
-        assert_eq!(run.fold().0, expected, "resumed at line {split}");
-        resumed += 1;
-    }
-    (expected, resumed)
-}
-
 #[test]
 fn only_a_file_the_session_created_is_its_own_cold_and_resumed() {
-    let (blocks, resumed) = every_resume_point(&session());
+    let (blocks, resumed) = every_resume_point(&ClaudeAdapter, &session());
     assert!(resumed >= 3, "resume points were taken: {resumed}");
     let mut got = Vec::new();
     calls(&blocks, &mut got);
@@ -374,7 +309,7 @@ fn the_full_parse_marks_the_same_calls() {
 /// file of the session's, so nothing it holds is handed over until the session is folded again.
 #[test]
 fn a_cached_call_from_before_the_field_is_not_the_sessions() {
-    let (blocks, _) = every_resume_point(&session());
+    let (blocks, _) = every_resume_point(&ClaudeAdapter, &session());
     let own = blocks
         .iter()
         .find(|b| {

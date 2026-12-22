@@ -482,11 +482,11 @@ pub(crate) enum Cap {
     /// is the intent the render allowlist and containment stand in for when a transcript merely
     /// MENTIONS a path. Minted by [`may_hand`]'s rule, so `never` still mints nothing.
     Handed,
-    /// Serve the bytes of a file the session CREATED whole with its own `Write`, and of every
-    /// later call naming it (#s1138, Hong's choice on #s1137). Handed over as a sent file is, by
-    /// [`may_hand`]'s rule, but its own capability so the route can tell the two apart: a created
-    /// path that is now a link is served as a mention is, under the ceiling, while a sent or
-    /// attached file keeps [`Cap::Handed`]'s rule as it stood.
+    /// Serve the bytes of a file the session CREATED whole (Claude's `Write`, a file a Codex patch
+    /// added), and of every later call naming it (#s1138, Hong's choice on #s1137). Handed over as
+    /// a sent file is, by [`may_hand`]'s rule, but its own capability so the route can tell the two
+    /// apart: a created path that is now a link is served as a mention is, under the ceiling, while
+    /// a sent or attached file keeps [`Cap::Handed`]'s rule as it stood.
     Created,
 }
 
@@ -1007,8 +1007,8 @@ mod tests {
 
     /// A `$HOME` reached by a link is read as the folder it reaches, and one that is unset or
     /// names no folder is no home at all (#s1148). The process's own read goes through
-    /// `home_from`, and the build box's `$HOME` is already canonical, so this is the case that
-    /// fails when that read stops resolving.
+    /// `home_from`, and the build box's `$HOME` is already canonical, so this case holds
+    /// `home_from` to resolving; that `home()` still calls it is not checked here.
     #[test]
     fn a_linked_home_is_read_as_the_folder_it_reaches() {
         let dir = scratch("home-from");

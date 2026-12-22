@@ -1294,7 +1294,8 @@ enum Given {
     Mentioned,
     /// Sent to the reader, or attached by them (#374): `Cap::Handed`.
     Handed,
-    /// Created whole by the session's own `Write` (#s1138): `Cap::Created`.
+    /// Created whole by the session: its own `Write` (#s1138), or a file its Codex patch added
+    /// (#s1139): `Cap::Created`.
     Created,
 }
 
@@ -8409,6 +8410,65 @@ mod tests {
         assert!(
             !sig::verify(sig::Cap::Created, notes, Some(&fsig)),
             "{path}"
+        );
+    }
+
+    /// #s1139: a file a Codex patch added carries the same stamp, read through Codex's own fold:
+    /// the path the fold marks is the one the page resolves the card's target to, for a file in
+    /// the session's folder, one under the home folder (drawn as `~/…`) and one elsewhere. A file
+    /// Codex only updated keeps the mention's stamp.
+    #[test]
+    fn a_file_a_codex_patch_added_is_stamped_as_created() {
+        let home = std::env::var("HOME").expect("a home folder");
+        let added = [
+            "/w/repo/in.md".to_string(),
+            format!("{}/.cache/agent/notes.md", home.trim_end_matches('/')),
+            "/var/elsewhere/out.md".to_string(),
+        ];
+        let updated = "/var/elsewhere/conf.toml";
+        let mut changes = serde_json::Map::new();
+        for path in &added {
+            changes.insert(path.clone(), json!({"type": "add", "content": "x\n"}));
+        }
+        changes.insert(
+            updated.into(),
+            json!({"type": "update", "unified_diff": "@@ -1 +1 @@\n-x\n+y\n", "move_path": null}),
+        );
+        let lines = [
+            json!({"timestamp": "2026-12-22T09:00:00.000Z", "type": "session_meta", "payload": {
+                "id": "019f0000-0000-7000-8000-000000001139", "cwd": "/w/repo",
+                "originator": "codex-tui", "cli_version": "0.174.0"}}),
+            json!({"timestamp": "2026-12-22T09:00:01.000Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "item": {"type": "FileChange", "id": "p1",
+                "status": "completed", "changes": changes}}}),
+        ];
+        let dir = std::env::temp_dir().join(format!("cr-codex-created-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path =
+            dir.join("rollout-2026-12-22T09-00-00-019f0000-0000-7000-8000-000000001139.jsonl");
+        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+        let blocks = claude_replay_core::parse_session(&path).unwrap().blocks();
+        let _ = std::fs::remove_dir_all(&dir);
+        let stamps: std::collections::HashMap<String, String> =
+            stream(&blocks, &FoldPolicy::none())
+                .iter()
+                .filter_map(|r| {
+                    let head = &r["head"];
+                    Some((
+                        head["path"].as_str()?.to_string(),
+                        head["fsig"].as_str().unwrap_or("").to_string(),
+                    ))
+                })
+                .collect();
+        for path in &added {
+            let fsig = stamps
+                .get(path)
+                .unwrap_or_else(|| panic!("{path}: {stamps:?}"));
+            assert!(sig::verify(sig::Cap::Created, path, Some(fsig)), "{path}");
+        }
+        assert!(
+            sig::verify(sig::Cap::File, updated, Some(&stamps[updated])),
+            "{stamps:?}"
         );
     }
 
