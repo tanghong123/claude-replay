@@ -544,6 +544,46 @@ fn a_queued_block_is_each_of_its_messages_once_across_every_resume_point() {
     }
 }
 
+/// #s1187: a commit that ends inside a block's own record. Two prompts of his wait, one from before
+/// the block and one from while its last message is answered; when the first is taken, all but the
+/// block's last message is committed. A resume there would start at the record after, and lose that
+/// last message and its answer, so there is none until the second is taken too and the commit ends
+/// between two records again.
+#[test]
+fn a_commit_that_ends_inside_a_block_is_no_resume_point() {
+    claude_inbox::install_key_source(zero_key);
+    let whole = block(&[message("dash-81"), message("dash-82"), message("dash-83")]);
+    let lines = [
+        prompt("count the terns", 1),
+        reply(1),
+        queued("enqueue", "wait one", 2),
+        prompt(&whole, 3),
+        reply(3),
+        queued("enqueue", "wait two", 4),
+        prompt("and the skuas", 5),
+        reply(5),
+        queued("remove", "wait one", 6),
+        prompt("then the gulls", 7),
+        reply(7),
+        queued("remove", "wait two", 8),
+        prompt("that is all", 9),
+        reply(9),
+    ];
+    // The state this is about: after the ninth line the commit ends between the second and third.
+    let mut acc = SessionAccumulator::new(&ClaudeAdapter);
+    let mut offset = 0;
+    for line in &lines[..9] {
+        acc.advance_at(offset, line);
+        offset += line.len() as u64 + 1;
+    }
+    assert_eq!(inbox_ids(&acc.committed_tail(0)), ["dash-81", "dash-82"]);
+    assert!(acc.drain_meta().iter().all(|r| r.resume.is_none()));
+
+    let (expected, resumed) = every_resume_point(&lines);
+    assert_eq!(inbox_ids(&expected), ["dash-81", "dash-82", "dash-83"]);
+    assert_eq!(resumed.first().map(|r| r.0), Some(12), "{resumed:?}");
+}
+
 /// No partial acceptance: one bad message, or anything but one newline between two, and the turn
 /// is the text it is, all of it, once.
 #[test]
