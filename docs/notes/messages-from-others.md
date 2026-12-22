@@ -89,6 +89,37 @@ key. Cases:
 `*_shows_a_relayed_message_as_his_card_and_a_copy_as_text`; the browser harness points
 `ARIES_STATE_DIR` into each case's stores, so no case reads this Mac's key.
 
+**Several of his messages may come as one paste, a block, and each is his** (#s1177; the format's "A
+block", aries#s2229): he often sends a few in a row, and aries-inbox then types them together. Each
+element is whole and signed on its own, exactly as when it comes alone, with exactly one newline
+between a closing tag and the next opening tag and nothing else but whitespace at the end. There is
+no partial acceptance: one bad element (its shape or its sig), or anything but that newline between
+two, and none of them counts, so the whole turn stays the text it is (`inbox.rs` `elements`, and
+`verified`, which gives every message or none). One transcript record then makes several
+`Message::UserInbox`, and the fold treats each as it would have alone:
+- each is a turn of its own, in order, its pictures after it, all at the record's time (what the
+  turn index, the outline, search and `--json` show is what the same messages arriving one by one
+  with nothing between would show; the work that follows counts toward the last);
+- the first-id rule goes message by message, within one block too: a repeated one is that one
+  message's text, never the block's: the text of the turn it would have been alone, with the
+  block's own paste around it (`inbox_messages`);
+- a block queued mid-turn waits as ONE `⧗ queued` marker, since the client queues it whole
+  (measured on Claude Code 2.1.354: `enqueue`, then either the turn's `queued_command` or, after a
+  turn that only wrote text, a `user` record). So its messages are led by a queue `Remove` of the
+  whole turn's text (`taken_from_queue`), which takes the marker away whether or not the client
+  recorded a pop;
+- each gives the files its own words name after an `@` (`persons_mentions`).
+
+A durable resume point is never inside a record, so a block's first messages can be committed while
+its last is still the open turn: such a commit carries no resume point (`author_resume`). Another
+session's message is still one element, never a block (`verified_body`), and a relay's envelope is
+read one at a time. Cases: `a_block_reads_as_each_of_its_messages`,
+`a_block_with_anything_wrong_in_it_is_no_message`,
+`a_block_of_signed_messages_is_each_of_them_on_both_parse_paths`, the `*block*` cases of
+`tests/relayed_messages.rs` (every resume point, the three ways one arrives, one by one against
+together), `a_block_of_relayed_messages_is_a_user_line_for_each` (`--json`) and
+`*_shows_a_block_of_relayed_messages_as_a_card_each`.
+
 **A notice agent-accounts types is the tool's, and shown so, only when signed** (#s754, Hong's
 option 2 on #s752: a new format "designed carefully so that it has clean structure for
 agent-monitor to parse and present (instead of relying on hard-coded pattern matching)").

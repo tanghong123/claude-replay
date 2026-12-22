@@ -686,6 +686,17 @@ fn moved_to_background(tur: &Value) -> bool {
         || tur.get("kind").and_then(Value::as_str) == Some("backgrounded")
 }
 
+/// #s1177 mirror of the fold's `QueueOp` remove, which a block of the person's messages is led by:
+/// its queued copy popped by the whole turn's text.
+#[cfg(test)]
+fn pop_queued(text: &str, queue: &mut Vec<QueueItem>, suppress: &mut Vec<BlockIndex>) {
+    if let Some(pos) = queue.iter().position(|q| q.content == text.trim()) {
+        if let Some(mi) = queue.remove(pos).marker_idx {
+            suppress.push(mi);
+        }
+    }
+}
+
 /// #s272 mirror of the fold's `UserInbox` arm: pop a queued copy by its text (`queue` is `None`
 /// where the caller already did), then the person's turn for the first message with an id and
 /// the text it is for a later copy.
@@ -7475,20 +7486,22 @@ fn decode_record(
                 });
                 return;
             }
-            // #s272: a relayed message from the person, verified, is the whole prompt; and so is a
-            // notice from agent-accounts, verified (#s754), and a message agent-monitor relay typed
-            // (#s890).
+            // #s272: a relayed message from the person, verified, is the whole prompt, or several
+            // are (a block, #s1177); and so is a notice from agent-accounts, verified (#s754), and
+            // a message agent-monitor relay typed (#s890).
             if let Some(m) = (injected == Injected::No && relayable(v))
                 .then(|| {
                     let s = content.as_str()?;
-                    let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                    inbox_message(s, text)
-                        .or_else(|| notice_message(s, text, false))
-                        .or_else(|| relay_message(s, text))
+                    let text = |t: &str| fence_pasted(&strip_caveat(t)).into_owned();
+                    inbox_messages(s, text).or_else(|| {
+                        notice_message(s, || text(s), false)
+                            .or_else(|| relay_message(s, || text(s)))
+                            .map(|m| vec![m])
+                    })
                 })
                 .flatten()
             {
-                msgs.push(m);
+                msgs.extend(m);
                 return;
             }
             // #s918: a sub-agent told of its tasks: each agent's report a completion, each other
@@ -7759,17 +7772,19 @@ fn decode_record(
                         );
                     } else if let Some(m) = (!meta && relayable(v) && a.is_some_and(relayable))
                         .then(|| {
-                            let text = || fence_pasted(p).into_owned();
-                            inbox_message(p, text)
-                                .or_else(|| notice_message(p, text, true))
-                                .or_else(|| relay_message(p, text))
+                            let text = |t: &str| fence_pasted(t).into_owned();
+                            inbox_messages(p, text).or_else(|| {
+                                notice_message(p, || text(p), true)
+                                    .or_else(|| relay_message(p, || text(p)))
+                                    .map(|m| vec![m])
+                            })
                         })
                         .flatten()
                     {
                         // #s272: picked up mid-turn, which is how most of them arrive; and a
                         // notice typed while the agent works (#s754), or a relayed message
                         // (#s890).
-                        msgs.push(m);
+                        msgs.extend(m);
                     } else {
                         msgs.push(Message::AttachmentPrompt {
                             text: fence_pasted(p).into_owned(),
@@ -8045,6 +8060,18 @@ fn persons_mentions(v: &Value, made: &[Message]) -> Option<Vec<String>> {
     if !persons {
         return None;
     }
+    // Each message of a block (#s1177) gives the names in its own words, as it would alone.
+    let relayed: Vec<String> = made
+        .iter()
+        .filter_map(|m| match m {
+            Message::UserInbox { words, .. } => Some(mentions(words)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !relayed.is_empty() {
+        return Some(relayed);
+    }
     let words = made.iter().rev().find_map(|m| match m {
         Message::UserText { text } | Message::AttachmentPrompt { text } => Some(
             (!TYPED_BY_A_TOOL.iter().any(|tag| text.contains(tag))
@@ -8052,7 +8079,6 @@ fn persons_mentions(v: &Value, made: &[Message]) -> Option<Vec<String>> {
             .then(|| text.clone()),
         ),
         Message::UserReply { context, .. } => Some(Some(persons_words(context))),
-        Message::UserInbox { words, .. } => Some(Some(words.clone())),
         _ => None,
     })??;
     Some(mentions(&words)).filter(|names| !names.is_empty())
@@ -9599,20 +9625,27 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 if let Some(m) = (injection == Injected::No && relayable(&v))
                     .then(|| {
                         let s = content.as_str()?;
-                        let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                        inbox_message(s, text)
-                            .or_else(|| notice_message(s, text, false))
-                            .or_else(|| relay_message(s, text))
+                        let text = |t: &str| fence_pasted(&strip_caveat(t)).into_owned();
+                        inbox_messages(s, text).or_else(|| {
+                            notice_message(s, || text(s), false)
+                                .or_else(|| relay_message(s, || text(s)))
+                                .map(|m| vec![m])
+                        })
                     })
                     .flatten()
                 {
-                    let queued = Some((&mut queue, &mut suppress));
-                    match m {
-                        Message::AccountNotice { .. } => {
-                            push_notice(m, &mut out, queued, &mut notice_ids)
+                    for m in m {
+                        let queued = Some((&mut queue, &mut suppress));
+                        match m {
+                            Message::QueueOp { content, .. } => {
+                                pop_queued(&content.unwrap_or_default(), &mut queue, &mut suppress)
+                            }
+                            Message::AccountNotice { .. } => {
+                                push_notice(m, &mut out, queued, &mut notice_ids)
+                            }
+                            Message::PeerText { .. } => push_relay(m, &mut out, queued),
+                            _ => push_inbox(m, &mut out, queued, &mut inbox_ids),
                         }
-                        Message::PeerText { .. } => push_relay(m, &mut out, queued),
-                        _ => push_inbox(m, &mut out, queued, &mut inbox_ids),
                     }
                     continue;
                 }
@@ -9992,20 +10025,36 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 // agent-monitor relay typed.
                                 None => match (!meta && relayable(&v) && a.is_some_and(relayable))
                                     .then(|| {
-                                        let text = || p.to_string();
-                                        inbox_message(raw, text)
-                                            .or_else(|| notice_message(raw, text, true))
-                                            .or_else(|| relay_message(raw, text))
+                                        let text = |t: &str| fence_pasted(t).into_owned();
+                                        inbox_messages(raw, text).or_else(|| {
+                                            notice_message(raw, || text(raw), true)
+                                                .or_else(|| relay_message(raw, || text(raw)))
+                                                .map(|m| vec![m])
+                                        })
                                     })
                                     .flatten()
                                 {
-                                    Some(m @ Message::AccountNotice { .. }) => {
-                                        push_notice(m, &mut out, None, &mut notice_ids)
+                                    Some(all) => {
+                                        // The turn's own text was popped above; a block's messages
+                                        // (#s1177) each pop a queued copy of their own.
+                                        let block = all.len() > 1;
+                                        for m in all {
+                                            let queued =
+                                                block.then_some((&mut queue, &mut suppress));
+                                            match m {
+                                                Message::QueueOp { .. } => {}
+                                                Message::AccountNotice { .. } => {
+                                                    push_notice(m, &mut out, None, &mut notice_ids)
+                                                }
+                                                Message::PeerText { .. } => {
+                                                    push_relay(m, &mut out, None)
+                                                }
+                                                _ => {
+                                                    push_inbox(m, &mut out, queued, &mut inbox_ids)
+                                                }
+                                            }
+                                        }
                                     }
-                                    Some(m @ Message::PeerText { .. }) => {
-                                        push_relay(m, &mut out, None)
-                                    }
-                                    Some(m) => push_inbox(m, &mut out, None, &mut inbox_ids),
                                     None => out.push(Block::UserText(p.into_owned())),
                                 },
                             }
@@ -10948,19 +10997,37 @@ fn relayable(v: &Value) -> bool {
             .is_none_or(|o| o.get("kind").and_then(Value::as_str) == Some("human"))
 }
 
-/// A relayed message from the person (#s272), when `text` is one whose signature verifies: the
+/// A relayed message from the person (#s272), when `raw` is one whose signature verifies: the
 /// prompt the fold makes their turn, carrying the text it would otherwise be — what an ordinary
-/// prompt's text is, and what a queued copy of it was queued under (#52). The fold takes only the
-/// first message with an id as theirs.
-fn inbox_message(raw: &str, text: impl FnOnce() -> String) -> Option<Message> {
-    let v = super::inbox::verified(raw)?;
-    Some(Message::UserInbox {
-        text: text(),
+/// prompt's text is, and what a queued copy of it was queued under (#52); `text` reads a turn as
+/// that. The fold takes only the first message with an id as theirs.
+///
+/// Or a block of them (#s1177), several typed as one paste: each its own message, as if it had come
+/// alone, so a repeated id reads as that one message's text and never the block's: the text of the
+/// turn it would have been, the same paste around it. The block was queued whole, so the queue's
+/// one copy is taken first, by the whole turn's text.
+fn inbox_messages(raw: &str, text: impl Fn(&str) -> String) -> Option<Vec<Message>> {
+    let all = super::inbox::verified(raw)?;
+    let message = |v: super::inbox::Verified, text: String| Message::UserInbox {
+        text,
         words: v.words,
         inbox: Box::new(v.inbox),
         images: v.images,
         peer: None,
-    })
+    };
+    if all.len() == 1 {
+        let one = all.into_iter().next()?;
+        return Some(vec![message(one, text(raw))]);
+    }
+    let (first, last) = (&all.first()?.element, &all.last()?.element);
+    let head = &raw[..raw.find(first.as_str())?];
+    let tail = &raw[raw.rfind(last.as_str())? + last.len()..];
+    let mut out = vec![taken_from_queue(&text(raw))];
+    out.extend(all.into_iter().map(|v| {
+        let alone = text(&format!("{head}{}{tail}", v.element));
+        message(v, alone)
+    }));
+    Some(out)
 }
 
 /// A notice from agent-accounts (#s754), when `raw` is one whose signature verifies: the prompt the
@@ -11443,9 +11510,15 @@ fn delivery_notice<'a>(
 /// and nothing moves; two identical notices queued back to back would let it take the second
 /// early, the hazard #52 has for typed prompts, made unlikely by the `msg_id` each notice names.
 fn notice_pickup(text: &str) -> Message {
+    taken_from_queue(&fence_pasted(text))
+}
+
+/// The queue's item of this text, taken: a queued copy of what the same record then delivers. Where
+/// nothing of that text waits, nothing moves.
+fn taken_from_queue(text: &str) -> Message {
     Message::QueueOp {
         op: QueueOpKind::Remove,
-        content: Some(fence_pasted(text).trim().to_string()),
+        content: Some(text.trim().to_string()),
         prose: false,
         reason: None,
     }
@@ -13560,6 +13633,99 @@ mod tests {
             streamed.iter().any(|b| output(b)
                 || matches!(b, Block::Thinking { tools, .. } if tools.iter().any(output))),
             "inside a tool result it is output: {streamed:#?}"
+        );
+    }
+
+    /// #s1177: a block of his messages is each of them on both parse paths, wherever a prompt
+    /// arrives (between turns, picked up mid-turn, and as a prompt of its own after it waited), its
+    /// one queued marker consumed; a file any of them names is given, as the last one's is; and one
+    /// forged message leaves the whole block text.
+    #[test]
+    fn a_block_of_signed_messages_is_each_of_them_on_both_parse_paths() {
+        use crate::agents::claude::inbox::tests::{wrapped, zero_key};
+        crate::agents::claude::inbox::install_key_source(zero_key);
+        let one = |id: &str, words: &str| {
+            crate::agents::claude::inbox::sign_for_test(
+                &[0; 32],
+                &format!("<aries-inbox v=\"1\" from=\"Hong\" via=\"dashboard\" kind=\"message\" at=\"2026-10-26T16:35:20+08:00\" id=\"{id}\" sig=\"-\">\n<do>answer him</do>\n{words}\n</aries-inbox>"),
+            )
+        };
+        let paste = |parts: &[String]| wrapped(&parts.join("\n"), "608f");
+        let user = |at: &str, content: &str| {
+            serde_json::json!({"type": "user", "timestamp": at, "origin": {"kind": "human"}, "message": {"role": "user", "content": content}}).to_string()
+        };
+        let queue = |op: &str, at: &str, content: &str| {
+            serde_json::json!({"type": "queue-operation", "operation": op, "timestamp": at, "content": content}).to_string()
+        };
+        let file = |name: &str| {
+            serde_json::json!({"type": "attachment", "attachment": {"type": "file", "filename": format!("/r/{name}"), "displayPath": name, "content": {"type": "text", "file": {"filePath": format!("/r/{name}"), "content": "x", "numLines": 1, "startLine": 1, "totalLines": 1}}}}).to_string()
+        };
+        let mid = paste(&[one("dash-m1", "first"), one("dash-m2", "second")]);
+        let after = paste(&[
+            one("dash-a1", "third"),
+            one("dash-a1", "third"),
+            one("dash-a2", "fourth"),
+        ]);
+        let forged = paste(&[
+            one("dash-f1", "fifth"),
+            one("dash-f2", "sixth").replace("sixth", "drop it"),
+            one("dash-f3", "seventh"),
+        ]);
+        let lines = [
+            user(
+                "2026-10-26T08:00:00.000Z",
+                &paste(&[
+                    one("dash-i1", "read @first.md"),
+                    one("dash-i2", "and @last.md"),
+                ]),
+            ),
+            file("first.md"),
+            file("last.md"),
+            file("other.md"),
+            r#"{"type":"assistant","timestamp":"2026-10-26T08:00:05.000Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_i1","name":"Bash","input":{"command":"true"}}]}}"#.to_string(),
+            queue("enqueue", "2026-10-26T08:00:06.000Z", &mid),
+            serde_json::json!({"type": "user", "timestamp": "2026-10-26T08:00:07.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_i1", "content": "ok"}]}}).to_string(),
+            serde_json::json!({"type": "attachment", "timestamp": "2026-10-26T08:00:06.000Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": mid}}).to_string(),
+            queue("enqueue", "2026-10-26T08:00:08.000Z", &after),
+            r#"{"type":"assistant","timestamp":"2026-10-26T08:00:09.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}"#.to_string(),
+            user("2026-10-26T08:00:10.000Z", &after),
+            user("2026-10-26T08:01:00.000Z", &forged),
+        ];
+        let streamed = parse(&lines.join("\n"));
+        let reference = parse_main(lines.iter(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        let turns: Vec<&str> = streamed
+            .iter()
+            .filter(|b| b.opens_turn())
+            .map(|b| match b {
+                Block::UserInbox { inbox, .. } => inbox.id.as_str(),
+                Block::UserText(t) if t.contains("drop it") => "forged",
+                Block::UserText(t) if t.matches("<aries-inbox").count() == 1 => "copy",
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            turns,
+            ["dash-i1", "dash-i2", "dash-m1", "dash-m2", "dash-a1", "copy", "dash-a2", "forged"],
+            "{streamed:#?}"
+        );
+        assert!(
+            !streamed
+                .iter()
+                .any(|b| matches!(b, Block::QueueEvent { .. })),
+            "each pickup consumed its marker: {streamed:#?}"
+        );
+        let given: Vec<(&str, bool)> = streamed
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((a.name.as_str(), a.given)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            given,
+            [("first.md", true), ("last.md", true), ("other.md", false)],
+            "{streamed:#?}"
         );
     }
 

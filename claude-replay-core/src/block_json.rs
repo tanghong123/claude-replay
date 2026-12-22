@@ -500,6 +500,67 @@ mod tests {
         let _ = std::fs::remove_file(&p);
     }
 
+    /// #s1177: a block of his messages, typed as one paste, is one `user` line for each with its
+    /// own `inbox`, as when each came alone: each its own turn, all at the record's time.
+    #[test]
+    fn a_block_of_relayed_messages_is_a_user_line_for_each() {
+        crate::claude_inbox::install_key_source(|| {
+            Some(crate::claude_inbox::InboxKey {
+                key: vec![0u8; 32],
+                dir: "/tmp/inbox-fixture".into(),
+            })
+        });
+        let one = |id: &str, words: &str| {
+            crate::claude_inbox::sign_for_test(
+                &[0; 32],
+                &format!("<aries-inbox v=\"1\" from=\"Hong\" via=\"dashboard\" kind=\"message\" at=\"2026-10-26T16:35:20+08:00\" id=\"{id}\" sig=\"-\">\n<do>answer him</do>\n{words}\n</aries-inbox>"),
+            )
+        };
+        let stream = |name: &str, prompts: &[String]| -> Vec<Value> {
+            let p = tmp(name);
+            let mut lines: Vec<String> = prompts
+                .iter()
+                .map(|text| serde_json::json!({"type": "user", "cwd": "/r", "timestamp": "2026-10-26T08:35:21Z", "message": {"role": "user", "content": format!("\n\n<pasted_content id=\"a1\">\n{text}\n</pasted_content id=\"a1\">\n")}}).to_string())
+                .collect();
+            lines.push(serde_json::json!({"type": "assistant", "timestamp": "2026-10-26T08:35:30Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "both noted"}]}}).to_string());
+            std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+            let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+            let mut buf = Vec::new();
+            write_block_stream(&s, &mut buf).unwrap();
+            let _ = std::fs::remove_file(&p);
+            String::from_utf8(buf)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        };
+        let messages = [
+            one("dash-1", "the red button"),
+            one("dash-2", "and the blue one"),
+        ];
+        let together = stream("block.jsonl", &[messages.join("\n")]);
+        assert_eq!(together, stream("apart.jsonl", &messages));
+        let read: Vec<(&str, &str, &str, &Value)> = together[..2]
+            .iter()
+            .map(|v| {
+                (
+                    v["kind"].as_str().unwrap(),
+                    v["text"].as_str().unwrap(),
+                    v["inbox"]["id"].as_str().unwrap(),
+                    &v["turn"],
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("user", "the red button", "dash-1", &json!(0)),
+                ("user", "and the blue one", "dash-2", &json!(1)),
+            ]
+        );
+        assert_eq!(together.len(), 3, "{together:#?}");
+    }
+
     /// #s901 (Hong's option 1 on #s892): a message agent-monitor relay typed is stated on `--json`
     /// as another session's message is, kind `peer`, its sender in `from` and its body in `text`,
     /// never the person's prompt; what the envelope says of itself besides is in `relay`, and the

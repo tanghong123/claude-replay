@@ -712,7 +712,11 @@ pub const COMPACT_AFTER: usize = 256;
 ///
 /// v151: #s1139 (Hong's choice on #s1160) — a call naming a file a Codex patch added carries it as
 /// a Claude `Write`'s does. A v150 fold marks no Codex call, so it is folded again.
-pub const FOLD_VERSION: u16 = 151;
+///
+/// v152: #s1177 — several relayed messages from the person typed as one paste, each whole and
+/// signed on its own, are each a `UserInbox` turn of theirs, where a v151 fold holds the whole paste
+/// as one `UserText`, so it is folded again.
+pub const FOLD_VERSION: u16 = 152;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
