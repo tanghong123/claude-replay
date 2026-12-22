@@ -21900,11 +21900,29 @@ fn app_shell_carried_files_collapse_and_wear_no_card() {
 
 /// A session whose compaction carried over two files, one with a name nothing can break (no space, no
 /// hyphen, about twice a phone's width), and which ends on a wide code block and a wide table (#s1186).
+/// Ahead of them, the other long words a head can hold: a sending session's name, a changed file's, and
+/// an MCP tool's, beside a short tool name in a head as full.
 fn long_name_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut t = long_session(12, Shape::default());
-    t += &user_at("question: keep going after the compaction", &now_minus(200));
+    t += &harness::peer_record(
+        &["skua-HD"; 9].join("_"),
+        "the bench is free",
+        &now_minus(214),
+    );
+    t += &assistant_at("Noted.", &now_minus(212));
+    t += &user_at("question: keep going after the compaction", &now_minus(210));
+    let changed = format!("/w/{}.md", ["tern_changed_notes"; 5].join("_"));
+    t += &harness::edited_file_at(&changed, &now_minus(209));
+    let target = "/w/petrel/".repeat(9);
+    for (id, name, at) in [
+        ("tu-long", LONG_TOOL, 208),
+        ("tu-short", "NotebookEdit", 206),
+    ] {
+        t += &harness::named_tool_at(id, name, &target, &now_minus(at));
+        t += &harness::tool_result_at(id, &now_minus(at - 1));
+    }
     t += &harness::compaction_at(&now_minus(198));
     let long = format!("{}.md", ["skua_rollout_notes"; 6].join("_"));
     for (i, f) in ["notes/tern.md", long.as_str()].iter().enumerate() {
@@ -21925,6 +21943,10 @@ fn long_name_fixture(name: &str) -> Fixture {
         turns: 13,
     }
 }
+
+/// An MCP tool's name, one word of 76 characters: a real server's and a real tool's shape.
+const LONG_TOOL: &str =
+    "mcp__plugin_petrel-devtools-mcp_petrel-devtools__performance_analyze_insight";
 
 /// Where the transcript stands sideways: its `scrollLeft`, `scrollWidth` and `clientWidth`.
 fn transcript_sideways(tab: &headless_chrome::Tab) -> (i64, i64, i64) {
@@ -21981,7 +22003,9 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
 /// wide in a 440px window, and the transcript scrolled both ways, so any drag that leaned sideways
 /// moved the whole column. Held here on a phone: the name takes its lines inside the column; a finger
 /// cannot move the transcript sideways even where something IS too wide (a planted block, as the next
-/// such thing will be); a script or the focus that moves it is put back, and the saved history says
+/// such thing will be), nor even start to (the page putting it back mid-drag would hide that: the history
+/// notes each time); a tool's, a session's and a changed file's long name take lines too, now that no
+/// drag reaches their end; a script or the focus that moves it is put back, and the saved history says
 /// so and how the scroller stood; and a wide code block and a wide table still pan in their own boxes.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
@@ -22007,6 +22031,35 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
         ));
     }
 
+    // Every other long word in a head, whole inside the column on both sides; a short tool name whole on one line.
+    eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); return 1; })()");
+    settle();
+    let heads = harness::probe(
+        tab,
+        "(function(){ var t = document.getElementById('transcript'), b = t.getBoundingClientRect(); \
+           var of = function (sel, text) { return [].slice.call(document.querySelectorAll(sel)).filter(function (e) { return e.textContent.indexOf(text) >= 0; }).map(function (e) { \
+             var r = document.createRange(); r.selectNodeContents(e); var q = r.getBoundingClientRect(); \
+             return { left: Math.round(q.left - b.left), right: Math.round(b.left + t.clientWidth - q.right), lines: Math.round(q.height / 18) }; }); }; \
+           return { tool: of('.renderer-title', 'performance_analyze_insight'), short: of('.renderer-title', 'NotebookEdit'), \
+             peer: of('.peer-from', 'skua-HD_'), changed: of('.turn-notice-file', 'tern_changed') }; })()",
+    );
+    for (what, lines) in [("tool", 2), ("short", 1), ("peer", 2), ("changed", 2)] {
+        let at = &heads[what][0];
+        let n = |k: &str| at[k].as_i64().unwrap_or(-1);
+        if n("left") < 0 || n("right") < 0 || n("lines") < lines || (lines == 1 && n("lines") != 1)
+        {
+            missed.push(format!(
+                "the {what} name is not whole inside the column: {heads}"
+            ));
+        }
+    }
+    let (_, width, client) = transcript_sideways(tab);
+    if width != client {
+        missed.push(format!(
+            "with the calls open the transcript is {width}px wide in {client}px"
+        ));
+    }
+
     // Something too wide, whatever it is: a finger still cannot move the column.
     eval(
         tab,
@@ -22023,6 +22076,15 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
     if moved != 0 {
         missed.push(format!(
             "a finger moved the whole transcript {moved}px sideways"
+        ));
+    }
+    let put_back = history(tab, "actions")
+        .iter()
+        .filter(|a| a["kind"] == "sideways")
+        .count();
+    if put_back != 0 {
+        missed.push(format!(
+            "a finger moved the transcript and the page put it back {put_back} times"
         ));
     }
 
