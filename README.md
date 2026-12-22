@@ -137,7 +137,8 @@ monitor there), or in a form this version does not read.
   herdr pane takes a grant for that pane, and can also require a passcode set only in a
   terminal. Nothing is typed while the agent there is suspended (Ctrl-Z) or in the background.
   A reply to a Claude Code or Codex session that has finished resumes it with that agent's own
-  command, for one turn that runs without asking permission.
+  command, for one turn that runs without asking permission, Codex's outside its sandbox; this
+  needs no pane grant.
   A Claude Code session in a herdr pane can also take images: PNG, JPEG, WebP or GIF, at most
   four, each up to 4 MiB and 8 MiB in all.
 - **Answer Claude from the page.** When a Claude Code session in a herdr pane stops on a
