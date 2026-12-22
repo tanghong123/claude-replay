@@ -164,12 +164,16 @@ one in the same transcript. Silence creates nothing: a fork that points at its p
 (`history_base`), where the parent's other machine goes unsaid until a whole record comes, and a
 session whose environment context is off. Nor does anything such a client adds once another machine
 is named, there or in a patch's own text (`*** Environment ID: `), not even a file it added here: its
-record cannot say which is which. All 26 sessions from 0.145 on across the three Macs name this one
-alone. Known gaps, where a file Codex added here still doesn't open: a session from before 0.147,
-whose patch is one call with only prose to say it worked; and a fork that points at its parent's
-transcript, by a client from 0.147 to 2026-12-20, until its first whole record. The marks came with
-`FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built no Codex session
-on the three Macs (74) held such a record, so it rests on Codex's source and hand-written cases.
+record cannot say which is which. A machine is named in a `world_state` record by id, or by name in
+the `roster` that a feature of 0.178, off by default, writes beside an empty map (#s1181). All 26
+sessions from 0.145 on across the three Macs name this one alone. Known gaps, where a file Codex
+added here still doesn't open: a session from before 0.147, whose patch is one call with only prose
+to say it worked; and, by a client from 0.147 to 2026-12-20, a fork that points at its parent's
+transcript, until its first whole record; a session whose environment context is off; and one whose
+records hold only a roster, `local` alone in it included, since its names can be aliases. The marks
+came with `FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built no Codex
+session on the three Macs (74) held such a record, so it rests on Codex's source and hand-written
+cases.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file
