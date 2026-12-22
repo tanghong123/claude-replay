@@ -118,6 +118,71 @@ fn the_next_version_must_be_above_every_tag_and_untagged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// How many `awk` processes the guard starts in `dir`, by the shell's own trace.
+fn awks(dir: &Path) -> usize {
+    let out = Command::new("sh")
+        .arg("-x")
+        .arg(script())
+        .args(["--next", "9.0.0"])
+        .current_dir(dir)
+        .output()
+        .expect("sh -x scripts/release-check.sh");
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|l| l.starts_with('+') && l.trim_start_matches('+').trim_start().starts_with("awk"))
+        .count()
+}
+
+#[test]
+fn the_guard_starts_no_more_processes_for_more_tags() {
+    // #s1178: one awk per tag, on 859 local tags and the remote's again, took six minutes of a
+    // release on a busy Mac.
+    let few = repo("few-tags", "1.0.0", &["v0.1.0", "v0.2.0"]);
+    let many: Vec<String> = (1..40).map(|n| format!("v0.{n}.0")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let many = repo("many-tags", "1.0.0", &many);
+    let (a, b) = (awks(&few), awks(&many));
+    assert!(a > 0, "the trace names the guard's awks");
+    assert_eq!(a, b, "2 tags and 39 tags take the same processes");
+    let _ = std::fs::remove_dir_all(&few);
+    let _ = std::fs::remove_dir_all(&many);
+}
+
+#[test]
+fn the_highest_tag_is_found_among_odd_ones_and_on_the_remote() {
+    // Not a dotted number: passed over. Two fields: 1.10 is 1.10.0. Lexical order would say 1.9.0.
+    let dir = repo(
+        "odd-tags",
+        "1.0.0",
+        &["v1.9.0", "v1.10", "v0.99.99", "v2.0.0-rc1", "vnext"],
+    );
+    let (code, out) = check(&dir, &["--next", "1.9.5"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("highest tag v1.10 "), "{out}");
+    let (code, out) = check(&dir, &["--next", "1.10.0"]);
+    assert_eq!(code, 2, "1.10.0 is not above 1.10: {out}");
+    // A tag only the remote has counts with --fetch, and only then.
+    let remote = repo("odd-tags-remote", "1.0.0", &["v1.11.0", "v1.2.0"]);
+    git(
+        &dir,
+        &["remote", "add", "origin", remote.to_str().expect("utf-8")],
+    );
+    let (code, out) = check(&dir, &["--next", "1.10.1"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = check(&dir, &["--next", "1.10.1", "--fetch"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("highest tag v1.11.0 "), "{out}");
+    // No tag at all: anything above the workspace version goes.
+    let none = repo("no-tags", "1.0.0", &[]);
+    let (code, out) = check(&none, &["--next", "1.0.1"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("highest tag vnone"), "{out}");
+    for d in [&dir, &remote, &none] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 #[test]
 fn a_commit_below_the_highest_tag_is_refused() {
     // The 2026-09-12 shape: main at 1.259.0 (tagged), a release commit that moved it to 1.258.0.

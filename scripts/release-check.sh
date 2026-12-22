@@ -47,11 +47,20 @@ if [ $fetch = 1 ]; then
   remote=$(git ls-remote --tags origin 'refs/tags/v*' 2>/dev/null | sed -n 's#.*refs/tags/v\([0-9][0-9.]*\)$#\1#p') || remote=""
   tags=$(printf '%s\n%s\n' "$tags" "$remote")
 fi
-highest=""
-for t in $tags; do
-  case "$t" in ""|*[!0-9.]*) continue ;; esac
-  if [ -z "$highest" ] || [ "$(vercmp "$t" "$highest")" = 1 ]; then highest=$t; fi
-done
+# The highest of them, in ONE awk (#s1178): a vercmp each, on some 1,700 tags, took six minutes of a
+# release on a busy Mac, and the list only grows. The same rule as vercmp's, a missing field a 0.
+highest=$(printf '%s\n' $tags | awk '
+  function above(a, b,  x, y, n, m, i, p, q) {
+    n = split(a, x, "."); m = split(b, y, ".")
+    for (i = 1; i <= (n > m ? n : m); i++) {
+      p = (i <= n ? x[i] + 0 : 0); q = (i <= m ? y[i] + 0 : 0)
+      if (p != q) return p > q
+    }
+    return 0
+  }
+  $0 == "" || /[^0-9.]/ { next }
+  h == "" || above($0, h) { h = $0 }
+  END { print h }')
 tagged() { printf '%s\n' $tags | grep -qx -- "$1"; }
 refuse() {
   if [ $allow = 1 ]; then echo "OVERRIDE (--allow-backwards): $1"; exit 0; fi
