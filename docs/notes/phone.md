@@ -130,7 +130,9 @@ since the focus, a search of the browser's own or a script can still slide such 
 `Viewport.keepUpright` puts it back to 0 and notes it in the viewport history. What is meant to pan
 (a code block, a table) has a box of its own that does. A tool's long name (an MCP one can be 76
 characters, 222px past the edge) takes lines in its head: past 24 characters its column may give way
-(`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. Something too wide is now cut at the right
+(`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. Such a call's target, shown in full, takes a row of
+its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
+1400px window, one letter per line. Something too wide is now cut at the right
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
