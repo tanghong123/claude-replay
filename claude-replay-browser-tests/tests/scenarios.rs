@@ -22034,6 +22034,9 @@ fn app_shell_a_phone_s_transcript_never_moves_sideways() {
     // Every other long word in a head, whole inside the column on both sides; a short tool name whole on one line.
     eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); return 1; })()");
     settle();
+    // The calls sit in a group of their own inside it.
+    eval(tab, "(function(){ document.querySelectorAll('.renderer.closed[data-renderer-kind=activity] > .renderer-head').forEach(function (b) { b.click(); }); return 1; })()");
+    settle();
     let heads = harness::probe(
         tab,
         "(function(){ var t = document.getElementById('transcript'), b = t.getBoundingClientRect(); \
