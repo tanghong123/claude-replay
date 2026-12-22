@@ -143,7 +143,10 @@ Two kinds of cell still break inside a word, and have a floor (`data-cell`, `cel
 `long`, with a word past 24 characters (a path), 16 characters wide; and `cjk`, with four or more Chinese,
 Japanese or Korean characters, four of them wide. A cell with both is `long`: marked `cjk`, a path beside
 Chinese widened its table by its whole length. `long`'s floor is written to win over the narrower one of a
-final answer's first column. `app_shell_a_table_s_words_stay_whole` holds it.
+final answer's first column. A final answer's `text-wrap:pretty` stops at the table: with it Safari's engine
+stood Chinese one character to a line in a cell with room for four, which Chrome never showed.
+`app_shell_a_table_s_words_stay_whole` holds all of it but that drawing, for which it reads the cells' style:
+look at a Chinese table in a final answer on the Simulator, or in headless WebKit.
 
 **Held sideways the right pane is a second COLUMN** (#s49, the owner): with a wide phone's list shown
 it covers the session's area beside the list (the session keeps its width beneath, so nothing
