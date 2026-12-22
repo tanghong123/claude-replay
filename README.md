@@ -68,11 +68,11 @@ monitor there), or in a form this version does not read.
 
 ## What it does
 
-- **Who is waiting for you.** Each session is *active*, *blocked* or *idle*, and a blocked
-  one carries its reason (awaiting your permission, or a turn that failed, for example); a
-  session in a pane of herdr, a terminal multiplexer, takes the state herdr itself reports. An agent's or a project's head
-  shows a red dot while a session under it waits on you and you have not seen that wait. The
-  filter offers recently active, blocked, idle, and hidden sessions.
+- **Who is waiting for you.** Each session is *active*, *blocked* or *idle*, and a blocked one
+  carries its reason (awaiting your permission, or a turn that failed, for example); a session
+  in a pane of herdr, a terminal multiplexer, takes the state herdr itself reports. An agent's
+  or a project's head shows a red dot while a session under it waits on you and you have not
+  seen that wait. The filter offers recently active, blocked, idle, and hidden sessions.
 - **Arrange the list.** The tree groups sessions by agent, then by project. The filter menu
   can show one list ordered by activity instead, or follow the Claude app, the Codex app or
   herdr: the same sessions in that app's sections and order, with the rest in a last group.
@@ -117,14 +117,14 @@ monitor there), or in a form this version does not read.
 - **File preview.** A text file a session mentions opens in a preview pane, in the bundled
   mdrev viewer, highlighted by language with numbered lines. A file the session itself created
   opens wherever it lives: one Claude Code's Write tool made, or one a Codex patch (0.147 or
-  later) added on this machine. In a Markdown file you can add, edit, close and delete your
-  own notes there (this needs Node 20 or later). Shared review with colleagues happens in the detached
-  Markdown tab (↗ in the pane's head) or, on a phone, in the sheet that Review with others
-  opens from the pane's More menu, shown only where shared review is set up. An HTML page
-  renders as a sandboxed page on a paired monitor, and as text on an unpaired one. Consecutive
-  images form one group: click one to open it in the pane, or Open all for the whole group. A
-  finger's double-tap zooms in and back to fit; a mouse double-click switches between 1:1 and
-  fit.
+  later) added on this machine. In a Markdown file you can add, edit, close and delete your own
+  notes there (this needs Node 20 or later). Shared review with colleagues happens in the
+  detached Markdown tab (↗ in the pane's head) or, on a phone, in the sheet that Review with
+  others opens from the pane's More menu, shown only where shared review is set up. An HTML
+  page renders as a sandboxed page on a paired monitor, and as text on an unpaired one.
+  Consecutive images form one group: click one to open it in the pane, or Open all for the
+  whole group. A finger's double-tap zooms in and back to fit; a mouse double-click switches
+  between 1:1 and fit.
 - **Keeps the reading context.** A message from another session gets a turn of its own,
   pasted text carries a label, quoted replies read as quotations, and Mermaid diagrams draw
   inline. A reply you cut off mid-stream says so, and a file the agent had read that changed on
@@ -150,8 +150,8 @@ monitor there), or in a form this version does not read.
   message of at most 2,000 characters into a live Claude Code session in a tmux or herdr pane,
   found by the name you gave it (`--name` or `/rename`), which reads it as another session's
   message. It types only while that agent is idle, with an empty input box and no dialog open,
-  and never twice for one sender's id. It needs no pairing and no grant: whoever
-  can run it already acts as this machine's own user.
+  and never twice for one sender's id. It needs no pairing and no grant: whoever can run it
+  already acts as this machine's own user.
 - **Codex native mode.** Release binaries include it from 1.400.0: on a paired monitor, turn
   on Write and then Codex native to start or continue Codex conversations through a local
   Codex app-server, with text and images, interrupts, approvals and questions
