@@ -10953,7 +10953,8 @@ fn inbox_messages(raw: &str, text: impl FnOnce() -> String) -> Option<Vec<Messag
         peer: None,
     };
     if all.len() == 1 {
-        return Some(all.into_iter().map(|v| message(v, text())).collect());
+        let one = all.into_iter().next()?;
+        return Some(vec![message(one, text())]);
     }
     let pasted = raw.trim_start().starts_with("<pasted_content");
     let mut out = vec![taken_from_queue(&text())];

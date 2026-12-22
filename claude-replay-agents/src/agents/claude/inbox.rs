@@ -519,7 +519,11 @@ pub(crate) mod tests {
         let other_key = {
             let el = signed("k1", "hello");
             let at = el.find(" sig=\"").unwrap();
-            let unsigned = format!("{} sig=\"-\"{}", &el[..at], &el[at + 7 + 32 + 1..]);
+            let unsigned = format!(
+                "{} sig=\"-\"{}",
+                &el[..at],
+                &el[at + " sig=\"\"".len() + 32..]
+            );
             sign_for_test(&[1; 32], &unsigned)
         };
         let version_2 = {
