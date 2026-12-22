@@ -1709,10 +1709,10 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
 /// attachment arm claims a record only when its content is exactly this marker, the slow-command
-/// note (`SLOW_COMMAND_REMINDER`) or the time-gap sentence (`is_time_gap_reminder`) below, and any
-/// other content under the type still reaches the unknown sweep. REVISIT (a RENDER question for
-/// the owner): a content other than these three, or the record in a main transcript with something
-/// a reader would want named.
+/// note (`SLOW_COMMAND_REMINDER`), the note on corrections (`CORRECTIONS_REMINDER`) or the time-gap
+/// sentence (`is_time_gap_reminder`) below, and any other content under the type still reaches the
+/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these four, or
+/// the record in a main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 
 /// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
@@ -1742,6 +1742,25 @@ const SLOW_COMMAND_REMINDER: &str = "\
     create, look at what it contains, and ask first if it holds anything the user didn't \
     mention. Still ask for authorization when you normally would, and keep working if the \
     user asked you to.";
+
+/// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
+/// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
+/// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
+/// `renderedRole: system` as for the marker. Measured on hong-devserver, 2026-12-22: 17 records in
+/// 14 sessions, one or two in each, all in main transcripts, the text the same in every one. On the
+/// 8 whose neighbours were read it follows a prompt a person typed, on the line after it; why some
+/// prompts get one and others don't was not measured. It says neither what was corrected nor
+/// anything else of the session, and the prompt it follows is on the page, so nothing is drawn, as
+/// for the slow-command note.
+///
+/// The words are not in the 2.1.355 program, which does hold the slow-command note's and both
+/// time-gap wordings (read on maunakea, 2026-12-22). So they reach the client some other way, and
+/// can change with no new version. Known by the WHOLE text, so a reworded note still reaches the
+/// sweep. REVISIT (a RENDER question for the owner): a wording that names a correction, or anything
+/// else of the session.
+const CORRECTIONS_REMINDER: &str = "\
+    Before your next step, check it against what the user corrected or asked for earlier in this \
+    session, and keep to it.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -3477,28 +3496,36 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
 /// What the client told the model when it refused a call (#s1185).
 const TOOL_REFUSAL: &str = "toolRefusal";
 
-/// Whether a `toolRefusal` value is in the one shape measured (#s1185, Claude Code 2.1.355): exactly
-/// `{advice}`, a string that the record's own failed result holds, so its card already says it.
+/// Whether a `toolRefusal` value is in one of the two shapes measured (Claude Code 2.1.355), each an
+/// object of one key on a record that is one failed result. The client describes the field, in its
+/// own program, as its fixed words in the text of a refused call, for a host that shows only the
+/// cause; the card shows the whole text, so neither shape carries anything to draw.
+/// - `{advice}` (#s1185): a string the result's own text holds.
+/// - `{only_names_call: true}` (#s1209), beside `toolDenialKind` `permission-rule`: by the client's
+///   description, the text says only that this call was denied and names no rule, so a host may
+///   leave the text out. 1 record on hong-devserver, 2026-12-22; a second refusal by a permission
+///   rule in the same session has no such key.
+///
+/// Any other shape reports. REVISIT: `lead`, which the description names beside `advice` (how the
+/// text opens, before the reason auto mode's check gave) and no record has shown;
+/// `only_names_call` false, beside another key, or beside another `toolDenialKind`.
 fn refusal_as_measured(x: &Value, record: &Value) -> bool {
-    let advice = x
-        .as_object()
-        .filter(|o| o.len() == 1)
-        .and_then(|o| o.get("advice"))
-        .and_then(Value::as_str)
-        .filter(|advice| !advice.trim().is_empty());
+    let Some(refusal) = x.as_object().filter(|o| o.len() == 1) else {
+        return false;
+    };
     let results = record.pointer("/message/content").and_then(Value::as_array);
-    advice
-        .zip(results)
-        .is_some_and(|(advice, blocks)| match &blocks[..] {
-            [only] => {
-                only.get("is_error").and_then(Value::as_bool) == Some(true)
-                    && only
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| text.contains(advice))
-            }
-            _ => false,
-        })
+    let Some([result]) = results.map(Vec::as_slice) else {
+        return false;
+    };
+    if result.get("is_error").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    if let Some(advice) = refusal.get("advice").and_then(Value::as_str) {
+        let text = result.get("content").and_then(Value::as_str);
+        return !advice.trim().is_empty() && text.is_some_and(|text| text.contains(advice));
+    }
+    refusal.get("only_names_call").and_then(Value::as_bool) == Some(true)
+        && record.get("toolDenialKind").and_then(Value::as_str) == Some("permission-rule")
 }
 
 /// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
@@ -8024,13 +8051,15 @@ fn decode_record(
                     .is_some_and(|c| {
                         c == CRITICAL_REMINDER_MARKER
                             || c == SLOW_COMMAND_REMINDER
+                            || c == CORRECTIONS_REMINDER
                             || is_time_gap_reminder(c)
                     })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
                 // a tool call's results came minutes after the call; #s1164: its note that a
-                // command was slow. Nothing drawn, nothing reported; another content under the
-                // type falls through to the sweep below.
+                // command was slow; #s1208: its note to keep to what the person corrected.
+                // Nothing drawn, nothing reported; another content under the type falls
+                // through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
@@ -8078,6 +8107,9 @@ fn decode_record(
                     v.get("subtype").and_then(|x| x.as_str()),
                     SYSTEM_SUBTYPES_KNOWN,
                 );
+            } else if v.as_object().is_some_and(serde_json::Map::is_empty) {
+                // #s1210: `{}` holds nothing, so nothing was dropped. A record with any key and
+                // no type still reports as `(absent)`, which joins no known list.
             } else if !other.is_some_and(|t| also_known.contains(&t)) {
                 note_unknown_shape(v, UnknownAt::RecordType, other, RECORD_TYPES_KNOWN);
             }
@@ -24454,6 +24486,68 @@ mod tests {
                 ["toolRefusal"],
                 "{why}"
             );
+        }
+    }
+
+    /// #s1209: a `toolRefusal` saying only that the result's text names the call and no rule is known
+    /// as it was met, alone on a call a permission rule refused, and reports in any other shape.
+    /// Taking `only_names_call` out of `refusal_as_measured` turns the first half red; dropping its
+    /// value, the denial's kind or the failed result from the check turns a row of the second.
+    #[test]
+    fn a_tool_refusal_that_only_names_the_call_is_known_only_as_measured() {
+        let record = |refusal: Value, kind: Value, error: bool| {
+            serde_json::json!({"type": "user", "toolDenialKind": kind, "toolRefusal": refusal,
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                    "content": "Permission to use Bash with command ./tally has been denied.",
+                    "is_error": error}]}})
+        };
+        let names = || serde_json::json!({"only_names_call": true});
+        let rule = || Value::from("permission-rule");
+        assert_eq!(
+            unknown_record_keys(&record(names(), rule(), true), "user", &[]),
+            Vec::<&str>::new()
+        );
+        let mut two = record(names(), rule(), true);
+        let first = two["message"]["content"][0].clone();
+        two["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(first);
+        for (record, why) in [
+            (
+                record(serde_json::json!({"only_names_call": false}), rule(), true),
+                "the value false",
+            ),
+            (
+                record(serde_json::json!({"only_names_call": "true"}), rule(), true),
+                "a word for a value",
+            ),
+            (
+                record(
+                    serde_json::json!({"only_names_call": true, "advice": "has been denied."}),
+                    rule(),
+                    true,
+                ),
+                "beside advice the text holds",
+            ),
+            (
+                record(
+                    serde_json::json!({"lead": "Permission to use"}),
+                    rule(),
+                    true,
+                ),
+                "a key not met yet",
+            ),
+            (
+                record(names(), Value::from("user-rejected"), true),
+                "another kind of denial",
+            ),
+            (record(names(), Value::Null, true), "no kind of denial"),
+            (record(names(), rule(), false), "not a failed result"),
+            (two, "one of two results"),
+        ] {
+            let unknown = unknown_record_keys(&record, "user", &[]);
+            assert!(unknown.contains(&"toolRefusal"), "{why}: {unknown:?}");
         }
     }
 

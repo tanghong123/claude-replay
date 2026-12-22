@@ -24,6 +24,7 @@
 //! issue. The value itself stays in the transcript.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -90,7 +91,8 @@ pub struct Seen {
     pub count: u64,
     /// The client version that wrote the first one, when the record said.
     pub version: Option<String>,
-    /// Where one of them is: the session id and, when the caller knows it, the line.
+    /// Where one of them is: the session id and, when the caller knows it, the line. In a sweep, the
+    /// transcript's path when the record names no session ([`reading`]).
     pub example: Option<String>,
 }
 
@@ -115,12 +117,23 @@ pub fn watching_keys() -> bool {
     WATCH_KEYS.load(Ordering::Relaxed)
 }
 
+static READING: Mutex<Option<String>> = Mutex::new(None);
+
+/// Name the transcript about to be parsed, or none (#s1210): a shape whose record names no session
+/// takes this path for its example, since a row with neither can't be looked up. The `--unknown`
+/// sweep alone sets it, one file at a time; no other parse does, so there such a row has none.
+pub fn reading(path: Option<&Path>) {
+    if let Ok(mut now) = READING.lock() {
+        *now = path.map(|p| p.display().to_string());
+    }
+}
+
 /// Report a shape the adapter did not recognise.
 ///
 /// `version` is the `version` field of the record that carried it (the client that wrote the
 /// transcript) and `example` is a locator — `"<session id>:<line>"` is the useful shape. Both
 /// are recorded from the FIRST sighting only: the point is to be able to go and look, and the
-/// first one is as good as any.
+/// first one is as good as any. With no `example`, the file a sweep is [`reading`] is it.
 pub fn note(
     agent: &'static str,
     at: Where,
@@ -141,7 +154,9 @@ pub fn note(
             name: name.to_string(),
             count: 1,
             version: version.map(str::to_string),
-            example: example.map(str::to_string),
+            example: example
+                .map(str::to_string)
+                .or_else(|| READING.lock().ok().and_then(|now| now.clone())),
         });
 }
 

@@ -475,6 +475,7 @@ fn print_unknown_shapes(args: &Args) -> anyhow::Result<()> {
         // file must not stop the sweep that would have found the thing we are looking for. A
         // compressed one that does not decode is a file the store holds and no reader can open,
         // though (#s385): that is reported.
+        claude_replay_core::unknown::reading(Some(path));
         let session = match claude_replay_core::parse_session_as(*agent, path) {
             Ok(session) => session,
             Err(e) => {
@@ -529,6 +530,7 @@ fn print_unknown_shapes(args: &Args) -> anyhow::Result<()> {
                 .insert(key);
         }
     }
+    claude_replay_core::unknown::reading(None);
     let seen = claude_replay_core::unknown::snapshot();
     if args.json {
         // One object per shape, for a job to read — and silence on stdout when nothing is new.
