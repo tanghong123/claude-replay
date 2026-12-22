@@ -130,12 +130,16 @@ counts if a `missed` above 0 meets a transcript with no failed fetch, or a repor
 say a page was missed: the card would then hide a failure, as `hiddenRunFailure` was read for
 (#s827).
 
-Five shapes of Claude Code 2.1.354 and 2.1.355 are known the same way, each unread for the reason
+Six shapes of Claude Code 2.1.354 and 2.1.355 are known the same way, each unread for the reason
 its comment in the code gives:
 - the tool-result key `savedMemories` (#s1185) only as `{added, updated}`, whole numbers and not
   both 0, on a Bash result (`saved_memories_as_measured`);
 - the record key `toolRefusal` (#s1185) only as `{advice}`, words that the record's own failed
   result holds (`refusal_as_measured`);
+- the same key (#s1209) only as `{only_names_call: true}` on a failed result that a permission rule
+  refused. The client's own description of the field, in its program, says what it means: the text
+  says only that this call was denied and names no rule, so a host may leave the text out. It also
+  names a `lead` that no record has shown, which reports;
 - the record key `interruptedBySystem` (#s1195) only as `true` on a sub-agent's record that is one
   of the client's two interrupt lines and nothing else (`system_interrupt_as_measured`). In a main
   session it reports: the page would say the person interrupted, and whether it should is the
@@ -156,6 +160,7 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 `a_web_fetch_result_page_counts_is_known`,
 `a_count_of_saved_memories_is_known_only_as_measured`,
 `a_refusals_advice_is_known_only_while_its_text_says_it`,
+`a_tool_refusal_that_only_names_the_call_is_known_only_as_measured`,
 `an_interrupt_by_the_system_is_known_only_in_a_sub_agent`,
 `an_advisor_warnings_date_is_known_only_while_its_text_says_it` and
 `an_empty_note_part_is_known_only_where_the_frame_opens_the_text`. Keys known only
@@ -163,9 +168,10 @@ beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
 **An attachment type that is a generic envelope is known by its content** (#s452, #s991, #s1127,
-#s1164). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm claims a
-record only when its content is the marker #s452 measured, the client's slow-command note
-(`SLOW_COMMAND_REMINDER`) or its time-gap note (`is_time_gap_reminder`); any other content reports
+#s1164, #s1208). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm
+claims a record only when its content is the marker #s452 measured, the client's slow-command note
+(`SLOW_COMMAND_REMINDER`), its note on corrections (`CORRECTIONS_REMINDER`) or its time-gap note
+(`is_time_gap_reminder`); any other content reports
 under the type's name, so a row for that name can mean new content under a type already known.
 
 The slow-command note (#s1164, Claude Code 2.1.354) is one fixed text telling the model to make slow
@@ -176,6 +182,13 @@ the session, so it draws nothing. It is known by its whole text, never a prefix 
 with `slowTurn` false, or `slowTurn` on another known type, passes in silence. Whether to draw a note
 that names a command, a duration or anything of the session is the owner's question, once one is met.
 The case, over the real binary: `the_slow_turn_note_is_known_by_its_whole_text`.
+
+The note on corrections (#s1208, 2.1.354 and 2.1.355) is one fixed sentence telling the model to
+check its next step against what the person corrected or asked for earlier. Measured on
+hong-devserver, 2026-12-22: 17 records in 14 sessions, one text, after a prompt a person typed. It
+doesn't say what was corrected, so it draws nothing. Its words are not in the 2.1.355 program, where
+the other notes' are, so they can change with no new version: known by the whole text, a reworded
+one reports. The case: `the_corrections_note_is_known_by_its_whole_text`.
 
 The time-gap note has two wordings: #s991's
 "N minutes passed between your tool call and these results. The current time is N minutes later
@@ -433,7 +446,15 @@ The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engin
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
 It costs nothing when nothing is new: a recognised shape never reaches it, because the adapter's
 own `match` answers first. It never holds content — a kind, a name, a count, a version and one
-locator, safe to paste into an issue.
+locator, safe to paste into an issue when the locator is a session id.
+
+**A row always says where to look** (#s1210). Its example is the record's session id; a record that
+names no session gives the PATH of its transcript, which the sweep sets before it parses each file
+(`unknown::reading`). Four rows with neither were found only by a second sweep. Those four were one
+line each, the empty object `{}`, written by some test into the real store: `{}` holds nothing, so
+it is not reported. A record with any key and no type still is, as `(absent)`, and that name goes on
+no known list. The case:
+`an_empty_object_is_no_record_type_and_a_row_with_no_session_names_its_file`.
 
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with
