@@ -3,8 +3,8 @@
 //! does not record whether an added file replaced one already there, and Hong chose to count every
 //! file it added (#s1160). Nothing else counts: a patch that failed, was declined, was rejected or
 //! says no status, a file only updated or moved to, one added on another machine (or, by a client
-//! that does not say where, in a session that has another machine), a path that is not absolute
-//! or that the patch's header line cannot hold.
+//! that does not say where, in a session that has not said it has this machine alone), a path that
+//! is not absolute or that the patch's header line cannot hold.
 mod support;
 
 use claude_replay_agents::CodexAdapter;
@@ -73,6 +73,7 @@ fn session() -> (Vec<String>, Vec<Option<&'static str>>) {
     let none = || json!({});
     let steps: Vec<(Value, Vec<Option<&'static str>>)> = vec![
         (meta("0.174.0"), vec![]),
+        (environments(true, &["local"]), vec![]),
         (message("user", "write the notes"), vec![]),
         // Named before the session added it.
         (
@@ -316,6 +317,81 @@ fn owned(version: &str, steps: Vec<Value>) -> Vec<Option<String>> {
 
 const FAR: &str = "/out/far.md";
 
+/// What a session says of its machines in part: a merge patch over what it said before.
+fn change(section: Value) -> Value {
+    json!({"type": "world_state", "payload": {"full": false, "state": {"environments": section}}})
+}
+
+/// A client before 2026-12-20 does not say on the patch's record where it ran, and its session may
+/// not say which machines it has either. Silence is not "this one": a file added then does not
+/// count. A partial record is a change to what a whole one said, so it says which machines there
+/// are only after a whole one in this same transcript.
+#[test]
+fn a_session_that_does_not_say_its_machines_creates_nothing() {
+    let added = || patch("p1", add(FAR), json!({}));
+    let whole =
+        |state: Value| json!({"type": "world_state", "payload": {"full": true, "state": state}});
+    let here = || json!({"local": {"cwd": "/w", "shell": "zsh", "status": "available"}});
+
+    // A fork that points at its parent's transcript and copies none of it. Its first records are
+    // changes to what the parent's said, which is not here: the parent may have had another.
+    let fork = |said: Vec<Value>| {
+        let mut all = vec![
+            json!({"type": "session_meta", "payload": {"id": "child", "cwd": "/w",
+            "originator": "codex-tui", "cli_version": "0.174.0", "forked_from_id": "parent",
+            "history_base": {"thread_id": "parent", "end_ordinal_exclusive": 40}}}),
+        ];
+        all.push(message("user", "go"));
+        all.extend(said);
+        all.extend([added(), message("assistant", "noted"), done()]);
+        marks(&every_resume_point(&CodexAdapter, &lines(all)).0)
+    };
+    let dated = change(json!({"current_date": "2026-12-22"}));
+    let moved = change(json!({"environments": {"local": {"cwd": "/w/elsewhere"}}}));
+    assert_eq!(fork(vec![]), [None], "says nothing");
+    assert_eq!(fork(vec![dated.clone()]), [None], "says only the date");
+    assert_eq!(
+        fork(vec![moved.clone()]),
+        [None],
+        "says only what changed here"
+    );
+    let compacted = whole(json!({"environments": {"environments": here()}}));
+    assert_eq!(
+        fork(vec![moved, compacted]),
+        [Some(FAR.to_string())],
+        "then says them all"
+    );
+
+    // With the environment context off, a whole record has no such section. One that comes later,
+    // as `codex exec` 0.178 writes it, says them all.
+    let own = |said: Vec<Value>| owned("0.178.0", [said, vec![added()]].concat());
+    let none = whole(json!({"agents_md": {}}));
+    assert_eq!(own(vec![none.clone()]), [None], "no section");
+    assert_eq!(
+        own(vec![none.clone(), dated.clone()]),
+        [None],
+        "only the date"
+    );
+    let later = change(json!({"environments": here(), "current_date": "2026-12-22"}));
+    assert_eq!(own(vec![none.clone(), later]), [Some(FAR.to_string())]);
+
+    // Said, then taken back; and what is not a map says nothing.
+    let local = || environments(true, &["local"]);
+    assert_eq!(own(vec![local(), dated]), [Some(FAR.to_string())]);
+    for (what, said) in [
+        ("the section goes", change(Value::Null)),
+        ("the map goes", change(json!({"environments": null}))),
+        (
+            "this machine goes",
+            change(json!({"environments": {"local": null}})),
+        ),
+        ("a list", change(json!({"environments": ["local"]}))),
+        ("a whole one without it", none),
+    ] {
+        assert_eq!(own(vec![local(), said]), [None], "{what}");
+    }
+}
+
 /// A client before 2026-12-20 does not say on the patch's record where it ran. The session's other
 /// records say which machines it had, so an added file counts only while they name none but this
 /// one (`local`): otherwise a file of that name here, which the session never wrote, would open.
@@ -330,6 +406,11 @@ fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine
     );
     assert_eq!(on(&["build", "local"]), [None], "one of two");
     assert_eq!(on(&["remote"]), [None], "another machine alone");
+    assert_eq!(
+        on(&["local", "local-2"]),
+        [None],
+        "a name that starts alike"
+    );
 
     // Attached while it runs: what was added before still counts, nothing after it does.
     let later = owned(
@@ -380,11 +461,17 @@ fn a_patch_whose_text_names_another_machine_creates_nothing_here() {
     let after = |made: Value| {
         owned(
             "0.147.0",
-            vec![made, patch("p1", add(FAR), json!({})), output("x1")],
+            vec![
+                environments(true, &["local"]),
+                made,
+                patch("p1", add(FAR), json!({})),
+                output("x1"),
+            ],
         )
     };
     for (what, input) in [
         ("a double-quoted patch", run(quoted("build"))),
+        ("a name that starts alike", run(quoted("local-2"))),
         ("a template", run(format!("`{}`", text("build")))),
         ("a name filled in", run(format!("`{}`", text("${where}")))),
         (
@@ -413,6 +500,7 @@ fn a_patch_whose_text_names_another_machine_creates_nothing_here() {
     let two = owned(
         "0.147.0",
         vec![
+            environments(true, &["local"]),
             call(
                 "exec",
                 "x1",
@@ -459,7 +547,12 @@ fn an_added_file_ends_an_earlier_failure_and_a_failed_one_does_not() {
         "type": "CommandExecution", "id": "e1", "status": "failed", "exit_code": 1,
         "command": ["bash", "-lc", "false"], "aggregated_output": "boom"}}});
     let after = |tag: &str, next: Option<Value>| {
-        let mut all = vec![meta("0.174.0"), message("user", "go"), failed.clone()];
+        let mut all = vec![
+            meta("0.174.0"),
+            environments(true, &["local"]),
+            message("user", "go"),
+            failed.clone(),
+        ];
         all.extend(next);
         all.extend([message("assistant", "noted"), done()]);
         let path =

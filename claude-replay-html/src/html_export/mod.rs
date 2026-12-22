@@ -8438,6 +8438,8 @@ mod tests {
             json!({"timestamp": "2026-12-22T09:00:00.000Z", "type": "session_meta", "payload": {
                 "id": "019f0000-0000-7000-8000-000000001139", "cwd": "/w/repo",
                 "originator": "codex-tui", "cli_version": "0.174.0"}}),
+            json!({"timestamp": "2026-12-22T09:00:00.500Z", "type": "world_state", "payload": {
+                "full": true, "state": {"environments": {"environments": {"local": {}}}}}}),
             json!({"timestamp": "2026-12-22T09:00:01.000Z", "type": "event_msg", "payload": {
                 "type": "item_completed", "item": {"type": "FileChange", "id": "p1",
                 "status": "completed", "changes": changes}}}),
@@ -8446,7 +8448,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path =
             dir.join("rollout-2026-12-22T09-00-00-019f0000-0000-7000-8000-000000001139.jsonl");
-        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+        std::fs::write(&path, lines.map(|l| format!("{l}\n")).concat()).unwrap();
         let blocks = claude_replay_core::parse_session(&path).unwrap().blocks();
         let _ = std::fs::remove_dir_all(&dir);
         let stamps: std::collections::HashMap<String, String> =
