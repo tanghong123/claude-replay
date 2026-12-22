@@ -158,8 +158,10 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
    (components.js, `cellKind`) marks the two that need a floor instead: `long`, a word past 24 characters, which still
    breaks anywhere, and `cjk`, where every character may end a line; a cell with both is `long`. A final
    answer's first column has a floor of its own, 82 or 94px. The wider floor holds: `long` is written to win over it,
-   and `cjk`, the narrower, yields to it. A message inside a turn has no other. */
-#sessionView .markdown-table-scroll th,#sessionView .markdown-table-scroll td{overflow-wrap:break-word}
+   and `cjk`, the narrower, yields to it. A message inside a turn has no other.
+   A final answer's `text-wrap:pretty` stops at the table: with it Safari's engine stood Chinese one character to a
+   line in a column with room for four. */
+#sessionView .markdown-table-scroll th,#sessionView .markdown-table-scroll td{overflow-wrap:break-word;text-wrap:wrap}
 #sessionView .markdown-table-scroll [data-cell="long"]{overflow-wrap:anywhere}
 #sessionView .markdown-table-scroll [data-cell="long"]{min-width:calc(16ch + 24px)}
 .markdown-table-scroll [data-cell="cjk"]{min-width:calc(4em + 24px)}
