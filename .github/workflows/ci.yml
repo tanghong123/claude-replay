@@ -59,20 +59,23 @@ jobs:
   # browser_follow 23, the rest 34). The legs below are named by the `BROWSER_LEG_*` variables;
   # the `rest` leg runs every test target none of them names, read from tests/*.rs at run time,
   # so a new file always runs somewhere. The scenarios halves use one string as a filter and as a
-  # `--skip`, so they are exact complements. `browser (real Chrome)` below is the one result.
+  # `--skip`, so they are exact complements; so are the halves of browser_follow, which had grown to
+  # 360 cases and 85 min (#s1173). `browser (real Chrome)` below is the one result.
   browser:
     name: browser leg (${{ matrix.leg }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        leg: [scenarios-app, scenarios-rest, follow, misc, rest]
+        leg: [scenarios-app, scenarios-rest, follow-phone, follow-rest, misc, rest]
     env:
       BROWSER_LEG_SCENARIOS: scenarios
       BROWSER_LEG_FOLLOW: browser_follow
       BROWSER_LEG_MISC: sandbox records_by_turn quoted_replies mermaid
       # The scenarios halves: the cases whose name holds this string, then every other one.
       SCENARIOS_SPLIT: app_
+      # The browser_follow halves, the same way.
+      FOLLOW_SPLIT: phone
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -108,7 +111,8 @@ jobs:
           case "$LEG" in
             scenarios-app)  args="$(targets "$BROWSER_LEG_SCENARIOS") -- --ignored --skip known_red $SCENARIOS_SPLIT" ;;
             scenarios-rest) args="$(targets "$BROWSER_LEG_SCENARIOS") -- --ignored --skip known_red --skip $SCENARIOS_SPLIT" ;;
-            follow)         args="$(targets "$BROWSER_LEG_FOLLOW") -- --ignored --skip known_red" ;;
+            follow-phone)   args="$(targets "$BROWSER_LEG_FOLLOW") -- --ignored --skip known_red $FOLLOW_SPLIT" ;;
+            follow-rest)    args="$(targets "$BROWSER_LEG_FOLLOW") -- --ignored --skip known_red --skip $FOLLOW_SPLIT" ;;
             misc)           args="$(targets "$BROWSER_LEG_MISC") -- --ignored --skip known_red" ;;
             rest)
               named=" $(for v in $(compgen -v BROWSER_LEG_); do printf '%s ' "${!v}"; done)"
