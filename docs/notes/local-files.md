@@ -170,7 +170,8 @@ sessions from 0.145 on across the three Macs name this one alone. Known gaps, wh
 added here still doesn't open: a session from before 0.147, whose patch is one call with only prose
 to say it worked; and, by a client from 0.147 to 2026-12-20, a fork that points at its parent's
 transcript, until its first whole record; a session whose environment context is off; and one whose
-records hold only a roster, `local` alone in it included, since its names can be aliases. The marks
+records hold only a roster, `local` alone in it included, since its names can be aliases; this
+machine listed there under an alias counts as another one, for the rest of that transcript. The marks
 came with `FOLD_VERSION` 151 and the page's stamp with `RECORD_SCHEMA` 44. When it was built no Codex
 session on the three Macs (74) held such a record, so it rests on Codex's source and hand-written
 cases.

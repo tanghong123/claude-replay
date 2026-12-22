@@ -484,16 +484,16 @@ fn a_patch_with_no_place_said_counts_only_while_the_session_has_no_other_machine
 /// not say this machine is here: it holds names the model was shown, which can be aliases.
 #[test]
 fn a_machine_named_only_in_the_roster_is_another_one() {
-    let roster = |names: &[&str]| {
+    let both = |names: Value, by_id: Value| {
         json!({"type": "world_state", "payload": {"full": true, "state": {
-            "environments": {"roster": names, "environments": {}}}}})
+            "environments": {"roster": names, "environments": by_id}}}})
     };
-    let off = || {
-        change(json!({"roster": null, "environments": {
-            "local": {"cwd": "/w", "shell": "zsh", "status": "available"}}}))
-    };
+    let roster = |names: &[&str]| both(json!(names), json!({}));
+    let one = || json!({"cwd": "/w", "shell": "zsh", "status": "available"});
+    let off = || change(json!({"roster": null, "environments": {"local": one()}}));
     let added = || patch("p1", add(FAR), json!({}));
-    let then_off = |names: &[&str]| owned("0.178.0", vec![roster(names), off(), added()]);
+    let after = |said: Value| owned("0.178.0", vec![said, off(), added()]);
+    let then_off = |names: &[&str]| after(roster(names));
     assert_eq!(then_off(&["local"]), [Some(FAR.to_string())]);
     assert_eq!(then_off(&["build", "local"]), [None], "one of two");
     assert_eq!(then_off(&["build"]), [None], "another machine alone");
@@ -501,6 +501,18 @@ fn a_machine_named_only_in_the_roster_is_another_one() {
         then_off(&["local-2"]),
         [None],
         "a name that starts as this one's"
+    );
+    // Shapes 0.178 does not write (#s1184): an entry that is no name, and another machine by id
+    // beside a list of this one alone.
+    assert_eq!(
+        after(both(json!(["local", 1]), json!({}))),
+        [None],
+        "an entry that is no name"
+    );
+    assert_eq!(
+        after(both(json!(["local"]), json!({"build": one()}))),
+        [None],
+        "named by id beside the list"
     );
     assert_eq!(
         owned("0.178.0", vec![roster(&["local"]), added()]),
