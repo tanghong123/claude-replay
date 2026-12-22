@@ -1213,6 +1213,52 @@ mod tests {
         assert_eq!(current(&both, Some(loop_)), (None, true));
     }
 
+    /// Claude Code as Chrome's native messaging host (#s1159), as a binary and as an npm install.
+    const CHROME_HOSTS: [&str; 2] = [
+        "/Users/x/.local/bin/claude --chrome-native-host",
+        "node /opt/homebrew/bin/claude --chrome-native-host",
+    ];
+
+    /// #s1172: Chrome's native messaging host runs no session, so the walk up the parent chain
+    /// goes on past it to the agent above, a real claude or a Codex.
+    #[test]
+    fn a_chrome_native_host_on_the_chain_is_passed_over() {
+        let both = [("CLAUDE_CODE_SESSION_ID", SID), ("CODEX_THREAD_ID", NEW)];
+        for host in CHROME_HOSTS {
+            for (above, want) in [
+                ("/opt/homebrew/bin/claude --resume x", (Agent::CLAUDE, SID)),
+                ("/opt/homebrew/bin/codex", (Agent::CODEX, NEW)),
+            ] {
+                let table = chain(&[
+                    (500, 1, above),
+                    (600, 500, host),
+                    (800, 600, "/bin/zsh -c agent-metrics badge"),
+                    (ME, 800, "/usr/local/bin/agent-metrics badge"),
+                ]);
+                assert_eq!(
+                    current(&both, Some(table)),
+                    (Some((want.0, want.1.to_string())), true),
+                    "{host} under {above}"
+                );
+            }
+        }
+    }
+
+    /// #s1172: with no agent above it, the host is not taken for one.
+    #[test]
+    fn a_chrome_native_host_with_no_agent_above_it_names_no_session() {
+        let both = [("CLAUDE_CODE_SESSION_ID", SID), ("CODEX_THREAD_ID", NEW)];
+        for host in CHROME_HOSTS {
+            let table = chain(&[
+                (500, 1, "/opt/google/chrome/chrome"),
+                (600, 500, host),
+                (800, 600, "/bin/zsh -c agent-metrics badge"),
+                (ME, 800, "/usr/local/bin/agent-metrics badge"),
+            ]);
+            assert_eq!(current(&both, Some(table)), (None, true), "{host}");
+        }
+    }
+
     /// #s898: the key a transcript names is the one a look answers by, for a Claude transcript (by
     /// its name, the session its process's record names) and a Codex rollout (by its head, as the
     /// look reads the rollout Codex holds open); none for what no process of its own runs.
