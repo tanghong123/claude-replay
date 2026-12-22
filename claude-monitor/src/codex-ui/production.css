@@ -156,7 +156,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 /* #s1205: a cell broke its words anywhere, so a column could shrink to one letter, and a phone drew a 24-column table
    as columns of single letters before it scrolled. A word stays whole now and the box scrolls sooner. `data-cell`
    (components.js, `cellKind`) marks the two that need a floor instead: `long`, a word past 24 characters, which still
-   breaks anywhere, and `cjk`, where every character may end a line. The floors yield to the wider one a final
+   breaks anywhere, and `cjk`, where every character may end a line; a cell with both is `long`. The floors yield to the wider one a final
    answer's first column has; a message inside a turn has no other. */
 #sessionView .markdown-table-scroll th,#sessionView .markdown-table-scroll td{overflow-wrap:break-word}
 #sessionView .markdown-table-scroll [data-cell="long"]{overflow-wrap:anywhere}

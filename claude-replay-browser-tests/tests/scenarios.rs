@@ -22020,8 +22020,9 @@ fn long_tool_fixture(name: &str) -> Fixture {
     }
 }
 
-/// A session whose last reply holds three tables: 24 columns of short words, 24 of Chinese, and one of two columns whose
-/// first cell is a path no phone could show whole. `ends`: the reply ends its turn, and is drawn as its final answer.
+/// A session whose last reply holds four tables: 24 columns of short words, 24 of Chinese, one of two columns whose
+/// first cell is a path no phone could show whole, and one with that path in a Chinese sentence. `ends`: the reply ends
+/// its turn, and is drawn as its final answer.
 fn table_words_fixture(name: &str, ends: bool) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -22047,7 +22048,17 @@ fn table_words_fixture(name: &str, ends: bool) -> Fixture {
         ),
         table(
             vec!["file".into(), "what changed".into()],
-            vec![path, "The counts agree with the last season's.".into()],
+            vec![
+                path.clone(),
+                "The counts agree with the last season's.".into(),
+            ],
+        ),
+        table(
+            vec!["文件".into(), "改动".into()],
+            vec![
+                format!("观测站点的笔记在 {path}，已核对。"),
+                "数量一致".into(),
+            ],
         ),
     ]
     .join("\\n");
@@ -22074,7 +22085,8 @@ fn table_words_fixture(name: &str, ends: bool) -> Fixture {
 /// #s1205 (the walk of #s1186): a table's cells broke their words anywhere, so a phone drew a 24-column table's
 /// headings one letter to a line, and only then let it scroll. Held upright, sideways and in a wide window: no short
 /// word and no number breaks, a Chinese cell keeps four characters to a line, and the table scrolls in its own box; a
-/// path no phone could show whole still breaks inside its cell, so its table fits; and no table widens the transcript.
+/// path no phone could show whole still breaks inside its cell, so its table fits, in a Chinese sentence too; and no
+/// table widens the transcript.
 /// Read in a turn's final answer and in a message inside a turn, whose first column has no floor but these.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
@@ -22115,7 +22127,7 @@ fn app_shell_a_table_s_words_stay_whole() {
                return { words: words, broken: broken.length, first: broken[0] || null, thin: thin, over: s.scrollWidth - s.clientWidth }; })",
         );
         let all = seen.as_array().expect("the tables' readings");
-        assert_eq!(all.len(), 3, "{view}: the three tables are drawn: {seen}");
+        assert_eq!(all.len(), 4, "{view}: the four tables are drawn: {seen}");
         assert_eq!(
             harness::probe(
                 tab,
@@ -22139,10 +22151,12 @@ fn app_shell_a_table_s_words_stay_whole() {
                 "{view}: a table of 24 columns scrolls in its own box: {seen}"
             ));
         }
-        if n(2, "over") > 1 {
-            missed.push(format!(
-                "{view}: a long path breaks inside its cell, and its table fits: {seen}"
-            ));
+        for i in [2, 3] {
+            if n(i, "over") > 1 {
+                missed.push(format!(
+                    "{view}: a long path breaks inside its cell, and table {i} fits: {seen}"
+                ));
+            }
         }
         let (_, width, client) = transcript_sideways(tab);
         if width != client {
