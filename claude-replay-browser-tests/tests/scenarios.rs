@@ -21998,6 +21998,28 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
     (transcript.max(transcript_sideways(tab).0), own)
 }
 
+/// A short session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
+/// The calls come last so that they are in the page wherever the view's fonts put things: further up, a page that keeps
+/// only what is near the view can hold neither them nor the group to open.
+fn long_tool_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(2, Shape::default());
+    t += &user_at("question: look at the nests", &now_minus(60));
+    let target = "/w/petrel/".repeat(9);
+    for (id, name, at) in [("tu-long", LONG_TOOL, 58), ("tu-short", "NotebookEdit", 56)] {
+        t += &harness::named_tool_at(id, name, &target, &now_minus(at));
+        t += &harness::tool_result_at(id, &now_minus(at - 1));
+    }
+    t += &assistant_at("Looked.", &now_minus(50));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 3,
+    }
+}
+
 /// #s1191 (the review of #s1186): a call's target shown in full sat beside its tool's name, in what the name left. A
 /// long MCP name leaves nothing on a phone and 5px in a wide window, so the target drew one letter per line in a head
 /// 1,730px tall. Held on both: the target has a row of its own under the name, most of the head's width, and reads as
@@ -22006,7 +22028,7 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
     let _serial = serial();
-    let fx = long_name_fixture("long-tool-target-app");
+    let fx = long_tool_fixture("long-tool-target-app");
     // A wide window holds the short name's target whole on one line, so only a phone has it in full to compare.
     let (long, short) = (
         ("performance_analyze_insight", true),
@@ -22017,9 +22039,9 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
         ("a wide window", false, vec![long]),
     ] {
         let page = if phone {
-            open_phone(Surface::AppShell, &fx, 3997, "")
+            open_phone(Surface::AppShell, &fx, 3913, "")
         } else {
-            open(Surface::AppShell, &fx, 3997)
+            open(Surface::AppShell, &fx, 3914)
         };
         let tab = &page.tab;
         jump_to_end(tab, Surface::AppShell);
