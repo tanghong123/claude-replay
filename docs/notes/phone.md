@@ -137,6 +137,14 @@ edge instead of reachable by a drag, so give anything new that can hold a long w
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
 
+**A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
+words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
+Two kinds of cell still break inside a word, and have a floor (`data-cell`, `cellKind` in `components.js`):
+`long`, with a word past 24 characters (a path), 16 characters wide; and `cjk`, with four or more Chinese,
+Japanese or Korean characters, four of them wide. A cell with both is `long`: marked `cjk`, a path beside
+Chinese widened its table by its whole length. `long`'s floor is written to win over the narrower one of a
+final answer's first column. `app_shell_a_table_s_words_stay_whole` holds it.
+
 **Held sideways the right pane is a second COLUMN** (#s49, the owner): with a wide phone's list shown
 it covers the session's area beside the list (the session keeps its width beneath, so nothing
 remeasures; the dock goes under it; the handle by the title stays above it, the pane's head making
