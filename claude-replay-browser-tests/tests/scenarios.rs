@@ -22021,8 +22021,8 @@ fn long_tool_fixture(name: &str) -> Fixture {
 }
 
 /// A session whose last reply holds three tables: 24 columns of short words, 24 of Chinese, and one of two columns whose
-/// first cell is a path no phone could show whole.
-fn table_words_fixture(name: &str) -> Fixture {
+/// first cell is a path no phone could show whole. `ends`: the reply ends its turn, and is drawn as its final answer.
+fn table_words_fixture(name: &str, ends: bool) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let row = |cells: &[String]| format!("| {} |\\n", cells.join(" | "));
@@ -22053,7 +22053,16 @@ fn table_words_fixture(name: &str) -> Fixture {
     .join("\\n");
     let mut t = long_session(20, Shape::default());
     t += &user_at("question: show me the tables", &now_minus(60));
-    t += &assistant_at(&reply, &now_minus(50));
+    let said = assistant_at(&reply, &now_minus(50));
+    t += &if ends {
+        said.replacen(
+            "\"content\":",
+            "\"stop_reason\":\"end_turn\",\"content\":",
+            1,
+        )
+    } else {
+        said
+    };
     let path = stores.claude_session(SID, &t);
     Fixture {
         base,
@@ -22066,23 +22075,27 @@ fn table_words_fixture(name: &str) -> Fixture {
 /// headings one letter to a line, and only then let it scroll. Held upright, sideways and in a wide window: no short
 /// word and no number breaks, a Chinese cell keeps four characters to a line, and the table scrolls in its own box; a
 /// path no phone could show whole still breaks inside its cell, so its table fits; and no table widens the transcript.
+/// Read in a turn's final answer and in a message inside a turn, whose first column has no floor but these.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_table_s_words_stay_whole() {
     let _serial = serial();
-    let fx = table_words_fixture("table-words-app");
+    let last = table_words_fixture("table-words-app", true);
+    let inside = table_words_fixture("table-words-inside-app", false);
     let mut missed = Vec::new();
-    for (view, size) in [
-        ("a phone upright", Some((390, 844))),
-        ("a phone sideways", Some((874, 292))),
-        ("a wide window", None),
+    for (view, size, ends) in [
+        ("a phone upright", Some((390, 844)), true),
+        ("a phone upright, inside a turn", Some((390, 844)), false),
+        ("a phone sideways", Some((874, 292)), true),
+        ("a wide window, inside a turn", None, false),
     ] {
+        let fx = if ends { &last } else { &inside };
         let page = if let Some((w, h)) = size {
-            let page = open_phone(Surface::AppShell, &fx, 8955, "");
+            let page = open_phone(Surface::AppShell, fx, 8955, "");
             harness::phone(&page.tab, w, h);
             page
         } else {
-            open(Surface::AppShell, &fx, 8956)
+            open(Surface::AppShell, fx, 8956)
         };
         let tab = &page.tab;
         jump_to_end(tab, Surface::AppShell);
@@ -22103,6 +22116,14 @@ fn app_shell_a_table_s_words_stay_whole() {
         );
         let all = seen.as_array().expect("the tables' readings");
         assert_eq!(all.len(), 3, "{view}: the three tables are drawn: {seen}");
+        assert_eq!(
+            harness::probe(
+                tab,
+                "!!document.querySelector('#transcript .final-answer .markdown-table-scroll')"
+            ),
+            serde_json::json!(ends),
+            "{view}: premise: which kind of message holds the tables"
+        );
         let n = |i: usize, k: &str| all[i][k].as_i64().unwrap_or(-1);
         assert!(
             n(0, "words") >= 48 && n(2, "words") >= 3,
