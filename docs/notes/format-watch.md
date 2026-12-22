@@ -130,10 +130,13 @@ counts if a `missed` above 0 meets a transcript with no failed fetch, or a repor
 say a page was missed: the card would then hide a failure, as `hiddenRunFailure` was read for
 (#s827).
 
-Six shapes of Claude Code 2.1.354 and 2.1.355 are known the same way, each unread for the reason
+Seven shapes of Claude Code 2.1.354 and 2.1.355 are known the same way, each unread for the reason
 its comment in the code gives:
 - the tool-result key `savedMemories` (#s1185) only as `{added, updated}`, whole numbers and not
   both 0, on a Bash result (`saved_memories_as_measured`);
+- the tool-result key `outsideLoop` (#s1218) only as `false` on a ScheduleWakeup result
+  (`outside_loop_as_measured`). The client names the key and does not say what it means; a `true`
+  reports, since by its name that wakeup may never come;
 - the record key `toolRefusal` (#s1185) only as `{advice}`, words that the record's own failed
   result holds (`refusal_as_measured`);
 - the same key (#s1209) only as `{only_names_call: true}` on a failed result that a permission rule
@@ -159,6 +162,7 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 `client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result`,
 `a_web_fetch_result_page_counts_is_known`,
 `a_count_of_saved_memories_is_known_only_as_measured`,
+`a_wakeup_outside_a_loop_is_known_only_as_measured`,
 `a_refusals_advice_is_known_only_while_its_text_says_it`,
 `a_tool_refusal_that_only_names_the_call_is_known_only_as_measured`,
 `an_interrupt_by_the_system_is_known_only_in_a_sub_agent`,

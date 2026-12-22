@@ -3499,9 +3499,9 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
 const TOOL_REFUSAL: &str = "toolRefusal";
 
 /// Whether a `toolRefusal` value is in one of the two shapes measured (Claude Code 2.1.355), each an
-/// object of one key on a record that is one failed result with a text. The client describes the field, in its
-/// own program, as its fixed words in the text of a refused call, for a host that shows only the
-/// cause; the card shows the whole text, so neither shape carries anything to draw.
+/// object of one key on a record that is one failed result with a text. The client describes the
+/// field, in its own program, as its fixed words in the text of a refused call, for a host that
+/// shows only the cause; the card shows the whole text, so neither shape carries anything to draw.
 /// - `{advice}` (#s1185): a string the result's own text holds.
 /// - `{only_names_call: true}` (#s1209), beside `toolDenialKind` `permission-rule`: by the client's
 ///   description, the text says only that this call was denied and names no rule, so a host may
@@ -4770,6 +4770,9 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // #s18: the list before a Qwenwork TodoWrite; see `newTodos`.
     "oldTodos",
     "originalFile",
+    // #s1218 (client 2.1.355; 1 ScheduleWakeup result on maunakea, 2026-12-22, none on hong-devserver
+    // over four days): `false`, beside `scheduledFor`. Known only so (`outside_loop_as_measured`).
+    "outsideLoop",
     // #s1123 (client 2.1.353; 7 Agent results in one main session on denali, measured
     // 2026-12-19 by counts and types only): a completed web-fetch sub-agent's
     // `{tried, missed}`, two whole numbers. In each, `tried` (5, 3, 3, 3, 3, 1, 1) is the number of
@@ -5772,7 +5775,8 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
     // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
     // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result; #s1185:
-    // `savedMemories` only as measured on a Bash result.
+    // `savedMemories` only as measured on a Bash result; #s1218: `outsideLoop` only as measured on a
+    // wakeup's.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5783,6 +5787,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
         }
         PAGE_COUNTS => !page_counts_as_measured(tur),
         SAVED_MEMORIES => !saved_memories_as_measured(tur),
+        OUTSIDE_LOOP => !outside_loop_as_measured(tur),
         _ => false,
     };
     obj.keys()
@@ -5831,6 +5836,17 @@ fn saved_memories_as_measured(tur: &Value) -> bool {
                 let both = count("added").zip(count("updated"));
                 o.len() == 2 && both.is_some_and(|(added, updated)| added > 0 || updated > 0)
             })
+}
+
+/// A scheduled wakeup's result saying whether it was asked for outside a loop (#s1218).
+const OUTSIDE_LOOP: &str = "outsideLoop";
+
+/// Whether a result's `outsideLoop` is in the shape measured (#s1218, client 2.1.355): `false`, on a
+/// ScheduleWakeup result (one with `scheduledFor`). The client's program names the key and doesn't say
+/// what it means. REVISIT when it arrives `true`: by its name that wakeup may never come, and then the
+/// card should say so.
+fn outside_loop_as_measured(tur: &Value) -> bool {
+    tur.get("scheduledFor").is_some() && tur.get(OUTSIDE_LOOP) == Some(&Value::Bool(false))
 }
 
 /// What a Bash result's output reported that its exit code hid (#s827, `hiddenRunFailure`), when
@@ -24437,6 +24453,36 @@ mod tests {
             unknown_tool_result_keys(&elsewhere),
             ["savedMemories"],
             "on a result that is not a Bash one"
+        );
+    }
+
+    /// #s1218: `outsideLoop` is known as measured on client 2.1.355, `false` on a scheduled wakeup's
+    /// result, and reports with any other value and on any other result.
+    #[test]
+    fn a_wakeup_outside_a_loop_is_known_only_as_measured() {
+        let on_wakeup = |said: Value| {
+            serde_json::json!({"scheduledFor": 1_782_000_000_000_u64, "clampedDelaySeconds": 60,
+                "wasClamped": false, "stopped": false, "cancelledWakeups": 0, "outsideLoop": said})
+        };
+        let as_measured = on_wakeup(Value::Bool(false));
+        assert!(
+            unknown_tool_result_keys(&as_measured).is_empty(),
+            "{as_measured}"
+        );
+        for said in [
+            Value::Bool(true),
+            Value::Null,
+            serde_json::json!(0),
+            serde_json::json!("false"),
+        ] {
+            let tur = on_wakeup(said);
+            assert_eq!(unknown_tool_result_keys(&tur), ["outsideLoop"], "{tur}");
+        }
+        let elsewhere = serde_json::json!({"stopped": false, "outsideLoop": false});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            ["outsideLoop"],
+            "on a result that schedules nothing"
         );
     }
 
