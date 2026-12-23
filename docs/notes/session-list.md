@@ -86,7 +86,8 @@ call (`tool_waits_on_background`, true for Claude's `Yield` alone), `PendingTool
 client's own wait and a queued prompt still answer first, and a dead process with one exited mid-work.
 A Yield says nothing about the call beside it, so the other calls are judged first, as if it were not
 there: a Bash that waits on a permission is still that wait, by its own name, and a started call is
-that tool running. Measured on denali over 2,453 finished Yields: half lasted over 2 minutes, 93 over
+that tool running. While the transcript grows, rule 4 names that other call too. Measured on denali
+over 2,453 finished Yields: half lasted over 2 minutes, 93 over
 600 seconds, the longest 1,882; in 261 of the 729 in main sessions another call of the same reply was
 still open when the Yield was made; and in 12 live waits the client's status file said `busy`, never
 `waiting`. So the stall window is too short for it, and it has a bound of its own,

@@ -275,9 +275,11 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     if s.queued_prompt {
         return Verdict::observed(Busy, StateReason::QueuedPrompt, "");
     }
-    // 4. Growth is the plainest busy — context from what is open.
+    // 4. Growth is the plainest busy — context from what is open: the call beside a background
+    //    wait, as rule 5 names it once the transcript is quiet, else the wait itself (#s1222).
     if s.grew_recently {
-        return if let Some(t) = s.pending.first() {
+        let beside = s.pending.iter().find(|t| !t.waits_on_background);
+        return if let Some(t) = beside.or(s.pending.first()) {
             Verdict::observed(Busy, StateReason::Tool, t.name.clone())
         } else {
             Verdict::observed(Busy, StateReason::Thinking, "")
@@ -1097,6 +1099,31 @@ mod tests {
                 (v.state, v.reason, v.detail.as_str()),
                 (AgentState::Busy, StateReason::Tool, "Yield")
             );
+        }
+    }
+
+    /// #s1222, di-replay's review: while the transcript grows, the call beside a Yield is named, in
+    /// either order, as it is once the transcript is quiet. A Yield alone is named itself.
+    #[test]
+    fn a_growing_transcript_names_the_call_beside_a_background_wait() {
+        let edit = pending("Edit", false);
+        for (calls, named) in [
+            (vec![yielded(), edit.clone()], "Edit"),
+            (vec![edit, yielded()], "Edit"),
+            (vec![yielded()], "Yield"),
+        ] {
+            let mut s = base();
+            s.pending = calls;
+            for grew in [true, false] {
+                s.grew_recently = grew;
+                s.quiet_secs = if grew { 0 } else { 5 };
+                let v = derive_state(&s);
+                assert_eq!(
+                    (v.state, v.reason, v.detail.as_str()),
+                    (AgentState::Busy, StateReason::Tool, named),
+                    "grew: {grew}"
+                );
+            }
         }
     }
 
