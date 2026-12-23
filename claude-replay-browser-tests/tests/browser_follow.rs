@@ -34499,8 +34499,8 @@ fn a_herdr_dialog_is_answered_from_the_compose_box() {
 /// the client may keep both out of the transcript, so the row's words need not change either. The
 /// card shows the new one: it reads the pane again once the session has written something, as the
 /// answer between the two is, or once the row's words change. Read again, a dialog it shows already
-/// is left as it is, ticks and all; so it is while a read fails, and the next poll tries again. A
-/// read slower than a poll still counts.
+/// is left as it is, ticks and all; so it is while a read fails or cannot make the pane out, and the
+/// next poll tries again. One read at a time: one slower than a poll still counts.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_answer_card_shows_a_question_asked_right_after_another() {
@@ -34578,6 +34578,22 @@ fn the_answer_card_shows_a_question_asked_right_after_another() {
     reaches("window.__reads", reads + 2, "a failed read tried again");
     says(ticked, "the ticks to stand through a failed read");
 
+    // Something is open that the monitor cannot make out: said once a second read in a row finds
+    // so, and the question is back once it can be read, though the session wrote nothing.
+    harness::eval(
+        &tab,
+        "window.__dialogReply = { ok: true, open: true, dialog: null }; 'ok'",
+    );
+    says(
+        "Claude is waiting on something the monitor cannot read here: answer it in the session.||false",
+        "that the pane cannot be read",
+    );
+    harness::eval(&tab, "window.__dialogReply = null; 'ok'");
+    says(
+        "Which plots should be counted today?|1-,2+,3-|false",
+        "the question again, nothing written since",
+    );
+
     // The answer is written, and the next question is open before the row says anything else.
     harness::eval(
         &tab,
@@ -34612,8 +34628,8 @@ fn the_answer_card_shows_a_question_asked_right_after_another() {
     harness::eval(&tab, "window.__go(); 'ok'");
     says("Which ridge is next?||false", "the question the words name");
 
-    // A new wait on the same dialog, whose first read is overtaken by another: the card shows the
-    // dialog again, not that it is being read.
+    // A new wait on the same dialog, the row's words changing while its first read is out: no other
+    // read goes meanwhile, and the card shows the dialog again, not that it is being read.
     let reads = count("window.__reads");
     harness::eval(
         &tab,
@@ -34621,9 +34637,16 @@ fn the_answer_card_shows_a_question_asked_right_after_another() {
     );
     reaches("window.__reads", reads + 1, "a read for the new wait");
     harness::eval(&tab, "window.__detail = 'Which ridge, then?'; 'ok'");
-    reaches("window.__reads", reads + 2, "another before it is back");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls while it is out");
+    assert_eq!(count("window.__reads"), reads + 1, "one read at a time");
     harness::eval(&tab, "window.__go(); 'ok'");
     says("Which ridge is next?||false", "the dialog of the new wait");
+    reaches(
+        "window.__reads",
+        reads + 2,
+        "a read for the words that changed",
+    );
 }
 
 /// #s236: the page's own answer for `/api/send` (`window.__sendAnswer`, refused at first), counted

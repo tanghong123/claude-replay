@@ -19,6 +19,8 @@ function el(tag, cls, text) {
 
 const KIND = { question: "Claude asks", review: "Claude asks", permission: "Claude wants to run", plan: "Claude has a plan" };
 
+const HUNG_MS = 20000; // a read out this long is no longer waited for
+
 export class DialogCard {
   // `toast(text)`, `refreshIndex()`, `askGrant(then)` (the compose box's grant, which runs `then`
   // once granted), `writeHere()` (the field, for "tell Claude what to do instead").
@@ -35,20 +37,24 @@ export class DialogCard {
     this.dialog = null;
     this.busy = false;
     this.loads = 0;
+    this.out = 0; // when the read that is out went; 0 with none
+    this.unread = 0; // reads in a row that found something open and could not make it out
   }
   mount(before) { before.before(this.box); }
   // The open box's row (null when the box is shut or resumes an idle session): load its dialog when
   // the row says it holds one, and again when that wait is a new one. A question asked right after
   // another is the same wait to the row (#s1234), and the client may keep both out of the
   // transcript; the answer between them is written there. So the pane is read again, the card as it
-  // is meanwhile, whenever the session has written something or the row's words have changed.
+  // is meanwhile, whenever the session has written something or the row's words have changed. One
+  // read at a time: news that comes while one is out is read for at the first poll after it, or a
+  // session that writes faster than its pane is read would never be shown.
   sync(row) {
     if (this.ended) return;
     if (!row?.dialog) { this.clear(); return; }
     this.row = row;
     const key = `${row.id}|${row.dialog}|${row.stateSince || ""}`, news = `${row.activityTs || ""}|${row.stateDetail || ""}`;
     const again = key === this.key;
-    if (again && news === this.news) return;
+    if (again && (news === this.news || Date.now() - this.out < HUNG_MS)) return;
     this.key = key; this.news = news;
     this.load(again);
   }
@@ -67,20 +73,27 @@ export class DialogCard {
   async load(again) {
     const row = this.row, load = ++this.loads;
     if (!row) return;
+    this.out = Date.now();
     if (!again) {
-      this.says = null;
+      this.says = null; this.unread = 0;
       this.show([el("p", "dialog-wait", "Reading the session's dialog…")]);
     }
     let d;
     try { d = await backend().fetch(`/api/dialog?target=${target(row)}`, { cache: "no-store" }).then(json); } catch (_) { d = { ok: false, error: "could not reach the monitor" }; }
+    if (load === this.loads) this.out = 0;
     // By id: a list of several machines makes a new object for the same row with every answer
     // (merged-source.js), where one monitor's keeps it.
     if (this.ended || load !== this.loads || this.row?.id !== row.id) return;
-    // Read again, what the card says already is left alone, a person's ticks with it; and a read
-    // that failed takes no dialog away: the next poll reads once more.
+    // A read that failed, or found something open it could not make out (a screen half drawn), is
+    // not the last word: the next poll reads once more, though the session writes nothing.
+    const lost = !d.dialog && (d.ok ? !!d.open : d.code !== "no-consent");
+    if (lost) this.news = "";
+    if (d.ok) this.unread = lost ? this.unread + 1 : 0;
+    // Read again, what the card says already is left alone, a person's ticks with it. A failed read
+    // takes no dialog away, nor does one that could not make it out: the second in a row does.
     const says = d.dialog?.fingerprint || (d.ok ? (d.open ? "open" : "") : `${d.code || ""}|${d.error || ""}`);
     if (again && says === this.says) return;
-    if (again && this.dialog && !d.ok && d.code !== "no-consent") { this.news = ""; return; }
+    if (again && this.says !== null && this.dialog && lost && (!d.ok || this.unread < 2)) return;
     this.says = says;
     this.dialog = null;
     if (d.code === "no-consent") { this.showGrant(); return; }
@@ -181,7 +194,7 @@ export class DialogCard {
     this.busy = false;
     if (this.ended) return false;
     this.box.classList.remove("answering");
-    if (d.code === "no-consent") { this.showGrant(); return false; }
+    if (d.code === "no-consent") { this.says = null; this.showGrant(); return false; } // the card no longer shows the dialog
     this.actions.toast(d.ok ? "Answered" : (d.error || "The answer did not go through"));
     // The next part of a question, or the dialog gone: read the pane again once it has redrawn.
     this.key = "";

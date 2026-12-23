@@ -7435,7 +7435,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       let go;
       const gate = new Promise(done => { go = done; }), shown = [];
       globalThis.fetch = async url => { await gate; return new Response(JSON.stringify({ ok: true, open: true, dialog: { fingerprint: String(url).split("target=")[1], choices: [] } })); };
-      const card = Object.assign(Object.create(DialogCard.prototype), { key: "", news: "", says: null, row: null, dialog: null, loads: 0, show() {}, render(d) { shown.push(d.fingerprint); } });
+      const card = Object.assign(Object.create(DialogCard.prototype), { key: "", news: "", says: null, row: null, dialog: null, loads: 0, out: 0, unread: 0, show() {}, render(d) { shown.push(d.fingerprint); } });
       const row = { id: "s1", dialog: "question", stateSince: "1", activityTs: 1 };
       card.sync(row); card.sync({ ...row, ...next });
       go();
@@ -7446,6 +7446,98 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       globalThis.document = { createElement: () => ({}) };
       assert.deepEqual(await drawn({}), ["s1"], "a new object for the same row keeps the read that is out");
       assert.deepEqual(await drawn({ id: "s2" }), ["s2"], "another session's row takes its own read alone");
+
+      // The whole card over a stand-in for the page: `poll(reply, row)` is one poll whose read, if
+      // it makes one, answers `reply`; `held` keeps its answer until `go()`.
+      class Node0 {
+        constructor() { this.children = []; this.dataset = {}; this.own = ""; this.classList = { add() {}, remove() {} }; }
+        set textContent(t) { this.own = t; }
+        get textContent() { return [this.own, ...this.children.map(c => c.textContent)].filter(Boolean).join(" "); }
+        get firstChild() { return this.children[0]; }
+        setAttribute() {}
+        append(...c) { this.children.push(...c); }
+        replaceChildren(...c) { this.children = c; }
+        dispatchEvent() {}
+        querySelectorAll() { return []; }
+      }
+      globalThis.document = { createElement: () => new Node0() };
+      const settle = () => new Promise(done => setTimeout(done, 5));
+      const world = () => {
+        const w = { reads: 0, go: null, card: new DialogCard({ toast() {}, refreshIndex() {}, askGrant() {}, writeHere() {} }) };
+        const row = { id: "s1", dialog: "question", stateSince: "1", stateDetail: "", activityTs: 1 };
+        w.poll = async (reply, change = {}, held = false) => {
+          globalThis.fetch = async () => { w.reads++; if (held) await new Promise(done => { w.go = done; }); return new Response(JSON.stringify(reply)); };
+          w.card.sync(Object.assign(row, change));
+          await settle();
+          return w.card.box.hidden ? "hidden" : w.card.box.textContent;
+        };
+        return w;
+      };
+      const asks = n => ({ ok: true, open: true, dialog: { kind: "question", fingerprint: `q${n}`, text: `Question ${n}?`, choices: [] } });
+      const unread = { ok: true, open: true, dialog: null }, failed = { ok: false, code: "held", error: "the pane could not be read" };
+      const CANNOT = "Claude is waiting on something the monitor cannot read here: answer it in the session.", READING = "Reading the session's dialog…";
+      {
+        const w = world();
+        await w.poll(asks(1));
+        const drawnOnce = w.card.box.firstChild;
+        assert.equal(await w.poll(unread, { activityTs: 2 }), "Claude asks Question 1?", "a read that could not make the pane out leaves the question");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?", "and the next poll reads once more, nothing written since");
+        assert.ok(w.reads === 3 && w.card.box.firstChild === drawnOnce, "to find it as it was: the same card, a person's ticks in it");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?");
+        assert.equal(w.reads, 3, "a read that got it is the last until there is news");
+        await w.poll(unread, { activityTs: 3 });
+        assert.equal(await w.poll(unread), CANNOT, "the second in a row says so");
+        assert.equal(await w.poll(unread), CANNOT);
+        assert.equal(await w.poll(asks(2)), "Claude asks Question 2?", "and the question is shown once it can be read, nothing written since");
+        assert.equal(await w.poll(unread, { activityTs: 4 }), "Claude asks Question 2?", "two in a row are counted afresh after it");
+      }
+      {
+        const w = world();
+        assert.equal(await w.poll(failed), "the pane could not be read", "a first read that failed says why");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?", "and is made again at the next poll");
+      }
+      {
+        // A session that writes before every poll, its reads slower than the polls.
+        const w = world();
+        assert.equal(await w.poll(asks(1), {}, true), READING);
+        for (let at = 2; at < 6; at++) await w.poll(asks(2), { activityTs: at });
+        assert.equal(w.reads, 1, "one read at a time");
+        w.go(); await settle();
+        assert.equal(w.card.box.textContent, "Claude asks Question 1?", "which lands, however often the session wrote meanwhile");
+        assert.equal(await w.poll(asks(2)), "Claude asks Question 2?", "and the news that came with it out is read for next");
+        // A read that never comes back is given up.
+        const realNow = Date.now;
+        try {
+          await w.poll(asks(3), { activityTs: 7 }, true);
+          Date.now = () => realNow() + 60000;
+          assert.equal(await w.poll(asks(4), { activityTs: 8 }), "Claude asks Question 4?", "a read that hangs is not waited for");
+        } finally { Date.now = realNow; }
+      }
+      {
+        // A read that is out as the box closes opens nothing.
+        const w = world();
+        await w.poll(asks(1), {}, true);
+        w.card.sync(null); w.go(); await settle();
+        assert.ok(w.card.box.hidden && !w.card.box.firstChild, "a read back after the box has closed draws nothing");
+      }
+      {
+        // A new wait whose first read hangs and whose next fails says so, whatever the wait before it showed.
+        const w = world(), realNow = Date.now;
+        await w.poll(asks(1));
+        try {
+          assert.equal(await w.poll(asks(1), { stateSince: "2" }, true), READING);
+          Date.now = () => realNow() + 60000;
+          assert.equal(await w.poll(failed, { activityTs: 2 }), "the pane could not be read", "never the wait being read for ever");
+        } finally { Date.now = realNow; }
+      }
+      {
+        // An answer refused for want of the grant: once it is there, the same dialog is shown again.
+        const w = world();
+        await w.poll(asks(1));
+        await (globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, code: "no-consent" })), w.card.answer({ choice: 1 }));
+        assert.match(w.card.box.textContent, /allow this monitor to type/);
+        assert.equal(await w.poll(asks(1), { activityTs: 2 }), "Claude asks Question 1?", "the grant given elsewhere, the dialog is back");
+      }
     } finally {
       globalThis.fetch = realFetch;
       if (realDocument === undefined) delete globalThis.document; else globalThis.document = realDocument;
