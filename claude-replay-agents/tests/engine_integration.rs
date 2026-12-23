@@ -1566,8 +1566,8 @@ fn a_rewritten_prefix_demotes_the_cursor_to_a_cold_fold() {
     );
 }
 
-/// #s1231: the tail names the question an open call puts to the person: the first call of two still
-/// open, and none once each has its result.
+/// #s1231: the tail names the question each call with no result puts to the person, in order, by the
+/// call's id.
 #[test]
 fn tail_pulse_names_the_question_an_open_call_asks() {
     use claude_replay_engine::state::tail_pulse;
@@ -1588,13 +1588,23 @@ fn tail_pulse_names_the_question_an_open_call_asks() {
         ask("toolu_2", "Which size?"),
     ];
     let asked = |lines: &[String]| tail_pulse(&ClaudeAdapter, &tmp1(&(lines.join("\n") + "\n")));
+    let of = |id: &str, question: &str| (id.to_string(), question.to_string());
+    let (colour, size) = (of("toolu_1", "Which colour?"), of("toolu_2", "Which size?"));
     let p = asked(&lines);
-    assert_eq!(p.asked.as_deref(), Some("Which colour?"));
+    assert_eq!(p.asked, [colour, size.clone()]);
     assert_eq!(p.final_text.as_deref(), Some("I read both charts."));
     lines.push(result("toolu_1"));
-    assert_eq!(asked(&lines).asked.as_deref(), Some("Which size?"));
+    assert_eq!(asked(&lines).asked, std::slice::from_ref(&size));
     lines.push(result("toolu_2"));
-    assert_eq!(asked(&lines).asked, None);
+    assert!(asked(&lines).asked.is_empty());
+
+    // One whose result was lost is over with its turn, by the person's next word or by the turn's end.
+    let word = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"blue"}]},"timestamp":"2026-08-14T10:01:00Z"}"#;
+    let lost = ask("toolu_1", "Which colour?");
+    let lines = [lost.clone(), word.to_string()];
+    assert!(asked(&lines).asked.is_empty());
+    let lines = [lost, earlier.to_string(), ask("toolu_2", "Which size?")];
+    assert_eq!(asked(&lines).asked, [size]);
 }
 
 /// #194: `tail_pulse` over a Claude-shaped tail through the adapter's own decoder —

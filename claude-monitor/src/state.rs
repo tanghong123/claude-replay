@@ -101,7 +101,7 @@ struct ContentFacts {
     pending: Vec<PendingTool>,
     last: claude_replay_core::state::TailLast,
     final_text: Option<String>,
-    asked: Option<String>,
+    asked: Vec<(String, String)>,
     queued_prompt: bool,
     last_tool_error: bool,
     /// The turn's last word was a failure note (#249) — see `StateSignals::last_failure`.
@@ -275,7 +275,11 @@ impl StateTracker {
                     last: content.last,
                     ends_with_question: content.ends_with_question,
                     final_line: content.final_text.as_deref().map(first_line_snippet),
-                    asked_line: content.asked.as_deref().map(first_line_snippet),
+                    asked: content
+                        .asked
+                        .iter()
+                        .map(|(id, q)| (id.clone(), first_line_snippet(q)))
+                        .collect(),
                     last_tool_error: content.last_tool_error,
                     last_failure: content.last_failure,
                     fleet_running,
@@ -342,10 +346,16 @@ impl StateTracker {
                 staged.published = Some((verdict.clone(), now_ts.clone()));
             }
             if !differs {
-                // The same state and reason, now seen (herdr's, or the client's own wait): the
-                // published verdict says how it is known, and no event is written for it.
+                // The same state and reason, now seen (herdr's, or the client's own wait), or about
+                // something else: the published verdict says how it is known and what it is about
+                // now, a question asked since the last one was answered among them (#s1231). No event
+                // is written for it. herdr's own word that a turn is done has no line to give, so an
+                // empty one takes none away, save an answered question's, which is over.
                 if let Some((p, _)) = staged.published.as_mut() {
                     p.confidence = verdict.confidence;
+                    if !verdict.detail.is_empty() || verdict.reason == StateReason::Question {
+                        p.detail.clone_from(&verdict.detail);
+                    }
                 }
             }
             if !differs
@@ -1347,10 +1357,49 @@ mod tests {
         assert_eq!(e.detail, "Which color?");
         assert_eq!(e.pid, Some(4242));
 
-        // The question is answered and the turn ends.
+        // It is answered and another asked before the next tick (#s1231): the row says the new one,
+        // the wait's own start unmoved, and no second event is written.
         use std::io::Write;
+        let row = || -> serde_json::Value {
+            let text = std::fs::read_to_string(root.join("state/current.json")).unwrap();
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["sessions"][0].clone()
+        };
+        let since = row()["since"].clone();
         let mut f = std::fs::OpenOptions::new().append(true).open(&t).unwrap();
-        writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q1","content":"blue","is_error":false}}]}},"timestamp":"2026-08-14T10:00:30Z"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q1","content":"blue","is_error":false}}]}},"timestamp":"2026-08-14T10:00:10Z"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q2","name":"AskUserQuestion","input":{{"questions":[{{"question":"Which size?"}}]}}}}]}},"timestamp":"2026-08-14T10:00:12Z"}}"#).unwrap();
+        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        assert_eq!(
+            (&row()["reason"], &row()["detail"], &row()["since"]),
+            (&"question".into(), &"Which size?".into(), &since)
+        );
+        // So it does with one tick between that finds the agent at work, which publishes nothing by
+        // itself.
+        writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q2","content":"small","is_error":false}}]}},"timestamp":"2026-08-14T10:00:14Z"}}"#).unwrap();
+        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        assert_eq!(
+            tr.staged["s1"].candidate,
+            Some((AgentState::Busy, StateReason::Thinking))
+        );
+        writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q3","name":"AskUserQuestion","input":{{"questions":[{{"question":"Which shape?"}}]}}}}]}},"timestamp":"2026-08-14T10:00:16Z"}}"#).unwrap();
+        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        assert_eq!(
+            (&row()["reason"], &row()["detail"], &row()["since"]),
+            (&"question".into(), &"Which shape?".into(), &since)
+        );
+        // One whose words can't be read says the agent's last ones, not the answered question's.
+        writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q3","content":"round","is_error":false}}]}},"timestamp":"2026-08-14T10:00:18Z"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q4","name":"AskUserQuestion","input":{{}}}}]}},"timestamp":"2026-08-14T10:00:20Z"}}"#).unwrap();
+        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        assert_eq!(
+            (&row()["reason"], &row()["detail"]),
+            (&"question".into(), &"I read both.".into())
+        );
+        let ev = std::fs::read_to_string(root.join("state/events.jsonl")).unwrap();
+        assert_eq!(ev.lines().count(), 1, "still the one wait:\n{ev}");
+
+        // The last is answered and the turn ends.
+        writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q4","content":"none","is_error":false}}]}},"timestamp":"2026-08-14T10:00:30Z"}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{{"type":"text","text":"Blue it is — want me to apply it?"}}]}},"timestamp":"2026-08-14T10:00:35Z"}}"#).unwrap();
         drop(f);
         let fresh = facts("s1", &t, Some(4242), 5);
@@ -1376,6 +1425,77 @@ mod tests {
         assert!(cur["scanned_at"].as_str().is_some_and(|s| !s.is_empty()));
         assert_eq!(cur["sessions"][0]["sid"], "s1");
         assert_eq!(cur["sessions"][0]["state"], "idle");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1231: a question whose result was lost (the client died with it open) is over once its turn
+    /// is, though the tail holds it with no result for good, whether or not the client wrote that the
+    /// call started (#s1101). The row says the one that is open.
+    #[test]
+    fn a_row_says_the_open_question_not_one_whose_result_was_lost() {
+        let root = scratch("lostresult");
+        let t = root.join("s1.jsonl");
+        let user = |at: &str, text: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}},"timestamp":"2026-08-14T{at}Z"}}"#
+            )
+        };
+        let agent = |at: &str, stop: &str, content: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":{stop},"content":[{content}]}},"timestamp":"2026-08-14T{at}Z"}}"#
+            )
+        };
+        let ask = |id: &str, question: &str| {
+            format!(
+                r#"{{"type":"tool_use","id":"{id}","name":"AskUserQuestion","input":{{"questions":[{{"question":"{question}"}}]}}}}"#
+            )
+        };
+        let started = r#"{"type":"call-started","toolUseId":"toolu_lost","name":"AskUserQuestion","input":{},"timestamp":"2026-08-14T10:00:04Z"}"#;
+        let blue = r#"{"type":"text","text":"Blue it is."}"#;
+        let lines = [
+            started.to_string(),
+            user("10:00:00", "go"),
+            agent("10:00:05", "null", &ask("toolu_lost", "Which colour?")),
+            user("11:00:00", "blue"),
+            agent("11:00:05", r#""end_turn""#, blue),
+            user("11:01:00", "now the size"),
+            agent("11:01:05", "null", &ask("toolu_open", "Which size?")),
+        ];
+        for (wrote, lines) in [("no start", &lines[1..]), ("the start", &lines[..])] {
+            std::fs::write(&t, lines.join("\n") + "\n").unwrap();
+            let mut tr = StateTracker::default();
+            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            let cur: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(root.join("state/current.json")).unwrap(),
+            )
+            .unwrap();
+            let row = &cur["sessions"][0];
+            assert_eq!(
+                (&row["reason"], &row["detail"]),
+                (&"question".into(), &"Which size?".into()),
+                "the client wrote {wrote}"
+            );
+        }
+
+        // One whose words can't be read, the agent having said nothing: no line at all, rather than
+        // the question before it, which was answered.
+        let answered = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_lost","content":"blue"}]},"timestamp":"2026-08-14T10:00:06Z"}"#;
+        let unread =
+            r#"{"type":"tool_use","id":"toolu_unread","name":"AskUserQuestion","input":{}}"#;
+        let mut lines = lines[1..3].to_vec();
+        let mut tr = StateTracker::default();
+        let mut says = |lines: &[String]| {
+            std::fs::write(&t, lines.join("\n") + "\n").unwrap();
+            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            let (verdict, _) = tr.current("s1").unwrap();
+            (verdict.reason, verdict.detail.clone())
+        };
+        assert_eq!(
+            says(&lines),
+            (StateReason::Question, "Which colour?".to_string())
+        );
+        lines.extend([answered.to_string(), agent("10:00:08", "null", unread)]);
+        assert_eq!(says(&lines), (StateReason::Question, String::new()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1997,6 +2117,18 @@ mod tests {
                 "herdr says {now}, focused {focused}"
             );
         }
+        // A finished turn's line stays while records still arrive after it: herdr's word that it is
+        // done, over a derivation that reads those as work, has no line of its own (#s1231).
+        let line = |tr: &StateTracker| tr.current("s1").unwrap().0.detail.clone();
+        assert_eq!(line(&tr), "All set.");
+        tr.tick(
+            &root,
+            &[RowFacts {
+                growing: true,
+                ..in_pane("s1", &t, "w1:p1")
+            }],
+        );
+        assert_eq!(line(&tr), "All set.");
         let _ = std::fs::remove_dir_all(&root);
     }
 
