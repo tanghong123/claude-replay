@@ -220,7 +220,8 @@ pub const PERMISSION_QUIET_SECS: u64 = 20;
 pub const STALL_AFTER_SECS: u64 = 600;
 
 /// How long a call that only waits for the session's own background work (#s1222) may sit quiet
-/// with no live child before its result is taken as lost. Of 2,453 finished Yields on denali
+/// with no live child before its result is taken as lost, in a turn that never ended (a turn end
+/// closes it in the in-flight scan). Of 2,453 finished Yields on denali
 /// (Claude Code 2.1.356), 93 lasted over [`STALL_AFTER_SECS`] and the longest 1,882 seconds, so
 /// the stall window is too short for one.
 pub const BACKGROUND_WAIT_SECS: u64 = 3600;
@@ -323,8 +324,9 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     // 5a. A call that only waits for the session's own background work (#s1222, Claude Code's
     //     Yield): nobody has to act, no `call-started` is written for it and it starts no child,
     //     so neither the quiet nor the child probe says anything against it. Its result can be
-    //     lost as a started call's can, so quiet for a bound of its own with no live child it
-    //     gives way to the rules below; it is never an inferred permission wait.
+    //     lost as a started call's can. A turn end after it ends it in the in-flight scan, as it
+    //     ends a started call; in a turn that never ended, quiet for a bound of its own with no
+    //     live child it gives way to the rules below. It is never an inferred permission wait.
     let lost = s.quiet_secs >= BACKGROUND_WAIT_SECS && s.tool_children != Some(true);
     if let Some(t) = s.pending.iter().find(|t| t.waits_on_background) {
         if !lost {

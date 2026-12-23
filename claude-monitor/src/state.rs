@@ -1132,7 +1132,8 @@ mod tests {
             ),
             "the Bash beside it is what waits"
         );
-        // Its result lost: an hour's quiet with no child ends it, as a stall.
+        // Its result lost and its turn never ended: an hour's quiet with no child ends it, as a
+        // stall.
         let rows = [facts("alone", &alone, Some(4242), 3_600)];
         tr.tick(&root, &rows);
         tr.tick(&root, &rows);
@@ -1141,6 +1142,75 @@ mod tests {
             (AgentState::Idle, StateReason::Stalled, String::new())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The published row of a session whose tail is a Yield with no result (#s1222), then `after`,
+    /// 300 seconds quiet, with a live process.
+    fn after_a_lost_yield(tag: &str, after: &[&str]) -> (AgentState, StateReason, String) {
+        let root = scratch(tag);
+        let t = root.join("s1.jsonl");
+        let mut text = String::from(concat!(
+            r#"{"type":"user","sessionId":"s1","uuid":"u1","message":{"role":"user","content":"count the terns"},"timestamp":"2026-12-22T01:00:00Z"}"#,
+            "\n",
+            r#"{"type":"assistant","sessionId":"s1","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_lost","name":"Yield","input":{}}]},"timestamp":"2026-12-22T01:00:05Z"}"#,
+            "\n",
+        ));
+        for line in after {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(&t, text).unwrap();
+        let mut tr = StateTracker::default();
+        let f = facts("s1", &t, Some(4242), 300);
+        tr.tick(&root, std::slice::from_ref(&f));
+        tr.tick(&root, std::slice::from_ref(&f));
+        let (v, _) = tr.current("s1").expect("published");
+        let row = (v.state, v.reason, v.detail.clone());
+        let _ = std::fs::remove_dir_all(&root);
+        row
+    }
+
+    const RESUMED: &str = r#"{"type":"user","sessionId":"s1","uuid":"u2","message":{"role":"user","content":"go on"},"timestamp":"2026-12-22T01:20:00Z"}"#;
+    const ENDED: &str = r#"{"type":"assistant","sessionId":"s1","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"Forty terns."}]},"timestamp":"2026-12-22T01:20:04Z"}"#;
+
+    /// #s1222: a wait cannot outlast the turn it was made in. A Yield that never got its result (the
+    /// process killed and resumed into the same file), then a turn that ended: the session sits at
+    /// its prompt and reads `idle · done`, not `busy · tool · Yield`.
+    #[test]
+    fn a_yield_with_a_turn_end_after_it_is_done() {
+        assert_eq!(
+            after_a_lost_yield("yield-ended", &[RESUMED, ENDED]),
+            (
+                AgentState::Idle,
+                StateReason::Done,
+                "Forty terns.".to_string()
+            )
+        );
+    }
+
+    /// #s1222: a turn begun after that end is judged by what it holds alone: a prompt with no
+    /// answer yet is starting, and a Yield of its own is a wait again.
+    #[test]
+    fn a_new_turn_after_a_lost_yield_is_judged_alone() {
+        let prompt = r#"{"type":"user","sessionId":"s1","uuid":"u3","parentUuid":"a2","message":{"role":"user","content":"and the gulls"},"timestamp":"2026-12-22T01:30:00Z"}"#;
+        let again = r#"{"type":"assistant","sessionId":"s1","uuid":"a3","parentUuid":"u3","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_live","name":"Yield","input":{}}]},"timestamp":"2026-12-22T01:30:05Z"}"#;
+        assert_eq!(
+            after_a_lost_yield("yield-new-turn", &[RESUMED, ENDED, prompt]),
+            (AgentState::Busy, StateReason::Starting, String::new())
+        );
+        assert_eq!(
+            after_a_lost_yield("yield-new-yield", &[RESUMED, ENDED, prompt, again]),
+            (AgentState::Busy, StateReason::Tool, "Yield".to_string())
+        );
+    }
+
+    /// #s1222, a guard: a Yield whose turn has not ended is still the wait it was made for.
+    #[test]
+    fn a_yield_whose_turn_has_not_ended_reads_busy() {
+        assert_eq!(
+            after_a_lost_yield("yield-open", &[]),
+            (AgentState::Busy, StateReason::Tool, "Yield".to_string())
+        );
     }
 
     /// #s1101 review, end to end: a started call that never got its result, the session taken up
