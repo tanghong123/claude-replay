@@ -109,10 +109,19 @@ Decision procedure (first match wins):
 4. S1 grew within GROWING_HOLD (60s, the existing hysteresis)
      → busy    · context: tool:<name> if S2 pending, else subagents:<n> if running,
                  else thinking/streaming
+                 (a call that only waits on the session's own background work, rule 5a, is named last:
+                 any other pending call names the context, and alone it is background-work)
 5. S2 has pending NON-interactive tools
      → if the agent process has live child processes → busy · context: tool:<name> running
        else after PERMISSION_QUIET (~20s of no growth)
             → wait · context: permission:<tool> (CONFIDENCE: inferred — see §6)
+       (a call the client wrote as started is past its permission gate: busy, whatever its children)
+5a. S2 has only a call that waits on the session's OWN background work (#s1222: Claude Code's Yield,
+    adapter-declared); rule 5 has judged every other pending call before it, as if it were not there
+     → busy    · context: background-work, no detail   (#s1226: nobody has to act)
+       … until the turn ends, or it has been quiet for BACKGROUND_WAIT_SECS (an hour) with no live
+       child: its result is lost then, and the rules below judge the session. Never an inferred
+       permission wait
 6. S4 last record is an assistant END of turn (no pending tools, no running sub-agents)
      → idle    · context: question  if the final text is interrogative (§6),
                  error     if the last tool result before the end was is_error,
