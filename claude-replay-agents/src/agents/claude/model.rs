@@ -7899,11 +7899,16 @@ fn decode_record(
                                 kind: NoteKind::Plain,
                             },
                             Some(told),
-                        ) => msgs.extend(
-                            rows_in_place_of(told, text)
-                                .into_iter()
-                                .map(|row| Message::TaskDelivery(Box::new(row))),
-                        ),
+                        ) => match rows_in_place_of(told, &text) {
+                            Some(rows) => msgs.extend(
+                                rows.into_iter()
+                                    .map(|row| Message::TaskDelivery(Box::new(row))),
+                            ),
+                            None => msgs.push(Message::SystemNote {
+                                text,
+                                kind: NoteKind::Plain,
+                            }),
+                        },
                         (m, _) => msgs.push(m),
                     }
                 }
@@ -10105,8 +10110,11 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     }
                     // #s1221 mirror: a main session's one line for a notice is its row, which
                     // states that line.
-                    if let (Some(told), [Block::ToolResult(line)]) = (told, &out[at..]) {
-                        let rows = rows_in_place_of(told, line.clone());
+                    let rows = match (told, &out[at..]) {
+                        (Some(told), [Block::ToolResult(line)]) => rows_in_place_of(told, line),
+                        _ => None,
+                    };
+                    if let Some(rows) = rows {
                         out.truncate(at);
                         out.extend(
                             rows.into_iter()
@@ -11896,8 +11904,9 @@ fn delivery_beside(v: &Value, user_record: bool) -> Option<&Value> {
 
 /// The description and the exit code a notice's summary gives of a background command's end, in
 /// the two wordings measured: `Background command "…" completed (exit code N)` and `Background
-/// command "…" failed with exit code N`. The description is put on one line, since a command given
-/// none is described by its own text. `None` for any other wording.
+/// command "…" failed with exit code N`. The description is put on one line and unescaped
+/// ([`decode_entities`]), since a command given none is described by its own text. `None` for any
+/// other wording.
 fn command_ended(el: &str) -> Option<(String, i32)> {
     let said = tag_inner(el, "summary")?
         .trim()
@@ -11906,6 +11915,7 @@ fn command_ended(el: &str) -> Option<(String, i32)> {
         .strip_suffix(')')
         .and_then(|s| s.rsplit_once("\" completed (exit code "))
         .or_else(|| said.rsplit_once("\" failed with exit code "))?;
+    let description = decode_entities(description);
     let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
     Some((description, code.parse().ok()?)).filter(|(d, _)| !d.is_empty())
 }
@@ -11999,34 +12009,36 @@ fn pickup_told<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<Vec<To
         if is_agent_notification(el) {
             return side.then_some(Told::Agent(el));
         }
-        let line = notice_line(el)?;
+        let (head, event) = notice_parts(el)?;
+        // The client escapes `&`, `<` and `>` in a summary, so a row draws it unescaped; the line
+        // `--json` states stays as it came. In 90 events no such character was met, either way.
+        let drawn = notice_line(&decode_entities(head), event);
         let mut row = match delivery.filter(|d| d.is_of(el)) {
-            Some(d) => d.row(el, line, !user_record),
-            None if side => return Some(Told::Line(line)),
+            Some(d) => d.row(el, drawn, !user_record),
+            None if side => return Some(Told::Line(notice_line(head, event))),
             None => Box::new(TaskDelivery {
-                line,
+                line: drawn,
                 mid_turn: !user_record,
                 ..TaskDelivery::default()
             }),
         };
-        row.stated = side.then(|| row.line.clone());
+        row.stated = side.then(|| notice_line(head, event));
         Some(Told::Row(row))
     });
     Some(told.collect())
 }
 
 /// A main session's rows for a notice between turns, in place of `line`, the one line it drew
-/// (#s1221): the first of them states that line, so `--json` is what it was.
-fn rows_in_place_of(told: Vec<Told<'_>>, line: String) -> Vec<TaskDelivery> {
+/// (#s1221): the first of them states that line, so `--json` is what it was. `None` where no notice
+/// makes a row (one with neither a summary nor a status): that line stays.
+fn rows_in_place_of(told: Vec<Told<'_>>, line: &str) -> Option<Vec<TaskDelivery>> {
     let rows = told.into_iter().filter_map(|t| match t {
         Told::Row(row) => Some(*row),
         Told::Agent(_) | Told::Line(_) => None,
     });
     let mut rows: Vec<_> = rows.collect();
-    if let Some(first) = rows.first_mut() {
-        first.stated = Some(line);
-    }
-    rows
+    rows.first_mut()?.stated = Some(line.to_string());
+    Some(rows)
 }
 
 /// #s918: the notices a SUB-AGENT is handed of its own tasks, read where the client writes them.
@@ -12050,18 +12062,22 @@ fn sidechain_notices<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<
 /// status, and under it a Monitor's `<event>` (what woke the agent: 3,954 on denali, 65 characters
 /// at the median, 3,021 and 49 lines at most), with no markup and none of the client's words to
 /// the model. A root draws these only as [`pickup_told`] says. Before #s918 a sub-agent page drew the client's whole text.
-fn notice_line(el: &str) -> Option<String> {
+fn notice_line(head: &str, event: Option<&str>) -> String {
+    match event {
+        Some(event) => format!("{head}\n{event}"),
+        None => head.to_string(),
+    }
+}
+
+/// The two parts of that line as the client wrote them; `None` for a notice with neither a summary
+/// nor a status.
+fn notice_parts(el: &str) -> Option<(&str, Option<&str>)> {
     let head = tag_inner(el, "summary")
         .or_else(|| tag_inner(el, "status"))
         .map(str::trim)
         .filter(|l| !l.is_empty())?;
-    match tag_inner(el, "event")
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-    {
-        Some(event) => Some(format!("{head}\n{event}")),
-        None => Some(head.to_string()),
-    }
+    let event = tag_inner(el, "event").map(str::trim);
+    Some((head, event.filter(|e| !e.is_empty())))
 }
 
 /// An agent's report as the fold's completion: its id (`task-id`, else the spawn's
@@ -15460,6 +15476,59 @@ mod tests {
             );
         }
 
+        /// What `--json` states for an escaped notice is what it stated before, still escaped.
+        #[test]
+        fn an_escaped_notice_is_stated_as_it_came() {
+            let el = ended("b1", "cd nests &amp;&amp; ls", 0);
+            let given = || Some(delivery("b1", 0, "41"));
+            let stated =
+                "stated \"Background command \\\"cd nests &amp;&amp; ls\\\" completed (exit code 0)\"";
+            for (record, side, how) in [
+                (
+                    between(&el, given(), 5),
+                    false,
+                    "a main session, between turns",
+                ),
+                (between(&el, given(), 5), true, "a sub-agent, between turns"),
+                (pickup(&el, given(), None, 5), true, "a sub-agent, mid-turn"),
+            ] {
+                let shape = shape(&[asked("go", 0), record, said("ok", 6)], side);
+                assert!(
+                    shape[1].contains("end cd nests && ls,") && shape[1].contains(stated),
+                    "{how}: {shape:?}"
+                );
+            }
+        }
+
+        /// A notice with no summary makes no row, so a main session keeps the line it drew, and with
+        /// it what parts the runs on its two sides; so too in a record the client marks `isMeta`,
+        /// whose text is drawn whole.
+        #[test]
+        fn a_notice_that_makes_no_row_keeps_its_line() {
+            let bare = "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_b1</tool-use-id>\n</task-notification>";
+            for (el, meta) in [
+                (told("b1", " "), true),
+                (told("b1", " "), false),
+                (bare.to_string(), true),
+                (bare.to_string(), false),
+            ] {
+                let page = |given: Option<Value>| {
+                    let mut notice = between(&el, given, 5);
+                    if meta {
+                        notice["isMeta"] = json!(true);
+                    }
+                    let mut records = vec![asked("go", 0)];
+                    records.extend(read("toolu_r1", 1));
+                    records.push(notice);
+                    records.extend(read("toolu_r2", 6));
+                    shape(&records, false)
+                };
+                let with = page(Some(delivery("b1", 0, "41")));
+                assert_eq!(with, page(None), "isMeta {meta}: {el}");
+                assert_eq!(with.len(), 4, "isMeta {meta}: {with:?}");
+            }
+        }
+
         /// A long output keeps its end: the client's line about it goes, the row says it was cut
         /// and holds the file's path. The same words naming another file are the command's own.
         #[test]
@@ -15494,13 +15563,25 @@ mod tests {
 
         /// The head's words come from the notice. One worded otherwise is its own line, with the
         /// output still under it; one that gives another exit code than the delivery states
-        /// neither. A command with no description is described by its own text, put on one line.
+        /// neither. A command with no description is described by its own text, put on one line, and
+        /// drawn as it was written where the client escaped it.
         #[test]
         fn a_notice_worded_otherwise_is_its_own_line() {
             let row = |el: &str, code: i32| row_of(el, Some(delivery("b1", code, "41")), None);
             assert_eq!(
-                row(&ended("b1", "cd nests &&\n  ls \"a (b)\"", 2), 2),
-                "end cd nests && ls \"a (b)\", Failed 2 in 90s, printed \"41\""
+                row(
+                    &ended("b1", "cd nests &amp;&amp;\n  ls \"a (b)\" 2&gt;&amp;1", 2),
+                    2
+                ),
+                "end cd nests && ls \"a (b)\" 2>&1, Failed 2 in 90s, printed \"41\""
+            );
+            assert_eq!(
+                row(
+                    &told("b1", "Command \"cat &lt;a&gt; &amp;amp;\" is done"),
+                    0
+                ),
+                "end line Command \"cat <a> &amp;\" is done, Completed 0 in 90s, printed \"41\"",
+                "one level"
             );
             assert_eq!(
                 row(

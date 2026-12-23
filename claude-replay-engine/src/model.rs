@@ -1382,8 +1382,9 @@ impl Block {
     }
 
     /// Is this a row the public stream says nothing of ([`TaskDelivery::stated`])? Before #s1221
-    /// there was no block here, so what looks back past one (a compaction's cause, a prompt's
-    /// files, a withdrawn reply) finds what it found then.
+    /// there was no block here, so three things look back past one: a compaction's cause, a prompt's
+    /// files and a withdrawn reply. A compaction's summary and a command's output still join only
+    /// the block right before them: in 994 and 76 such pairs measured, none had a notice between.
     pub fn is_unstated_row(&self) -> bool {
         matches!(self, Block::TaskDelivery(d) if d.stated.is_none())
     }
