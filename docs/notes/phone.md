@@ -132,7 +132,8 @@ since the focus, a search of the browser's own or a script can still slide such 
 characters, 222px past the edge) takes lines in its head: past 24 characters its column may give way
 (`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. Such a call's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
-1400px window, one letter per line. Something too wide is now cut at the right
+1400px window, one letter per line. So does a background command's description (#s1228): "Background
+command" and its pill left it 71px on a phone held sideways. Something too wide is now cut at the right
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.

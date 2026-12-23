@@ -1433,10 +1433,16 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1191: beside a long title (`data-title`, #s1186) the target in full had what the title left, which on a phone
    was nothing: at 390px an 86-character one drew one letter per line, in a head 1,730px tall, and in a 1400px window
    it had 5px. There the target takes a row of its own under the title, the head's whole width, at every width, and
-   the badges the row after it. */
+   the badges the row after it.
+   #s1228: so does a background command's description (`TaskDelivery::NAME`). Its title is 128px and its pill, "failed ·
+   exit 3 · 1m 30s", longer still, so on a phone held sideways 125 characters had 71px between them: 17 lines of about
+   a word each, taller than the screen. */
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head,
 .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(0,1fr) max-content}
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-target,
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-target{grid-row:2;grid-column:2/-1}
 .renderer[data-title="long"][data-target="full"]>.renderer-head>:is(.renderer-change,.renderer-open-all){grid-row:auto;grid-column:2}
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-state,
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3}
 /* #s827: a head whose hidden-failure mark sits beside another badge (the sandbox's, a change's
    counts) wraps its badges where a row cannot hold them, one above the other, its badge column no

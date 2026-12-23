@@ -22277,6 +22277,137 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
     }
 }
 
+/// #s1228 (the iPhone walk before v1.701.0): a background command's description shown whole sat between "Background
+/// command" and its pill, "failed · exit 3 · 1m 30s", which left it 71px on a phone held sideways: 17 lines, taller
+/// than the screen. Held upright, sideways and in a wide window: folded, it is one line beside the name; whole, it has
+/// a row of its own under the name, across the head, with the pill whole beside the name (a view of 620px or less draws
+/// none). The call beside it, whose name is short, keeps its target beside its name.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_background_commands_whole_description_has_a_row() {
+    let _serial = serial();
+    let base = base("background-whole-app");
+    let stores = Stores::new(&base);
+    let what = "Check nest 7 against last season's ringing log and flag every egg count that differs by more than two from the south plots' own";
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: look at the nests", &now_minus(200));
+    t += &harness::named_tool_at(
+        "tu-short",
+        "NotebookEdit",
+        &"/w/petrel/".repeat(9),
+        &now_minus(190),
+    );
+    t += &harness::tool_result_at("tu-short", &now_minus(189));
+    let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(180),
+        "attachment": {"type": "queued_command", "commandMode": "task-notification",
+            "prompt": format!("<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command \"{what}\" failed with exit code 3</summary>\n</task-notification>"),
+            "taskDelivery": {"taskId": "b7", "status": "completed",
+                "statusMessage": "Exited with code 3. Full output: /w/b7.output",
+                "createdAt": now_minus(270), "lastUpdatedAt": now_minus(180),
+                "result": {"content": [{"type": "text", "text": "nest 7: two eggs gone"}], "isError": true}, "roundLayout": 2}}});
+    t += &format!("{end}\n");
+    t += &assistant_at("Looked.", &now_minus(170));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 21,
+    };
+    let mut wrong = Vec::new();
+    for (view, size, port) in [
+        ("upright", Some((390, 844)), 3926),
+        ("sideways", Some((844, 390)), 3927),
+        ("a wide window", None, 3932),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        for sel in [
+            ".process-surface.closed [data-process-toggle]",
+            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+        ] {
+            let sel = serde_json::to_string(sel).unwrap();
+            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+            settle();
+        }
+        // A wide window holds the short name's target whole on one line, so it is never shown in full there.
+        let tools: &[(&str, bool)] = match size {
+            Some((390, _)) => &[("Background command", true), ("NotebookEdit", false)],
+            _ => &[("Background command", true)],
+        };
+        for &(tool, own_row) in tools {
+            let head = format!(
+                "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ \
+                   return h.getClientRects().length && h.querySelector('.renderer-title').textContent === '{tool}'; }})[0]"
+            );
+            // The words' own boxes, not their columns'. `pill` is null where the view draws none.
+            let look = format!(
+                "(function(){{ var h = {head}; if (!h) return null; \
+                   var at = function (e) {{ var r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }}; \
+                   var n = at(h.querySelector('.renderer-title')), e = h.querySelector('.renderer-target'), t = at(e), b = h.getBoundingClientRect(), \
+                       s = h.querySelector('.renderer-state'), p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
+                   return {{ whole: h.parentElement.dataset.target === 'full', under: t.top >= n.bottom - 1, \
+                             lines: Math.round(t.height / 20), width: Math.round(t.width), head: Math.round(b.width), past: Math.round(Math.max(n.right, t.right) - b.right), \
+                             pill: p && {{ says: s.innerText.trim(), cut: s.scrollWidth > s.clientWidth + 1, inside: p.right <= b.right + 1, clear: p.left >= n.right && p.top < n.bottom && p.bottom <= Math.max(t.top, n.bottom) + 4 }} }}; }})()"
+            );
+            let folded = harness::probe(tab, &look);
+            // Two clicks, the output and then the whole target; each one draws the window again.
+            let mut seen = folded.clone();
+            for _ in 0..6 {
+                if seen["whole"] == true {
+                    break;
+                }
+                eval(
+                    tab,
+                    &format!("(function(){{ var h = {head}; if (h) h.click(); return 1; }})()"),
+                );
+                settle();
+                seen = harness::probe(tab, &look);
+            }
+            let mut check = |says: &str, ok: bool| {
+                if !ok {
+                    wrong.push(format!(
+                        "{view}: {tool}: {says}: folded {folded}, whole {seen}"
+                    ));
+                }
+            };
+            let n = |k: &str| seen[k].as_i64().unwrap_or(-1);
+            check(
+                "folded, one line beside the name",
+                folded["whole"] == false && folded["under"] == false && folded["lines"] == 1,
+            );
+            check("two clicks show it whole", seen["whole"] == true);
+            check(
+                "whole, under the name only where it needs the row",
+                seen["under"] == own_row && n("past") <= 0,
+            );
+            if own_row {
+                check(
+                    "its words read as lines across the head",
+                    (1..=4).contains(&n("lines")) && n("width") * 2 > n("head"),
+                );
+                let upright = matches!(size, Some((390, _)));
+                check(
+                    "the pill is whole, beside the name and over nothing",
+                    if upright {
+                        seen["pill"].is_null()
+                    } else {
+                        seen["pill"]["says"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("exit 3") && s.contains("1m 30s"))
+                            && seen["pill"]["cut"] == false
+                            && seen["pill"]["inside"] == true
+                            && seen["pill"]["clear"] == true
+                    },
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #s1186 (the owner, on an iPhone): the whole transcript could be dragged sideways, which left about a
 /// third of the screen blank. A file a compaction carried over had a name nothing could break, 663px
 /// wide in a 440px window, and the transcript scrolled both ways, so any drag that leaned sideways

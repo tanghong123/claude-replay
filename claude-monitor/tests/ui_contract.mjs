@@ -6041,6 +6041,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(css, /\.renderer\[data-title="long"\]>\.renderer-head\{--title-col:minmax\(110px,max-content\)\}/, "a long title's does");
   // #s1191: and its target in full has a row of its own, not what the title leaves.
   assert.match(css, /\.renderer\[data-title="long"\]\[data-target="full"\]>\.renderer-head>\.renderer-target\{grid-row:2;grid-column:2\/-1\}/, "a long title's full target has its own row");
+  // #s1228: so has a background command's description, whose row's name the engine gives (`TaskDelivery::NAME`).
+  const named = readFileSync(new URL("../../claude-replay-engine/src/model.rs", import.meta.url), "utf8").match(/impl TaskDelivery \{[^}]*?NAME: &'static str = "([^"]+)"/)?.[1];
+  assert.ok(named && css.includes(`[data-tool-name="${named}"]>.renderer[data-target="full"]>.renderer-head>.renderer-target,`), "a background command's full description has its own row, by the name the engine gives it");
   console.log("#s23 change badge cases passed");
 }
 
