@@ -22717,6 +22717,27 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 wrong.push(format!("{view}: the pill of a call that waited is past the row, or its word out of sight: {waited}"));
             }
         }
+        // Its target in full, as a click on it leaves the row: under its own name and under the short one. Beside the
+        // longer name the target takes a row of its own, as it had no width at all there.
+        if pane && whole.is_some() {
+            for name in ["mcp__garden__count_b", "mcp__plots__count"] {
+                let full = harness::probe(tab, &format!("(function(){{ \
+                       var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
+                       n.textContent = '{name}'; if (n.textContent !== 'mcp__garden__count_b') delete e.dataset.title; e.dataset.target = 'full'; \
+                       var seen = {measure}.filter(function (r) {{ return r.name === '{name}'; }})[0]; \
+                       n.textContent = 'mcp__garden__count_b'; e.dataset.title = was; delete e.dataset.target; return seen; }})()"));
+                eprintln!("s1238 {view}, {name} that waited, in full: [{full}]");
+                let p = &full["pill"];
+                if full["cut"] != false
+                    || p["over"].as_i64().is_none_or(|o| o > 0)
+                    || p["past"].as_i64().is_none_or(|o| o > 0)
+                    || p["word"] != true
+                    || name == "mcp__garden__count_b" && full["target"].as_i64() <= Some(100)
+                {
+                    wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or its target squeezed: {full}"));
+                }
+            }
+        }
         // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
         let full = harness::probe(tab, "(function(){ \
                var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state=failed]')).filter(function (r) { return r.querySelector('.renderer-title').textContent === 'Background command'; })[0]; \

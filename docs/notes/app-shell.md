@@ -133,13 +133,15 @@ at its edge). A head whose hidden-failure mark sits beside another badge keeps #
 give the badge column no leftover: there the note shows only where the badges stack, and is hidden
 from about 560px up, even at 1000px (the coordinator's call on #s1107's review: the command and the
 head's height are right, so it stays). A narrow view
-(620px or less) hides it with the pill and the time it qualifies. So does a phone held sideways beside
-the open pane (#s1238), but for a row that shows its target in full: a head with a badge column gives the
-pill its whole width, and beside a name of 18 characters the pill ended past the row. Where the note is
-hidden the row is laid out as one that did not wait. The classic page does the same
+(620px or less) hides it with the pill and the time it qualifies. The classic page does the same
 with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
-0px with the sandbox mark alone, and the note no longer shows beside it. Cases:
-`*_gives_a_command_room_before_a_wait_note` in `scenarios.rs`.
+0px with the sandbox mark alone, and the note no longer shows beside it. A phone held sideways beside
+the open pane hides it too (#s1238), as a head with a badge column gives the pill its whole width, and
+beside a name of 17 characters or more the pill ended past the row. Where the note is hidden the row is
+laid out as one that did not wait. A row that shows its target in full keeps the note, on the badges'
+own line, and there the pill gives way as in a row without a badge. Cases:
+`*_gives_a_command_room_before_a_wait_note` and `app_shell_a_folded_rows_pill_covers_none_of_its_title` in
+`scenarios.rs`.
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
