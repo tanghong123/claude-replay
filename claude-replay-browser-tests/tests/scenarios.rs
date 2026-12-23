@@ -22718,23 +22718,34 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         }
         // Its target in full, as a click on it leaves the row: under its own name and under the short one. Beside the
-        // longer name the target takes a row of its own, as it had no width at all there.
+        // longer name the target takes a row of its own, as it had no width at all there. Beside the short one a narrow
+        // row cuts the word, as it does for a call that did not wait. Its group's body lets any word break, which a
+        // call in no group has not from there, so the row is measured without it.
         if pane && whole.is_some() {
-            for name in ["mcp__garden__count_b", "mcp__plots__count"] {
+            for name in [
+                "mcp__garden__count_b",
+                "mcp__garden__count_nests",
+                "mcp__plots__count",
+            ] {
+                let mid = name.starts_with("mcp__garden");
                 let full = harness::probe(tab, &format!("(function(){{ \
                        var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
-                       n.textContent = '{name}'; if (n.textContent !== 'mcp__garden__count_b') delete e.dataset.title; e.dataset.target = 'full'; \
-                       var seen = {measure}.filter(function (r) {{ return r.name === '{name}'; }})[0]; \
+                       n.textContent = '{name}'; if (!{mid}) delete e.dataset.title; e.dataset.target = 'full'; if ({mid}) e.style.width = '255px'; \
+                       var g = e.parentElement.closest('.renderer-body'); if (g) g.style.overflowWrap = 'normal'; \
+                       var seen = {measure}.filter(function (r) {{ return r.name === '{name}' && !r.folded; }})[0]; \
+                       var at = e.querySelector('.renderer-state').getBoundingClientRect(), by = n.getBoundingClientRect(); at = (at.top + at.bottom) / 2; \
+                       seen.beside = at >= by.top && at <= by.bottom; e.style.width = ''; if (g) g.style.overflowWrap = ''; \
                        n.textContent = 'mcp__garden__count_b'; e.dataset.title = was; delete e.dataset.target; return seen; }})()"));
                 eprintln!("s1238 {view}, {name} that waited, in full: [{full}]");
                 let p = &full["pill"];
                 if full["cut"] != false
                     || p["over"].as_i64().is_none_or(|o| o > 0)
                     || p["past"].as_i64().is_none_or(|o| o > 0)
-                    || p["word"] != true
-                    || name == "mcp__garden__count_b" && full["target"].as_i64() <= Some(100)
+                    || p["word"] != true && (mid || full["head"].as_i64() > Some(271))
+                    || mid && full["target"].as_i64() <= Some(100)
+                    || full["beside"] != true
                 {
-                    wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or its target squeezed: {full}"));
+                    wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or off the name's line, or its target squeezed: {full}"));
                 }
             }
         }
@@ -31630,9 +31641,13 @@ fn app_shell_gives_a_command_room_before_a_wait_note() {
 
 /// #s1239: beside the open pane on a phone held sideways, a Bash call outside the sandbox had its state past the end of
 /// its row: the badge and the state kept their whole width, and the command already had none. Such a call that failed
-/// ran 63px past it on an iPhone, and one that ended well 1px. There the state now keeps its failure word and gives up
-/// its other chips first, then the badge ends in an ellipsis. Measured on [`squeeze_fixture`]'s twins and on one more
-/// call outside the sandbox, which waited and failed; and with the pane shut, where every badge is whole as before.
+/// ran 63px past it on an iPhone, and one that ended well 1px. There the command gives way first, then the state, down
+/// to its failure word, and then the badge ends in an ellipsis. Measured on [`squeeze_fixture`]'s twins and on four more
+/// Bash calls: one outside the sandbox that changed a file, whose long badge goes under its counts; one that changed a
+/// file and hid a failure, whose two badges are always one above the other on a phone; one whose command has two letters,
+/// with its badge right after it; and one outside the sandbox that waited and failed. All are measured with their target
+/// in full too, with two calls to MCP tools that waited and failed: the badge has a line of its own there, and the state
+/// ended past the row. And with the pane shut, where every badge is whole as before.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
@@ -31641,26 +31656,102 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
     let line = |v: serde_json::Value| format!("{v}\n");
     let t0 = std::time::SystemTime::now();
     let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
-    let input = serde_json::json!({"command": SQUEEZED, "dangerouslyDisableSandbox": true});
-    let mut more = user_at("Count it once more.", &at(30_000));
-    more += &line(serde_json::json!({
-        "type": "call-started", "sessionId": SID, "timestamp": at(26_800), "toolUseId": "toolu_sq_failed",
-        "name": "Bash", "input": input, "promptUuid": "u-sq2", "lastRowUuid": "u-sq2"
-    }));
-    more += &line(serde_json::json!({
-        "type": "assistant", "cwd": "/r", "timestamp": at(28_000), "version": "2.1.352",
-        "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
-                    "content": [{"type": "tool_use", "id": "toolu_sq_failed", "name": "Bash", "input": input}]}
-    }));
-    more += &line(serde_json::json!({
-        "type": "user", "cwd": "/r", "timestamp": at(25_000), "version": "2.1.352", "sandboxed": false,
-        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_sq_failed", "is_error": true,
-                    "content": "Exit code 3\nno such colony"}]}
-    }));
+    let asked = |c: &str| serde_json::json!({"command": c, "dangerouslyDisableSandbox": true});
+    // +12 −3 in a file, and more of what the call said of itself.
+    let changed = |more: serde_json::Value| {
+        let lines: Vec<String> = (0..15)
+            .map(|n| format!("{}terns: {n}", if n < 3 { '-' } else { '+' }))
+            .collect();
+        let mut said = serde_json::json!({"stdout": "42", "stderr": "", "interrupted": false, "bashEditDiff": {"files": [
+            {"filePath": "/r/colony/log.md", "hunks": [{"oldStart": 1, "oldLines": 3, "newStart": 1, "newLines": 12, "lines": lines}]}]}});
+        said.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        said
+    };
+    let none = serde_json::json!({});
+    let mut more = user_at("Count it once more.", &at(56_000));
+    let mut ms = 54_000u64;
+    // Each call, what it gave, or none where it waited and failed.
+    for (id, name, input, said) in [
+        (
+            "counts",
+            "Bash",
+            asked(SQUEEZED),
+            Some(changed(none.clone())),
+        ),
+        (
+            "hidden",
+            "Bash",
+            serde_json::json!({"command": HIDDEN}),
+            Some(changed(serde_json::json!({"hiddenRunFailure": "other"}))),
+        ),
+        (
+            "short",
+            "Bash",
+            serde_json::json!({"command": "ls"}),
+            Some(changed(none.clone())),
+        ),
+        (
+            "seventeen",
+            "mcp__plots__count",
+            serde_json::json!({"colony": "skua-point"}),
+            None,
+        ),
+        (
+            "longer",
+            "mcp__garden__count_nests",
+            serde_json::json!({"colony": "skua-point/".repeat(6)}),
+            None,
+        ),
+        ("failed", "Bash", asked(SQUEEZED), None),
+    ] {
+        let id = format!("toolu_sq_more_{id}");
+        if said.is_none() {
+            more += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms - 1_200), "toolUseId": id,
+                "name": name, "input": input, "promptUuid": "u-sq2", "lastRowUuid": "u-sq2"
+            }));
+        }
+        more += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(ms), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}
+        }));
+        let mut result = serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(ms - 3_000), "version": "2.1.352",
+            "sandboxed": input["dangerouslyDisableSandbox"] != true,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": said.is_none(),
+                        "content": if said.is_none() { "Exit code 3\nno such colony" } else { "42" }}]}
+        });
+        if let Some(said) = said {
+            result["toolUseResult"] = said;
+        }
+        more += &line(result);
+        ms -= 5_000;
+    }
     more += &assistant_at("It failed.", &at(20_000));
     let before = std::fs::read_to_string(&fx.path).unwrap();
     std::fs::write(&fx.path, before + &more).unwrap();
     let fx = Fixture { turns: 14, ..fx };
+    let marks_of = |row: &serde_json::Value| row["marks"].as_array().cloned().unwrap_or_default();
+    let counts_whole = |row: &serde_json::Value| {
+        marks_of(row)
+            .iter()
+            .filter(|m| {
+                m["says"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with(['+', '−']))
+            })
+            .all(|m| m["whole"] == true)
+    };
+    let in_place = |row: &serde_json::Value| {
+        row["title"] == 24
+            && (row["cut"] == true || row["gap"].as_i64().is_some_and(|g| (0..=10).contains(&g)))
+            && row["past"].as_i64().is_some_and(|p| (-1..=0).contains(&p))
+            // The command gives way before a state without a failure's word is cut.
+            && (row["short"] == false || row["word"].is_boolean() || row["target"].as_i64() <= Some(1))
+    };
     let mut wrong = Vec::new();
     for (view, size, insets, pane, port) in [
         ("sideways", (844, 390), Some((0, 47, 21, 47)), false, 9522),
@@ -31730,10 +31821,13 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
                var at = null, w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
                while (says && !at && w.nextNode()) { var i = w.currentNode.data.indexOf(says); if (i >= 0) { at = document.createRange(); at.setStart(w.currentNode, i); at.setEnd(w.currentNode, i + says.length); at = box(at); } } \
                return { name: q('.renderer-title').textContent, state: h.parentElement.dataset.state, head: Math.round(box(h).width), says: s.textContent.trim(), \
-                        past: Math.round(box(s).right - end), width: Math.round(box(s).width), target: Math.round(box(q('.renderer-target')).width), \
+                        past: Math.round(box(s).right - end), width: Math.round(box(s).width), short: s.scrollWidth > s.clientWidth + 1, target: Math.round(box(q('.renderer-target')).width), \
                         word: says ? !!at && at.width > 0 && at.left >= box(s).left - 1 && at.right <= box(s).right + 1 && at.bottom <= box(s).bottom + 1 : null, \
-                        marks: marks.map(function (m) { return { says: m.textContent, width: Math.round(box(m).width), whole: m.scrollWidth <= m.clientWidth + 1, clear: box(m).right <= box(s).left + 1 }; }), \
-                        note: !!(note && note.getClientRects().length && box(note).width > 1), columns: getComputedStyle(h).gridTemplateColumns }; })";
+                        marks: marks.map(function (m) { return { says: m.textContent, width: Math.round(box(m).width), whole: m.scrollWidth <= m.clientWidth + 1, past: Math.round(box(m).right - end), clear: box(m).right <= box(s).left + 1 }; }), \
+                        cut: q('.renderer-target').scrollWidth > q('.renderer-target').clientWidth + 1, gap: marks.length ? Math.round(box(marks[0]).left - box(q('.renderer-target')).right) : null, \
+                        over: Math.round(box(q('.renderer-title')).right - box(s).left), title: q('.renderer-title').scrollWidth <= q('.renderer-title').clientWidth + 1 ? Math.round(box(q('.renderer-title')).left - box(h).left) : 'cut', \
+                        badge: Math.round(box(c).left - box(h).left), tall: Math.round(box(h).height), \
+                        note: !!(note && note.getClientRects().length && box(note).width > 1) }; })";
         let seen = harness::probe(tab, measure);
         eprintln!("s1239 {view}: {seen}");
         let rows = seen.as_array().cloned().unwrap_or_default();
@@ -31743,8 +31837,8 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
             }
         };
         check(
-            "four Bash calls that ended well, two Edits and a Bash call that failed",
-            rows.len() == 7
+            "seven Bash calls that ended well, two Edits and a Bash call that failed",
+            rows.len() == 10
                 && rows.iter().filter(|r| r["name"] == "Update").count() == 2
                 && rows.iter().filter(|r| r["state"] == "failed").count() == 1
                 && rows.last().is_some_and(|r| r["state"] == "failed"),
@@ -31753,7 +31847,8 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
             let marks = row["marks"].as_array().cloned().unwrap_or_default();
             check(
                 "the state ends inside its row",
-                row["past"].as_i64().is_some_and(|p| p <= 0) && row["width"].as_i64() > Some(10),
+                row["past"].as_i64().is_some_and(|p| p <= 0)
+                    && (row["word"].is_null() || row["width"].as_i64() > Some(10)),
             );
             check("a failure's word is whole", row["word"] != false);
             check(
@@ -31770,6 +31865,11 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
                     marks.iter().all(|m| m["whole"] == true),
                 );
             }
+            check("a change's counts are whole", counts_whole(row));
+            check(
+                "the name in its place, the badge right after a command shown whole, and the state at the row's end",
+                in_place(row),
+            );
             check(
                 "no wait note beside the open pane",
                 !pane || row["note"] == false,
@@ -31782,23 +31882,90 @@ fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
                        var all = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ return e.querySelector(':scope > button.renderer-head > .renderer-change'); }}); \
                        all.forEach(function (e) {{ e.style.width = '{width}px'; }}); var seen = {measure}; all.forEach(function (e) {{ e.style.width = ''; }}); return seen; }})()"));
                 let rows = rows.as_array().cloned().unwrap_or_default();
-                if rows.len() != 7 {
+                if rows.len() != 10 {
                     wrong.push(format!("{view}, at {width}px: {} rows", rows.len()));
                 }
                 for row in &rows {
                     let marks = row["marks"].as_array().cloned().unwrap_or_default();
                     if row["head"] != width
                         || row["past"].as_i64().is_none_or(|p| p > 0)
-                        || row["width"].as_i64() <= Some(10)
+                        || row["word"].is_boolean() && row["width"].as_i64() <= Some(10)
                         || row["word"] == false
                         || marks.is_empty()
                         || marks
                             .iter()
                             .any(|m| m["width"].as_i64() <= Some(10) || m["clear"] != true)
+                        || !counts_whole(row)
+                        || !in_place(row)
                     {
-                        wrong.push(format!("{view}, at {width}px: a state past its row or cut in its word, or a badge out of sight: {row}"));
+                        wrong.push(format!("{view}, at {width}px: a state past its row or cut in its word, a badge out of sight or away from its command, or a count cut: {row}"));
                     }
                 }
+                // One line for each Bash call, but where a long badge goes under the counts.
+                let two: Vec<usize> = (0..rows.len())
+                    .filter(|n| rows[*n]["name"] == "Bash" && rows[*n]["tall"].as_i64() > Some(40))
+                    .collect();
+                if two != [6, 7] {
+                    wrong.push(format!("{view}, at {width}px: rows {two:?} have two lines, not the two with counts and a long badge: {rows:?}"));
+                }
+            }
+            // Counts and a long badge stay side by side where a short command leaves them the room.
+            let roomy = harness::probe(tab, &format!("(function(){{ \
+                   var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ var c = e.querySelector(':scope > button.renderer-head > .renderer-change'); return c && e.getClientRects().length && e.querySelector('.renderer-title').textContent === 'Bash' && c.querySelector('.sandbox') && c.querySelector('.add'); }})[0], \
+                     t = e.querySelector('.renderer-target'), was = t.innerHTML; \
+                   t.textContent = 'ls'; e.style.width = '500px'; \
+                   var seen = {measure}, at = [].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ \
+                       return h.getClientRects().length && h.querySelector(':scope > .renderer-change') && /^(Bash|Update)$/.test(h.querySelector('.renderer-title').textContent); }}).indexOf(e.querySelector(':scope > button.renderer-head')); \
+                   t.innerHTML = was; e.style.width = ''; return [seen[at]]; }})()"));
+            eprintln!("s1239 {view}, counts and a long badge with room: [{roomy}]");
+            let row = &roomy[0];
+            if row["head"] != 500
+                || row["tall"].as_i64().is_none_or(|t| t > 40)
+                || row["past"] != 0
+                || !in_place(row)
+                || marks_of(row).len() < 2
+                || !marks_of(row).iter().all(|m| m["whole"] == true)
+            {
+                wrong.push(format!("{view}: counts and a long badge that have the room are not side by side: {roomy}"));
+            }
+            // The target shown in full (the third press on a head), the badge on a line of its own under it.
+            for width in [255, 271, 297, 340] {
+                let full = harness::probe(tab, &format!("(function(){{ \
+                       var all = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ return e.querySelector(':scope > button.renderer-head > .renderer-change'); }}); \
+                       all.forEach(function (e) {{ e.style.width = '{width}px'; e.dataset.target = 'full'; }}); var seen = {}; all.forEach(function (e) {{ e.style.width = ''; delete e.dataset.target; }}); return seen; }})()", measure.replace("/^(Bash|Update)$/", "/^(Bash|Update|mcp__.*)$/")));
+                let rows = full.as_array().cloned().unwrap_or_default();
+                let fits = |r: &serde_json::Value| {
+                    // A name of 18 to 24 letters has the badge under it, and a shorter one the badge under the target.
+                    let longer = r["name"] == "mcp__garden__count_nests";
+                    r["head"] == width
+                        && r["past"].as_i64().is_some_and(|p| p <= 0)
+                        && r["over"].as_i64().is_some_and(|p| p <= 0)
+                        && (r["word"] != false || r["name"] == "mcp__plots__count" && width < 297)
+                        && r["cut"] == false
+                        && r["title"] == 24
+                        && longer == (r["badge"] == 24)
+                        && marks_of(r)
+                            .iter()
+                            .all(|m| m["whole"] == true && m["past"].as_i64() <= Some(0))
+                };
+                if rows.len() != 12 || !rows.iter().all(fits) {
+                    let odd: Vec<_> = rows.iter().filter(|r| !fits(r)).collect();
+                    wrong.push(format!("{view}, at {width}px, each target in full: {} rows, and past the row, over the name, cut or out of place: {odd:?}", rows.len()));
+                }
+            }
+            // A call that waited and ended well, its target in full: a longer state gives way before it reaches the name.
+            let ended = harness::probe(tab, &format!("(function(){{ \
+                   var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__plots__count'; }})[0], e = n.closest('.renderer'), \
+                     s = e.querySelector('.renderer-state'), was = [s.innerHTML, e.dataset.state, e.dataset.stateWord]; \
+                   s.textContent = '120 lines · 12m 3s'; e.dataset.state = 'completed'; delete e.dataset.stateWord; e.dataset.target = 'full'; e.style.width = '270px'; \
+                   var seen = {}.filter(function (r) {{ return r.name === 'mcp__plots__count'; }})[0]; \
+                   s.innerHTML = was[0]; e.dataset.state = was[1]; e.dataset.stateWord = was[2]; delete e.dataset.target; e.style.width = ''; return seen; }})()", measure.replace("/^(Bash|Update)$/", "/^mcp__.*$/")));
+            eprintln!("s1239 {view}, a longer state that waited, in full: [{ended}]");
+            if ended["head"] != 270
+                || ended["over"].as_i64().is_none_or(|o| o > 0)
+                || ended["past"].as_i64().is_none_or(|p| p > 0)
+            {
+                wrong.push(format!("{view}: with its target in full, a longer state lies over the name or past the row: {ended}"));
             }
             // The longest failure word beside a change's counts, in the narrowest rows.
             for width in [240, 255] {
