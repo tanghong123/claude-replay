@@ -3454,8 +3454,9 @@ const PLUGIN_ROW: &str = "pluginRow";
 
 /// Whether a `pluginRow` is as measured (#s1224, Claude Code 2.1.354): `{plugin, name, data}` named
 /// `state:kept`, its `data` a `key` and a `value` and at most `isCarried` beside them, on an
-/// `informational` record at level info with nothing to draw. Which plugin and which key is not
-/// looked at.
+/// `informational` record at level info with nothing to draw. The plugin and the key are strings,
+/// which ones is not looked at, and `isCarried` is `true` where it is present, as on every record
+/// measured.
 fn plugin_row_as_measured(x: &Value, record: &Value) -> bool {
     let field = |k: &str| record.get(k).and_then(Value::as_str);
     let holds = |o: &serde_json::Map<String, Value>, all: &[&str], more: &[&str]| {
@@ -3468,10 +3469,17 @@ fn plugin_row_as_measured(x: &Value, record: &Value) -> bool {
         && field("content") == Some("")
         && x.as_object()
             .is_some_and(|row| holds(row, &["plugin", "name", "data"], &[]))
+        && x.get("plugin").is_some_and(Value::is_string)
         && x.get("name").and_then(Value::as_str) == Some("state:kept")
         && x.get("data")
             .and_then(Value::as_object)
-            .is_some_and(|data| holds(data, &["key", "value"], &["isCarried"]))
+            .is_some_and(|data| {
+                holds(data, &["key", "value"], &["isCarried"])
+                    && data["key"].is_string()
+                    && data
+                        .get("isCarried")
+                        .is_none_or(|c| *c == Value::from(true))
+            })
 }
 
 /// Whether a `toolResultForClaude` on a Yield result is as measured (#s1223, Claude Code 2.1.356): a
@@ -24717,8 +24725,8 @@ mod tests {
     }
 
     /// #s1224: `pluginRow`, a plugin's own state kept in the transcript (client 2.1.354), is known on
-    /// a record with nothing to draw, whatever the plugin and its key, and reports in any other
-    /// shape.
+    /// a record with nothing to draw, whatever the plugin and its key, both strings, and reports in
+    /// any other shape.
     #[test]
     fn a_plugins_kept_state_is_known_only_as_measured() {
         let row = |data: Value| serde_json::json!({"plugin": "tern-notes", "name": "state:kept", "data": data});
@@ -24775,6 +24783,17 @@ mod tests {
                     serde_json::json!({"key": "a", "value": 1, "label": "hello"}),
                 )),
                 "an extra key in its data",
+            ),
+            (with("plugin", Value::from(7)), "a plugin that is no string"),
+            (
+                record(row(serde_json::json!({"key": 7, "value": true}))),
+                "a key that is no string",
+            ),
+            (
+                record(row(
+                    serde_json::json!({"key": "a", "value": 1, "isCarried": false}),
+                )),
+                "a value said not to be carried",
             ),
             (record(Value::from("state:kept")), "a word"),
             (on("content", Value::from("4 nests")), "a record with text"),

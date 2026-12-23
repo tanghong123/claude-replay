@@ -164,8 +164,8 @@ measured on denali (the daily review, 2026-12-23):
   The shutdown note under the same name (#s1125, above) is read as before;
 - the record key `pluginRow` (#s1224), a plugin keeping its own state, only as `{plugin, name, data}`
   named `state:kept` with `data` a `key`, a `value` and at most `isCarried`, on an `informational`
-  record at level info with no text (`plugin_row_as_measured`). The plugin and its key are not
-  looked at. Another name or a record with text reports: a plugin may be drawing a row for the
+  record at level info with no text (`plugin_row_as_measured`). The plugin and its key are strings,
+  which ones is not looked at, and `isCarried` is `true` where it is written. Another name or a record with text reports: a plugin may be drawing a row for the
   person, and whether the page shows it is a question of its own.
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
