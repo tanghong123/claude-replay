@@ -20943,7 +20943,7 @@ fn the_app_shell_says_a_session_waits_on_its_background_work() {
     );
     let words = "Waiting on background work";
     let want = serde_json::json!({
-        "hover": format!("{words} · "), "mark": "Running", "chip": words, "chipHover": words,
+        "hover": words, "mark": "Running", "chip": words, "chipHover": words,
         "blocked": 0,
     });
     // The verdict takes one stable tick, the process probe up to 10 s and the shell polls every 5 s.

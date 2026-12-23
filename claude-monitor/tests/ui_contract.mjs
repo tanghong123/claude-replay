@@ -2037,6 +2037,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(sessionBucket(backgroundWork), "active");
   assert.equal(needsPerson(backgroundWork), false);
   assert.deepEqual(denoteState(backgroundWork), { label: "Running", tone: "busy" });
+  // #s1227: a row's hover joins only what is there. The list's own function, run over stubs of the
+  // machine it asks about: a state with no detail ends in its words, and one with a detail, or on a
+  // machine that does not answer, reads as it always did.
+  {
+    const at = listSource.indexOf("function rowHover(row) {");
+    assert.ok(at >= 0, "the list names a row's hover");
+    assert.match(listSource, /data-session="\$\{escapeText\(row\.id\)\}" title="\$\{escapeText\(rowHover\(row\)\)\}">/, "and a row draws it, escaped");
+    const hover = new Function("displayState", "machineStale", "machineState", "machineWords", `${listSource.slice(at, listSource.indexOf("\n}\n", at) + 2)}\nreturn rowHover;`)(
+      displayState, key => key === "mini", key => ({ machine: key }), entry => `${entry.machine} · last seen 5 min ago`);
+    assert.equal(hover({ ...backgroundWork, machine: "studio" }), "Waiting on background work");
+    assert.equal(hover({ agentState: "busy", stateReason: "thinking" }), "Thinking", "a detail that is absent, as one that is empty");
+    assert.equal(hover({ agentState: "busy", stateReason: "tool", stateDetail: "Bash", machine: "studio" }), "Running a tool · Bash");
+    assert.equal(hover({ agentState: "busy", stateReason: "tool", stateDetail: "Bash", machine: "mini" }), "mini · last seen 5 min ago · Running a tool · Bash");
+    assert.equal(hover({ ...backgroundWork, machine: "mini" }), "mini · last seen 5 min ago · Waiting on background work");
+  }
   assert.equal(sessionBucket({ agentState: "idle", stateReason: "failed" }), "blocked");
   assert.equal(sessionBucket({ agentState: "idle", stateReason: "done" }), "idle", "…and a turn that really finished is still idle");
   // Two different failures, two different words: `error` is a turn that ran a tool that failed

@@ -617,6 +617,12 @@ function machineHeadsHtml(grouped) {
   return heads.length ? `<div class="tree-machines" role="status">${heads.map(entry => `<div class="tree-machine-head${HEAD_STATE[entry.state] || ""}" data-machine="${escapeText(entry.machine)}">${escapeText(machineWords(entry))}</div>`).join("")}</div>` : "";
 }
 
+/** A row's hover: its machine's own words when that machine does not answer, its state's words, and
+ *  the state's detail when it has one (#s1227: a state with no detail ends in its words). */
+function rowHover(row) {
+  return [machineStale(row.machine) && machineWords(machineState(row.machine)), displayState(row).label, row.stateDetail].filter(Boolean).join(" · ");
+}
+
 // A row, or a fork family's representative (`fam`): the family's state and age, not just the
 // rep's — a forked conversation is "running" when any fork is — plus a fork count that opens
 // the other members, indented, the way the classic rail's ⑂ chip does (#142).
@@ -637,7 +643,7 @@ function sessionTreeRow(row, fam = null, member = false, context = null, side = 
   // Over a context line (an arranged row, #s387) the mark rides inside the title's line.
   const title = context && sideMark ? `<span class="tree-title">${sideMark}${escapeText(name || row.name || row.id)}</span>` : `${sideMark}<span class="tree-title">${escapeText(name || row.name || row.id)}</span>${taggingRows ? machineTag(row.machine) : ""}`;
   const main = context ? `<span class="tree-main">${title}<span class="tree-context"><span class="tree-agent" role="img" aria-label="${escapeText(context.agent.name)}" title="${escapeText(context.agent.name)}">${agentGlyph(context.agent.id, context.agent.name)}</span><span class="tree-project" title="${escapeText(context.project.path || context.project.name)}">${escapeText(context.project.name)}</span>${machineTag(row.machine)}</span></span>` : title;
-  return `<div class="tree-row session ${context ? "flat" : ""} ${row.id === indexState.selected ? "selected" : ""} ${row.hidden && shows("hiding") ? "is-hidden" : ""} ${member ? "is-member" : ""} ${side ? "is-side" : ""} ${machineStale(row.machine) ? "machine-stale" : ""}"${side ? ` style="--side-depth:${side.depth}"` : ""} role="treeitem" tabindex="0" data-session="${escapeText(row.id)}" title="${machineStale(row.machine) ? `${escapeText(machineWords(machineState(row.machine)))} · ` : ""}${escapeText(displayState(row).label)} · ${escapeText(row.stateDetail || "")}">${main}<span class="session-end">${chip}${treeAction(row, "session")}${marker}<span class="session-age">${escapeText(newest.activity || row.activity || "")}</span></span></div>`;
+  return `<div class="tree-row session ${context ? "flat" : ""} ${row.id === indexState.selected ? "selected" : ""} ${row.hidden && shows("hiding") ? "is-hidden" : ""} ${member ? "is-member" : ""} ${side ? "is-side" : ""} ${machineStale(row.machine) ? "machine-stale" : ""}"${side ? ` style="--side-depth:${side.depth}"` : ""} role="treeitem" tabindex="0" data-session="${escapeText(row.id)}" title="${escapeText(rowHover(row))}">${main}<span class="session-end">${chip}${treeAction(row, "session")}${marker}<span class="session-age">${escapeText(newest.activity || row.activity || "")}</span></span></div>`;
 }
 
 /** A family as the list draws it: its representative, its forks while open, then the Claude

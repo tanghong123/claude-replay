@@ -1564,7 +1564,18 @@ mod state_label_tests {
             Stalled,
             Fleet,
         ];
-        let table = claude_replay_html::shared_source("state-labels").expect("registered");
+        let source = claude_replay_html::shared_source("state-labels").expect("registered");
+        let table = |name: &str| {
+            source
+                .split(&format!("const {name} = {{"))
+                .nth(1)
+                .and_then(|t| t.split("};").next())
+                .unwrap_or_else(|| panic!("state-labels.js declares {name}"))
+        };
+        let (labels, buckets) = (table("REASON_LABELS"), table("REASON_BUCKETS"));
+        let names = |table: &str, key: &str| {
+            table.contains(&format!("\n  {key}: \"")) || table.contains(&format!("\"{key}\": \""))
+        };
         for reason in all {
             // Exhaustive by construction: a new variant fails to compile here until listed.
             match reason {
@@ -1573,22 +1584,16 @@ mod state_label_tests {
                 | Done | Starting | Stalled | Fleet => (),
             }
             let key = StateReason::as_str(reason);
-            let quoted = format!("\"{key}\":");
-            let bare = format!("\n  {key}:");
+            // Each looked for in its own table: the bucket table names every reason too, so a label
+            // deleted would still be found in the file (#s1227).
             assert!(
-                table.contains(&quoted) || table.contains(&bare),
-                "state-labels.js has no label for the tracker reason `{key}`"
+                names(labels, key),
+                "state-labels.js REASON_LABELS has no label for the tracker reason `{key}`"
             );
             // #202: and a bucket — active / blocked / idle — in REASON_BUCKETS, the one
             // definition of "needs attention" both of the app shell's tooltips describe.
-            let buckets = table
-                .split("const REASON_BUCKETS = {")
-                .nth(1)
-                .and_then(|t| t.split("};").next())
-                .expect("state-labels.js declares REASON_BUCKETS");
             assert!(
-                buckets.contains(&format!("{key}: \""))
-                    || buckets.contains(&format!("\"{key}\": \"")),
+                names(buckets, key),
                 "state-labels.js REASON_BUCKETS has no bucket for the tracker reason `{key}`"
             );
         }
