@@ -6877,10 +6877,9 @@ mod tests {
         );
     }
 
-    /// #s808: on a served page a Bash command run in the background opens with a note offering the
-    /// file its output is written into — its path, its reveal stamp and its name, which leads the
-    /// note as the link — above the client's sentence, which still names the path; a portable
-    /// export offers nothing, and a command run in the foreground has no note.
+    /// #s1221: a background command's end is a line with its exit code and time, what it printed
+    /// folded under it. A cut output says its start was left out, and its file is a stamped link on a
+    /// page that offers files and named nowhere on one that doesn't.
     #[test]
     fn a_background_commands_end_is_a_line_with_its_output_folded_under_it() {
         const FILE: &str = "/private/tmp/skua/tasks/b1.output";
@@ -6973,6 +6972,10 @@ mod tests {
         );
     }
 
+    /// #s808: on a served page a Bash command run in the background opens with a note offering the
+    /// file its output is written into — its path, its reveal stamp and its name, which leads the
+    /// note as the link — above the client's sentence, which still names the path; a portable
+    /// export offers nothing, and a command run in the foreground has no note.
     #[test]
     fn a_background_commands_output_file_is_offered_above_its_sentence() {
         let path = "/private/tmp/claude-502/-w/s1/tasks/b1.output";

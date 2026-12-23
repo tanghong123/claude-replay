@@ -1233,9 +1233,6 @@ fn push_capped_output(text: &str, bg: Color, fg: Color, out: &mut Vec<Line<'stat
     }
 }
 
-/// The collapsed representation of a foldable block. Bash/Read get a faint
-/// one-line summary in the consistent fold-header color; everything else shows
-/// its header plus a `⋯ N folded` placeholder.
 /// The line of a background command's end (#s1221), on its own or in a run: what it was, how it
 /// ended and its time, as a call's header says them, under the result mark.
 fn delivery_header(d: &TaskDelivery, bg: Option<Color>) -> Line<'static> {
@@ -1262,6 +1259,9 @@ fn delivery_body(d: &TaskDelivery) -> impl Iterator<Item = &str> {
         .chain(d.output.iter().flat_map(|o| o.lines()))
 }
 
+/// The collapsed representation of a foldable block. Bash/Read get a faint
+/// one-line summary in the consistent fold-header color; everything else shows
+/// its header plus a `⋯ N folded` placeholder.
 fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
     let header = Style::default().fg(theme::fold_header());
     match b {
