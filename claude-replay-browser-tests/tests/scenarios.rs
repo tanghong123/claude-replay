@@ -22408,6 +22408,177 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #s1235 (the iPhone walk before v1.702.0): on a phone held sideways with the right pane open the session has half the
+/// screen, less the safe area, and a failed background command's pill, "failed · exit 3 · 1m 30s", is longer than what
+/// its title leaves: aligned to the row's end, it lay over the title's last letters. The pill is what gives way there.
+/// Held in every view: the title is whole, on one line, with nothing over it, and the pill is whole wherever the row
+/// has the room: with the pane shut, in a wide window, and beside the pane when it is the shorter "exit 0 · 1m 30s".
+/// A failure's word is in sight wherever there is a pill: a call a hook stopped, whose name is long, says "1 lines ·
+/// blocked", and an ellipsis would take the word.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
+    let _serial = serial();
+    let base = base("pill-over-title-app");
+    let stores = Stores::new(&base);
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: count the nests again", &now_minus(200));
+    for (task, code, ago) in [("b7", 3, 180), ("b8", 0, 170)] {
+        let how = if code == 0 {
+            "completed (exit code 0)"
+        } else {
+            "failed with exit code 3"
+        };
+        let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(ago),
+            "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                "prompt": format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"Count the south plots\" {how}</summary>\n</task-notification>"),
+                "taskDelivery": {"taskId": task, "status": "completed",
+                    "statusMessage": format!("Exited with code {code}. Full output: /w/{task}.output"),
+                    "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
+                    "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
+        t += &format!("{end}\n");
+    }
+    const LONG: &str = "mcp__garden-tools__count_every_nest";
+    let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(166), "message": {"id": "msg-long", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "long", "name": LONG, "input": {"plot": "south"}}]}});
+    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(165), "toolDenialKind": "permission-rule",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "long", "is_error": true,
+            "content": format!("PreToolUse:{LONG} hook error: [guard] the plots need a person")}]}});
+    t += &format!("{calls}\n{refused}\n");
+    t += &assistant_at("Counted.", &now_minus(160));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 21,
+    };
+    let mut wrong = Vec::new();
+    // An iPhone of 844 by 390 keeps 47px on each side when it is held sideways.
+    const INSETS: (u32, u32, u32, u32) = (0, 47, 21, 47);
+    // The last of each: the rows whose pill has room there, or none where the view draws a refused call's word alone.
+    let (both, well) = (&["failed", "completed", "blocked"][..], &["completed"][..]);
+    for (view, size, insets, pane, port, whole) in [
+        ("upright", Some((390, 844)), None, false, 3280, None),
+        (
+            "sideways",
+            Some((844, 390)),
+            Some(INSETS),
+            false,
+            3281,
+            Some(both),
+        ),
+        (
+            "sideways, the pane open",
+            Some((844, 390)),
+            Some(INSETS),
+            true,
+            3282,
+            Some(well),
+        ),
+        (
+            "a small phone sideways, the pane open",
+            Some((667, 375)),
+            None,
+            true,
+            3283,
+            Some(&[]),
+        ),
+        ("a wide window", None, None, false, 3284, Some(both)),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        for sel in [
+            ".process-surface.closed [data-process-toggle]",
+            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+        ] {
+            let sel = serde_json::to_string(sel).unwrap();
+            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+            settle();
+        }
+        // The words' own boxes, and the pill's box, which is painted. `pill` is null where the view draws none. In it,
+        // `whole`: every letter is inside that box; `word`: the failure's own word is, null for a row with none.
+        let seen = harness::probe(
+            tab,
+            "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
+               return h.getClientRects().length && /^(Background command|mcp__garden-tools__count_every_nest)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               var e = h.querySelector('.renderer-title'), s = h.querySelector('.renderer-state'), b = h.getBoundingClientRect(); \
+               var r = document.createRange(); r.selectNodeContents(e); var n = r.getBoundingClientRect(); \
+               var p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
+               var says = h.parentElement.dataset.stateWord, parts = [], w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
+               while (w.nextNode()) parts.push(w.currentNode); \
+               var inside = function (t, from, to) { var q = document.createRange(); q.setStart(t, from); q.setEnd(t, to); q = q.getBoundingClientRect(); \
+                 return q.width > 0 && q.left >= p.left - 1 && q.right <= p.right + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
+               return { state: says === 'blocked' ? says : h.parentElement.dataset.state, folded: h.parentElement.dataset.target !== 'full', lines: r.getClientRects().length, \
+                        cut: e.scrollWidth > e.clientWidth + 1, head: Math.round(b.width), title: Math.round(n.width), \
+                        columns: getComputedStyle(h).gridTemplateColumns, view: document.getElementById('sessionView').className, \
+                        pill: p && { says: s.textContent.trim(), over: Math.round(n.right - p.left), width: Math.round(p.width), \
+                                     past: Math.round(p.right - b.right), whole: parts.every(function (t) { return inside(t, 0, t.length); }), \
+                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })",
+        );
+        eprintln!("s1235 {view}: {seen}");
+        let rows = seen.as_array().cloned().unwrap_or_default();
+        let mut check = |says: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{view}: {says}: {seen}"));
+            }
+        };
+        check(
+            "one failed row, one that ended well and one refused, all folded",
+            rows.iter().map(|r| r["state"].as_str()).collect::<Vec<_>>()
+                == [Some("failed"), Some("completed"), Some("blocked")]
+                && rows.iter().all(|r| r["folded"] == true),
+        );
+        for row in &rows {
+            let refused = row["state"] == "blocked"; // its name is long, and may take a second line
+            check(
+                "the title is whole, on one line",
+                row["cut"] == false
+                    && (refused || row["lines"] == 1)
+                    && row["title"].as_i64() > Some(100),
+            );
+            let p = &row["pill"];
+            match whole {
+                None if !refused => check("no pill", p.is_null()),
+                _ => {
+                    check(
+                        "the pill lies over none of the title, inside the row",
+                        p["over"].as_i64().is_some_and(|o| o <= 0)
+                            && p["past"].as_i64().is_some_and(|o| o <= 0),
+                    );
+                    check(
+                        "the pill has a width a reader sees",
+                        p["width"].as_i64() > Some(20),
+                    );
+                    check("a failure's word is in sight", p["word"] != false);
+                    if whole.is_some_and(|w| w.iter().any(|s| row["state"] == *s)) {
+                        check("the pill is whole", p["whole"] == true);
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #s1186 (the owner, on an iPhone): the whole transcript could be dragged sideways, which left about a
 /// third of the screen blank. A file a compaction carried over had a name nothing could break, 663px
 /// wide in a 440px window, and the transcript scrolled both ways, so any drag that leaned sideways

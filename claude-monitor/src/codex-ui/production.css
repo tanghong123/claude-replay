@@ -1356,7 +1356,21 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    shares. The classic page settled this long ago for its own path line: "A deep path is longer
    than any viewport; keep the tail (the file name) and clip the head" (export.css, `.lb-cap`).
    Same technique here, so the two shells clip the same way. */
-.renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+.renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
+/* #s1235: the state fills that column and is cut inside it. Aligned to its end at a width of its own, one wider than
+   its column ran left over the title: beside the open pane on a phone held sideways, "failed · exit 3 · 1m 30s"
+   covered the last letters of "Background command". A column with room is the state's own width, so nothing else moves.
+   The heads with a badge or Open all, below, keep the state at the end of its column. */
+.renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
+.renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
+/* An ellipsis takes the end, and a refused or failed call's word often stands there, after its line count: "1 lines ·
+   blocked" read "1 lines…", as a call that ran does. So a pill with a word drops whole chips (`statePillHtml`), and
+   its word is in its middle. The box is one line tall. The chips after the word wrap below it. Those before it share
+   a wrapping row with it, whose lines stack upwards, so where they don't fit theirs is the line cut off. */
+.renderer-state-fit{display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
+.renderer-state-fit>.renderer-state-more{margin-right:1ch}
+.renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.renderer-state-word>.renderer-state-more{white-space:nowrap}
 /* #s23: what a change did rides its head as a badge — green `+N`, red `−N` — right after the
    target and in a column of its own, so the target ellipsizes before the badge ever does; at
    every width, because a phone hides the state pill the counts used to share. The target column
@@ -1376,6 +1390,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    was is at the end. A title past 24 characters (`data-title`, components.js) may give way and take lines instead,
    never under 110px. A shorter one keeps its column as it was, so that a full head never breaks "NotebookEdit". */
 .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
+/* #s1235: and beside such a title a failure's word keeps its room, as the title can take one more line. */
+.renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
 .renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}

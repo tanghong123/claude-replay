@@ -302,14 +302,18 @@ export function failJumpHtml(cls, ids, text, where, tag = "span", short = false)
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart
  *  from the rest of its chips, which go in `renderer-state-more`, so a narrow row that keeps the
  *  word (a call stopped before it ran, settled on #s622 under Hong's #s599 ruling) shows the word
- *  alone, never "1 lines · blocked". The pill's text is what it always was. */
+ *  alone, never "1 lines · blocked". The pill's text is what it always was.
+ *  Where the pill has no room for them all, `renderer-state-fit` keeps the word and drops whole
+ *  chips (#s1235): an ellipsis takes the end, and the word often stands there. */
 export function statePillHtml(pill, word) {
   const text = String(pill || "");
   const parts = text.split(" · ");
   const at = word ? parts.indexOf(word) : -1;
-  if (at < 0) return escapeText(text);
-  const before = parts.slice(0, at).join(" · "), after = parts.slice(at + 1).join(" · ");
-  return `${before ? `<span class="renderer-state-more">${escapeText(before)} · </span>` : ""}${escapeText(word)}${after ? `<span class="renderer-state-more"> · ${escapeText(after)}</span>` : ""}`;
+  if (at < 0 || parts.length === 1) return escapeText(text);
+  const more = chips => `<span class="renderer-state-more">${escapeText(chips)}</span>`;
+  const before = at ? more(`${parts.slice(0, at).join(" · ")} · `) : "";
+  const after = parts.slice(at + 1).map(chip => ` ${more(`· ${chip}`)}`).join("");
+  return `<span class="renderer-state-fit">${before}<span class="renderer-state-word">${escapeText(word)}${after}</span></span>`;
 }
 
 function renderProcess(unit, state) {
