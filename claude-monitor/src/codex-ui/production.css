@@ -1357,6 +1357,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    than any viewport; keep the tail (the file name) and clip the head" (export.css, `.lb-cap`).
    Same technique here, so the two shells clip the same way. */
 .renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+/* #s1235: the state fills that column and is cut inside it. Aligned to its end at a width of its own, one wider than
+   its column ran left over the title: beside the open pane on a phone held sideways, "failed · exit 3 · 1m 30s"
+   covered the last 60px of "Background command". A column with room is the state's own width, so nothing else moves.
+   The heads of #s23 and #s222, below, give the state more than that and never less, and keep it at the end. */
+.renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
+.renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
 /* #s23: what a change did rides its head as a badge — green `+N`, red `−N` — right after the
    target and in a column of its own, so the target ellipsizes before the badge ever does; at
    every width, because a phone hides the state pill the counts used to share. The target column

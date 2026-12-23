@@ -1907,6 +1907,8 @@
 :where(#sessionView) .artifact-stage[data-pannable="yes"]{cursor:grab}
 :where(#sessionView) .artifact-stage[data-pannable="yes"].dragging{cursor:grabbing}
 :where(#sessionView) .renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+:where(#sessionView) .renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
+:where(#sessionView) .renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
