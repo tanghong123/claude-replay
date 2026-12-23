@@ -22415,6 +22415,9 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
 /// has the room: with the pane shut, in a wide window, and beside the pane when it is the shorter "exit 0 · 1m 30s".
 /// A failure's word is in sight wherever there is a pill: a call a hook stopped, whose name is long, says "1 lines ·
 /// blocked", and an ellipsis would take the word.
+/// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower. What
+/// makes the room there takes none from a target that has some, nor any in a view that draws a failed call no pill, and
+/// a title beside its target in full, which has a row of its own, is broken between its words alone.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
@@ -22438,13 +22441,23 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                     "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
         t += &format!("{end}\n");
     }
-    const LONG: &str = "mcp__garden-tools__count_every_nest";
-    let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(166), "message": {"id": "msg-long", "role": "assistant",
-        "content": [{"type": "tool_use", "id": "long", "name": LONG, "input": {"plot": "south"}}]}});
-    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(165), "toolDenialKind": "permission-rule",
-        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "long", "is_error": true,
-            "content": format!("PreToolUse:{LONG} hook error: [guard] the plots need a person")}]}});
-    t += &format!("{calls}\n{refused}\n");
+    for (id, name, ago) in [
+        ("long", "mcp__garden-tools__count_every_nest", 166),
+        ("mid", "mcp__garden__count_nests", 164),
+    ] {
+        let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(ago), "message": {"id": format!("msg-{id}"), "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": name, "input": {"plot": "south"}}]}});
+        let refused = serde_json::json!({"type": "user", "timestamp": now_minus(ago - 1), "toolDenialKind": "permission-rule",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true,
+                "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+        t += &format!("{calls}\n{refused}\n");
+    }
+    // One that failed with a target beside the name: "1 lines · failed".
+    let read = serde_json::json!({"type": "assistant", "timestamp": now_minus(162), "message": {"id": "msg-south", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "south", "name": "mcp__garden__count_a", "input": {"path": "garden/plots/south.rs"}}]}});
+    let failed = serde_json::json!({"type": "user", "timestamp": now_minus(162),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "south", "is_error": true, "content": "no such plot"}]}});
+    t += &format!("{read}\n{failed}\n");
     t += &assistant_at("Counted.", &now_minus(160));
     let path = stores.claude_session(SID, &t);
     let fx = Fixture {
@@ -22483,6 +22496,31 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             3283,
             Some(&[]),
         ),
+        // The widest rows a phone has there: from 900px a column of its own takes the outline's place until it is shut.
+        (
+            "a large phone sideways, the pane open",
+            Some((915, 412)),
+            None,
+            true,
+            3287,
+            Some(well),
+        ),
+        (
+            "a phone of 640px sideways, the pane open",
+            Some((640, 360)),
+            None,
+            true,
+            3285,
+            Some(&[]),
+        ),
+        (
+            "the smallest sideways, the pane open",
+            Some((568, 320)),
+            None,
+            true,
+            3286,
+            None,
+        ),
         ("a wide window", None, None, false, 3284, Some(both)),
     ] {
         let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
@@ -22491,6 +22529,13 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             harness::safe_area(tab, insets);
         }
         if pane {
+            if size.is_some_and(|(width, _)| width >= 900) {
+                eval(
+                    tab,
+                    "(function(){ document.getElementById('drawerHandle').click(); return 1; })()",
+                );
+                settle();
+            }
             eval(
                 tab,
                 "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
@@ -22506,34 +22551,41 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
         jump_to_end(tab, Surface::AppShell);
         await_tail(tab, Surface::AppShell, "the view to land at the tail");
         settle();
-        for sel in [
-            ".process-surface.closed [data-process-toggle]",
-            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
-        ] {
-            let sel = serde_json::to_string(sel).unwrap();
-            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+        // Twice, as what opens is the last of the session: a short window leaves the next fold below its edge.
+        for _ in 0..2 {
+            for sel in [
+                ".process-surface.closed [data-process-toggle]",
+                ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+            ] {
+                let sel = serde_json::to_string(sel).unwrap();
+                eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+                settle();
+            }
+            jump_to_end(tab, Surface::AppShell);
             settle();
         }
         // The words' own boxes, and the pill's box, which is painted. `pill` is null where the view draws none. In it,
-        // `whole`: every letter is inside that box; `word`: the failure's own word is, null for a row with none.
-        let seen = harness::probe(
-            tab,
+        // `whole`: every letter is inside that box, and none under an ellipsis; `word`: the failure's own word is, null
+        // for a row with none.
+        let measure =
             "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
-               return h.getClientRects().length && /^(Background command|mcp__garden-tools__count_every_nest)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               return h.getClientRects().length && /^(Background command|mcp__garden.*__count_.*)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
                var e = h.querySelector('.renderer-title'), s = h.querySelector('.renderer-state'), b = h.getBoundingClientRect(); \
                var r = document.createRange(); r.selectNodeContents(e); var n = r.getBoundingClientRect(); \
                var p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
                var says = h.parentElement.dataset.stateWord, parts = [], w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
                while (w.nextNode()) parts.push(w.currentNode); \
                var inside = function (t, from, to) { var q = document.createRange(); q.setStart(t, from); q.setEnd(t, to); q = q.getBoundingClientRect(); \
-                 return q.width > 0 && q.left >= p.left - 1 && q.right <= p.right + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
-               return { state: says === 'blocked' ? says : h.parentElement.dataset.state, folded: h.parentElement.dataset.target !== 'full', lines: r.getClientRects().length, \
+                 var c = t.parentElement.closest('.renderer-state-word, .renderer-state'), k = getComputedStyle(c); c = c.getBoundingClientRect(); \
+                 return q.width > 0 && q.left >= c.left + parseFloat(k.paddingLeft) - 1 && q.right <= c.right - parseFloat(k.paddingRight) + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
+               return { name: e.textContent, state: says === 'blocked' ? says : h.parentElement.dataset.state, folded: h.parentElement.dataset.target !== 'full', lines: r.getClientRects().length, \
                         cut: e.scrollWidth > e.clientWidth + 1, head: Math.round(b.width), title: Math.round(n.width), \
+                        target: Math.round(h.querySelector('.renderer-target').getBoundingClientRect().width), \
                         columns: getComputedStyle(h).gridTemplateColumns, view: document.getElementById('sessionView').className, \
                         pill: p && { says: s.textContent.trim(), over: Math.round(n.right - p.left), width: Math.round(p.width), \
                                      past: Math.round(p.right - b.right), whole: parts.every(function (t) { return inside(t, 0, t.length); }), \
-                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })",
-        );
+                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })";
+        let seen = harness::probe(tab, measure);
         eprintln!("s1235 {view}: {seen}");
         let rows = seen.as_array().cloned().unwrap_or_default();
         let mut check = |says: &str, ok: bool| {
@@ -22542,18 +22594,27 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         };
         check(
-            "one failed row, one that ended well and one refused, all folded",
+            "one failed row, one that ended well, two refused and one failed, all folded",
             rows.iter().map(|r| r["state"].as_str()).collect::<Vec<_>>()
-                == [Some("failed"), Some("completed"), Some("blocked")]
+                == [
+                    Some("failed"),
+                    Some("completed"),
+                    Some("blocked"),
+                    Some("blocked"),
+                    Some("failed"),
+                ]
                 && rows.iter().all(|r| r["folded"] == true),
         );
         for row in &rows {
-            let refused = row["state"] == "blocked"; // its name is long, and may take a second line
+            let refused = row["state"] == "blocked";
+            // A long name may take more lines, and in the narrowest rows this title takes two, one for each word.
+            let mcp = row["name"].as_str().is_some_and(|n| n.starts_with("mcp__"));
+            let narrow = row["head"].as_i64() < Some(270);
             check(
                 "the title is whole, on one line",
                 row["cut"] == false
-                    && (refused || row["lines"] == 1)
-                    && row["title"].as_i64() > Some(100),
+                    && (mcp || row["lines"] == 1 || narrow && row["lines"] == 2)
+                    && row["title"].as_i64() > Some(if narrow { 70 } else { 100 }),
             );
             let p = &row["pill"];
             match whole {
@@ -22572,6 +22633,90 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                     if whole.is_some_and(|w| w.iter().any(|s| row["state"] == *s)) {
                         check("the pill is whole", p["whole"] == true);
                     }
+                }
+            }
+        }
+        // What makes the room takes none from a target that has some: beside chips in the widest rows, and where the
+        // view draws no pill.
+        for row in &rows {
+            let (pill, head) = (&row["pill"], row["head"].as_i64().unwrap_or(0));
+            let room = match pill["says"].as_str() {
+                None => row["name"] == "Background command",
+                Some("1 lines · failed") => head >= 370,
+                _ => false,
+            };
+            if room {
+                check(
+                    "the target keeps the room it has",
+                    row["target"].as_i64() > Some(20),
+                );
+            }
+        }
+        // The last row with its word alone in the pill, as `statePillHtml` writes one with no other chip.
+        if whole.is_some() {
+            let alone = harness::probe(tab, &format!("(function(){{ \
+                   var s = [].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ return h.querySelector('.renderer-title').textContent === 'mcp__garden__count_a'; }})[0].querySelector('.renderer-state'); \
+                   var was = s.innerHTML; s.textContent = 'failed'; var seen = {measure}.pop(); s.innerHTML = was; return seen; }})()"));
+            eprintln!("s1236 {view}, the word alone: [{alone}]");
+            let p = &alone["pill"];
+            if p["whole"] != true
+                || p["over"].as_i64() > Some(0)
+                || p["past"].as_i64() > Some(0)
+                || alone["cut"] != false
+                || alone["head"].as_i64() >= Some(315) && alone["target"].as_i64() <= Some(20)
+            {
+                wrong.push(format!("{view}: beside a word alone the pill is not whole, the title is covered or the target lost its room: {alone}"));
+            }
+        }
+        // A name of one word on a row in no group, whose body would let it break anywhere: the first background command's
+        // row, renamed, as it is and then 23px narrower.
+        if pane && whole.is_some() {
+            for less in [0, 23] {
+                let named = harness::probe(tab, &format!("(function(){{ \
+                       var e = document.querySelector('.renderer[data-record-id][data-state=failed]'), n = e.querySelector('.renderer-title'), was = n.textContent; \
+                       n.textContent = 'mcp__garden__count_a'; e.style.width = (e.getBoundingClientRect().width - {less}) + 'px'; \
+                       var seen = {measure}[0]; n.textContent = was; e.style.width = ''; return seen; }})()"));
+                eprintln!("s1236 {view}, a name of one word: [{named}]");
+                let p = &named["pill"];
+                if named["name"] != "mcp__garden__count_a"
+                    || named["cut"] != false
+                    || p["word"] != true
+                    || p["over"].as_i64() > Some(0)
+                    || p["past"].as_i64() > Some(0)
+                {
+                    wrong.push(format!("{view}: a name of one word is cut or covered, or its failure's word out of sight: {named}"));
+                }
+            }
+        }
+        // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
+        let full = harness::probe(tab, "(function(){ \
+               var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state=failed]')).filter(function (r) { return r.querySelector('.renderer-title').textContent === 'Background command'; })[0]; \
+               var h = e.querySelector('.renderer-head'), t = e.querySelector('.renderer-title'); e.dataset.target = 'full'; \
+               var seen = [0, 23].map(function (less) { e.style.width = less ? (e.getBoundingClientRect().width - less) + 'px' : ''; \
+                 var r = document.createRange(); r.selectNodeContents(t); \
+                 return { head: Math.round(h.getBoundingClientRect().width), high: Math.round(h.getBoundingClientRect().height), lines: Math.round(r.getBoundingClientRect().height / 20) }; }); \
+               e.style.width = ''; delete e.dataset.target; return seen; })()");
+        eprintln!("s1236 {view}, in full: {full}");
+        for row in full.as_array().into_iter().flatten() {
+            if row["lines"].as_i64() > Some(2) || row["high"].as_i64() > Some(100) {
+                wrong.push(format!(
+                    "{view}: a title broken inside its words beside a target in full: {full}"
+                ));
+            }
+        }
+        // The background commands as nested rows, 23px narrower: the calls are nested in their group already.
+        if size.is_some() {
+            let nested = harness::probe(tab, &format!("(function(){{ [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state]')).filter(function (e) {{ return e.querySelector('.renderer-title').textContent === 'Background command'; }}) \
+                   .forEach(function (e) {{ e.style.width = (e.getBoundingClientRect().width - 23) + 'px'; }}); return {measure}; }})()"));
+            eprintln!("s1236 {view}, nested: {nested}");
+            for row in nested.as_array().into_iter().flatten() {
+                let p = &row["pill"];
+                if row["cut"] != false
+                    || p["word"] == false
+                    || !p.is_null()
+                        && (p["over"].as_i64() > Some(0) || p["past"].as_i64() > Some(0))
+                {
+                    wrong.push(format!("{view}, nested: a title cut or covered, or a failure's word out of sight: {row}"));
                 }
             }
         }
