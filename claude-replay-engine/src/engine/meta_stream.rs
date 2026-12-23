@@ -716,7 +716,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v152: #s1177 — several relayed messages from the person typed as one paste, each whole and
 /// signed on its own, are each a `UserInbox` turn of theirs, where a v151 fold holds the whole paste
 /// as one `UserText`, so it is folded again.
-pub const FOLD_VERSION: u16 = 152;
+///
+/// v153: #s1221, #s1222 — a background command's end is a `Block::TaskDelivery` holding the output
+/// the client recorded beside its notice (Claude Code 2.1.356): in place of a sub-agent's
+/// `TaskNotice` or a line between turns, and where a main session's mid-turn pickup folded to
+/// nothing, as it did for a notice that ended a Yield's wait. A v152 fold holds none of them.
+pub const FOLD_VERSION: u16 = 153;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

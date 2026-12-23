@@ -59,6 +59,10 @@ by that uid, writable by no group and no one else (#s931). Claude Code makes bot
 slug>/`, where a command the CLI moved to the background writes its output
 (`<session id>/tasks/<task id>.output`, the result's `outputFile`, which the call carries as
 `ToolUse::background_output` and a page offers as #s808's note).
+When a Claude Code command ends and the client kept only the end of a long output (#s1221,
+`TaskDelivery::full_output`), the row of its end offers the same file the same way: stamped under
+the render policy, its name leading the note. The path is never drawn as text, and a page that offers
+nothing says only that the start of the output was left out.
 The per-user temp dir is what the CLI's own runtime reads, `$TMPDIR`, which macOS sets to
 `confstr(_CS_DARWIN_USER_TEMP_DIR)` (`/var/folders/…/T/`); the adapter asks `confstr` itself, since
 a LaunchAgent has no promised `$TMPDIR` and this repository's cargo config moves it, and uses

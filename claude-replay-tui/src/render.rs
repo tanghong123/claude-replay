@@ -3,7 +3,9 @@
 
 use crate::diff::{diff_row_groups, line_diff, DiffKind, LineOp};
 use crate::highlight::{self, Hl};
-use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice, Relay};
+use crate::model::{
+    AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice, Relay, TaskDelivery,
+};
 use crate::present::{
     display_name, edit_summary, file_edit_summary, not_applied, run_changes, spawn_chip,
     thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, turn_summary,
@@ -1013,6 +1015,16 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                 out.push(Line::from(Span::styled(format!("  {prefix}{line}"), base)));
             }
         }
+        // #s1221: a background command's end: the line of its run, then its output on the same
+        // tier, whole as a result's is. A notice worded another way is the line it says.
+        Block::TaskDelivery(d) => {
+            let bg = theme::shell_expanded_bg();
+            let base = theme::result().bg(bg);
+            out.push(delivery_header(d, Some(bg)));
+            out.extend(
+                delivery_body(d).map(|line| Line::from(Span::styled(format!("    {line}"), base))),
+            );
+        }
         // #s378: the mark on a reply the safety classifier stopped, then the client's note to
         // the model under it, on the result tier as the note was drawn before.
         Block::SafetyStop { category, note } => {
@@ -1224,6 +1236,32 @@ fn push_capped_output(text: &str, bg: Color, fg: Color, out: &mut Vec<Line<'stat
 /// The collapsed representation of a foldable block. Bash/Read get a faint
 /// one-line summary in the consistent fold-header color; everything else shows
 /// its header plus a `⋯ N folded` placeholder.
+/// The line of a background command's end (#s1221), on its own or in a run: what it was, how it
+/// ended and its time, as a call's header says them, under the result mark.
+fn delivery_header(d: &TaskDelivery, bg: Option<Color>) -> Line<'static> {
+    let base = bg.map_or(theme::result(), |bg| theme::result().bg(bg));
+    let said = match &d.description {
+        Some(what) => format!("{}({what})", TaskDelivery::NAME),
+        None => d.line.lines().next().unwrap_or("").to_string(),
+    };
+    with_execution(
+        Line::from(Span::styled(format!("  ⎿ {said}"), base)),
+        d.execution.as_ref(),
+        bg,
+    )
+}
+
+/// What folds under [`delivery_header`]: the rest of a notice's own line, that the start of a long
+/// output was left out, and the output.
+fn delivery_body(d: &TaskDelivery) -> impl Iterator<Item = &str> {
+    let line = d.description.is_none().then(|| d.line.lines().skip(1));
+    let cut = d.cut.then_some(TaskDelivery::CUT);
+    line.into_iter()
+        .flatten()
+        .chain(cut)
+        .chain(d.output.iter().flat_map(|o| o.lines()))
+}
+
 fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
     let header = Style::default().fg(theme::fold_header());
     match b {
@@ -1429,6 +1467,7 @@ fn render_header(b: &Block) -> Line<'static> {
             format!("  ⎿ {}", t.lines().next().unwrap_or("")),
             theme::result(),
         ),
+        Block::TaskDelivery(d) => delivery_header(d, None),
         Block::SafetyStop { category, .. } => safety_stop_header(category.as_deref()),
         Block::Withdrawn { .. } => withdrawn_header(),
         Block::Command { name, args, .. } => command_header(name, args),
@@ -1466,6 +1505,7 @@ fn body_len(b: &Block) -> usize {
         | Block::UserText(t)
         | Block::UserReply { text: t, .. }
         | Block::QueueEvent { text: t } => t.lines().count().saturating_sub(1),
+        Block::TaskDelivery(d) => delivery_body(d).count(),
         // #s378: the line is the header; the whole note is the body.
         Block::SafetyStop { note, .. } => note.lines().count(),
         // #s500: the withdrawn reply as `render_one` draws it (markdown's own lines, a cut-off

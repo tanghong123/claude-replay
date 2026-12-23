@@ -1648,6 +1648,39 @@ fn tail_pulse_reads_the_claude_tail() {
     assert!(p.queued_prompt, "the enqueued prompt is visible");
 }
 
+/// #s1221 (a guard): a background command's end is no answer. A session card's line, state and
+/// question are read from the tail, and a notice with the command's output beside it, mid-turn or
+/// between turns, leaves every one of them as the same notice without it does.
+#[test]
+fn tail_pulse_passes_by_a_background_commands_end() {
+    use claude_replay_engine::state::tail_pulse;
+    let notice = "<task-notification>\\n<task-id>b1</task-id>\\n<status>failed</status>\\n<summary>Background command \\\"count\\\" failed with exit code 3</summary>\\n</task-notification>";
+    let given = r#""taskDelivery":{"taskId":"b1","status":"completed","statusMessage":"Exited with code 3. Full output: /tmp/skua/b1.output","createdAt":"2026-12-23T10:00:00.000Z","lastUpdatedAt":"2026-12-23T10:00:09.000Z","result":{"content":[{"type":"text","text":"Shall I go on?"}],"isError":true},"roundLayout":2}"#;
+    let before = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"go"}]},"timestamp":"2026-12-23T10:00:00Z"}
+{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"Counting. Shall I check the eggs too?"}]},"timestamp":"2026-12-23T10:00:05Z"}
+"#;
+    let mid = |more: &str| {
+        format!(
+            r#"{{"type":"attachment","timestamp":"2026-12-23T10:00:09Z","attachment":{{"type":"queued_command","commandMode":"task-notification","prompt":"{notice}"{more}}}}}"#
+        )
+    };
+    let own = |more: &str| {
+        format!(
+            r#"{{"type":"user","timestamp":"2026-12-23T10:00:09Z","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"{notice}"}}{more}}}"#
+        )
+    };
+    let pulse = |last: String| {
+        format!(
+            "{:?}",
+            tail_pulse(&ClaudeAdapter, &tmp1(&format!("{before}{last}\n")))
+        )
+    };
+    let more = format!(",{given}");
+    assert_eq!(pulse(mid(&more)), pulse(mid("")), "mid-turn");
+    assert_eq!(pulse(own(&more)), pulse(own("")), "between turns");
+    assert!(pulse(own(&more)).contains("Shall I check the eggs too?"));
+}
+
 /// #s470: Claude Code 2.1.322 can end a reply the safety classifier stopped with its synthetic
 /// API-error record, naming the reply (`refusedMessageId`). The page draws that record as the
 /// reply's mark now, and nothing else moves: a transcript that ENDS on it still reads as a turn

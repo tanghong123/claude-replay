@@ -94,6 +94,11 @@ struct Line<'t> {
 
 impl Line<'_> {
     fn write<W: std::io::Write + ?Sized>(&mut self, b: &Block, out: &mut W) -> std::io::Result<()> {
+        // #s1221: a main session's row about a background task, picked up mid-turn, is drawn and
+        // not stated: the stream is public, and there was no line here before the row.
+        if b.is_unstated_row() {
+            return Ok(());
+        }
         // #s920: a sub-agent's task notice is a row of the run it arrived in on the pages. The
         // stream states it as the result line a notice between turns is, right after its run,
         // so a span's `tools` stays the calls it made.
@@ -103,10 +108,9 @@ impl Line<'_> {
             tools,
         } = b
         {
-            if tools.iter().any(|t| matches!(t, Block::TaskNotice(_))) {
-                let (notices, calls): (Vec<&Block>, Vec<&Block>) = tools
-                    .iter()
-                    .partition(|t| matches!(t, Block::TaskNotice(_)));
+            if tools.iter().any(Block::is_task_row) {
+                let (notices, calls): (Vec<&Block>, Vec<&Block>) =
+                    tools.iter().partition(|t| t.is_task_row());
                 let run = Block::Thinking {
                     text: text.clone(),
                     duration_secs: *duration_secs,
@@ -195,6 +199,11 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         | Block::TaskNotice(t)
         | Block::ToolResult(t) => {
             o.insert("text".into(), json!(t));
+        }
+        // #s1221: the line a notice with the command's output beside it had before; the output is
+        // drawn, not stated.
+        Block::TaskDelivery(d) => {
+            o.insert("text".into(), json!(d.stated.as_ref().unwrap_or(&d.line)));
         }
         Block::QueueEvent { text } => {
             o.insert("text".into(), json!(text));
@@ -865,6 +874,108 @@ mod tests {
             ],
             "{lines:#?}"
         );
+    }
+
+    /// #s1221 (a guard): the stream is public, and a background command's end changes nothing in
+    /// it, whether the client recorded the command's output beside the notice (Claude Code 2.1.356)
+    /// or not: in a main session, where one picked up mid-turn has no line and one between turns
+    /// the line it had, and in a sub-agent's, where both have one. So the bytes, each line's index
+    /// and turn among them, are those of the same transcript without the key; and a main session's
+    /// are those of one that never had the mid-turn notice.
+    #[test]
+    fn a_background_commands_end_leaves_the_stream_as_it_was() {
+        let at = |s: u32| format!("2026-12-23T10:00:{s:02}.000Z");
+        let notice = |task: &str| {
+            format!("<task-notification>\n<task-id>{task}</task-id>\n<status>failed</status>\n<summary>Background command \"count {task}\" failed with exit code 3</summary>\n</task-notification>")
+        };
+        let given = |task: &str| {
+            json!({"taskId": task, "status": "completed",
+                "statusMessage": format!("Exited with code 3. Full output: /tmp/skua/{task}.output"),
+                "createdAt": at(0), "lastUpdatedAt": at(9),
+                "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": true}, "roundLayout": 2})
+        };
+        let call = |id: &str, name: &str, s: u32| {
+            [
+                json!({"type":"assistant","timestamp":at(s),"message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":{"command":"count","file_path":"/w/nests.md","old_string":"a","new_string":"b"}}]}}),
+                json!({"type":"user","timestamp":at(s),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}}),
+            ]
+        };
+        let say = |text: &str, s: u32| json!({"type":"assistant","timestamp":at(s),"message":{"role":"assistant","content":[{"type":"text","text":text}]}});
+        let mid = |task: &str, s: u32| json!({"type":"attachment","timestamp":at(s),"yieldCallId":"toolu_y","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":notice(task),"taskDelivery":given(task)}});
+        let records: Vec<Value> = [
+            vec![
+                json!({"type":"user","cwd":"/w","timestamp":at(0),"message":{"role":"user","content":"count the nests"}}),
+                // With no run open; in a run of calls; and among edits alone.
+                mid("b1", 1),
+            ],
+            call("toolu_1", "Bash", 2).to_vec(),
+            vec![mid("b2", 3)],
+            call("toolu_2", "Read", 4).to_vec(),
+            vec![say("Two are in.", 5)],
+            call("toolu_3", "Edit", 6).to_vec(),
+            vec![mid("b3", 7)],
+            call("toolu_4", "Edit", 8).to_vec(),
+            vec![
+                say("Edited.", 9),
+                json!({"type":"user","timestamp":at(20),"origin":{"kind":"task-notification"},"taskDelivery":given("b4"),"message":{"role":"user","content":notice("b4")}}),
+                json!({"type":"user","timestamp":at(21),"isMeta":true,"origin":{"kind":"task-notification"},"taskDelivery":given("b5"),"message":{"role":"user","content":format!("[SYSTEM NOTIFICATION]\n\n{}", notice("b5"))}}),
+                say("All are in.", 22),
+                json!({"type":"user","timestamp":at(30),"message":{"role":"user","content":"thanks"}}),
+                say("Welcome.", 31),
+            ],
+        ]
+        .concat();
+        let stream = |records: &[Value], side: bool| {
+            let body: String = records
+                .iter()
+                .map(|v| {
+                    let mut v = v.clone();
+                    if side {
+                        v["isSidechain"] = json!(true);
+                        v["agentId"] = json!("a1221");
+                    }
+                    v.to_string() + "\n"
+                })
+                .collect();
+            let p = tmp("background-ends.jsonl");
+            std::fs::write(&p, body).unwrap();
+            let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+            let mut buf = Vec::new();
+            write_block_stream(&s, &mut buf).unwrap();
+            let _ = std::fs::remove_file(&p);
+            String::from_utf8(buf).unwrap()
+        };
+        // The same transcripts as a client that wrote neither key leaves them.
+        let older: Vec<Value> = records
+            .iter()
+            .map(|v| {
+                let mut v = v.clone();
+                for o in ["", "/attachment"] {
+                    if let Some(o) = v.pointer_mut(o).and_then(Value::as_object_mut) {
+                        o.remove("taskDelivery");
+                        o.remove("yieldCallId");
+                    }
+                }
+                v
+            })
+            .collect();
+        let main = stream(&records, false);
+        assert_eq!(main, stream(&older, false), "a main session's");
+        let without: Vec<Value> = records
+            .iter()
+            .filter(|v| v["type"] != "attachment")
+            .cloned()
+            .collect();
+        assert_eq!(main, stream(&without, false), "with no mid-turn notice");
+        let sub = stream(&records, true);
+        assert_eq!(sub, stream(&older, true), "a sub-agent's");
+        let lines = |s: &str| s.matches("Background command").count();
+        assert_eq!(
+            (lines(&main), lines(&sub)),
+            (2, 5),
+            "premise: the lines stated: {main}{sub}"
+        );
+        assert!(!main.contains("41 nests") && !sub.contains("41 nests"));
     }
 
     /// #s920: a sub-agent's task notice picked up mid-turn is a row of its run on the pages; the

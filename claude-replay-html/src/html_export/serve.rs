@@ -188,7 +188,11 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // stamp, where it carried the render policy's, so every record naming one is rendered again.
     // v44: #s1139 — a call naming a file a Codex patch added offers it with a `Created` stamp too,
     // so every record naming one is rendered again.
-    const RECORD_SCHEMA: u16 = 44;
+    // v45: #s1221, #s1222 — a background command's end is a row with its output, exit code and
+    // run time, and a notice that ended a Yield's wait is a row too, where a main session's page
+    // drew nothing mid-turn and one line between turns, so every record log holding one is
+    // rendered again.
+    const RECORD_SCHEMA: u16 = 45;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -8272,6 +8276,108 @@ mod tests {
             }
         }
         assert!(pieces > 100, "many cuts were tried: {pieces}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1221: a background command's output is masked like any other output wherever it leaves
+    /// the machine: in the records, a search's answer and the turn index, mid-turn and between
+    /// turns. The secrets are made up, and assembled at run time (CI runs gitleaks over every
+    /// line).
+    #[test]
+    fn a_background_commands_output_is_masked_like_any_output() {
+        use crate::cache::Cursor;
+        use crate::Transcript;
+        let base = std::env::temp_dir().join(format!("cr-serve-mask-ends-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let sess = base.join("sid.jsonl");
+        let key = |fill: &str| format!("{}{}", ["sk", "ant", "api03-"].join("-"), fill.repeat(40));
+        let at = |s: u32| format!("2026-12-23T10:00:{s:02}.000Z");
+        let notice = |task: &str, what: &str| {
+            format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"{what}\" completed (exit code 0)</summary>\n</task-notification>")
+        };
+        let given = |task: &str, text: String| {
+            serde_json::json!({"taskId": task, "status": "completed",
+                "statusMessage": format!("Exited with code 0. Full output: /tmp/skua/{task}.output"),
+                "createdAt": at(0), "lastUpdatedAt": at(5),
+                "result": {"content": [{"type": "text", "text": text}], "isError": false}, "roundLayout": 2})
+        };
+        // One in the output, one in the description, and one between turns.
+        let what = format!("export KEY={}", key("W"));
+        let lines = [
+            serde_json::json!({"type": "user", "cwd": "/r", "timestamp": at(0), "message": {"role": "user", "content": "print the keys"}}),
+            serde_json::json!({"type": "attachment", "timestamp": at(5), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": notice("b1", &what), "taskDelivery": given("b1", format!("the tern key is {}", key("Q")))}}),
+            serde_json::json!({"type": "assistant", "timestamp": at(6), "message": {"role": "assistant", "content": [{"type": "text", "text": "One is in."}]}}),
+            serde_json::json!({"type": "user", "timestamp": at(20), "origin": {"kind": "task-notification"}, "taskDelivery": given("b2", format!("the skua key is {}", key("Z"))), "message": {"role": "user", "content": notice("b2", "print another")}}),
+            serde_json::json!({"type": "assistant", "timestamp": at(21), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both are in."}]}}),
+            serde_json::json!({"type": "user", "timestamp": at(30), "message": {"role": "user", "content": "thanks"}}),
+            serde_json::json!({"type": "assistant", "timestamp": at(31), "message": {"role": "assistant", "content": [{"type": "text", "text": "Welcome."}]}}),
+        ];
+        let text: String = lines.iter().map(|v| format!("{v}\n")).collect();
+        std::fs::write(&sess, text).unwrap();
+        let live = SessionService {
+            fold: FoldPolicy::default(),
+            roots: std::sync::Mutex::new(vec![Root {
+                id: "sid".into(),
+                agent: Agent::CLAUDE,
+                path: sess.clone(),
+                cwd: "/r".into(),
+            }]),
+            cache: test_cache(&base),
+            port: std::sync::Arc::new(std::sync::OnceLock::new()),
+        };
+        live.cache
+            .register("sid", Transcript::open(Agent::CLAUDE, sess.clone()));
+        let v: Value =
+            serde_json::from_str(&body(live.pull_response("sid", Cursor::default()))).unwrap();
+        let end = v["committed_ext"]["offset"].as_u64().unwrap()
+            + v["committed_ext"]["len"].as_u64().unwrap();
+        let epoch = v["epoch"].as_u64().unwrap();
+        let fills = ["QQQQQQQQ", "WWWWWWWW", "ZZZZZZZZ"];
+        let mut records = live.records_bytes("sid", 0, end, epoch).unwrap();
+        let plain = String::from_utf8(records.clone()).unwrap();
+        for fill in fills {
+            assert!(plain.contains(fill), "premise: {fill} is in the records");
+        }
+        super::super::mask::mask_body("application/json; charset=utf-8", &mut records);
+        let masked = String::from_utf8(records).unwrap();
+        assert!(
+            masked.contains("the tern key is ") && masked.contains("the skua key is "),
+            "the rest of the output stays: {masked}"
+        );
+        // What the server says of the session besides: its first answer, which holds the turns
+        // not yet committed, and the turn index.
+        let upto = plain.lines().count();
+        let pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
+        let index = live.turn_index_json("sid", epoch, upto).unwrap();
+        let mut replies = vec![("records", masked)];
+        for (what, mut bytes) in [("pull", pull), ("turn index", index)] {
+            super::super::mask::mask_body("application/json; charset=utf-8", &mut bytes);
+            replies.push((what, String::from_utf8(bytes).unwrap()));
+        }
+        for (what, text) in &replies {
+            for fill in fills {
+                assert!(!text.contains(fill), "{what} still shows {fill}: {text}");
+            }
+        }
+        // A search by a client sent masked records finds the words of the output, never a secret.
+        let total = |lc: &str, masked: bool| {
+            let q = super::super::search_match::Query {
+                lc: lc.into(),
+                whole: false,
+                wanted: 0,
+                tools: vec![],
+            };
+            let reply = live.search_json("sid", epoch, upto, &q, masked).unwrap();
+            serde_json::from_slice::<Value>(&reply).unwrap()["total"]
+                .as_u64()
+                .unwrap()
+        };
+        for (secret, words) in [("qqqqqqqq", "tern key"), ("zzzzzzzz", "skua key")] {
+            assert!(total(secret, false) > 0, "premise: {secret} is searched");
+            assert_eq!(total(secret, true), 0, "{secret}");
+            assert!(total(words, true) > 0, "{words}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

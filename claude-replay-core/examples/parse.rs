@@ -70,6 +70,7 @@ fn describe(b: &Block) -> (&'static str, String) {
         ),
         Block::ToolUse { name, target, .. } => ("tool", format!("{name}({})", clip(target))),
         Block::ToolResult(t) | Block::TaskNotice(t) => ("result", clip(t)),
+        Block::TaskDelivery(d) => ("result", clip(&d.line)),
         Block::SafetyStop { category, .. } => (
             "result",
             claude_replay_core::model::safety_stop_line(category.as_deref()),

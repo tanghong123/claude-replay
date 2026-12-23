@@ -18,7 +18,7 @@ use crate::fold::FoldPolicy;
 use crate::highlight;
 use crate::model::{
     AssistantPhase, AttachmentContent, Block, Inbox, LoadedAttachment, Notice, Relay, ReplyContext,
-    ReplyResponse, ToolStatus,
+    ReplyResponse, TaskDelivery, ToolStatus,
 };
 use crate::present::{
     compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
@@ -983,6 +983,21 @@ fn push_chip(head: &mut Map<String, Value>, value: Value) {
         .push(value);
 }
 
+/// How a call or a background command ended, and its time: one chip, in the failure colour when
+/// it failed.
+fn push_execution(head: &mut Map<String, Value>, execution: &crate::model::ToolExecution) {
+    let summary = tool_execution_summary(execution);
+    if summary.is_empty() {
+        return;
+    }
+    let chip = if tool_execution_failed(execution) {
+        chip_class("fail", summary)
+    } else {
+        chip(summary)
+    };
+    push_chip(head, chip);
+}
+
 /// Split `text` into `{p:"pre"}` (bounded preview + hidden tail) body parts.
 /// Strip ANSI SGR escapes. `/context`'s stdout is terminal art, and the escapes are noise in
 /// every surface that is not a terminal.
@@ -1867,6 +1882,45 @@ impl Emitter<'_> {
                 head.insert("target".into(), json!(label_of(text, 70)));
                 body.push(pre_part(text));
             }
+            // #s1221: a background command's end is a line of the same shape: "Background
+            // command", what it was, how it ended in the words a call's card uses, and its output
+            // folded under it. A notice worded another way is the line it says, whole under it.
+            Block::TaskDelivery(d) => {
+                o.insert("id".into(), json!(self.block_id()));
+                match &d.description {
+                    Some(what) => {
+                        head.insert("name".into(), json!(TaskDelivery::NAME));
+                        head.insert("target".into(), json!(what));
+                    }
+                    None => {
+                        head.insert("name".into(), json!("Result"));
+                        head.insert("target".into(), json!(label_of(&d.line, 70)));
+                        body.push(pre_part(&d.line));
+                    }
+                }
+                if let Some(execution) = &d.execution {
+                    push_execution(&mut head, execution);
+                }
+                // The client kept only the end of a long output. The file it kept whole is offered
+                // as #s808's is, and its path is never drawn: a page that offers nothing says only
+                // that the start was left out.
+                if d.cut {
+                    body.push(json!({ "p": "note", "x": TaskDelivery::CUT }));
+                    if let Some(path) = d.full_output.as_deref().filter(|_| self.reveal) {
+                        let name = path.rsplit('/').next().unwrap_or(path);
+                        let mut offer = offered_path(path, Given::Mentioned);
+                        offer.insert("name".into(), json!(name));
+                        body.push(json!({
+                            "p": "note",
+                            "x": format!("{name} — the whole output"),
+                            "file": Value::Object(offer),
+                        }));
+                    }
+                }
+                if let Some(output) = &d.output {
+                    body.push(pre_part(output));
+                }
+            }
             // #s378: a reply the safety classifier stopped. Both pages draw a bare result as its
             // name and target with the body folded under it, so the mark is that: the classifier
             // as the name, the category the client recorded as the target, the note to the
@@ -2399,17 +2453,7 @@ impl Emitter<'_> {
                     }
                 }
                 if let Some(execution) = execution {
-                    let summary = tool_execution_summary(execution);
-                    if !summary.is_empty() {
-                        push_chip(
-                            &mut head,
-                            if tool_execution_failed(execution) {
-                                chip_class("fail", summary)
-                            } else {
-                                chip(summary)
-                            },
-                        );
-                    }
+                    push_execution(&mut head, execution);
                     // #s1107 (Hong's choice on #s1102): a wait of a second or more before the call
                     // ran, right after its time, muted. Classed, so the app shell draws it in its
                     // badge column, which a phone keeps while it hides the state pill; its word
@@ -6837,6 +6881,98 @@ mod tests {
     /// file its output is written into — its path, its reveal stamp and its name, which leads the
     /// note as the link — above the client's sentence, which still names the path; a portable
     /// export offers nothing, and a command run in the foreground has no note.
+    #[test]
+    fn a_background_commands_end_is_a_line_with_its_output_folded_under_it() {
+        const FILE: &str = "/private/tmp/skua/tasks/b1.output";
+        // The row a main session's mid-turn notice makes, read from a transcript.
+        let rows = |given: Value, summary: &str| {
+            let notice = format!("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>{summary}</summary>\n</task-notification>");
+            let lines = [
+                json!({"type":"user","cwd":"/w","timestamp":"2026-12-23T10:00:00.000Z","message":{"role":"user","content":"go"}}),
+                json!({"type":"attachment","timestamp":"2026-12-23T10:00:09.000Z","yieldCallId":"toolu_y","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":notice,"taskDelivery":given}}),
+            ];
+            let path = std::env::temp_dir().join(format!("cr-s1221-{}.jsonl", std::process::id()));
+            std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+            let blocks = crate::parse_session_as(Agent::CLAUDE, &path)
+                .unwrap()
+                .blocks();
+            let _ = std::fs::remove_file(&path);
+            blocks
+        };
+        let given = |code: i32, text: &str| {
+            json!({"taskId":"b1","status":"completed",
+                "statusMessage":format!("Exited with code {code}. Full output: {FILE}"),
+                "createdAt":"2026-12-23T10:00:00.000Z","lastUpdatedAt":"2026-12-23T10:00:02.500Z",
+                "result":{"content":[{"type":"text","text":text}],"isError":code != 0},"roundLayout":2})
+        };
+        let good = "Background command \"count the nests\" completed (exit code 0)";
+        let bad = "Background command \"count the nests\" failed with exit code 3";
+        let draw = |given: Value, summary: &str| {
+            let out = stream_from(&rows(given, summary), &FoldPolicy::none(), None);
+            assert_eq!(out.len(), 2, "{out:#?}");
+            out[1].clone()
+        };
+
+        let r = draw(given(0, "41 nests"), good);
+        assert_eq!(r["kind"], json!("tool"));
+        assert_eq!(r["fold"], json!(true));
+        assert_eq!(
+            r["head"],
+            json!({"name": "Background command", "target": "count the nests",
+                "chips": [{"x": "exit 0 · 2.50s"}]})
+        );
+        assert_eq!(r["body"], json!([pre_part("41 nests")]));
+        assert_eq!(
+            draw(given(3, "41 nests"), bad)["head"]["chips"],
+            json!([{"c": "fail", "x": "exit 3 · 2.50s"}]),
+            "a failure in the failure colour"
+        );
+        let r = draw(given(0, ""), good);
+        assert_eq!(r["body"], json!([]), "nothing printed, nothing under it");
+        assert!(r.get("fold").is_none(), "and nothing to open: {r}");
+
+        // Cut: said in the page's own words, the file offered as a link and named nowhere else.
+        let cut = given(
+            0,
+            &format!("[… earlier output omitted; full output: {FILE}]\nst 41: two eggs"),
+        );
+        let r = draw(cut.clone(), good);
+        assert_eq!(
+            r["body"][0],
+            json!({"p": "note", "x": "The start of the output was left out"})
+        );
+        assert_eq!(r["body"][1]["x"], json!("b1.output — the whole output"));
+        assert_eq!(r["body"][1]["file"]["path"], json!(FILE));
+        assert!(r["body"][1]["file"]["sig"].is_string(), "stamped: {r}");
+        assert_eq!(r["body"][2], pre_part("st 41: two eggs"));
+        assert_eq!(r["body"].as_array().unwrap().len(), 3);
+        let (jsonl, _) = build_jsonl(
+            &rows(cut, good),
+            &[],
+            &[],
+            &[],
+            &FoldPolicy::none(),
+            "/w",
+            false,
+            false,
+            None,
+            json!({ "t": "meta" }),
+        );
+        assert!(
+            jsonl.contains("The start of the output was left out") && !jsonl.contains(FILE),
+            "a page that offers nothing names no file: {jsonl}"
+        );
+
+        // A notice worded another way is its own line, whole under it, and the output after it.
+        let r = draw(given(0, "41 nests"), "Command \"count\" is done");
+        assert_eq!(r["head"]["name"], json!("Result"));
+        assert_eq!(r["head"]["target"], json!("Command \"count\" is done"));
+        assert_eq!(
+            r["body"],
+            json!([pre_part("Command \"count\" is done"), pre_part("41 nests")])
+        );
+    }
+
     #[test]
     fn a_background_commands_output_file_is_offered_above_its_sentence() {
         let path = "/private/tmp/claude-502/-w/s1/tasks/b1.output";

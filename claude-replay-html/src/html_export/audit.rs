@@ -29,7 +29,7 @@
 use crate::fold::FoldPolicy;
 use crate::model::{
     AgentStatus, AttachmentContent, AttachmentKind, Block, BlockKind, CompactTrigger, Hunk,
-    NoticeQuote, Relay, SubAgent,
+    NoticeQuote, Relay, SubAgent, TaskDelivery, ToolExecution, ToolStatus,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -197,11 +197,12 @@ pub const CLAIMS: &[KindClaim] = &[
     },
     KindClaim {
         kind: "tool",
-        parts: &["pre", "md", "think"],
+        parts: &["pre", "md", "think", "note"],
         why: "a bare `ToolResult`, the mark on a stopped reply (`SafetyStop`, #s378) and every \
               unrecognised `ToolUse` all end in `pre_part`; the mark on a withdrawn reply \
               (`Withdrawn`, #s500) folds that reply's thinking (`think`) and text (`md`) under \
-              it before its note",
+              it before its note; a background command's end (`TaskDelivery`, #s1221) says \
+              above its output that the start was left out (`note`)",
     },
 ];
 
@@ -305,6 +306,25 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                 category: Some("cyber".into()),
                 note: "Your response above was stopped by a safety classifier.".into(),
             },
+            // #s1221: a background command's end, its long output cut by the client.
+            Block::TaskDelivery(Box::new(TaskDelivery {
+                line: "Background command \"count the nests\" failed with exit code 3".into(),
+                description: Some("count the nests".into()),
+                execution: Some(ToolExecution {
+                    status: Some(ToolStatus::Failed),
+                    exit_code: Some(3),
+                    duration: None,
+                    outside_sandbox: false,
+                    hidden_failure: None,
+                    stop_timing_unknown: false,
+                    wait: None,
+                }),
+                output: Some("nest 41: empty\nnest 42: could not be read".into()),
+                cut: true,
+                full_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
+                mid_turn: true,
+                stated: None,
+            })),
             // #s500: a reply the client withdrew for a broken tool call — the line, the reply
             // folded under it as it was, then the client's note to the model.
             Block::Withdrawn {
@@ -804,6 +824,18 @@ pub fn audit_jsonl() -> String {
         "message":{"role":"assistant","content":[{"type":"tool_use","id":other,"name":"Frobnicate","input":{"target":"the corpus"}}]}}));
     push(json!({"type":"user","timestamp":stamp(),
         "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":other,"content":"frobnicated 23 cells\n"}]}}));
+    // tool / note, pre — the end of a command run in the background (#s1221), told between turns,
+    // whose long output the client cut: the line, that its start was left out, the file, the output.
+    push(
+        json!({"type":"user","timestamp":stamp(),"origin":{"kind":"task-notification"},
+        "taskDelivery":{"taskId":"b1","status":"completed",
+            "statusMessage":"Exited with code 3. Full output: /w/tasks/b1.output",
+            "createdAt":"2026-06-30T03:00:00.000Z","lastUpdatedAt":"2026-06-30T03:01:30.000Z",
+            "result":{"content":[{"type":"text",
+                "text":"[… earlier output omitted; full output: /w/tasks/b1.output]\nnest 42: could not be read"}],
+                "isError":true},"roundLayout":2},
+        "message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"count the nests\" failed with exit code 3</summary>\n</task-notification>"}}),
+    );
     // tool / pre — a reply the safety classifier stopped (#s378): its thinking, then the client's
     // note naming it, which folds to the mark (the line, the note as its body).
     push(json!({"type":"assistant","timestamp":stamp(),

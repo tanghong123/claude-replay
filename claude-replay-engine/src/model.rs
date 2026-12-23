@@ -679,6 +679,12 @@ pub enum Block {
     /// picked up MID-turn is one: one picked up between turns is a plain [`Block::ToolResult`],
     /// which closes a run a turn that ended in thought left open (#s920 review).
     TaskNotice(String),
+    /// The end of a command the agent ran in the background (#s1221), or whatever else ended the
+    /// wait of a Yield call (#s1222): one row where the notice arrived, holding the command's
+    /// output when the client recorded it. Mid-turn it is a row of the run it arrived in, as a
+    /// [`Block::TaskNotice`] is; between turns it is a line of its own ([`TaskDelivery::mid_turn`]).
+    /// A result in every other respect (the same kind and search class).
+    TaskDelivery(Box<TaskDelivery>),
     /// A reply the safety classifier STOPPED (#s378, Hong's choice on #s371): Claude Code keeps the
     /// stopped reply (in every case measured, its thinking alone; the withheld text never reaches
     /// the transcript), records the classifier's `stop_details.category` on it, and writes a note
@@ -1198,6 +1204,54 @@ pub const WITHDRAWN_LINE: &str = "Retried: the reply gave no usable tool call";
 /// on every surface that draws one.
 pub const CUT_OFF_NOTE: &str = "Cut off: interrupted mid-reply";
 
+/// The row of a [`Block::TaskDelivery`]: what a notice told the agent of a background command's
+/// end, and the output the client recorded beside it (#s1221, Claude Code 2.1.356's
+/// `taskDelivery`). A notice with no such record, or with one the adapter does not know, is its
+/// `line` alone.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskDelivery {
+    /// The notice's own line, and a Monitor's event under it: the row's head when there is no
+    /// `description`.
+    pub line: String,
+    /// The command's description, on one line. `None` where the notice is not worded as a
+    /// command's end is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// How it ended (Failed for any exit code but 0), its exit code and how long it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ToolExecution>,
+    /// What it printed, without its terminal styling. `None` when it printed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// The client kept only the end of a long output; its own line saying so is not in `output`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    /// The file holding the whole of a cut output. A path is offered, never drawn as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_output: Option<String>,
+    /// It arrived while the agent worked, so it is a row of the run of calls it arrived in.
+    pub mid_turn: bool,
+    /// The line `--json` states for it, the one it stated before this row existed. `None` for a
+    /// notice a main session picked up mid-turn, which had none: the stream is public, so such a
+    /// row adds no line to it ([`Block::is_unstated_row`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stated: Option<String>,
+}
+
+impl TaskDelivery {
+    /// What the row's head calls it, before the command's description.
+    pub const NAME: &'static str = "Background command";
+    /// What the row says of an output whose start the client left out.
+    pub const CUT: &'static str = "The start of the output was left out";
+
+    /// Whether anything is folded under the head. A command that printed nothing has nothing
+    /// there; a notice drawn as its own line keeps that line whole under it, as
+    /// [`Block::TaskNotice`] does.
+    pub fn opens(&self) -> bool {
+        self.description.is_none() || self.output.is_some() || self.cut
+    }
+}
+
 /// Classify a block. (An `Agent`/`Task` `ToolUse` never reaches here — the tokenizer turns
 /// it into a `SubAgent` — so it maps to the generic `Tool`, harmlessly.)
 pub fn block_kind(b: &Block) -> BlockKind {
@@ -1220,6 +1274,7 @@ pub fn block_kind(b: &Block) -> BlockKind {
         }
         Block::ToolResult(_)
         | Block::TaskNotice(_)
+        | Block::TaskDelivery(_)
         | Block::SafetyStop { .. }
         | Block::Withdrawn { .. } => ToolResult,
         Block::Attachment(_) => Attachment,
@@ -1319,6 +1374,20 @@ impl Block {
         )
     }
 
+    /// Is this a row about a background task, which a run of calls can hold and which is no call
+    /// (#s920, #s1221)? Every reader that counts a run's calls, or splits them from its rows,
+    /// asks this.
+    pub fn is_task_row(&self) -> bool {
+        matches!(self, Block::TaskNotice(_) | Block::TaskDelivery(_))
+    }
+
+    /// Is this a row the public stream says nothing of ([`TaskDelivery::stated`])? Before #s1221
+    /// there was no block here, so what looks back past one (a compaction's cause, a prompt's
+    /// files, a withdrawn reply) finds what it found then.
+    pub fn is_unstated_row(&self) -> bool {
+        matches!(self, Block::TaskDelivery(d) if d.stated.is_none())
+    }
+
     /// The sub-agents this block put back to work after they reported (#s912): a call's
     /// [`resumes`](Block::ToolUse), and those of the calls an activity run holds. The one
     /// definition the sub-agent index, the live header and the meta stream read, so an agent
@@ -1341,6 +1410,9 @@ impl Block {
 /// tools, results, thinking, commands, compaction dividers, and sub-agent spawn/completion
 /// blocks are.
 pub fn foldable(b: &Block) -> bool {
+    if let Block::TaskDelivery(d) = b {
+        return d.opens();
+    }
     matches!(
         b,
         Block::ToolUse { .. }
@@ -1412,21 +1484,19 @@ pub fn is_edit_tool(name: &str) -> bool {
 /// The calls a run holds: its rows less the task notices that joined it (#s920), which are no
 /// call. Every count of a session's or a sub-agent's tool calls reads a run through this.
 pub fn run_calls(tools: &[Block]) -> usize {
-    tools
-        .iter()
-        .filter(|t| !matches!(t, Block::TaskNotice(_)))
-        .count()
+    tools.iter().filter(|t| !t.is_task_row()).count()
 }
 
 /// Whether [`coalesce_spans`] takes `b` into an open run, or holds it for one: thinking, an
-/// activity call or a change, an attachment, and a sub-agent's task notice (#s920). Any other
-/// block ends the run. One definition, so a reader of shaped blocks (#s500,
+/// activity call or a change, an attachment, and a background task's row that came mid-turn
+/// (#s920, #s1221). Any other block ends the run. One definition, so a reader of shaped blocks (#s500,
 /// `block_json::write_blocks`) finds the run `coalesce_spans` made. Hidden, as the seam's other
 /// plumbing is: core's block stream reads it, and no adapter needs it.
 #[doc(hidden)]
 pub fn joins_span(b: &Block) -> bool {
     match b {
         Block::Thinking { .. } | Block::Attachment(_) | Block::TaskNotice(_) => true,
+        Block::TaskDelivery(d) => d.mid_turn,
         Block::ToolUse { name, .. } => is_activity_tool(name) || is_edit_tool(name),
         _ => false,
     }
@@ -1472,8 +1542,7 @@ pub fn coalesce_spans(blocks: Vec<Block>) -> Vec<Block> {
             && dur.is_none()
             && tools.iter().all(|t| match t {
                 Block::ToolUse { name, .. } => is_edit_tool(name),
-                Block::TaskNotice(_) => true,
-                _ => false,
+                t => t.is_task_row(),
             });
         if only_edits {
             out.append(tools);
@@ -1516,10 +1585,15 @@ pub fn coalesce_spans(blocks: Vec<Block>) -> Vec<Block> {
             // whose result carries an edit diff (`bashEditDiff`, #263), which #s20 had lifted out.
             // The run's line names it and carries its +N −N.
             Block::ToolUse { .. } if joins_span(&b) => tools.push(b),
-            // #s920: a sub-agent's task notice is a row of the run it arrived in, in its place
-            // among the calls; it opens no run, so with none open it is its own line.
-            Block::TaskNotice(_) if !texts.is_empty() || !tools.is_empty() => tools.push(b),
-            Block::TaskNotice(_) => out.push(b),
+            // #s920, #s1221: a background task's row is a row of the run it arrived in, in its
+            // place among the calls; it opens no run, so with none open it is its own line.
+            Block::TaskNotice(_) | Block::TaskDelivery(_) if joins_span(&b) => {
+                if texts.is_empty() && tools.is_empty() {
+                    out.push(b);
+                } else {
+                    tools.push(b);
+                }
+            }
             // #256: inside an open run it waits for the run; with no run open there is nothing
             // to wait for, and it emits exactly where it is. That second case is a pasted image
             // in a prompt, and it was always right.
@@ -1582,6 +1656,13 @@ mod tests {
             })
         };
         let notice = |t: &str| Block::TaskNotice(t.into());
+        let end = |t: &str, mid_turn: bool| {
+            Block::TaskDelivery(Box::new(TaskDelivery {
+                line: t.into(),
+                mid_turn,
+                ..TaskDelivery::default()
+            }))
+        };
         let streams = vec![
             vec![
                 Block::UserText("go".into()),
@@ -1639,6 +1720,23 @@ mod tests {
                 think("y", None),
                 notice("f"),
             ],
+            // #s1221: a background command's end the same, and one between turns, which closes
+            // the run a turn that ended in thought left open.
+            vec![
+                end("a", true),
+                think("x", Some(1)),
+                call("Bash"),
+                end("b", true),
+                img(),
+                call("Read"),
+                think("y", None),
+                end("c", false),
+                call("Read"),
+                Block::AssistantText("so".into()),
+                call("Edit"),
+                end("d", true),
+                call("Write"),
+            ],
         ];
         for stream in &streams {
             let whole = coalesce_spans(stream.clone());
@@ -1656,6 +1754,89 @@ mod tests {
                 joined.len() == 1 || matches!(b, Block::Attachment(_)),
                 "{b:?}: {alone:?} / {joined:?}"
             );
+        }
+    }
+
+    /// #s1221: a background command's end is a row of the run it came in mid-turn, and is no call
+    /// of it; between turns it ends the run before it. It opens where there is something under its
+    /// head: a command that printed nothing has nothing there.
+    #[test]
+    fn a_background_commands_end_is_no_call_and_opens_where_it_printed() {
+        let read = Block::ToolUse {
+            name: "Read".into(),
+            target: "nests.txt".into(),
+            diffs: Vec::new(),
+            output: None,
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: None,
+            own_file: None,
+        };
+        let end = |mid_turn: bool| TaskDelivery {
+            line: "Background command \"count\" completed (exit code 0)".into(),
+            description: Some("count".into()),
+            mid_turn,
+            ..TaskDelivery::default()
+        };
+        let row = |d: TaskDelivery| Block::TaskDelivery(Box::new(d));
+        let mid = coalesce_spans(vec![read.clone(), row(end(true)), read.clone()]);
+        let [Block::Thinking { tools, .. }] = mid.as_slice() else {
+            panic!("one run: {mid:#?}");
+        };
+        assert_eq!((tools.len(), run_calls(tools)), (3, 2));
+        assert_eq!(crate::summary::activities(tools), "read 1 file");
+        let own = coalesce_spans(vec![read.clone(), row(end(false)), read]);
+        assert!(
+            matches!(
+                own.as_slice(),
+                [
+                    Block::Thinking { .. },
+                    Block::TaskDelivery(_),
+                    Block::Thinking { .. }
+                ]
+            ),
+            "{own:#?}"
+        );
+        assert!(!row(end(true)).opens_turn());
+        assert_eq!(block_kind(&row(end(true))), BlockKind::ToolResult);
+        for (why, d, opens) in [
+            ("printed nothing", end(true), false),
+            (
+                "printed",
+                TaskDelivery {
+                    output: Some("41".into()),
+                    ..end(true)
+                },
+                true,
+            ),
+            (
+                "cut",
+                TaskDelivery {
+                    cut: true,
+                    ..end(true)
+                },
+                true,
+            ),
+            (
+                "a line of its own",
+                TaskDelivery {
+                    description: None,
+                    ..end(true)
+                },
+                true,
+            ),
+        ] {
+            assert_eq!(foldable(&row(d)), opens, "{why}");
         }
     }
 

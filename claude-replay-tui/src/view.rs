@@ -2820,6 +2820,19 @@ fn block_occurrences(b: &Block, needle: &str, whole: bool) -> usize {
         | Block::AssistantCutOff(t)
         | Block::ToolResult(t)
         | Block::TaskNotice(t) => count(t, needle),
+        // #s1221: the line a reader sees, and what folds under it.
+        Block::TaskDelivery(d) => {
+            let head = match &d.description {
+                Some(what) => count(crate::model::TaskDelivery::NAME, needle) + count(what, needle),
+                None => count(&d.line, needle),
+            };
+            let cut = d.cut.then_some(crate::model::TaskDelivery::CUT);
+            head + cut
+                .into_iter()
+                .chain(d.output.as_deref())
+                .map(|t| count(t, needle))
+                .sum::<usize>()
+        }
         // #s378: the line a reader sees, and the note folded under it.
         Block::SafetyStop { category, note } => {
             count(&crate::model::safety_stop_line(category.as_deref()), needle)
@@ -3256,6 +3269,109 @@ mod tests {
                 .any(|r| r.contains("⏺") && r.contains("Counting in the background.")),
             "the real answer keeps its mark: {rows:#?}"
         );
+    }
+
+    /// #s1221: a background command's end is a line under its call, with how it ended and its
+    /// time; the output is folded under it, and a command that printed nothing folds nothing.
+    /// Parsed through the public path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn a_background_commands_end_is_a_line_with_its_output_under_it() {
+        let given = |task: &str, code: i32, text: &str| {
+            format!(
+                r#""taskDelivery":{{"taskId":"{task}","status":"completed","statusMessage":"Exited with code {code}. Full output: /tmp/skua/{task}.output","createdAt":"2026-12-23T10:00:00.000Z","lastUpdatedAt":"2026-12-23T10:00:02.500Z","result":{{"content":[{{"type":"text","text":"{text}"}}],"isError":{}}},"roundLayout":2}}"#,
+                code != 0
+            )
+        };
+        let notice = |task: &str, how: &str| {
+            format!(
+                r#"<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"count {task}\" {how}</summary>\n</task-notification>"#
+            )
+        };
+        let mid = |task: &str, how: &str, given: String| {
+            format!(
+                r#"{{"type":"attachment","timestamp":"2026-12-23T10:00:03.000Z","attachment":{{"type":"queued_command","commandMode":"task-notification","prompt":"{}",{given}}}}}"#,
+                notice(task, how)
+            )
+        };
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-23T10:00:00.000Z","message":{"role":"user","content":"count the nests"}}"#.to_string(),
+            r#"{"type":"assistant","timestamp":"2026-12-23T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"/w/nests.md"}}]}}"#.to_string(),
+            r#"{"type":"user","timestamp":"2026-12-23T10:00:01.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r1","content":"1\tone"}]}}"#.to_string(),
+            mid("b1", "completed (exit code 0)", given("b1", 0, "[… earlier output omitted; full output: /tmp/skua/b1.output]\\nst 41: two eggs")),
+            r#"{"type":"assistant","timestamp":"2026-12-23T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"One is in."}]}}"#.to_string(),
+            format!(r#"{{"type":"user","timestamp":"2026-12-23T10:00:20.000Z","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"{}"}},{}}}"#, notice("b2", "failed with exit code 3"), given("b2", 3, "egg 7: cracked\\negg 8: whole")),
+            mid("b3", "completed (exit code 0)", given("b3", 0, "")),
+            r#"{"type":"assistant","timestamp":"2026-12-23T10:00:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"All are in."}]}}"#.to_string(),
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1221t-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let screen = |fold: FoldPolicy| {
+            let mut v = View::new(blocks.clone(), "s", false, fold);
+            let buf = draw(&mut v, 100, 40);
+            (0..buf.area.height)
+                .map(|y| row(&buf, y).trim_end().to_string())
+                .collect::<Vec<_>>()
+        };
+        let after = |rows: &[String], head: &str, n: usize| -> Vec<String> {
+            let at = rows
+                .iter()
+                .position(|r| r.contains(head))
+                .unwrap_or_else(|| panic!("{head}: {rows:#?}"));
+            rows[at..at + n]
+                .iter()
+                .map(|r| r.trim().trim_start_matches('▌').trim().to_string())
+                .collect()
+        };
+        let open = screen(FoldPolicy::none());
+        assert_eq!(
+            after(&open, "count b1", 3),
+            [
+                "⎿ Background command(count b1)  exit 0 · 2.50s",
+                "The start of the output was left out",
+                "st 41: two eggs",
+            ],
+            "{open:#?}"
+        );
+        assert!(
+            !open.iter().any(|r| r.contains("b1.output")),
+            "a file is never named as text: {open:#?}"
+        );
+        assert_eq!(
+            after(&open, "count b2", 3),
+            [
+                "⎿ Background command(count b2)  exit 3 · 2.50s",
+                "egg 7: cracked",
+                "egg 8: whole",
+            ],
+            "{open:#?}"
+        );
+        let shut = screen(FoldPolicy::default());
+        assert_eq!(
+            after(&shut, "count b2", 2)[1],
+            "⋯ 2 folded (space / click to expand)",
+            "{shut:#?}"
+        );
+        assert!(
+            !shut.iter().any(|r| r.contains("egg 7")),
+            "the output is folded: {shut:#?}"
+        );
+        assert_eq!(
+            after(&shut, "count b3", 2)[1],
+            "",
+            "nothing printed, nothing to open: {shut:#?}"
+        );
+        // A search finds the head's words, what the row says and the output, each once.
+        let end = blocks
+            .iter()
+            .find(|b| format!("{b:?}").contains("egg 7"))
+            .unwrap();
+        for word in ["background", "count b2", "egg 7"] {
+            assert_eq!(block_occurrences(end, word, false), 1, "{word}");
+        }
     }
 
     /// #s993 (Hong's choice on #s994): a Claude call's card head ends with its time, read from its

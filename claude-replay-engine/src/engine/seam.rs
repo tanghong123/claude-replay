@@ -42,6 +42,9 @@ pub use crate::discover::{
     ancestors_below, cache_home, home_dir, Candidate, CardMemo, CardOutcome, SessionCard,
     SNIPPET_CHARS,
 };
+/// A command's output without its terminal styling (#270), for an adapter that reads one from
+/// somewhere other than a tool result, which the fold strips itself (#s1221).
+pub use crate::engine::ansi::strip_ansi;
 pub use crate::engine::builder::SessionAccumulator;
 // #193: the bounded eliding line reader — the one scanner every consumer shares (adapters
 // hand out an `Elision` policy the way they hand out `Shaping`; third parties drive

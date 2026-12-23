@@ -2608,6 +2608,24 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // whose text lacks the advice, or a key beside either, reports, and then the card may
             // owe the reader what the text leaves out.
             TOOL_REFUSAL,
+            // #s1221 (client 2.1.356): the output of a command run in the background, beside the
+            // notice that it ended, which until then named only a file. Measured 2026-12-23 on
+            // denali over 3 days, about 1,370 of them: `{taskId, status, statusMessage, createdAt,
+            // lastUpdatedAt, result: {content, isError}, roundLayout}`. `taskId` is the command's
+            // (its `backgroundTaskId`, 6 of 6 checked). `status` is "completed" whatever the
+            // outcome, `statusMessage` "Exited with code N. Full output: <path>", `isError` exactly
+            // whether N is not 0, `content` one text block or none, `roundLayout` 2. The text is the
+            // output file's (1,285 of 1,318 equal, less its last line); a long one keeps its last
+            // 12,000 or so characters behind a line saying so (32). Each task comes once, in one of
+            // two carriers: this key, between turns, on about one in ten, and
+            // `attachment.taskDelivery` on a mid-turn pickup for the rest. READ, both
+            // (`pickup_told`): the notice is a row with the output, the exit code and the run time.
+            // Known here only as measured and beside its own notice (`delivery_reads`); the sweep
+            // walks no key inside an attachment, so one there that is not is reported as
+            // `text.envelope task_delivery` (`delivery_drift`), and neither is read: the row is the
+            // notice's own line. REVISIT: (1) another status, or a killed or timed-out command's;
+            // (2) a delivery for an agent or a Monitor; (3) a second text block.
+            TASK_DELIVERY,
             // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
             // result the client wrote itself when a call's input failed validation, so the call
             // never ran (`toolUseResult` a string opening "InputValidationError"), beside
@@ -3226,6 +3244,16 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // copied replies as well (the `assistant` arm), in branch transcripts only, so the
             // question of a fork stands.
             "forkedFrom",
+            // #s1222 (client 2.1.356): the id of the Yield call whose wait this pickup ended (the
+            // agent calls Yield to wait until its background work reports). Measured 2026-12-23 on
+            // denali: about 700, sub-agents included, every one a `queued_command` attachment of
+            // `commandMode` `task-notification`, none a typed prompt. READ (`pickup_told`) for one
+            // thing: a main session draws such a notice, unless it is an agent's report, which has
+            // its card, so the Yield card's "something arrived; it follows this line" is followed
+            // by it. The id itself is not used: the row stands where the record does. Known only
+            // there, a non-empty string (`yield_named`). REVISIT: the key on a typed prompt or
+            // another session's message, which this page draws already.
+            YIELD_CALL_ID,
         ],
     ),
     (
@@ -3445,6 +3473,11 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
         ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
         PLUGIN_ROW => plugin_row_as_measured(x, record),
+        TASK_DELIVERY => record
+            .pointer("/message/content")
+            .and_then(Value::as_str)
+            .is_some_and(|text| delivery_reads(record, true, text)),
+        YIELD_CALL_ID => yield_named(record),
         _ => true,
     }
 }
@@ -7834,25 +7867,39 @@ fn decode_record(
             // plain line that closes any run still open (#s920 review: a turn that ended with
             // thinking alone leaves one, and a notice joining it pulled the next turn's calls in);
             // only a notice picked up mid-turn joins its run (`NoteKind::TaskNotice`, below).
-            if let Some(found) = content.as_str().and_then(|s| sidechain_notices(v, true, s)) {
-                for el in found {
-                    if is_agent_notification(el) {
-                        msgs.push(completion_of(v, el));
-                    } else if let Some(text) = notice_line(el) {
-                        msgs.push(Message::SystemNote {
-                            text,
-                            kind: NoteKind::Plain,
-                        });
-                    }
+            // #s1221: a command's end with its output beside it is that line's row, here and in a
+            // main session.
+            let told = content.as_str().and_then(|s| pickup_told(v, true, s));
+            if let Some(told) = &told {
+                if let Some(name) = content.as_str().and_then(|s| delivery_drift(v, true, s)) {
+                    note_unknown_shape(v, UnknownAt::TextEnvelope, Some(name), &[]);
                 }
-                return;
+                if is_sidechain(v) {
+                    msgs.extend(told.iter().map(|t| t.message(v, NoteKind::Plain)));
+                    return;
+                }
             }
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
                     let m = retry_note(v, injected, s, refused_note(v, injected, m));
                     // #s997: recognised from `content`, drawn as the agent was sent it.
-                    msgs.push(drawn_as_sent(v, injected, m));
+                    match (drawn_as_sent(v, injected, m), told) {
+                        // #s1221: a main session drew this notice as one line, which `--json`
+                        // states. The row takes that line's place, and states it still.
+                        (
+                            Message::SystemNote {
+                                text,
+                                kind: NoteKind::Plain,
+                            },
+                            Some(told),
+                        ) => msgs.extend(
+                            rows_in_place_of(told, text)
+                                .into_iter()
+                                .map(Message::TaskDelivery),
+                        ),
+                        (m, _) => msgs.push(m),
+                    }
                 }
             } else if let Some(arr) = content.as_array() {
                 let fallback = (injected == Injected::No)
@@ -8033,6 +8080,11 @@ fn decode_record(
             {
                 msgs.push(Message::SandboxOn);
             }
+            let prompt = a.and_then(|a| a.get("prompt")).and_then(Value::as_str);
+            // #s1221: on any attachment, since only a pickup beside its own notice is read.
+            if let Some(name) = delivery_drift(v, false, prompt.unwrap_or_default()) {
+                note_unknown_shape(v, UnknownAt::TextEnvelope, Some(name), &[]);
+            }
             let is_prompt = a.and_then(|a| a.get("type")).and_then(|t| t.as_str())
                 == Some("queued_command")
                 && a.and_then(|a| a.get("commandMode"))
@@ -8134,27 +8186,16 @@ fn decode_record(
                 if !paths.is_empty() {
                     msgs.push(Message::ImagePaths { paths });
                 }
-            } else if let Some(found) = a
-                .and_then(|a| a.get("prompt"))
-                .and_then(Value::as_str)
-                .and_then(|p| sidechain_notices(v, false, p))
-            {
+            } else if let Some(told) = prompt.and_then(|p| pickup_told(v, false, p)) {
                 // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
                 // every one measured, 5,213 on denali): each agent's report a completion, each
                 // other notice its line, as between turns. #s920: here that line is a task notice,
                 // which joins the run of calls it sits in (`Block::TaskNotice`), since as a plain
                 // line it ended that run (measured on one sub-agent, 66 notices cut 11 runs into
-                // 36). A root's pickup still draws nothing.
-                for el in found {
-                    if is_agent_notification(el) {
-                        msgs.push(completion_of(v, el));
-                    } else if let Some(text) = notice_line(el) {
-                        msgs.push(Message::SystemNote {
-                            text,
-                            kind: NoteKind::TaskNotice,
-                        });
-                    }
-                }
+                // 36). #s1221, #s1222: a main session's pickup is a row too where the client
+                // recorded the command's output or the Yield the notice ended; any other still
+                // draws nothing.
+                msgs.extend(told.iter().map(|t| t.message(v, NoteKind::TaskNotice)));
             } else if let Some(note) = a.and_then(attachment_note) {
                 // A hook that FAILED or TIMED OUT (#236). Both arrive as attachments, but neither
                 // is an attachment in any useful sense — they are the run telling you a hook did
@@ -9512,7 +9553,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
         if let Some(names) = names_before.take() {
             named = out
                 .iter()
-                .rposition(|b| !matches!(b, Block::Attachment(_)))
+                .rposition(|b| !matches!(b, Block::Attachment(_)) && !b.is_unstated_row())
                 .filter(|&i| {
                     matches!(
                         out[i],
@@ -9833,10 +9874,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     trigger: CompactTrigger::Auto,
                     ..
                 }) = out.iter_mut().rev().find(|b| {
-                    !matches!(
-                        b,
-                        Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
-                    )
+                    !b.is_task_row() && !matches!(b, Block::Attachment(_) | Block::ToolResult(_))
                 }) {
                     if cause.is_none() {
                         *cause = why;
@@ -9980,21 +10018,20 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 }
                 // #s918 mirror: a sub-agent told of its tasks, between turns, so a plain line that
                 // closes any open run (#s920 review).
-                if let Some(found) = content
-                    .as_str()
-                    .and_then(|s| sidechain_notices(&v, true, s))
-                {
-                    for el in found {
-                        if is_agent_notification(el) {
-                            out.push(agent_done_of(el));
-                        } else if let Some(line) = notice_line(el) {
-                            out.push(Block::ToolResult(line));
-                        }
+                let told = content.as_str().and_then(|s| pickup_told(&v, true, s));
+                if is_sidechain(&v) {
+                    if let Some(told) = told {
+                        out.extend(told.into_iter().map(|t| match t {
+                            Told::Agent(el) => agent_done_of(el),
+                            Told::Line(line) => Block::ToolResult(line),
+                            Told::Row(row) => Block::TaskDelivery(row),
+                        }));
+                        continue;
                     }
-                    continue;
                 }
                 note_reply_drift(&v);
                 if let Some(s) = content.as_str() {
+                    let at = out.len();
                     if injection == Injected::CompactSummary {
                         push_compact_summary(s, &mut out);
                     } else if is_skill_body(s) && attach_skill_body(&mut out, last_skill, s) {
@@ -10037,11 +10074,21 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             {
                                 if let Some(lo) = withdrawn_run(&replies, &ids)
                                     .filter(|&lo| lo <= before)
-                                    .filter(|&lo| out[lo..before].iter().all(withdrawable))
+                                    .filter(|&lo| {
+                                        out[lo..before]
+                                            .iter()
+                                            .all(|b| withdrawable(b) || b.is_unstated_row())
+                                    })
                                 {
                                     if let Some(Block::ToolResult(note)) = out.pop() {
-                                        let reply = out[lo..].to_vec();
-                                        suppress.extend(lo..out.len());
+                                        let (at, reply): (Vec<usize>, Vec<Block>) = out
+                                            .iter()
+                                            .cloned()
+                                            .enumerate()
+                                            .skip(lo)
+                                            .filter(|(_, b)| !b.is_unstated_row())
+                                            .unzip();
+                                        suppress.extend(at);
                                         out.push(Block::Withdrawn { note, reply });
                                     }
                                 }
@@ -10049,6 +10096,13 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         }
                     } else {
                         push_user_string(s, &mut out, &mut queue, &mut suppress);
+                    }
+                    // #s1221 mirror: a main session's one line for a notice is its row, which
+                    // states that line.
+                    if let (Some(told), [Block::ToolResult(line)]) = (told, &out[at..]) {
+                        let rows = rows_in_place_of(told, line.clone());
+                        out.truncate(at);
+                        out.extend(rows.into_iter().map(Block::TaskDelivery));
                     }
                 } else if let Some(arr) = content.as_array() {
                     let fallback = (!injected)
@@ -10405,19 +10459,17 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             }
                         }
                     }
-                } else if let Some(found) = a
+                } else if let Some(told) = a
                     .and_then(|a| a.get("prompt"))
                     .and_then(Value::as_str)
-                    .and_then(|p| sidechain_notices(&v, false, p))
+                    .and_then(|p| pickup_told(&v, false, p))
                 {
-                    // #s918, #s920 mirror: a sub-agent's mid-turn pickup of its tasks' notices.
-                    for el in found {
-                        if is_agent_notification(el) {
-                            out.push(agent_done_of(el));
-                        } else if let Some(line) = notice_line(el) {
-                            out.push(Block::TaskNotice(line));
-                        }
-                    }
+                    // #s918, #s920, #s1221 mirror: a mid-turn pickup of tasks' notices.
+                    out.extend(told.into_iter().map(|t| match t {
+                        Told::Agent(el) => agent_done_of(el),
+                        Told::Line(line) => Block::TaskNotice(line),
+                        Told::Row(row) => Block::TaskDelivery(row),
+                    }));
                 } else if let Some(note) = a.and_then(attachment_note) {
                     // #236 mirror: a hook that failed, or one killed for running long.
                     out.push(Block::ToolResult(note));
@@ -10427,10 +10479,9 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     for mut att in files.iter().filter_map(restored_file) {
                         if att.kind == AttachmentKind::File {
                             att.given = named.as_ref().is_some_and(|(at, names)| {
-                                out[at + 1..]
-                                    .iter()
-                                    .all(|b| matches!(b, Block::Attachment(_)))
-                                    && names.iter().any(|n| att.named_by(n))
+                                out[at + 1..].iter().all(|b| {
+                                    matches!(b, Block::Attachment(_)) || b.is_unstated_row()
+                                }) && names.iter().any(|n| att.named_by(n))
                             });
                         }
                         out.push(Block::Attachment(att));
@@ -10445,7 +10496,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         att.given = named.as_ref().is_some_and(|(at, names)| {
                             out[at + 1..]
                                 .iter()
-                                .all(|b| matches!(b, Block::Attachment(_)))
+                                .all(|b| matches!(b, Block::Attachment(_)) || b.is_unstated_row())
                                 && names.iter().any(|n| att.named_by(n))
                         });
                     }
@@ -11667,6 +11718,308 @@ fn notification_elements(s: &str) -> Vec<&str> {
     out
 }
 
+/// Is this a sub-agent's own record?
+fn is_sidechain(v: &Value) -> bool {
+    v.get("isSidechain").and_then(Value::as_bool) == Some(true)
+}
+
+/// Is this record the client telling the agent of its background tasks: a `user` record of origin
+/// `task-notification`, between turns (`user_record`), or, mid-turn, a `queued_command` attachment
+/// of `commandMode` `task-notification`?
+fn is_task_pickup(v: &Value, user_record: bool) -> bool {
+    if user_record {
+        v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
+    } else {
+        v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
+            && v.pointer("/attachment/commandMode").and_then(Value::as_str)
+                == Some("task-notification")
+    }
+}
+
+/// What the client records beside the notice that a background command ended (#s1221), on a `user`
+/// record or inside an attachment; the census says what was measured.
+const TASK_DELIVERY: &str = "taskDelivery";
+
+/// How the client opens an output it kept only the end of, before the file's path and a `]`.
+const LEFT_OUT: &str = "[… earlier output omitted; full output: ";
+
+/// The Yield call a notice's arrival ended (#s1222), on the attachment record that brings it.
+const YIELD_CALL_ID: &str = "yieldCallId";
+
+/// Whether a record names the Yield its notice ended, as measured: a non-empty string on a
+/// mid-turn pickup of tasks' notices.
+fn yield_named(v: &Value) -> bool {
+    is_task_pickup(v, false)
+        && v.get(YIELD_CALL_ID)
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty())
+}
+
+/// A `taskDelivery` as measured (#s1221): what a background command's end left in the transcript.
+#[derive(Clone, Copy)]
+struct Delivery<'a> {
+    task: &'a str,
+    exit_code: i32,
+    ran: Option<ToolDuration>,
+    /// The file holding the whole output.
+    path: &'a str,
+    text: &'a str,
+}
+
+impl<'a> Delivery<'a> {
+    /// `None` unless it has every measured key and no other, each as measured: a delivery nobody
+    /// has looked at is news, and says nothing of how the command ended.
+    fn read(d: &'a Value) -> Option<Self> {
+        let only = |o: &serde_json::Map<String, Value>, keys: &[&str]| {
+            o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k))
+        };
+        let word = |k: &str| d.get(k).and_then(Value::as_str);
+        let time = |k: &str| word(k).and_then(epoch_secs);
+        let result = d.get("result")?;
+        let whole = only(
+            d.as_object()?,
+            &[
+                "taskId",
+                "status",
+                "statusMessage",
+                "createdAt",
+                "lastUpdatedAt",
+                "result",
+                "roundLayout",
+            ],
+        ) && only(result.as_object()?, &["content", "isError"])
+            && word("status") == Some("completed")
+            && d["roundLayout"] == Value::from(2);
+        let (code, path) = word("statusMessage")?
+            .strip_prefix("Exited with code ")?
+            .split_once(". Full output: ")?;
+        let exit_code: i32 = code.parse().ok()?;
+        let text = match result["content"].as_array()?.as_slice() {
+            [] => "",
+            [block] if only(block.as_object()?, &["type", "text"]) && block["type"] == "text" => {
+                block["text"].as_str()?
+            }
+            _ => return None,
+        };
+        (whole
+            && !path.is_empty()
+            && result["isError"] == Value::from(exit_code != 0)
+            && word("taskId").is_some_and(|id| !id.is_empty()))
+        .then_some(Delivery {
+            task: word("taskId")?,
+            exit_code,
+            ran: call_duration(Some(time("createdAt")?), Some(time("lastUpdatedAt")?)),
+            path,
+            text,
+        })
+    }
+
+    /// The one beside a pickup's notices, where that record carries one as measured.
+    fn beside(v: &'a Value, user_record: bool) -> Option<Self> {
+        Self::read(delivery_beside(v, user_record)?)
+    }
+
+    /// Is `el` this command's notice? The two name the task the same way.
+    fn is_of(&self, el: &str) -> bool {
+        !is_agent_notification(el) && tag_inner(el, "task-id").map(str::trim) == Some(self.task)
+    }
+
+    /// The end of a long output, which is what the client keeps of one, less the line of its own
+    /// it opens it with; `None` for an output it kept whole. That line is taken as the client's only
+    /// when it names the file `statusMessage` names: any other such line is something the command
+    /// printed, which stays in its output.
+    fn kept_end(&self) -> Option<&'a str> {
+        let rest = self
+            .text
+            .strip_prefix(LEFT_OUT)?
+            .strip_prefix(self.path)?
+            .strip_prefix(']')?;
+        rest.strip_prefix('\n')
+            .or_else(|| rest.is_empty().then_some(rest))
+    }
+
+    /// The row this makes of its notice, whose own line is `line`. A cut output's row says so in
+    /// its own words and offers the file as a link.
+    fn row(&self, el: &str, line: String, mid_turn: bool) -> Box<TaskDelivery> {
+        let kept = self.kept_end();
+        let output = strip_ansi(kept.unwrap_or(self.text));
+        // Where the notice gives another code than the delivery, neither is stated.
+        let said = command_ended(el);
+        let agreed = said
+            .as_ref()
+            .is_none_or(|(_, code)| *code == self.exit_code);
+        Box::new(TaskDelivery {
+            // A notice with more to say than its summary (an event) keeps its own line whole.
+            description: said
+                .filter(|_| agreed && tag_inner(el, "event").is_none())
+                .map(|(description, _)| description),
+            line,
+            execution: agreed.then(|| ToolExecution {
+                status: Some(if self.exit_code == 0 {
+                    ToolStatus::Completed
+                } else {
+                    ToolStatus::Failed
+                }),
+                exit_code: Some(self.exit_code),
+                duration: self.ran,
+                outside_sandbox: false,
+                hidden_failure: None,
+                stop_timing_unknown: false,
+                wait: None,
+            }),
+            output: (!output.trim().is_empty()).then(|| output.into_owned()),
+            cut: kept.is_some(),
+            full_output: kept.is_some().then(|| self.path.to_string()),
+            mid_turn,
+            stated: None,
+        })
+    }
+}
+
+/// The `taskDelivery` a pickup carries, whatever it holds.
+fn delivery_beside(v: &Value, user_record: bool) -> Option<&Value> {
+    if user_record {
+        v.get(TASK_DELIVERY)
+    } else {
+        v.pointer("/attachment/taskDelivery")
+    }
+}
+
+/// The description and the exit code a notice's summary gives of a background command's end, in
+/// the two wordings measured: `Background command "…" completed (exit code N)` and `Background
+/// command "…" failed with exit code N`. The description is put on one line, since a command given
+/// none is described by its own text. `None` for any other wording.
+fn command_ended(el: &str) -> Option<(String, i32)> {
+    let said = tag_inner(el, "summary")?
+        .trim()
+        .strip_prefix("Background command \"")?;
+    let (description, code) = said
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once("\" completed (exit code "))
+        .or_else(|| said.rsplit_once("\" failed with exit code "))?;
+    let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some((description, code.parse().ok()?)).filter(|(d, _)| !d.is_empty())
+}
+
+/// Whether a record's `taskDelivery` is one this adapter reads: as measured, on a pickup of tasks'
+/// notices (`text`), beside the notice of the same command.
+fn delivery_reads(v: &Value, user_record: bool, text: &str) -> bool {
+    is_task_pickup(v, user_record)
+        && Delivery::beside(v, user_record)
+            .is_some_and(|d| notification_elements(text).iter().any(|el| d.is_of(el)))
+}
+
+/// What the sweep should hear of a record's `taskDelivery` (#s1221), by the name it is reported
+/// under. `task_delivery`: one inside an attachment that this adapter does not read, which the key
+/// census cannot see there; on a `user` record that census reports it. `background_command_summary`:
+/// one read beside a notice worded otherwise than a command's end is, or giving another exit code,
+/// so its row is the notice's own line. `task_delivery_cut`: one read whose output opens as a cut
+/// one does and names another file, so its row holds that line as output.
+fn delivery_drift(v: &Value, user_record: bool, text: &str) -> Option<&'static str> {
+    delivery_beside(v, user_record)?;
+    if !delivery_reads(v, user_record, text) {
+        return (!user_record).then_some("task_delivery");
+    }
+    let d = Delivery::beside(v, user_record)?;
+    let worded = notification_elements(text)
+        .into_iter()
+        .filter(|el| d.is_of(el))
+        .all(|el| command_ended(el).is_some_and(|(_, code)| code == d.exit_code));
+    if !worded {
+        Some("background_command_summary")
+    } else if d.text.starts_with(LEFT_OUT) && d.kept_end().is_none() {
+        Some("task_delivery_cut")
+    } else {
+        None
+    }
+}
+
+/// What one notice of a pickup draws.
+enum Told<'a> {
+    /// An agent's report, the element whole: its completion.
+    Agent(&'a str),
+    /// The notice's own line.
+    Line(String),
+    /// A row of its own: a command's end with its output, or a main session's line.
+    Row(Box<TaskDelivery>),
+}
+
+impl Told<'_> {
+    /// The message for it; a line is a note of kind `line`.
+    fn message(&self, v: &Value, line: NoteKind) -> Message {
+        match self {
+            Told::Agent(el) => completion_of(v, el),
+            Told::Line(text) => Message::SystemNote {
+                text: text.clone(),
+                kind: line,
+            },
+            Told::Row(row) => Message::TaskDelivery(row.clone()),
+        }
+    }
+}
+
+/// What a pickup of tasks' notices draws, notice by notice, on both parse paths. `None` where the
+/// record is no pickup, or draws what it always did.
+///
+/// A SUB-AGENT is told of its tasks nowhere else ([`sidechain_notices`]), so each notice draws: an
+/// agent's report, a line, or, with the command's output recorded beside it (#s1221), that line's
+/// row, which `--json` states as the line it was.
+///
+/// A MAIN session is told by the queue too, and draws an agent's report from there: never here. Of
+/// the rest, between turns, one with a delivery this adapter reads is a row in place of the line
+/// already drawn ([`rows_in_place_of`]). Mid-turn, one with a `taskDelivery` or a `yieldCallId`
+/// (#s1222) is a row where nothing was drawn, so `--json` states nothing for it; one with neither
+/// still draws nothing, and an older transcript reads as it did.
+fn pickup_told<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<Vec<Told<'a>>> {
+    let side = is_sidechain(v);
+    let found = if side {
+        sidechain_notices(v, user_record, text)?
+    } else {
+        let shown = if user_record {
+            delivery_reads(v, true, text)
+        } else {
+            delivery_beside(v, false).is_some() || yield_named(v)
+        };
+        if !shown || !is_task_pickup(v, user_record) {
+            return None;
+        }
+        notification_elements(text)
+    };
+    let delivery = Delivery::beside(v, user_record);
+    let told = found.into_iter().filter_map(|el| {
+        if is_agent_notification(el) {
+            return side.then_some(Told::Agent(el));
+        }
+        let line = notice_line(el)?;
+        let mut row = match delivery.filter(|d| d.is_of(el)) {
+            Some(d) => d.row(el, line, !user_record),
+            None if side => return Some(Told::Line(line)),
+            None => Box::new(TaskDelivery {
+                line,
+                mid_turn: !user_record,
+                ..TaskDelivery::default()
+            }),
+        };
+        row.stated = side.then(|| row.line.clone());
+        Some(Told::Row(row))
+    });
+    Some(told.collect())
+}
+
+/// A main session's rows for a notice between turns, in place of `line`, the one line it drew
+/// (#s1221): the first of them states that line, so `--json` is what it was.
+fn rows_in_place_of(told: Vec<Told<'_>>, line: String) -> Vec<Box<TaskDelivery>> {
+    let rows = told.into_iter().filter_map(|t| match t {
+        Told::Row(row) => Some(row),
+        Told::Agent(_) | Told::Line(_) => None,
+    });
+    let mut rows: Vec<_> = rows.collect();
+    if let Some(first) = rows.first_mut() {
+        first.stated = Some(line);
+    }
+    rows
+}
+
 /// #s918: the notices a SUB-AGENT is handed of its own tasks, read where the client writes them.
 /// A root session is told of a background agent's end by the queue's `enqueue`, which the fold
 /// makes the completion; a sub-agent's transcript has no queue record at all, and is told only by
@@ -11677,25 +12030,17 @@ fn notification_elements(s: &str) -> Vec<&str> {
 /// its pickup, and no root record carrying one a sidechain record. So a SIDECHAIN pickup, and only
 /// one, is read here: `None` elsewhere, or where its text holds no whole element.
 fn sidechain_notices<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<Vec<&'a str>> {
-    if v.get("isSidechain").and_then(Value::as_bool) != Some(true) {
+    if !is_sidechain(v) || !is_task_pickup(v, user_record) {
         return None;
     }
-    let pickup = if user_record {
-        v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
-    } else {
-        v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
-            && v.pointer("/attachment/commandMode").and_then(Value::as_str)
-                == Some("task-notification")
-    };
     let found = notification_elements(text);
-    (pickup && !found.is_empty()).then_some(found)
+    (!found.is_empty()).then_some(found)
 }
 
 /// What a sub-agent's page draws for a notice other than an agent's report: its summary, else its
 /// status, and under it a Monitor's `<event>` (what woke the agent: 3,954 on denali, 65 characters
 /// at the median, 3,021 and 49 lines at most), with no markup and none of the client's words to
-/// the model. A root draws none of these: its pickup is the queued text itself, which the queue's
-/// own pop hides. Before #s918 a sub-agent page drew the client's whole text.
+/// the model. A root draws these only as [`pickup_told`] says. Before #s918 a sub-agent page drew the client's whole text.
 fn notice_line(el: &str) -> Option<String> {
     let head = tag_inner(el, "summary")
         .or_else(|| tag_inner(el, "status"))
@@ -14806,6 +15151,588 @@ mod tests {
             ],
             "{blocks:#?}"
         );
+    }
+
+    /// #s1221, #s1222: a background command's end with the output the client recorded beside its
+    /// notice, and what else ended a Yield's wait (Claude Code 2.1.356). Every fixture is written
+    /// by hand from the shapes measured on denali, 2026-12-23. The blocks are read through their
+    /// serialized form, which names no variant, so these cases also run on the code before it.
+    mod background_ends {
+        use super::*;
+        use serde_json::json;
+
+        const FILE: &str = "/tmp/skua/tasks/b1.output";
+
+        fn at(s: u32) -> String {
+            format!("2026-12-23T10:{:02}:{:02}.000Z", s / 60, s % 60)
+        }
+
+        /// One notice, as the client words it.
+        fn told(task: &str, summary: &str) -> String {
+            format!("<task-notification>\n<task-id>{task}</task-id>\n<tool-use-id>toolu_{task}</tool-use-id>\n<output-file>/tmp/skua/tasks/{task}.output</output-file>\n<status>completed</status>\n<summary>{summary}</summary>\n</task-notification>")
+        }
+
+        fn ended(task: &str, what: &str, code: i32) -> String {
+            let how = if code == 0 {
+                "completed (exit code 0)".to_string()
+            } else {
+                format!("failed with exit code {code}")
+            };
+            told(task, &format!("Background command \"{what}\" {how}"))
+        }
+
+        /// What the client records beside it: 90 s, unless `text` is empty the one block of it.
+        fn delivery(task: &str, code: i32, text: &str) -> Value {
+            let content = if text.is_empty() {
+                json!([])
+            } else {
+                json!([{"type": "text", "text": text}])
+            };
+            json!({"taskId": task, "status": "completed",
+                "statusMessage": format!("Exited with code {code}. Full output: /tmp/skua/tasks/{task}.output"),
+                "createdAt": "2026-12-23T09:58:30.000Z", "lastUpdatedAt": "2026-12-23T10:00:00.000Z",
+                "result": {"content": content, "isError": code != 0}, "roundLayout": 2})
+        }
+
+        fn asked(text: &str, s: u32) -> Value {
+            json!({"type": "user", "timestamp": at(s), "message": {"role": "user", "content": text}})
+        }
+
+        fn said(text: &str, s: u32) -> Value {
+            json!({"type": "assistant", "timestamp": at(s), "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+        }
+
+        fn call(id: &str, name: &str, input: Value, out: &str, s: u32) -> [Value; 2] {
+            [
+                json!({"type": "assistant", "timestamp": at(s), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}),
+                json!({"type": "user", "timestamp": at(s + 1), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": out}]}}),
+            ]
+        }
+
+        fn read(id: &str, s: u32) -> [Value; 2] {
+            call(
+                id,
+                "Read",
+                json!({"file_path": "/tmp/skua/nests.txt"}),
+                "3",
+                s,
+            )
+        }
+
+        /// The mid-turn pickup.
+        fn pickup(el: &str, given: Option<Value>, yielded: Option<&str>, s: u32) -> Value {
+            let mut v = json!({"type": "attachment", "timestamp": at(s), "version": "2.1.356", "sessionId": "s-s1221",
+                "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": el}});
+            if let Some(d) = given {
+                v["attachment"][TASK_DELIVERY] = d;
+            }
+            if let Some(id) = yielded {
+                v[YIELD_CALL_ID] = id.into();
+            }
+            v
+        }
+
+        /// The one between turns.
+        fn between(el: &str, given: Option<Value>, s: u32) -> Value {
+            let mut v = json!({"type": "user", "timestamp": at(s), "version": "2.1.356", "sessionId": "s-s1221",
+                "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": el}});
+            if let Some(d) = given {
+                v[TASK_DELIVERY] = d;
+            }
+            v
+        }
+
+        fn jsonl(records: &[Value], side: bool) -> String {
+            records
+                .iter()
+                .map(|r| {
+                    let mut r = r.clone();
+                    if side {
+                        r["isSidechain"] = true.into();
+                        r["agentId"] = "a1221".into();
+                    }
+                    r.to_string() + "\n"
+                })
+                .collect()
+        }
+
+        /// One block as words: a run as its rows in brackets, and a delivery as every field it has.
+        fn words(b: &Block) -> String {
+            let v = serde_json::to_value(b).unwrap();
+            let Some((tag, v)) = v.as_object().and_then(|o| o.iter().next()) else {
+                return v.to_string();
+            };
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+            match (tag.as_str(), b) {
+                (_, Block::Thinking { tools, .. }) => format!(
+                    "[{}]",
+                    tools.iter().map(words).collect::<Vec<_>>().join(" | ")
+                ),
+                ("TaskDelivery", _) => {
+                    let mut parts = vec![format!(
+                        "end {}",
+                        v.get("description")
+                            .map_or_else(|| format!("line {}", text(&v["line"])), text)
+                    )];
+                    if let Some(e) = v.get("execution") {
+                        parts.push(format!(
+                            "{} {} in {}s",
+                            text(&e["status"]),
+                            e["exit_code"],
+                            e["duration"]["secs"]
+                        ));
+                    }
+                    parts.extend(v.get("output").map(|o| format!("printed {o}")));
+                    parts.extend(v.get("cut").map(|_| "cut".to_string()));
+                    parts.extend(v.get("full_output").map(|p| format!("whole in {p}")));
+                    if v["mid_turn"] == json!(false) {
+                        parts.push("between turns".into());
+                    }
+                    parts.extend(v.get("stated").map(|t| format!("stated {t}")));
+                    parts.join(", ")
+                }
+                ("ToolUse", _) => text(&v["name"]),
+                ("AgentDone", _) => format!("report {}", text(&v["agent_id"])),
+                ("Compaction", _) => format!("compaction {}", v["cause"]),
+                ("Attachment", _) => format!("file {} given {}", text(&v["name"]), v["given"]),
+                ("Withdrawn", Block::Withdrawn { reply, .. }) => format!(
+                    "withdrawn ({})",
+                    reply.iter().map(words).collect::<Vec<_>>().join(" ")
+                ),
+                _ => format!("{tag} {}", text(v)),
+            }
+        }
+
+        fn shape(records: &[Value], side: bool) -> Vec<String> {
+            both_paths(&jsonl(records, side))
+                .iter()
+                .map(words)
+                .collect()
+        }
+
+        /// One notice picked up mid-turn after a call, as the row it makes; empty for none.
+        fn row_of(el: &str, given: Option<Value>, yielded: Option<&str>) -> String {
+            let mut records = vec![asked("go", 0)];
+            records.extend(read("toolu_r1", 1));
+            records.push(pickup(el, given, yielded, 3));
+            let shape = shape(&records, false);
+            assert_eq!(shape[0], "UserText go");
+            let run = shape[1].strip_prefix("[Read").expect("the run");
+            run.trim_end_matches(']')
+                .trim_start_matches(" | ")
+                .to_string()
+        }
+
+        /// Both carriers, in a main session and in a sub-agent's: mid-turn a row of the run it
+        /// came in, between turns a line of its own that ends a run still open. What `--json`
+        /// stated for a notice before stays on the row, and a main session's mid-turn row, which
+        /// had no line, has none.
+        #[test]
+        fn a_background_commands_end_is_a_row_with_its_output() {
+            let mut records = vec![asked("count the nests", 0)];
+            records.extend(call(
+                "toolu_b1",
+                "Bash",
+                json!({"command": "count", "run_in_background": true}),
+                "started",
+                1,
+            ));
+            records.push(pickup(
+                &ended("b1", "count the nests", 0),
+                Some(delivery("b1", 0, "\u{1b}[32mnest 41\u{1b}[0m: two eggs\n")),
+                None,
+                3,
+            ));
+            records.extend(read("toolu_r1", 4));
+            // The turn ends in thought, which leaves its run open (#s920 review).
+            records.push(json!({"type": "assistant", "timestamp": at(6), "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "wait"}]}}));
+            records.push(between(
+                &ended("b2", "check the eggs", 3),
+                Some(delivery("b2", 3, "egg 7: cracked")),
+                30,
+            ));
+            records.extend(read("toolu_r2", 31));
+            records.push(said("Two eggs.", 33));
+
+            let line = |what: &str| format!("Background command \\\"{what}\\\"");
+            let mid = "end count the nests, Completed 0 in 90s, printed \"nest 41: two eggs\\n\"";
+            let own =
+                "end check the eggs, Failed 3 in 90s, printed \"egg 7: cracked\", between turns";
+            let own = format!(
+                "{own}, stated \"{} failed with exit code 3\"",
+                line("check the eggs")
+            );
+            assert_eq!(
+                shape(&records, false),
+                [
+                    "UserText count the nests".to_string(),
+                    format!("[Bash | {mid} | Read]"),
+                    own.clone(),
+                    "[Read]".to_string(),
+                    "AssistantText Two eggs.".to_string(),
+                ],
+                "a main session"
+            );
+            assert_eq!(
+                shape(&records, true),
+                [
+                    "UserText count the nests".to_string(),
+                    format!(
+                        "[Bash | {mid}, stated \"{} completed (exit code 0)\" | Read]",
+                        line("count the nests")
+                    ),
+                    own,
+                    "[Read]".to_string(),
+                    "AssistantText Two eggs.".to_string(),
+                ],
+                "a sub-agent"
+            );
+        }
+
+        /// A main session is told of each task three times: the queue's `enqueue`, its `remove`
+        /// and the pickup. A command's end is drawn once, from the pickup, and an agent's report
+        /// once, from the `enqueue`, though its pickup names the Yield it ended.
+        #[test]
+        fn each_of_a_main_sessions_notices_is_drawn_once() {
+            let queue = |op: &str, el: &str, s: u32| json!({"type": "queue-operation", "operation": op, "timestamp": at(s), "content": el});
+            let agent = "<task-notification>\n<task-id>a7</task-id>\n<tool-use-id>toolu_a7</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>";
+            let command = ended("b1", "count the nests", 0);
+            let mut records = vec![asked("go", 0)];
+            records.extend(call("toolu_y1", "Yield", json!({}), "Resumed.", 1));
+            for (el, given, s) in [
+                (command.as_str(), Some(delivery("b1", 0, "41 nests")), 3),
+                (agent, None, 6),
+            ] {
+                records.push(queue("enqueue", el, s));
+                records.push(queue("remove", el, s + 1));
+                records.push(pickup(el, given, Some("toolu_y1"), s + 2));
+            }
+            records.push(said("Both are in.", 9));
+            assert_eq!(
+                shape(&records, false),
+                [
+                    "UserText go",
+                    "Yield",
+                    "end count the nests, Completed 0 in 90s, printed \"41 nests\"",
+                    "report a7",
+                    "AssistantText Both are in.",
+                ]
+            );
+        }
+
+        /// Of a main session's mid-turn notices, only one with a delivery or a Yield draws. A Yield
+        /// that ended on anything else than a command draws the notice's own line, its event under
+        /// it. The rest draw nothing, as in every transcript older than these keys.
+        #[test]
+        fn a_main_session_draws_only_a_notice_with_a_delivery_or_a_yield() {
+            let event = "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: \"watch the colony\"</summary>\n<event>nest 4 hatched\nnest 5 empty</event>\n</task-notification>";
+            assert_eq!(row_of(&ended("b1", "count", 0), None, None), "");
+            assert_eq!(row_of(event, None, None), "");
+            assert_eq!(row_of(event, None, Some("")), "", "an id of no letters");
+            assert_eq!(
+                row_of(event, None, Some("toolu_y1")),
+                "end line Monitor event: \"watch the colony\"\nnest 4 hatched\nnest 5 empty"
+            );
+            assert_eq!(
+                row_of(&ended("b1", "count", 0), None, Some("toolu_y1")),
+                "end line Background command \"count\" completed (exit code 0)"
+            );
+            // Between turns, a notice with no delivery is the line it always was.
+            assert_eq!(
+                shape(
+                    &[
+                        asked("go", 0),
+                        between(&ended("b1", "count", 0), None, 5),
+                        said("ok", 6)
+                    ],
+                    false
+                )[1],
+                "ToolResult Background command \"count\" completed (exit code 0)"
+            );
+        }
+
+        /// A long output keeps its end: the client's line about it goes, the row says it was cut
+        /// and holds the file's path. The same words naming another file are the command's own.
+        #[test]
+        fn a_cut_output_loses_the_clients_line_and_keeps_the_file() {
+            let el = ended("b1", "count", 0);
+            let mark = |path: &str| format!("[… earlier output omitted; full output: {path}]");
+            let row = |text: String| row_of(&el, Some(delivery("b1", 0, &text)), None);
+            let head = "end count, Completed 0 in 90s";
+            assert_eq!(
+                row(format!("{}\n\nst 41: two eggs", mark(FILE))),
+                format!("{head}, printed \"\\nst 41: two eggs\", cut, whole in \"{FILE}\"")
+            );
+            assert_eq!(
+                row(mark(FILE)),
+                format!("{head}, cut, whole in \"{FILE}\""),
+                "nothing after the line"
+            );
+            for kept in [
+                format!("{}\nnest 41", mark("/tmp/skua/tasks/b2.output")),
+                format!("{} nest 41", mark(FILE)),
+                format!("nest 40\n{}\nnest 41", mark(FILE)),
+            ] {
+                assert_eq!(
+                    row(kept.clone()),
+                    format!("{head}, printed {}", Value::from(kept)),
+                    "the command's own words"
+                );
+            }
+            assert_eq!(row(String::new()), head, "a command that printed nothing");
+            assert_eq!(row(" \n\u{1b}[0m\n".into()), head, "nor anything to see");
+        }
+
+        /// The head's words come from the notice. One worded otherwise is its own line, with the
+        /// output still under it; one that gives another exit code than the delivery states
+        /// neither. A command with no description is described by its own text, put on one line.
+        #[test]
+        fn a_notice_worded_otherwise_is_its_own_line() {
+            let row = |el: &str, code: i32| row_of(el, Some(delivery("b1", code, "41")), None);
+            assert_eq!(
+                row(&ended("b1", "cd nests &&\n  ls \"a (b)\"", 2), 2),
+                "end cd nests && ls \"a (b)\", Failed 2 in 90s, printed \"41\""
+            );
+            assert_eq!(
+                row(
+                    &told("b1", "Background command \"grep\" completed (exit code 1)"),
+                    1
+                ),
+                "end grep, Failed 1 in 90s, printed \"41\""
+            );
+            assert_eq!(
+                row(&told("b1", "Command \"count\" is done"), 0),
+                "end line Command \"count\" is done, Completed 0 in 90s, printed \"41\""
+            );
+            assert_eq!(
+                row(&ended("b1", "count", 0), 4),
+                "end line Background command \"count\" completed (exit code 0), printed \"41\""
+            );
+        }
+
+        /// Every way a delivery can differ from what was measured, one at a time.
+        fn odd_deliveries() -> Vec<(&'static str, Value)> {
+            let with = |path: &str, x: Value| {
+                let mut d = delivery("b1", 3, "41 nests");
+                *d.pointer_mut(path).unwrap() = x;
+                d
+            };
+            let plus = |path: &str, k: &str| {
+                let mut d = delivery("b1", 3, "41 nests");
+                d.pointer_mut(path).unwrap()[k] = 1.into();
+                d
+            };
+            let less = |path: &str, k: &str| {
+                let mut d = delivery("b1", 3, "41 nests");
+                let o = d.pointer_mut(path).unwrap().as_object_mut().unwrap();
+                assert!(o.remove(k).is_some());
+                d
+            };
+            let words = |w: &str| with("/statusMessage", w.into());
+            vec![
+                ("another status", with("/status", "failed".into())),
+                ("another layout", with("/roundLayout", 3.into())),
+                ("another task", with("/taskId", "b9".into())),
+                ("a task that is no string", with("/taskId", 9.into())),
+                ("a time that is no time", with("/createdAt", "soon".into())),
+                ("no end", with("/lastUpdatedAt", Value::Null)),
+                ("a signal", words("Killed by signal 9. Full output: /tmp/x")),
+                ("no path", words("Exited with code 3. Full output: ")),
+                ("no code", words("Exited with code x. Full output: /tmp/x")),
+                ("other words", words("Exited with code 3.")),
+                (
+                    "an error flag that denies the code",
+                    with("/result/isError", false.into()),
+                ),
+                (
+                    "an error flag that is no flag",
+                    with("/result/isError", 1.into()),
+                ),
+                ("a text alone", with("/result/content", "41 nests".into())),
+                (
+                    "two blocks",
+                    with(
+                        "/result/content",
+                        json!([{"type": "text", "text": "41"}, {"type": "text", "text": "42"}]),
+                    ),
+                ),
+                (
+                    "a picture",
+                    with("/result/content", json!([{"type": "image", "text": "41"}])),
+                ),
+                ("another key", plus("", "signal")),
+                ("another key in its result", plus("/result", "signal")),
+                ("another key in its text", plus("/result/content/0", "of")),
+                ("no layout", less("", "roundLayout")),
+                ("no error flag", less("/result", "isError")),
+                ("not an object", Value::from("done")),
+                ("nothing", Value::Null),
+            ]
+        }
+
+        /// A delivery not as measured says nothing of how the command ended: the row is the
+        /// notice's line alone mid-turn, and between turns the line it always was.
+        #[test]
+        fn a_delivery_not_as_measured_invents_nothing() {
+            let el = ended("b1", "count", 3);
+            let line = "Background command \"count\" failed with exit code 3";
+            for (why, odd) in odd_deliveries() {
+                assert_eq!(
+                    row_of(&el, Some(odd.clone()), None),
+                    format!("end line {line}"),
+                    "{why}"
+                );
+                assert_eq!(
+                    shape(&[asked("go", 0), between(&el, Some(odd), 5)], false)[1],
+                    format!("ToolResult {line}"),
+                    "{why}"
+                );
+            }
+        }
+
+        /// What looks back past the blocks before it finds, with a main session's mid-turn row
+        /// among them, what it found when nothing was drawn there: a compaction's cause, the file
+        /// a prompt gave, a reply the client withdrew.
+        #[test]
+        fn what_looks_back_past_a_main_sessions_row_finds_what_it_did() {
+            let file = |s: u32| json!({"type": "attachment", "timestamp": at(s), "attachment": {"type": "file", "filename": "/w/a.md", "displayPath": "a.md", "content": {"type": "text", "file": {"filePath": "/w/a.md", "content": "x"}}}});
+            let thought = |id: &str, text: &str, s: u32| json!({"type": "assistant", "uuid": id, "timestamp": at(s), "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": text}]}});
+            let cases = [
+                (
+                    "compaction",
+                    vec![
+                        json!({"type": "system", "subtype": "compact_boundary", "timestamp": at(1), "compactMetadata": {"trigger": "auto", "preTokens": 9, "postTokens": 1}}),
+                        json!({"type": "user", "isCompactSummary": true, "timestamp": at(2), "message": {"role": "user", "content": "summary"}}),
+                    ],
+                    vec![
+                        json!({"type": "system", "subtype": "informational", "level": "notice", "isMeta": false, "tag": "compacted_while_away", "timestamp": at(5), "content": "Compacted while idle"}),
+                    ],
+                    "compaction \"while_away\"",
+                ),
+                (
+                    "a prompt's file",
+                    vec![asked("read @a.md", 1)],
+                    vec![file(5)],
+                    "file a.md given true",
+                ),
+                (
+                    "a withdrawn reply",
+                    vec![asked("go", 0), thought("r1", "one", 1)],
+                    vec![
+                        thought("r2", "two", 5),
+                        json!({"type": "user", "uuid": "u2", "timestamp": at(6), "isMeta": true, "turnCompanion": true, "retractedMessageUuids": ["r1", "r2"], "message": {"role": "user", "content": "The previous response failed."}}),
+                    ],
+                    "withdrawn (AssistantText one AssistantText two)",
+                ),
+            ];
+            let row = pickup(
+                &ended("b1", "count", 0),
+                Some(delivery("b1", 0, "41")),
+                None,
+                4,
+            );
+            for (why, before, after, want) in cases {
+                let without = shape(&[before.clone(), after.clone()].concat(), false);
+                assert!(
+                    without.iter().any(|b| b.starts_with(want)),
+                    "premise: {why}: {without:?}"
+                );
+                let mut with = shape(&[before, vec![row.clone()], after].concat(), false);
+                let rows = with.len();
+                with.retain(|b| !b.starts_with("end count"));
+                assert_eq!(with.len() + 1, rows, "{why}: the row is there, once");
+                assert_eq!(with, without, "{why}");
+            }
+        }
+
+        /// #s1221: `taskDelivery` on a `user` record is known only as measured, beside the notice
+        /// of the same command, between turns; and inside an attachment, which the census does not
+        /// see into, `delivery_drift` names what is not. A notice worded otherwise, and a cut
+        /// naming another file, are named too, on both.
+        #[test]
+        fn a_task_delivery_is_known_only_as_measured() {
+            let el = ended("b1", "count", 3);
+            let key = |v: &Value| unknown_record_keys(v, "user", &[]).join(" ");
+            let inside = |v: &Value| {
+                delivery_drift(v, false, v["attachment"]["prompt"].as_str().unwrap_or(""))
+            };
+            for (code, text) in [(0, "41"), (3, ""), (-1, "41")] {
+                let (el, d) = (ended("b1", "count", code), delivery("b1", code, text));
+                assert_eq!(key(&between(&el, Some(d.clone()), 5)), "", "{code}");
+                assert_eq!(inside(&pickup(&el, Some(d), None, 5)), None, "{code}");
+            }
+            for (why, odd) in odd_deliveries() {
+                assert_eq!(
+                    key(&between(&el, Some(odd.clone()), 5)),
+                    TASK_DELIVERY,
+                    "{why}"
+                );
+                assert_eq!(
+                    inside(&pickup(&el, Some(odd), None, 5)),
+                    Some("task_delivery"),
+                    "{why}"
+                );
+            }
+            let good = || Some(delivery("b1", 3, "41"));
+            let mut typed = between(&el, good(), 5);
+            typed["origin"]["kind"] = "human".into();
+            assert_eq!(key(&typed), TASK_DELIVERY, "on a person's prompt");
+            let mut parts = between(&el, good(), 5);
+            parts["message"]["content"] = json!([{"type": "text", "text": el}]);
+            assert_eq!(key(&parts), TASK_DELIVERY, "beside text in parts");
+            let mut typed = pickup(&el, good(), None, 5);
+            typed["attachment"]["commandMode"] = "prompt".into();
+            assert_eq!(inside(&typed), Some("task_delivery"), "on a typed prompt");
+            let agent = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n</task-notification>";
+            assert_eq!(
+                inside(&pickup(agent, good(), None, 5)),
+                Some("task_delivery"),
+                "beside an agent's report"
+            );
+
+            let cut = "[… earlier output omitted; full output: /tmp/skua/tasks/b2.output]\n41";
+            for (el, text, want) in [
+                (
+                    told("b1", "Command \"count\" is done"),
+                    "41",
+                    "background_command_summary",
+                ),
+                (ended("b1", "count", 4), "41", "background_command_summary"),
+                (ended("b1", "count", 3), cut, "task_delivery_cut"),
+            ] {
+                let d = delivery("b1", 3, text);
+                assert_eq!(
+                    delivery_drift(&between(&el, Some(d.clone()), 5), true, &el),
+                    Some(want)
+                );
+                assert_eq!(inside(&pickup(&el, Some(d), None, 5)), Some(want));
+            }
+        }
+
+        /// #s1222: `yieldCallId` is known as a non-empty string on a mid-turn pickup of tasks'
+        /// notices, whatever the notice, and nowhere else.
+        #[test]
+        fn a_yield_call_id_is_known_only_on_a_task_notice() {
+            let good = || pickup(&ended("b1", "count", 0), None, Some("toolu_y1"), 5);
+            let keys = |v: &Value, ty: &str| unknown_record_keys(v, ty, &[]).join(" ");
+            assert_eq!(keys(&good(), "attachment"), "");
+            for odd in [json!(""), json!(7), Value::Null, json!(["toolu_y1"])] {
+                let mut v = good();
+                v[YIELD_CALL_ID] = odd.clone();
+                assert_eq!(keys(&v, "attachment"), YIELD_CALL_ID, "{odd}");
+            }
+            for (path, word) in [
+                ("/attachment/commandMode", "prompt"),
+                ("/attachment/type", "file"),
+            ] {
+                let mut v = good();
+                *v.pointer_mut(path).unwrap() = word.into();
+                assert_eq!(keys(&v, "attachment"), YIELD_CALL_ID, "{path} {word}");
+            }
+            let mut user = between(&ended("b1", "count", 0), None, 5);
+            user[YIELD_CALL_ID] = "toolu_y1".into();
+            assert_eq!(keys(&user, "user"), YIELD_CALL_ID, "on a user record");
+        }
     }
 
     /// #s918: a sidechain record that holds an agent's report but is no pickup of the client's (a
@@ -24421,7 +25348,9 @@ mod tests {
         // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's),
         // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line),
         // `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's) and
-        // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text).
+        // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text), and
+        // `a_task_delivery_is_known_only_as_measured` and
+        // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
@@ -24430,6 +25359,8 @@ mod tests {
             INTERRUPTED_BY_SYSTEM,
             ADVISOR_WARNING_DATE,
             PLUGIN_ROW,
+            TASK_DELIVERY,
+            YIELD_CALL_ID,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();

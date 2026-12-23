@@ -832,6 +832,7 @@ impl<'a> Replayer<'a> {
                 Message::SystemNote { text, .. } => {
                     self.out.push(Block::ToolResult(text.clone()));
                 }
+                Message::TaskDelivery(row) => self.out.push(Block::TaskDelivery(row.clone())),
                 Message::Refused { id, category } => {
                     self.refused.insert(id.clone(), category.clone());
                 }
@@ -928,8 +929,14 @@ impl<'a> Replayer<'a> {
                 // note names exactly what it drew; otherwise the note is the result line it was.
                 Message::RetryNote { ids, text } => match self.withdrawn_from(ids) {
                     Some(lo) => {
-                        let reply = self.out[lo - self.base..].to_vec();
-                        self.suppress.extend(lo..self.base + self.out.len());
+                        // #s1221: a row that came among them is not the reply's: it stays.
+                        let mut reply = Vec::new();
+                        for (rel, b) in self.out.iter().enumerate().skip(lo - self.base) {
+                            if !b.is_unstated_row() {
+                                self.suppress.push(self.base + rel);
+                                reply.push(b.clone());
+                            }
+                        }
                         self.out.push(Block::Withdrawn {
                             note: text.clone(),
                             reply,
@@ -1007,10 +1014,8 @@ impl<'a> Replayer<'a> {
                     // doing. The divider is in the open window, since nothing between them opens
                     // a turn.
                     let at = self.out.iter().rposition(|b| {
-                        !matches!(
-                            b,
-                            Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
-                        )
+                        !b.is_task_row()
+                            && !matches!(b, Block::Attachment(_) | Block::ToolResult(_))
                     });
                     if let Some(rel) = at {
                         if let Block::Compaction {
@@ -1120,7 +1125,7 @@ impl<'a> Replayer<'a> {
                     self.named = self
                         .out
                         .iter()
-                        .rposition(|b| !matches!(b, Block::Attachment(_)))
+                        .rposition(|b| !matches!(b, Block::Attachment(_)) && !b.is_unstated_row())
                         .filter(|&i| {
                             matches!(
                                 self.out[i],
@@ -1433,7 +1438,10 @@ impl<'a> Replayer<'a> {
     fn withdrawn_from(&self, ids: &[String]) -> Option<BlockIndex> {
         let at = withdrawn_run(&self.replies, ids)?;
         let rel = at.checked_sub(self.base)?;
-        self.out[rel..].iter().all(withdrawable).then_some(at)
+        self.out[rel..]
+            .iter()
+            .all(|b| withdrawable(b) || b.is_unstated_row())
+            .then_some(at)
     }
 
     fn queue_pin(&self, k: usize) -> Option<usize> {
@@ -1583,10 +1591,10 @@ impl<'a> Replayer<'a> {
         let Some(after) = at.checked_sub(self.base).map(|i| i + 1) else {
             return false;
         };
-        self.out
-            .get(after..)
-            .is_some_and(|run| run.iter().all(|b| matches!(b, Block::Attachment(_))))
-            && names.iter().any(|n| att.named_by(n))
+        self.out.get(after..).is_some_and(|run| {
+            run.iter()
+                .all(|b| matches!(b, Block::Attachment(_)) || b.is_unstated_row())
+        }) && names.iter().any(|n| att.named_by(n))
     }
 
     /// The stopped replies nothing has named yet (#s378, #s470) — the gauge the builder captures

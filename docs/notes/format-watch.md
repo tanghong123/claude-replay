@@ -165,8 +165,9 @@ measured on denali (the daily review, 2026-12-23):
 - the record key `pluginRow` (#s1224), a plugin keeping its own state, only as `{plugin, name, data}`
   named `state:kept` with `data` a `key`, a `value` and at most `isCarried`, on an `informational`
   record at level info with no text (`plugin_row_as_measured`). The plugin and its key are strings,
-  which ones is not looked at, and `isCarried` is `true` where it is written. Another name or a record with text reports: a plugin may be drawing a row for the
-  person, and whether the page shows it is a question of its own.
+  which ones is not looked at, and `isCarried` is `true` where it is written. Another name or a
+  record with text reports: a plugin may be drawing a row for the person, and whether the page shows
+  it is a question of its own.
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
@@ -239,6 +240,49 @@ rather than `Finished`, and the header's child carries `waiting` until the agent
 a resume clears it (never with `running`, so no count of active agents moved); the agent lists on
 both pages and the TUI's `a` popup draw it as waiting. A `Waiting` event resets a spawn exactly
 as `Finished` does but for the mark, so `SessionMeta::push` and the stream's fold stay arm for arm.
+
+**A background command's output is read, and known only as measured** (#s1221, #s1222, Claude Code
+2.1.356). When a command the agent ran in the background ends, the client writes what it printed
+beside the notice, as `taskDelivery`: about nine in ten inside a mid-turn pickup
+(`attachment.taskDelivery` on a `queued_command` of `commandMode` `task-notification`), the rest on
+the `user` record that brings the notice between turns. Each task comes once. Measured on denali,
+2026-12-23, about 1,370 of them over 3 days; the census comment on `TASK_DELIVERY` has the shape.
+Two of its fields mislead: `status` is "completed" whatever the outcome, so the outcome is read from
+the exit code in `statusMessage`, which `isError` always agreed with; and a long text is its last
+12,000 or so characters, behind a line of the client's that says so.
+
+What a page makes of it is one row where the notice came (`Block::TaskDelivery`, made by
+`pickup_told`), and nothing on the command's own card. It says "Background command", the
+command's description out of the notice's summary, the exit code and how long it ran
+(`lastUpdatedAt` less `createdAt`), with the output folded under it. Mid-turn it is a row of the run
+of calls it came in; between turns it is a line of its own. The client's line about a cut goes, the
+row says the start was left out, and the file is offered as a link (`docs/notes/local-files.md`). A
+sub-agent's page drew these notices already and gains the output. A main session's drew none
+mid-turn. It now draws one that carries a `taskDelivery`, or that names the Yield call whose wait it
+ended (`yieldCallId`, at the top of the attachment record), so that "something arrived; it follows
+this line" is followed by it. An agent's report is never among them: a main session has it from the
+queue, as a card. A notice with neither key draws nothing there, so older transcripts read as before.
+`--json` is as it was: a main session's mid-turn row has no line in it, and every other notice keeps
+the line it had (`TaskDelivery::stated`).
+
+What `--unknown` reports:
+- `record.key user.taskDelivery`: one on a `user` record that is not as measured, or is not beside
+  the notice of the same command;
+- `text.envelope task_delivery`: the same inside an attachment, whose keys the sweep does not walk;
+- `text.envelope background_command_summary`: one read beside a notice worded otherwise than
+  `Background command "…" completed (exit code N)` or `… failed with exit code N`, or giving another
+  exit code. The row is then the notice's own line, with the output still under it;
+- `text.envelope task_delivery_cut`: an output that opens as a cut one does and names another file
+  than `statusMessage` does. Nobody has compared the two paths on real records, so this row says so
+  if they ever differ; until then such a line stays in the output, as something the command printed;
+- `record.key attachment.yieldCallId`: anything but a non-empty string on a mid-turn pickup of tasks'
+  notices.
+
+A delivery not as measured says nothing of how the command ended: the row is the notice's own line.
+Not met yet: what a killed or timed-out command writes, and a Yield that a Monitor's event ended,
+which draws the notice's line with the event under it. The cases: `background_ends` in the Claude
+adapter's tests, `a_background_commands_end_is_known_as_measured_in_both_carriers` over the real
+binary, and `scenario_a_background_commands_end_is_a_line_with_its_output` on both pages.
 
 **A Claude call's time is read from two timestamps** (#s993, Hong's choice on #s994: "every
 Claude call shows its time, as Codex"). Claude's format records no run time for a call, so the

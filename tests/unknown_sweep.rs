@@ -183,6 +183,75 @@ fn a_yield_result_and_a_plugins_kept_state_are_known_as_measured() {
     );
 }
 
+/// #s1221, #s1222: a background command's output beside its notice, in both carriers, and the Yield
+/// a notice ended, each as measured (client 2.1.356), are not reported. A delivery with another
+/// `status` is, wherever it sits: on a `user` record by its key, and inside an attachment, whose
+/// keys the sweep does not walk, by a name of its own. So is a `yieldCallId` on a typed prompt. The
+/// other shapes that report are the adapter's cases.
+#[test]
+fn a_background_commands_end_is_known_as_measured_in_both_carriers() {
+    let sweep = |name: &str, status: &str, mode: &str| {
+        let root = scratch(name);
+        let project = root.join("claude").join("-work-elsewhere");
+        std::fs::create_dir_all(&project).unwrap();
+        let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"count\" failed with exit code 3</summary>\n</task-notification>";
+        let given = serde_json::json!({"taskId": "b1", "status": status,
+            "statusMessage": "Exited with code 3. Full output: /tmp/skua/b1.output",
+            "createdAt": "2026-12-22T10:00:00.000Z", "lastUpdatedAt": "2026-12-22T10:00:05.000Z",
+            "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": true}, "roundLayout": 2});
+        let mut lines = String::new();
+        for (s, mut record) in [
+            serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}),
+            serde_json::json!({"type": "attachment", "uuid": "t1", "yieldCallId": "y1", "attachment": {"type": "queued_command", "commandMode": mode, "prompt": notice, "taskDelivery": given}}),
+            serde_json::json!({"type": "user", "uuid": "u2", "origin": {"kind": "task-notification"}, "taskDelivery": given, "message": {"role": "user", "content": notice}}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            record["sessionId"] = SID.into();
+            record["cwd"] = "/work/elsewhere".into();
+            record["version"] = "2.1.356".into();
+            record["timestamp"] = format!("2026-12-22T10:00:0{s}.000Z").into();
+            lines += &format!("{record}\n");
+        }
+        std::fs::write(project.join(format!("{SID}.jsonl")), lines).unwrap();
+        let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+        assert!(ok, "{err}");
+        assert!(err.contains("scanning 1 transcript"), "{err}");
+        let mut found: Vec<String> = rows(&out)
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {} {}",
+                    r["where"].as_str().unwrap(),
+                    r["name"].as_str().unwrap(),
+                    r["count"]
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(
+        sweep("end-known", "completed", "task-notification"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sweep("end-killed", "killed", "task-notification"),
+        [
+            "record.key user.taskDelivery 1",
+            "text.envelope task_delivery 1"
+        ]
+    );
+    assert_eq!(
+        sweep("end-typed", "completed", "prompt"),
+        [
+            "record.key attachment.yieldCallId 1",
+            "text.envelope task_delivery 1"
+        ]
+    );
+}
+
 /// #s1164: the note Claude Code 2.1.354 writes the model after a slow command, whole: one fixed
 /// client text, copied by a script from a real record. A copy of its own, so the case also holds
 /// the adapter's.

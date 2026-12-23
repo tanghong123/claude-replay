@@ -217,6 +217,11 @@ pub enum Message {
     /// into the same result gutter (the #236 follow-up). Defaults to [`NoteKind::Plain`], so a
     /// note nobody has classified behaves exactly as it did before.
     SystemNote { text: String, kind: NoteKind },
+    /// A notice of a background command's end, with the output the client recorded beside it, or
+    /// of whatever else ended a Yield's wait (#s1221, #s1222). L1 has read all of it: the fold
+    /// places the row ([`crate::model::Block::TaskDelivery`]). It opens no turn and is no word of
+    /// the agent's, so the state signals pass it by.
+    TaskDelivery(Box<crate::model::TaskDelivery>),
     /// A reply the safety classifier STOPPED (#s378): the message id of the refused reply and the
     /// category the client recorded for it, from the reply's own record. It draws nothing itself;
     /// the fold remembers it for the note that names it ([`Message::RefusedNote`]).
