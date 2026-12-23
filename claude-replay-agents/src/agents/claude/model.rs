@@ -15576,6 +15576,11 @@ mod tests {
                 "end cd nests && ls \"a (b)\" 2>&1, Failed 2 in 90s, printed \"41\""
             );
             assert_eq!(
+                row(&ended("b1", "grep -c &amp;amp; nests", 0), 0),
+                "end grep -c &amp; nests, Completed 0 in 90s, printed \"41\"",
+                "one level"
+            );
+            assert_eq!(
                 row(
                     &told("b1", "Command \"cat &lt;a&gt; &amp;amp;\" is done"),
                     0
