@@ -22418,6 +22418,8 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
 /// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower. What
 /// makes the room there takes none from a target that has some, nor any in a view that draws a failed call no pill, and
 /// a title beside its target in full, which has a row of its own, is broken between its words alone.
+/// #s1238: a call that waited for a person has a note beside its pill, "waited 12s", and there the pill kept its whole
+/// width, past the row's end. Beside the open pane such a row is drawn as one that didn't wait.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
@@ -22458,6 +22460,15 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
     let failed = serde_json::json!({"type": "user", "timestamp": now_minus(162),
         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "south", "is_error": true, "content": "no such plot"}]}});
     t += &format!("{read}\n{failed}\n");
+    // And one that waited 12 s for a person first: "waited 12s" beside "1 lines · failed · 1s".
+    let input = serde_json::json!({"path": "garden/plots/north.rs"});
+    let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(175), "message": {"id": "msg-north", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "north", "name": "mcp__garden__count_b", "input": input}]}});
+    let started = serde_json::json!({"type": "call-started", "sessionId": SID, "timestamp": now_minus(163), "toolUseId": "north",
+        "name": "mcp__garden__count_b", "input": input, "promptUuid": "u-nests", "lastRowUuid": "u-nests"});
+    let failed = serde_json::json!({"type": "user", "timestamp": now_minus(162),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "north", "is_error": true, "content": "no such plot"}]}});
+    t += &format!("{asked}\n{started}\n{failed}\n");
     t += &assistant_at("Counted.", &now_minus(160));
     let path = stores.claude_session(SID, &t);
     let fx = Fixture {
@@ -22569,7 +22580,7 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
         // for a row with none.
         let measure =
             "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
-               return h.getClientRects().length && /^(Background command|mcp__garden.*__count_.*)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               return h.getClientRects().length && /^(Background command|mcp__(garden|plots).*__count.*)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
                var e = h.querySelector('.renderer-title'), s = h.querySelector('.renderer-state'), b = h.getBoundingClientRect(); \
                var r = document.createRange(); r.selectNodeContents(e); var n = r.getBoundingClientRect(); \
                var p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
@@ -22594,13 +22605,14 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         };
         check(
-            "one failed row, one that ended well, two refused and one failed, all folded",
+            "one failed row, one that ended well, two refused and two failed, all folded",
             rows.iter().map(|r| r["state"].as_str()).collect::<Vec<_>>()
                 == [
                     Some("failed"),
                     Some("completed"),
                     Some("blocked"),
                     Some("blocked"),
+                    Some("failed"),
                     Some("failed"),
                 ]
                 && rows.iter().all(|r| r["folded"] == true),
@@ -22652,11 +22664,11 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 );
             }
         }
-        // The last row with its word alone in the pill, as `statePillHtml` writes one with no other chip.
+        // The first of the two calls that failed with its word alone in the pill, as `statePillHtml` writes one with no other chip.
         if whole.is_some() {
             let alone = harness::probe(tab, &format!("(function(){{ \
                    var s = [].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ return h.querySelector('.renderer-title').textContent === 'mcp__garden__count_a'; }})[0].querySelector('.renderer-state'); \
-                   var was = s.innerHTML; s.textContent = 'failed'; var seen = {measure}.pop(); s.innerHTML = was; return seen; }})()"));
+                   var was = s.innerHTML; s.textContent = 'failed'; var seen = {measure}.filter(function (r) {{ return r.name === 'mcp__garden__count_a'; }})[0]; s.innerHTML = was; return seen; }})()"));
             eprintln!("s1236 {view}, the word alone: [{alone}]");
             let p = &alone["pill"];
             if p["whole"] != true
@@ -22686,6 +22698,23 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 {
                     wrong.push(format!("{view}: a name of one word is cut or covered, or its failure's word out of sight: {named}"));
                 }
+            }
+        }
+        // The call that waited, with a name too short for the rules above to reach: its pill ends inside the row too.
+        if pane && whole.is_some() {
+            let waited = harness::probe(tab, &format!("(function(){{ \
+                   var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
+                   n.textContent = 'mcp__plots__count'; delete e.dataset.title; \
+                   var seen = {measure}.filter(function (r) {{ return r.name === 'mcp__plots__count'; }})[0]; \
+                   n.textContent = 'mcp__garden__count_b'; e.dataset.title = was; return seen; }})()"));
+            eprintln!("s1238 {view}, a short name that waited: [{waited}]");
+            let p = &waited["pill"];
+            if waited["cut"] != false
+                || p["over"].as_i64().is_none_or(|o| o > 0)
+                || p["past"].as_i64().is_none_or(|o| o > 0)
+                || p["word"] != true && waited["head"].as_i64() > Some(255)
+            {
+                wrong.push(format!("{view}: the pill of a call that waited is past the row, or its word out of sight: {waited}"));
             }
         }
         // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.

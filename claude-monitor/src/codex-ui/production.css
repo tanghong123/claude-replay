@@ -1402,16 +1402,16 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    a wider one the target keeps what it had. Not with a badge or Open all in the head, nor with the target in full,
    which has its own row. A view of 620px or less held sideways takes the upright rule: it draws no other pill. */
 @media(max-width:620px){
-  .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}
+  .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--title-col:minmax(110px,max-content);--state-col:max-content}
   .renderer[data-title="mid"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 }
 @media(pointer:coarse) and (max-height:500px){
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"]){container:mid-row/inline-size}
-  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
 }
 @container mid-row (max-width:350px){
-  .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
-  .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
+  #sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+  #sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
 }
 .renderer:is([data-title="long"],[data-title="mid"]:not([data-target="full"]))>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
@@ -1453,7 +1453,17 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* A narrow view (620px or less, #s628's) hides the state pill and its time, and the note, which
    qualifies the time, goes with them. A note alone goes with its column, and the head is drawn as
    one without it. */
-@media(max-width:620px){.renderer-change>.wait{display:none}.renderer-change:has(>.wait:only-child){display:none}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}}
+@media(max-width:620px){.renderer-change>.wait{display:none}.renderer-change:has(>.wait:only-child){display:none}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}.renderer>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}}
+/* #s1238: nor is there a note on a phone held sideways beside the open pane, but where the target is shown in full. Its
+   head keeps the pill's whole width and has only the title to take it from, and beside a name of 18 characters the
+   pill ended past the row. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change:has(>.wait:only-child),
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change>.wait{display:none}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}
+}
 /* #s628 (settled on #s622 under Hong's #s599 ruling, "New word: blocked, reason kept"): a narrow
    view (620px or less: a phone, an iPad upright) hides every call's state word, as the design demo
    does, so a call a hook, a rule or auto mode stopped before it ran, or one the person declined

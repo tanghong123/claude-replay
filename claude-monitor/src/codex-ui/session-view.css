@@ -1917,13 +1917,13 @@
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
 :where(#sessionView) .renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
-:where(#sessionView.pl-max-w-620) .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}
+:where(#sessionView.pl-max-w-620) .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--title-col:minmax(110px,max-content);--state-col:max-content}
 :where(#sessionView.pl-max-w-620) .renderer[data-title="mid"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 #sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"]){container:mid-row/inline-size}
-#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
 @container mid-row (max-width:350px){
-:where(#sessionView) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
-:where(#sessionView) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
+#sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+#sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
 }
 :where(#sessionView) .renderer:is([data-title="long"],[data-title="mid"]:not([data-target="full"]))>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 :where(#sessionView) .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
@@ -1943,8 +1943,13 @@
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head>.renderer-change:has(>.wait){justify-self:stretch}
 :where(#sessionView.pl-max-w-620) .renderer-change>.wait{display:none}
 :where(#sessionView.pl-max-w-620) .renderer-change:has(>.wait:only-child){display:none}
-:where(#sessionView.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+:where(#sessionView.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
 :where(#sessionView.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}
+:where(#sessionView.pl-max-w-620) .renderer>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change:has(>.wait:only-child),#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change>.wait{display:none}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}
 :where(#sessionView.pl-max-w-620) .renderer:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head>.renderer-state{display:block}
 :where(#sessionView.pl-max-w-620) .renderer-state-more{display:none}
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) max-content}
