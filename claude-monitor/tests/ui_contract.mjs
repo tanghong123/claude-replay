@@ -6047,7 +6047,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(badge, /^<span class="renderer-change"><span class="add">\+158<\/span><span class="del">−0<\/span><\/span>$/);
   assert.equal(changeBadgeHtml([]), "", "no change, no badge");
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
-  assert.equal((comp.match(/\$\{targetHtml\}\$\{openFilesHtml\(view\)\}\$\{changeBadgeHtml\(view\.change\)\}/g) || []).length, 2, "both heads carry the badge, after the target (and a send's Open all, #s222)");
+  assert.equal((comp.match(/\$\{targetHtml\}\$\{openAll\}\$\{badges\}/g) || []).length, 2, "both heads carry the badge, after the target (and a send's Open all, #s222)");
   assert.match(comp, /const hidden = Math\.max\(0, groups\.length - visibleLimit\);/, "the cap counts every event again");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer>\.renderer-head:has\(>\.renderer-change\)\{grid-template-columns:11px var\(--title-col,max-content\) minmax\(0,max-content\) max-content minmax\(max-content,1fr\)\}/, "the badge has a column of its own, and the state keeps its width beside it (#s381)");
@@ -6060,6 +6060,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const named = readFileSync(new URL("../../claude-replay-engine/src/model.rs", import.meta.url), "utf8").match(/impl TaskDelivery \{[^}]*?NAME: &'static str = "([^"]+)"/)?.[1];
   assert.ok(named && css.includes(`[data-tool-name="${named}"]>.renderer[data-target="full"]>.renderer-head>.renderer-target,`), "a background command's full description has its own row, by the name the engine gives it");
   console.log("#s23 change badge cases passed");
+}
+
+// ── #s1239: a send's head has Open all or a wait note, never both; and which rules restyle a page ──
+{
+  const send = files => viewRecord({ t: "block", id: "s1", kind: "tool", tool: "SendUserFile", fold: true, open: 0, head: { name: "SendUserFile", target: "a.html +1", files, chips: [{ x: "2 files" }, { c: "wait", x: "waited 12s" }] }, body: [{ p: "text", text: "sent" }] });
+  const file = path => ({ path, sig: "s", fsig: "f" });
+  const draw = view => {
+    const saved = globalThis.document;
+    globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(html) { root.html = html; }, content: { firstElementChild: root } }; } };
+    const state = { processFolds: new Map([["process:s1", false]]), processExpanded: new Set(), processBulk: new Map(), processChosen: new Set(), folds: new Map(), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(), noLinks: true };
+    try { return renderUnit({ type: "process", key: "process:s1", turn: 1, from: 1, to: 1, owed: 0, views: [{ index: 1, view }] }, state).html; }
+    finally { globalThis.document = saved; }
+  };
+  const both = draw(send([file("/r/a.html"), file("/r/b.html")])), one = draw(send([file("/r/a.html")]));
+  assert.match(both, /class="renderer-open-all"/, "two files have Open all");
+  assert.doesNotMatch(both, /class="(?:wait|renderer-change)"/, "and no note beside it, which has no column there");
+  assert.match(both, /<span class="renderer-state" title="[^"]* · waited 12s">/, "the state's hover says it");
+  assert.match(one, /<span class="renderer-change"><span class="wait"><span>waited 12s<\/span><\/span><\/span>/, "one file keeps its note");
+  assert.match(one, /<span class="renderer-state" title="[^"·]*">/, "and its state's hover is as it was");
+  // A `:has()` before a last part that names no class, id or attribute: any text that changes then restyles every
+  // element of that tag, whatever the page holds (the search box's placeholder, #s731, then a badge's span, #s1239).
+  // `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it, in a real Chrome.
+  const cut = (text, at) => { const out = [""]; let depth = 0; for (const ch of text) { if ("([".includes(ch)) depth++; if (")]".includes(ch)) depth--; if (!depth && at.includes(ch)) out.push(""); else out[out.length - 1] += ch; } return out.filter(part => part.trim()); };
+  const bare = part => { let was; do { was = part; part = part.replace(/:(?:not|has)\([^()]*\)/g, ""); } while (part !== was); return !/[.#[]/.test(part); };
+  const slow = css => css.replace(/\/\*[\s\S]*?\*\//g, "").split(/[{}]/).filter(text => text.includes(":has(")).flatMap(text => cut(text, ",")).filter(selector => {
+    const parts = cut(selector.trim(), " >+~");
+    return parts.slice(0, -1).some(part => part.includes(":has(")) && bare(parts.at(-1));
+  });
+  assert.deepEqual(slow(".a:has(.b) input::placeholder{x:y}.a:has(>.b)>.c>span:not(.d,.e){x:y}.a:has(.b)>.c{x:y}.a>span:has(.b){x:y}"), [".a:has(.b) input::placeholder", ".a:has(>.b)>.c>span:not(.d,.e)"], "the check sees both shapes that were slow, and no other");
+  assert.deepEqual(slow(productionCss), [], "no rule makes a text change restyle every element of a tag");
+  console.log("#s1239 send head and slow rule cases passed");
 }
 
 // ── #s381: a Bash call that ran outside the sandbox wears its mark in the badge column ──────────

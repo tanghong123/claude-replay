@@ -205,7 +205,11 @@ function renderRenderer(view, index, state, inherited) {
   const status = view.error ? "failed" : view.running ? "running" : view.state || (view.renderer === "thinking" ? "reasoning" : "completed");
   // #s929: a sub-agent's report that it waits on its own background work has its own state
   // (`toolHead`), and its pill's hover says what the word means. The pill itself shows the word.
-  const stateTitle = view.word || (status === "waiting" ? "waiting on its own background work" : status);
+  // Beside a send's Open all the head has no column for the note that a call waited (#s1107): the state stood on a
+  // line below, over the chevron. It is drawn as one that did not wait, and the state's hover says it (#s1239).
+  const openAll = openFilesHtml(view), waited = openAll ? (view.change || []).filter(c => c.kind === "wait") : [];
+  const badges = changeBadgeHtml((view.change || []).filter(c => !waited.includes(c)));
+  const stateTitle = [view.word || (status === "waiting" ? "waiting on its own background work" : status), ...waited.map(c => c.text)].join(" · ");
   // The target is ONE string for both heads (#231). It used to be interpolated into the
   // interactive head and hard-coded EMPTY into the other, so any record whose body renders to
   // nothing lost the very thing it was about: a Read whose result is an image becomes a separate
@@ -219,8 +223,8 @@ function renderRenderer(view, index, state, inherited) {
     ? `<span class="renderer-target renderer-target-link" data-reference-path="${escapeText(view.path)}" data-reference-fsig="${escapeText(view.fileSig || "")}" data-reference-sig="${escapeText(view.revealSig || "")}" title="${REFERENCE_TITLES[referenceAction({ ...view, reveal: backend().local })]}"><bdi dir="ltr">${escapeText(view.summary || "")}</bdi></span>`
     : `<span class="renderer-target"><bdi dir="ltr">${escapeText(view.summary || "")}</bdi></span>`;
   const head = noninteractive
-    ? `<div class="renderer-head" aria-label="${escapeText(title)}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openFilesHtml(view)}${changeBadgeHtml(view.change)}<span class="renderer-state"></span></div>`
-    : `<button class="renderer-head" type="button" aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openFilesHtml(view)}${changeBadgeHtml(view.change)}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
+    ? `<div class="renderer-head" aria-label="${escapeText(title)}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state"></span></div>`
+    : `<button class="renderer-head" type="button" aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
   const toolName = view.t === "tool" ? ` data-tool-name="${escapeText(view.name)}"` : "";
   // The tool `o(…)` asks of this record (#367) — session-view.js `toolNameOf`'s reading, for marks and dimming.
   const searchTool = /^(bash|read|write|edit|skill|tool)$/.test(view.raw?.kind || "") ? ` data-search-tool="${escapeText(view.raw.tool || view.raw.head?.name || "")}"` : "";

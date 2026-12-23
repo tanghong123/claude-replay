@@ -1533,10 +1533,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer>.renderer-head>.renderer-chevron{flex:0 0 11px}
   #sessionView .renderer>.renderer-head>.renderer-title{flex:none}
   #sessionView .renderer>.renderer-head>.renderer-target{flex:0 1000000000000 auto}
-  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change{flex:0 1 auto;min-width:0}
-  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.sandbox~span:not(.wait),>span~.sandbox){flex:1 1 min-content;max-width:max-content;flex-wrap:wrap;row-gap:2px}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change{flex:0 1 auto;min-width:0;--badge-min:0;--badge-over:hidden}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.sandbox~span:not(.wait),>span~.sandbox){flex:1 1 min-content;flex-wrap:wrap;row-gap:2px}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.hiddenfail~span:not(.wait),>span~.hiddenfail){flex:0 1 min-content}
-  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change>span:not(.wait,.failcount){min-width:0;overflow:hidden;text-overflow:ellipsis}
+  /* Asked of every badge, and answered by the box above: with that box's `:has()` before a bare `span`, any text
+     that changed restyled every span of the page (#s731's case: 110ms for one word). */
+  #sessionView .renderer>.renderer-head>.renderer-change>span:not(.wait,.failcount){min-width:var(--badge-min,auto);overflow:var(--badge-over,visible);text-overflow:ellipsis}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{min-width:min-content}
 }
