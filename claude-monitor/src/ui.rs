@@ -1574,8 +1574,7 @@ mod state_label_tests {
         };
         let (labels, buckets) = (table("REASON_LABELS"), table("REASON_BUCKETS"));
         let names = |table: &str, key: &str| {
-            table.contains(&format!("\n  {key}: \""))
-                || table.contains(&format!("\"{key}\": \""))
+            table.contains(&format!("\n  {key}: \"")) || table.contains(&format!("\"{key}\": \""))
         };
         for reason in all {
             // Exhaustive by construction: a new variant fails to compile here until listed.

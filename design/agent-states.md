@@ -115,7 +115,8 @@ Decision procedure (first match wins):
      → if the agent process has live child processes → busy · context: tool:<name> running
        else after PERMISSION_QUIET (~20s of no growth)
             → wait · context: permission:<tool> (CONFIDENCE: inferred — see §6)
-       (a call the client wrote as started is past its permission gate: busy, whatever its children)
+       (a call the client wrote as started is past its permission gate: busy, whatever its children,
+       until it has been quiet for STALL_AFTER_SECS with no live child; then the stall rule judges it)
 5a. S2 has only a call that waits on the session's OWN background work (#s1222: Claude Code's Yield,
     adapter-declared); rule 5 has judged every other pending call before it, as if it were not there
      → busy    · context: background-work, no detail   (#s1226: nobody has to act)
