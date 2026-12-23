@@ -73,7 +73,8 @@ export class DialogCard {
     }
     let d;
     try { d = await backend().fetch(`/api/dialog?target=${target(row)}`, { cache: "no-store" }).then(json); } catch (_) { d = { ok: false, error: "could not reach the monitor" }; }
-    // By id: each poll hands sync() a new object for the same row.
+    // By id: a list of several machines makes a new object for the same row with every answer
+    // (merged-source.js), where one monitor's keeps it.
     if (this.ended || load !== this.loads || this.row?.id !== row.id) return;
     // Read again, what the card says already is left alone, a person's ticks with it; and a read
     // that failed takes no dialog away: the next poll reads once more.

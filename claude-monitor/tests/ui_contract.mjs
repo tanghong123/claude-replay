@@ -7425,7 +7425,32 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   assert.match(unmount[0], /ordinaryControls\.destroy\(\);\n    attachmentViewer\.destroy\(\);/, "the unmount ends the compose box and the downloads");
   const card = readFileSync(new URL("../../claude-monitor/src/codex-ui/dialog-card.js", import.meta.url), "utf8");
-  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row\?\.id !== row\.id\) return;/, "the dialog card's read is fenced, by the row's id: each poll brings a new object (#s1234)");
+  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row\?\.id !== row\.id\) return;/, "the dialog card's read is fenced");
+  {
+    // By the row's id (#s1234): a list of several machines makes a new object for the same row with
+    // every answer, and a read out across one still counts; one for a session left behind does not.
+    const { DialogCard } = await import("../src/codex-ui/dialog-card.js");
+    const realFetch = globalThis.fetch, realDocument = globalThis.document;
+    const drawn = async next => {
+      let go;
+      const gate = new Promise(done => { go = done; }), shown = [];
+      globalThis.fetch = async url => { await gate; return new Response(JSON.stringify({ ok: true, open: true, dialog: { fingerprint: String(url).split("target=")[1], choices: [] } })); };
+      const card = Object.assign(Object.create(DialogCard.prototype), { key: "", news: "", says: null, row: null, dialog: null, loads: 0, show() {}, render(d) { shown.push(d.fingerprint); } });
+      const row = { id: "s1", dialog: "question", stateSince: "1", activityTs: 1 };
+      card.sync(row); card.sync({ ...row, ...next });
+      go();
+      await new Promise(done => setTimeout(done, 20));
+      return shown;
+    };
+    try {
+      globalThis.document = { createElement: () => ({}) };
+      assert.deepEqual(await drawn({}), ["s1"], "a new object for the same row keeps the read that is out");
+      assert.deepEqual(await drawn({ id: "s2" }), ["s2"], "another session's row takes its own read alone");
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realDocument === undefined) delete globalThis.document; else globalThis.document = realDocument;
+    }
+  }
   assert.match(card, /setTimeout\(\(\) => \{ if \(this\.ended\) return;/, "and its read again after an answer");
   assert.match(body, /const current = \(\) => !unmounted && \(q\.lc \? remoteSearch : remoteFilter\) === mine;/, "a server search's answer settles in no unmounted view");
   assert.match(body, /if \(unmounted \|\| taskFind !== mine \|\| recordState\.session !== session\) return;/, "nor does a task's");
