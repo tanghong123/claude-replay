@@ -22668,6 +22668,26 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 wrong.push(format!("{view}: beside a word alone the pill is not whole, the title is covered or the target lost its room: {alone}"));
             }
         }
+        // A name of one word on a row in no group, whose body would let it break anywhere: the first background command's
+        // row, renamed, as it is and then 23px narrower.
+        if pane && whole.is_some() {
+            for less in [0, 23] {
+                let named = harness::probe(tab, &format!("(function(){{ \
+                       var e = document.querySelector('.renderer[data-record-id][data-state=failed]'), n = e.querySelector('.renderer-title'), was = n.textContent; \
+                       n.textContent = 'mcp__garden__count_a'; e.style.width = (e.getBoundingClientRect().width - {less}) + 'px'; \
+                       var seen = {measure}[0]; n.textContent = was; e.style.width = ''; return seen; }})()"));
+                eprintln!("s1236 {view}, a name of one word: [{named}]");
+                let p = &named["pill"];
+                if named["name"] != "mcp__garden__count_a"
+                    || named["cut"] != false
+                    || p["word"] != true
+                    || p["over"].as_i64() > Some(0)
+                    || p["past"].as_i64() > Some(0)
+                {
+                    wrong.push(format!("{view}: a name of one word is cut or covered, or its failure's word out of sight: {named}"));
+                }
+            }
+        }
         // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
         let full = harness::probe(tab, "(function(){ \
                var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state=failed]')).filter(function (r) { return r.querySelector('.renderer-title').textContent === 'Background command'; })[0]; \
