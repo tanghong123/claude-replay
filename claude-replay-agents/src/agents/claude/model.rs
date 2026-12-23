@@ -15500,22 +15500,32 @@ mod tests {
             }
         }
 
-        /// A notice with no summary makes no row, so a main session keeps the line it drew, and the
-        /// record the runs beside it are parted by.
+        /// A notice with no summary makes no row, so a main session keeps the line it drew, and with
+        /// it what parts the runs on its two sides; so too in a record the client marks `isMeta`,
+        /// whose text is drawn whole.
         #[test]
         fn a_notice_that_makes_no_row_keeps_its_line() {
             let bare = "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_b1</tool-use-id>\n</task-notification>";
-            for el in [told("b1", " "), bare.to_string()] {
+            for (el, meta) in [
+                (told("b1", " "), true),
+                (told("b1", " "), false),
+                (bare.to_string(), true),
+                (bare.to_string(), false),
+            ] {
                 let page = |given: Option<Value>| {
+                    let mut notice = between(&el, given, 5);
+                    if meta {
+                        notice["isMeta"] = json!(true);
+                    }
                     let mut records = vec![asked("go", 0)];
                     records.extend(read("toolu_r1", 1));
-                    records.push(between(&el, given, 5));
+                    records.push(notice);
                     records.extend(read("toolu_r2", 6));
                     shape(&records, false)
                 };
                 let with = page(Some(delivery("b1", 0, "41")));
-                assert_eq!(with, page(None), "{el}");
-                assert_eq!(with.len(), 4, "{with:?}");
+                assert_eq!(with, page(None), "isMeta {meta}: {el}");
+                assert_eq!(with.len(), 4, "isMeta {meta}: {with:?}");
             }
         }
 
