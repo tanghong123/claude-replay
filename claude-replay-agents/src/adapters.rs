@@ -187,6 +187,9 @@ impl TranscriptAdapter for ClaudeAdapter {
     fn tool_is_interactive(&self, name: &str) -> bool {
         agents::claude::model::tool_is_interactive(name)
     }
+    fn tool_waits_on_background(&self, name: &str) -> bool {
+        agents::claude::model::tool_waits_on_background(name)
+    }
     fn turn_ended(&self, raw_line: &str) -> Option<bool> {
         agents::claude::model::turn_ended(raw_line)
     }
@@ -1354,6 +1357,29 @@ mod sniff_tests {
             );
             for tool in ["Bash", "Edit", "Read", "Agent", "run_command", ""] {
                 assert!(!a.tool_is_interactive(tool), "{:?} / {tool:?}", a.agent());
+            }
+        }
+    }
+
+    /// #s1222: Claude Code's `Yield` is the one call known to wait only for the session's own
+    /// background work. Only Claude's adapter says so: Claude Code is the client it was measured
+    /// in, and an agent that shares its format says it once the tool is seen there.
+    #[test]
+    fn a_wait_for_background_work_is_declared_by_the_adapter() {
+        for a in REGISTRY {
+            assert_eq!(
+                a.tool_waits_on_background("Yield"),
+                a.agent() == Agent::CLAUDE,
+                "{:?}",
+                a.agent()
+            );
+            assert!(!a.tool_is_interactive("Yield"), "{:?}", a.agent());
+            for tool in ["Bash", "Agent", "Workflow", "AskUserQuestion", "yield", ""] {
+                assert!(
+                    !a.tool_waits_on_background(tool),
+                    "{:?} / {tool:?}",
+                    a.agent()
+                );
             }
         }
     }

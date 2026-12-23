@@ -560,6 +560,14 @@ pub trait TranscriptAdapter: Sync {
     fn tool_is_interactive(&self, _name: &str) -> bool {
         false
     }
+    /// Whether a tool of this `name` only waits for the session's OWN background work to
+    /// report (#s1222): Claude Code's `Yield`. Nobody has to act on such a call, and it starts
+    /// no process of its own, so while it is open the session is busy however quiet it is
+    /// ([`derive_state`](crate::state::derive_state)). Default `false`, the #21 mold: the
+    /// vocabulary belongs to the adapter, never to a name list downstream.
+    fn tool_waits_on_background(&self, _name: &str) -> bool {
+        false
+    }
     /// Whether a [`Message::ToolUse`] of this `name`, as
     /// [`decode_line`](Self::decode_line) and the [`line_preprocessor`](Self::line_preprocessor)
     /// emit it, is an ACTION the agent took — something a consumer counting tool calls should

@@ -6372,6 +6372,12 @@ pub(crate) fn tool_is_interactive(name: &str) -> bool {
     matches!(name, "AskUserQuestion" | "ExitPlanMode")
 }
 
+/// The tool that only waits for the session's own background work to report (#s1222, client
+/// 2.1.356).
+pub(crate) fn tool_waits_on_background(name: &str) -> bool {
+    name == "Yield"
+}
+
 /// Whether this raw line says the assistant's TURN is over (#194), Claude-format:
 /// an assistant record's `stop_reason` of `end_turn`/`stop_sequence` ends it; any other
 /// assistant record is mid-stream; a user record (a prompt or a tool result feeding

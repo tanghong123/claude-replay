@@ -248,9 +248,19 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
         // id), and read as running it would hold the session busy at an idle prompt until the
         // window passed it by. The end is an answer whose own `stop_reason` says so, parsed, never
         // a quoted one; the call's own record, written after its `call-started`, stops for
-        // `tool_use` and ends nothing. A call record with no `call-started` is left as it was.
-        if !started.is_empty() && claude_turn_end(line) {
-            results.extend(started.iter().cloned());
+        // `tool_use` and ends nothing. #s1222: it ends a Yield too, which waits for the session's
+        // own background work and has no `call-started`: the wait cannot outlast the turn it was
+        // made in. Claude's adapter names that call, as the end is read in Claude's format. Any
+        // other call record with no `call-started` is left as it was.
+        if claude_turn_end(line) {
+            let claude = crate::adapter(crate::Agent::CLAUDE);
+            results.extend(
+                uses.iter()
+                    .filter(|(id, name)| {
+                        started.contains(id) || claude.tool_waits_on_background(name)
+                    })
+                    .map(|(id, _)| id.clone()),
+            );
         }
         if line.contains("\"type\":\"tool_use\"") {
             // The tool's name rides the same record as its id; take the line's first
@@ -524,6 +534,37 @@ mod tests {
             running(&p),
             vec![("toolu_cs2".to_string(), "mcp__notes__post".to_string())]
         );
+    }
+
+    /// #s1222: a turn end closes a Yield with no result as it closes a started call, since a wait
+    /// cannot outlast the turn it was made in. A Yield made after the end is open, and so is a
+    /// Bash with no `call-started` made before it, which the end leaves as it was.
+    #[test]
+    fn a_turn_end_after_a_yield_ends_it() {
+        let call = |id: &str, name: &str| {
+            format!(
+                r#"{{"type":"assistant","sessionId":"s","message":{{"stop_reason":"tool_use","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{{}}}}]}}}}"#
+            )
+        };
+        let end = r#"{"type":"assistant","sessionId":"s","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Forty terns."}]}}"#;
+        let lost = call("toolu_lost", "Yield");
+        let named = |p: &Path| -> Vec<String> {
+            inflight_tools_in_tail(p)
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        let p = fixture("yield-ended");
+        write_tail(&p, &format!("{lost}\n"));
+        assert_eq!(named(&p), ["toolu_lost"], "its turn is still open");
+        write_tail(&p, &format!("{lost}\n{end}\n"));
+        assert_eq!(named(&p), Vec::<String>::new(), "the end closes it");
+        let live = call("toolu_live", "Yield");
+        write_tail(&p, &format!("{lost}\n{end}\n{live}\n"));
+        assert_eq!(named(&p), ["toolu_live"], "a wait of the next turn");
+        let bash = call("toolu_bash", "Bash");
+        write_tail(&p, &format!("{bash}\n{lost}\n{end}\n"));
+        assert_eq!(named(&p), ["toolu_bash"], "a call not started is left");
     }
 
     /// #s1106: client 2.1.352 writes `declined-call` when the person answers No to a permission

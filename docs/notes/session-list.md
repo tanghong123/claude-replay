@@ -70,12 +70,35 @@ retried under a new id; every one measured had its result). Two things, besides 
 the scan reads. A turn END after it ends it in the scan: an answer whose own `stop_reason` is
 `end_turn` or `stop_sequence`, parsed (`claude_turn_end`), never the call's own record, which is
 written after the `call-started` and stops for `tool_use`; a call record with no `call-started` is
-left as it was (`a_turn_end_after_a_started_call_ends_it`,
+left as it was, but for a Yield (below) (`a_turn_end_after_a_started_call_ends_it`,
 `a_started_call_with_a_turn_end_after_it_is_done`: `idle · done` at the prompt). And rule 5 reads a
 started call running only while the stall rule would not fire: quiet for `STALL_AFTER_SECS` with no
 live child, it gives way and the session reads `idle · stalled`, never an inferred permission wait; a
 live child keeps it busy at any age, as with any call
 (`a_started_call_quiet_past_the_stall_window_with_no_child_is_a_stall`).
+
+**A session waiting in Yield reads busy** (#s1222). Claude Code 2.1.356 has a tool, Yield: the agent
+calls it with an empty input to wait until its own background work reports. Nobody has to act. No
+`call-started` is written for it and it starts no child, so rule 5 took a Yield quiet for 20 seconds
+for a permission wait, wherever herdr was not there to say otherwise. The adapter now names such a
+call (`tool_waits_on_background`, true for Claude's `Yield` alone), `PendingTool` carries it, and rule
+5a of `derive_state` reads it `busy · tool · Yield`, whatever the child probe says. A question, the
+client's own wait and a queued prompt still answer first, and a dead process with one exited mid-work.
+A Yield says nothing about the call beside it, so the other calls are judged first, as if it were not
+there: a Bash that waits on a permission is still that wait, by its own name, and a started call is
+that tool running. Measured on denali over 2,453 finished Yields: half lasted over 2 minutes, 93 over
+600 seconds, the longest 1,882; in 261 of the 729 in main sessions another call of the same reply was
+still open when the Yield was made; and in 12 live waits the client's status file said `busy`, never
+`waiting`. So the stall window is too short for it, and it has a bound of its own,
+`BACKGROUND_WAIT_SECS`, an hour. Its result can be lost, as a started call's can, and two things
+bound it then. A turn end after it ends it, at the same point of the in-flight scan and by the same
+rule as a started call: a wait cannot outlast the turn it was made in, so a session back at its
+prompt reads `idle · done`, and a new turn is judged by its own calls
+(`a_turn_end_after_a_yield_ends_it`, `a_yield_with_a_turn_end_after_it_is_done`,
+`a_new_turn_after_a_lost_yield_is_judged_alone`). In a turn that never ended, an hour's quiet with no
+live child gives way to the rules below, never to an inferred permission wait. The list's words are
+the ones for any tool (`a_session_waiting_in_a_yield_reads_busy` in the monitor's `state.rs`, and
+the cases named for a background wait in the engine's).
 
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened
