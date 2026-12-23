@@ -90,5 +90,5 @@ not built yet), and keeps copies of these rules: the answers' first words and re
 statuses; a repeat known by from-box, from-name and id together, never by `--to`, and answered from the
 first one's record; an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
 what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
-you change any of them, say so on agent mail's own task, aries#s1645. The ledger is never trimmed today, and
-bounding it (#s1203) changes how long an id keeps its answer, so that rule is proposed there first.
+you change any of them, say so on agent mail's own task, aries#s1645. How long an id keeps its answer is
+one more: 30 days after its last record (#s1203), so propose any change to that there first.
