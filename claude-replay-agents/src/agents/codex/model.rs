@@ -1,3 +1,4 @@
+use super::super::version_at_least;
 use claude_replay_engine::seam::CoverageField;
 use claude_replay_engine::seam::CreatedBy;
 use claude_replay_engine::seam::{
@@ -408,22 +409,7 @@ fn update_preprocessor_session(value: &Value, cwd: &mut String, semantic_exec: &
 /// transport's lines (an `exec` or `wait` call and its receipt) out of the fold: 0.147 on. The
 /// preprocessor ignores them, so no accumulator sees them either.
 pub(crate) fn transport_ignored(version: &str) -> bool {
-    codex_version_at_least(version, (0, 147, 0))
-}
-
-fn codex_version_at_least(version: &str, minimum: (u64, u64, u64)) -> bool {
-    let mut parts = version.split('.').map(|part| {
-        part.split_once('-')
-            .map_or(part, |(number, _)| number)
-            .parse::<u64>()
-            .unwrap_or(0)
-    });
-    let found = (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    );
-    found >= minimum
+    version_at_least(version, (0, 147, 0))
 }
 
 /// The orchestration calls whose outer `exec` item carries no user-facing meaning. Their

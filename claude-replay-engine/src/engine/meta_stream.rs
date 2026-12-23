@@ -721,7 +721,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// the client recorded beside its notice (Claude Code 2.1.356): in place of a sub-agent's
 /// `TaskNotice` or a line between turns, and where a main session's mid-turn pickup folded to
 /// nothing, as it did for a notice that ended a Yield's wait. A v152 fold holds none of them.
-pub const FOLD_VERSION: u16 = 153;
+///
+/// v154: agent-metrics#s2875 — a Claude reply whose client tags the replies it copies (2.1.326 on)
+/// and that carries no tag is the session's own, whatever session its `session_id` names, so a
+/// session continued from another counts its own calls. A v153 stream's persisted deltas priced
+/// them in neither session.
+pub const FOLD_VERSION: u16 = 154;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

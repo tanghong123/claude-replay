@@ -9,6 +9,23 @@
 //! `agents_import_only_the_seam` test fails on any other `crate::` path. This is the
 //! in-crate rehearsal of the future engine/agents crate split (design/core-layout.md).
 
+/// Whether a client's dotted `version` is `minimum` or later. A part that is no number reads as 0,
+/// and so does a missing one, so a version this cannot read is older than any.
+pub(crate) fn version_at_least(version: &str, minimum: (u64, u64, u64)) -> bool {
+    let mut parts = version.split('.').map(|part| {
+        part.split_once('-')
+            .map_or(part, |(number, _)| number)
+            .parse::<u64>()
+            .unwrap_or(0)
+    });
+    let found = (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    );
+    found >= minimum
+}
+
 pub mod claude {
     pub mod discover;
     pub mod inbox;

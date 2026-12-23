@@ -3,6 +3,7 @@
 //! into a running [`MetricsAcc`]; the agent-neutral [`Metrics`] value, pricing, and footer
 //! formatting live in [`claude_replay_engine::seam`].
 
+use super::super::version_at_least;
 use claude_replay_engine::seam::{
     credits_cost, epoch_secs, long_prompt_over, parse_ts, prices_fast, stated_cost, total_cost,
     AnswerClock, AnswerLine, AnswerTiming, Metrics, ReportedCost, RequestPricing, RuntimeInfo,
@@ -1184,6 +1185,17 @@ fn usage_counts(usage: &Value) -> Option<TokenCounts> {
 /// sidechain lines, equal to `sessionId` on this machine). Such a fork carried its parent's
 /// client tally as well (#s687): 9 of those 12 forks' only epoch began at the parent's
 /// `startTime`, so with its copies told apart that tally is no longer reported as the fork's.
+///
+/// Only a client that cannot tag its copies is read that way (agent-metrics#s2875). A session
+/// opened by `/clear`, or by a compaction that goes on in a new transcript, may write the old
+/// session's id in `session_id` on replies of its OWN until its client is started again, and
+/// read as copies those counted in neither session. Measured on one Mac, 2026-12-24, over 635
+/// transcripts: more than 22,000 such calls in 17 sessions, none counted in the session named.
+/// Two of the 17 ran 2.1.322 and 2.1.325, the rest 2.1.336 to 2.1.353, while the untagged copies
+/// there are all of 2.1.311 and earlier. A copy keeps the `version` of the client that made the
+/// reply, and the client copying it is no older, so an untagged line of a client that tags is
+/// the session's own. The 2.1.322 and 2.1.325 replies still read as copies: nothing on the line
+/// tells them from one.
 fn copied_reply(v: &Value) -> bool {
     let own = v.get("sessionId").and_then(Value::as_str);
     let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
@@ -1193,10 +1205,20 @@ fn copied_reply(v: &Value) -> bool {
         .or_else(|| {
             v.get("session_id")
                 .and_then(Value::as_str)
-                .filter(|_| !sidechain)
+                .filter(|_| !sidechain && !client_tags_copies(v))
         });
     // An empty value names no session (none met): never a copy on it.
     matches!((from, own), (Some(from), Some(own)) if !from.is_empty() && from != own)
+}
+
+/// Whether the client that wrote this record tags the replies it copies with `requestSessionId`:
+/// Claude Code 2.1.326 on. Read from the published packages, 2026-12-24: 2.1.325 does not hold
+/// the key's name and 2.1.326 does. A record with no readable version is taken as older, as are
+/// the other clients whose families share this fold (Qoder, at 1.1).
+fn client_tags_copies(v: &Value) -> bool {
+    v.get("version")
+        .and_then(Value::as_str)
+        .is_some_and(|version| version_at_least(version, (2, 1, 326)))
 }
 
 /// Last value wins; an empty or non-string value changes nothing. (The Codex family keeps its
@@ -3027,6 +3049,90 @@ mod copied_reply_tests {
         assert!(acc.clone().finish().reported_cost.is_none());
         acc.push(&cost_state(COPY_MS + 300_000, 3.5));
         let r = acc.finish().reported_cost.expect("the fork's own tally");
+        assert_eq!((r.epochs, r.usd), (1, 3.5));
+    }
+
+    /// A continued session's own reply as clients 2.1.326 on may write it (agent-metrics#s2875):
+    /// no `requestSessionId`, and `session_id` still naming the session this one continues.
+    /// Synthetic.
+    fn continued_reply_in(in_session: &str, continues: &str, id: &str, out: u64) -> Value {
+        let mut line = older_reply_in(in_session, continues, id, out);
+        line["version"] = serde_json::json!("2.1.353");
+        line
+    }
+
+    /// agent-metrics#s2875: a session continued from another opens with tagged copies, then makes
+    /// calls of its own whose `session_id` still names the old session. The copies count only in
+    /// the old session, and each of its own calls counts here, once, at every cursor position.
+    #[test]
+    fn a_continued_session_s_own_replies_count_though_session_id_names_the_old_one() {
+        let mut copy = continued_reply_in("new", "old", "msg_A", 5);
+        copy["requestSessionId"] = serde_json::json!("old");
+        let lines = [
+            copy,
+            continued_reply_in("new", "old", "msg_B", 7),
+            continued_reply_in("new", "old", "msg_B", 40),
+            continued_reply_in("new", "old", "msg_C", 11),
+            // Once the client is started again, `session_id` names this session.
+            continued_reply_in("new", "new", "msg_D", 13),
+        ];
+        for cut in 0..=lines.len() {
+            let mut before = MetricsAcc::default();
+            for line in &lines[..cut] {
+                before.push(line);
+            }
+            let mut after = MetricsAcc::default();
+            after.restore(&before.state());
+            for line in &lines[cut..] {
+                after.push(line);
+            }
+            let opus = after.finish().per_model["claude-opus-4-8"];
+            assert_eq!(
+                (
+                    opus.input,
+                    opus.cache_creation,
+                    opus.cache_read,
+                    opus.output
+                ),
+                (6, 2_835, 3_000, 64),
+                "msg_B, msg_C and msg_D, parked after line {cut}"
+            );
+        }
+    }
+
+    /// agent-metrics#s2875: `session_id` decides only on a line from a client that could not tag
+    /// a copy: one before 2.1.326, or one whose version is missing or no version at all.
+    #[test]
+    fn session_id_decides_only_for_a_client_that_could_not_tag_a_copy() {
+        let from = |version: Option<&str>| {
+            let mut line = older_reply_in("new", "old", "msg_A", 5);
+            if let Some(version) = version {
+                line["version"] = serde_json::json!(version);
+            }
+            copied_reply(&line)
+        };
+        for older in ["2.1.287", "2.1.311", "2.1.325", "1.1.107-hotfix.6", "dev"] {
+            assert!(from(Some(older)), "{older}: a copy");
+        }
+        assert!(from(None), "no version: a copy");
+        for tagging in ["2.1.326", "2.1.353", "2.2.0", "3.0.0-beta.1"] {
+            assert!(!from(Some(tagging)), "{tagging}: the session's own");
+        }
+    }
+
+    /// agent-metrics#s2875: a session's own replies set no #s687 cutoff, so the client's tally of
+    /// a continued session is reported. The replies are dated 2026-11-24T10:00:00Z (`reply_in`).
+    #[test]
+    fn a_continued_session_s_own_tally_is_reported() {
+        const REPLY_MS: i64 = 1_795_514_400_000; // 2026-11-24T10:00:00Z
+        let mut acc = MetricsAcc::default();
+        acc.push(&continued_reply_in("new", "old", "msg_A", 5));
+        acc.push(
+            &serde_json::json!({"type": "cost-state", "sessionId": "new",
+            "startTime": REPLY_MS - 60_000, "totalCostUSD": 3.5, "totalDuration": 600_000,
+            "hasUnknownModelCost": false}),
+        );
+        let r = acc.finish().reported_cost.expect("the session's own tally");
         assert_eq!((r.epochs, r.usd), (1, 3.5));
     }
 

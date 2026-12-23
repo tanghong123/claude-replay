@@ -2012,9 +2012,9 @@ const RECORD_KEYS_COMMON: &[&str] = &[
     // #s688: READ, for cost (`copied_reply` in the metrics fold), where a reply carries no
     // `requestSessionId`: the session the reply was made in, which a fork by clients 2.1.287 to
     // 2.1.310 copied with the parent's value while rewriting `sessionId`. Never read on a
-    // sub-agent's line, which carries none (measured 2026-11-24 on hong-devserver). REVISIT: a
-    // value differing from `sessionId` on a reply that is not a copy (its message id absent from
-    // the session it names), which the fold would price at nothing here.
+    // sub-agent's line, which carries none (measured 2026-11-24 on hong-devserver), nor on a line
+    // of client 2.1.326 on, which tags its copies: there it may name the session this one
+    // continues, on a reply of its own (agent-metrics#s2875).
     "session_id",
     "slug",
     "timestamp",
