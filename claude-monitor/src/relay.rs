@@ -392,6 +392,15 @@ impl Key {
             id: a.id.clone(),
         }
     }
+    /// The key a ledger record stands under.
+    fn of_record(v: &Value) -> Key {
+        let text = |name: &str| v[name].as_str().unwrap_or_default().to_string();
+        Key {
+            from_box: text("fromBox"),
+            from_name: text("fromName"),
+            id: text("id"),
+        }
+    }
     fn matches(&self, v: &Value) -> bool {
         v.get("fromBox").and_then(Value::as_str) == Some(self.from_box.as_str())
             && v.get("fromName").and_then(Value::as_str) == Some(self.from_name.as_str())
@@ -494,10 +503,17 @@ impl Ledger {
         f.write_all(line.as_bytes())
     }
 
-    /// [`Ledger::append`] under its own lock.
-    fn append_locked(&self, record: &Value) -> std::io::Result<()> {
+    /// The last record of a relay that typed, under a lock of its own. A repeat may have found the
+    /// message and kept `delivered` before this one ended (#s1215): that stands, nothing is written, and
+    /// this gives `true`.
+    fn finish(&self, record: &Value) -> std::io::Result<bool> {
         let _lock = self.lock()?;
-        self.append(record)
+        let last = self.find(&Key::of_record(record));
+        if last.is_ok_and(|r| r.is_some_and(|r| r["status"] == "delivered")) {
+            return Ok(true);
+        }
+        self.append(record)?;
+        Ok(false)
     }
 }
 
@@ -1027,10 +1043,14 @@ fn attempt(
         )
     });
     let at = typed_at.borrow().clone();
-    if let Err(e) = ledger.append_locked(&record(a, &at, status, &target, via)) {
-        eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+    match ledger.finish(&record(a, &at, status, &target, via)) {
+        Ok(true) => Outcome::Delivered(String::new()),
+        Ok(false) => outcome,
+        Err(e) => {
+            eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+            outcome
+        }
     }
-    outcome
 }
 
 /// `agent-monitor relay …`: run it, print its one line, and give its exit status. A panic is a
@@ -1558,7 +1578,7 @@ mod tests {
         };
         let a = parse_args(&args(&[])).unwrap();
         Ledger::in_state(&world.state)
-            .append_locked(
+            .finish(
                 &json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
                 "at": "2026-12-03T10:00:01Z", "status": "delivered"}),
             )
@@ -1625,7 +1645,7 @@ mod tests {
             let _ = std::fs::remove_file(dir.join("relayed.jsonl"));
             ledger.append(&record("typing")).unwrap();
             let o = repeat(&ledger, &key, &record("typing"), |_, _| {
-                ledger.append_locked(&record(status)).unwrap();
+                ledger.finish(&record(status)).unwrap();
                 true
             });
             assert_eq!(said(o), status);
@@ -1638,6 +1658,44 @@ mod tests {
             said(repeat(&ledger, &key, &record("typing"), |_, _| true)),
             "delivered"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1215: a relay's last record goes in after any other, but for a `delivered` of its own key,
+    /// which stands. A ledger that can't be read takes it too, as before.
+    #[test]
+    fn a_relays_last_record_lets_a_delivered_one_stand() {
+        let dir = scratch("finish");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let record = |name: &str, status: &str| {
+            json!({"fromBox": "hong-devserver", "fromName": name, "id": "A1835.n3",
+                "at": "2026-12-03T10:00:01Z", "status": status})
+        };
+        for (before, stands) in [
+            (record("Aries", "typing").to_string(), false),
+            (record("Aries", "unknown").to_string(), false),
+            (record("Aries", "failed").to_string(), false),
+            (record("hd-steward", "delivered").to_string(), false),
+            ("{\"id\":\"A1835.n3\",\"status\":\"deliv".to_string(), false),
+            (record("Aries", "delivered").to_string(), true),
+        ] {
+            for status in ["delivered", "unknown", "failed"] {
+                std::fs::write(&path, format!("{before}\n")).unwrap();
+                let mine = record("Aries", status);
+                assert_eq!(
+                    ledger.finish(&mine).unwrap(),
+                    stands,
+                    "{status} on {before}"
+                );
+                let after = if stands {
+                    format!("{before}\n")
+                } else {
+                    format!("{before}\n{mine}\n")
+                };
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

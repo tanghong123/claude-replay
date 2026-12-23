@@ -1117,6 +1117,32 @@ fn two_repeats_at_once_settle_a_killed_relay_once() {
     assert_eq!(w.sent().len(), 1);
 }
 
+/// #s1215: a repeat that finds the message while the first relay still reads for its proof keeps
+/// `delivered`, and the first, which never sees it (the transcript was written again, shorter),
+/// lets that stand and says delivered too.
+#[test]
+fn a_relay_that_ends_after_its_repeat_lets_the_delivered_stand() {
+    let w = World::new("w");
+    w.appends(&w.line(json!({"type": "assistant", "uuid": "a2", "message":
+        {"role": "assistant", "content": [{"type": "text", "text": "x".repeat(4096)}]}})));
+    let first = w.start(&w.name, "w1", "hello", true);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !w.calls().contains("pane send-keys") {
+        assert!(Instant::now() < deadline, "the first never pressed Enter");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(&w.transcript, "").unwrap();
+    w.appends(&w.typed(&w.envelope("w1", "Aries", "hong-devserver")));
+    let (line, stderr, code) = w.relay("w1", "hello", true);
+    let already = format!("delivered: already, at {}", w.typed_at());
+    assert_eq!((line, code), (already, 0), "{stderr}");
+    assert_eq!(w.statuses(), ["typing", "delivered"], "the first goes on");
+    let (line, stderr, code) = World::answer(first);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    assert_eq!(w.statuses(), ["typing", "delivered"], "it stands");
+    assert_eq!(w.sent().len(), 1);
+}
+
 /// #s1215: a relay past its first look at the ledger that finds the id's record only as it is about
 /// to type (another relay of the id typed and was killed meanwhile) is a repeat too: it types
 /// nothing and looks in the transcript.

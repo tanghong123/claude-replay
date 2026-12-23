@@ -112,7 +112,9 @@ Found means the message itself, not a mention of it (`arrived_in`):
 It reads at most the last 256 MB, a line at a time, and parses only the lines that hold the id. A last
 line cut short is not read, so a repeat a moment later may find it. The ledger's lock is not held while it
 reads. It is taken again to write, and the last record read again under it: of two repeats at once one
-writes, and a relay that settled its own record meanwhile keeps its answer. A relay that meets the id's
+writes, and a relay that settled its own record meanwhile keeps its answer. The first run looks too before
+its last record (`Ledger::finish`): a `delivered` that a repeat kept during its proof stands, and it answers
+`delivered`. A relay that meets the id's
 record only at its first byte (another one typed it while this one waited) answers the same way. The
 first run's own proof is looser: any appended line that holds ` id="…"` is enough for it, a queued
 message's too.
@@ -126,7 +128,9 @@ The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the
 `a_transcript_that_cannot_be_read_leaves_the_relay_unknown`,
 `a_failed_relay_stays_failed_whatever_the_transcript_shows`,
 `two_repeats_at_once_settle_a_killed_relay_once`,
+`a_relay_that_ends_after_its_repeat_lets_the_delivered_stand`,
 `a_relay_that_meets_a_killed_ones_record_as_it_types_is_a_repeat`; and beside the code,
 `a_repeat_looks_only_for_an_open_record_and_holds_no_lock_as_it_does`,
+`a_relays_last_record_lets_a_delivered_one_stand`,
 `a_message_is_looked_for_in_the_look_back_and_since_the_typing` and
 `a_transcript_line_records_a_relays_message_only_as_a_prompt`.
