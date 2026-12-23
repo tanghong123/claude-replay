@@ -183,10 +183,11 @@ pub fn project_path_for(agent: Agent, path: &Path) -> Option<PathBuf> {
         .or_else(|| project_path(path))
 }
 
-/// The git repository a session belongs to, for a transcript with a known agent: [`repo_root`]
-/// over [`project_path_for`], so it also places a session whose agent keeps the folder beside the
-/// transcript (Antigravity), where [`repo_root`] alone answers `None`. A session under no
-/// repository gives its own folder, and one whose folder is gone gives that folder as recorded.
+/// The git repository a session belongs to, for a transcript with a known agent:
+/// [`repo_root_from`] over [`project_path_for`], so it also places a session whose agent keeps the
+/// folder beside the transcript (Antigravity), where [`repo_root`] answers `None`. A session under
+/// no repository gives its own folder, and one whose folder is gone gives what
+/// [`project_path_for`] has for it. `None` when no folder is known.
 pub fn repo_root_for(agent: Agent, path: &Path) -> Option<PathBuf> {
     project_path_for(agent, path).map(repo_root_from)
 }
@@ -846,7 +847,7 @@ mod tests {
         );
     }
 
-    /// The transcript form resolves through `repo_root`/`project_path` (disk-grounded), NOT the
+    /// The transcript form resolves through `project_path_for` (disk-grounded), NOT the
     /// pure `first_cwd` — so a session whose cwd is a subdir keys on the repo the `.git` walk
     /// finds, matching the monitor's scan.
     #[test]
@@ -918,6 +919,7 @@ mod tests {
         std::fs::write(&t, format!("{line}\n")).unwrap();
         assert_eq!(repo_root_for(Agent::CLAUDE, &t), repo_root(&t));
         assert_eq!(repo_root(&t), Some(repo));
+        assert_eq!(session_key(Agent::QODERWORK, &t).key, "a:qoderwork");
         let _ = std::fs::remove_dir_all(&base);
     }
 

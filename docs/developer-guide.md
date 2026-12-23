@@ -153,9 +153,10 @@ for a in claude_replay_core::adapters() {
 ```
 
 (`SessionKey` also carries `hidden_by`, so a dashboard and the session monitor can honor
-the same user hide-list; `discover::repo_root`/`project_path` are the shared repo-root
-walk when you need the path facts individually; `subagent_source(s)` resolves a spawn's
-child transcript when you hold ids rather than sweeping.)
+the same user hide-list; `discover::repo_root_for`/`project_path_for` are the shared
+repo-root walk when you need the path facts individually, by agent, since not every agent's
+transcript names its folder; `subagent_source(s)` resolves a spawn's child transcript when
+you hold ids rather than sweeping.)
 
 **A cross-repo progress collector that cannot link Rust** — the same two halves as CLI
 JSON (the shell-out vocabulary). Discovery windows by mtime *before* any transcript is
