@@ -7425,7 +7425,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   assert.match(unmount[0], /ordinaryControls\.destroy\(\);\n    attachmentViewer\.destroy\(\);/, "the unmount ends the compose box and the downloads");
   const card = readFileSync(new URL("../../claude-monitor/src/codex-ui/dialog-card.js", import.meta.url), "utf8");
-  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row !== row\) return;/, "the dialog card's read is fenced");
+  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row\?\.id !== row\.id\) return;/, "the dialog card's read is fenced, by the row's id: each poll brings a new object (#s1234)");
   assert.match(card, /setTimeout\(\(\) => \{ if \(this\.ended\) return;/, "and its read again after an answer");
   assert.match(body, /const current = \(\) => !unmounted && \(q\.lc \? remoteSearch : remoteFilter\) === mine;/, "a server search's answer settles in no unmounted view");
   assert.match(body, /if \(unmounted \|\| taskFind !== mine \|\| recordState\.session !== session\) return;/, "nor does a task's");
