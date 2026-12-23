@@ -1910,14 +1910,17 @@
 :where(#sessionView) .renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
 :where(#sessionView) .renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
 :where(#sessionView) .renderer-state-fit{display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
-:where(#sessionView) .renderer-state-fit>.renderer-state-more{margin-right:1ch}
+:where(#sessionView) .renderer-state-fit>.renderer-state-more{margin-inline-end:1ch}
 :where(#sessionView) .renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
-:where(#sessionView) .renderer-state-word>.renderer-state-more{white-space:nowrap}
+:where(#sessionView) :where(.renderer-state-word)>.renderer-state-more{display:inline-block}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
 :where(#sessionView) .renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
-:where(#sessionView) .renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+:where(#sessionView.pl-max-w-620) .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head>.renderer-state{justify-self:end}
+:where(#sessionView) .renderer:is([data-title="long"],[data-title="mid"])>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 :where(#sessionView) .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 :where(#sessionView) .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}
 :where(#sessionView) .renderer-change>span{padding:0 5px;border-radius:5px}

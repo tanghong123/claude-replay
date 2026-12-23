@@ -1368,9 +1368,11 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    its word is in its middle. The box is one line tall. The chips after the word wrap below it. Those before it share
    a wrapping row with it, whose lines stack upwards, so where they don't fit theirs is the line cut off. */
 .renderer-state-fit{display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
-.renderer-state-fit>.renderer-state-more{margin-right:1ch}
+.renderer-state-fit>.renderer-state-more{margin-inline-end:1ch}
 .renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
-.renderer-state-word>.renderer-state-more{white-space:nowrap}
+/* A box of its own, so a chip wraps whole, and so the pill's least width is the word's and no chip's: "· 1m 30s" is
+   wider than "failed" (#s1236). `:where`, as a narrow view hides the chips below. */
+:where(.renderer-state-word)>.renderer-state-more{display:inline-block}
 /* #s23: what a change did rides its head as a badge — green `+N`, red `−N` — right after the
    target and in a column of its own, so the target ellipsizes before the badge ever does; at
    every width, because a phone hides the state pill the counts used to share. The target column
@@ -1392,7 +1394,17 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
 /* #s1235: and beside such a title a failure's word keeps its room, as the title can take one more line. */
 .renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
-.renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+/* #s1236: a title of 18 to 24 characters does so only beside such a word and where a row is narrowest
+   (`data-title="mid"`): on a phone upright, whose 24 characters left "blocked" 4px short on a nested row, and beside the
+   open pane on one held sideways, where a small phone had a "b…" and a nested row an empty pill. The title takes its
+   whole text first and the state what is left, never less than its word; sideways the target, which had none of the
+   row or a letter or two, has none. Not with a badge or Open all in the head. */
+@media(max-width:620px){.renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}}
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+  #sessionView:not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head>.renderer-state{justify-self:end}
+}
+.renderer:is([data-title="long"],[data-title="mid"])>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}
 .renderer-change>span{padding:0 5px;border-radius:5px}

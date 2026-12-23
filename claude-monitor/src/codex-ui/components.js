@@ -198,7 +198,8 @@ function renderRenderer(view, index, state, inherited) {
   const noninteractive = !bodyMarkup && !children;
   const title = view.name || view.renderer || "Record";
   // An MCP tool's name is one word of up to 80 characters or so: past what any head holds, its column may wrap (#s1186).
-  const longTitle = title.length > 24 ? ' data-title="long"' : "";
+  // One of 18 to 24 may too, but only beside a failure's word, which the narrowest heads have no room for (#s1236).
+  const longTitle = title.length > 24 ? ' data-title="long"' : title.length > 17 && view.word ? ' data-title="mid"' : "";
   // The state word and the pill are the shared head module's (#117): a failure names its word
   // and its exit code, anything else shows the chips' text.
   const status = view.error ? "failed" : view.running ? "running" : view.state || (view.renderer === "thinking" ? "reasoning" : "completed");

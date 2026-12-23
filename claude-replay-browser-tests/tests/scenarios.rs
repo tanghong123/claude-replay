@@ -22415,6 +22415,7 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
 /// has the room: with the pane shut, in a wide window, and beside the pane when it is the shorter "exit 0 · 1m 30s".
 /// A failure's word is in sight wherever there is a pill: a call a hook stopped, whose name is long, says "1 lines ·
 /// blocked", and an ellipsis would take the word.
+/// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
@@ -22438,13 +22439,17 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                     "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
         t += &format!("{end}\n");
     }
-    const LONG: &str = "mcp__garden-tools__count_every_nest";
-    let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(166), "message": {"id": "msg-long", "role": "assistant",
-        "content": [{"type": "tool_use", "id": "long", "name": LONG, "input": {"plot": "south"}}]}});
-    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(165), "toolDenialKind": "permission-rule",
-        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "long", "is_error": true,
-            "content": format!("PreToolUse:{LONG} hook error: [guard] the plots need a person")}]}});
-    t += &format!("{calls}\n{refused}\n");
+    for (id, name, ago) in [
+        ("long", "mcp__garden-tools__count_every_nest", 166),
+        ("mid", "mcp__garden__count_nests", 164),
+    ] {
+        let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(ago), "message": {"id": format!("msg-{id}"), "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": name, "input": {"plot": "south"}}]}});
+        let refused = serde_json::json!({"type": "user", "timestamp": now_minus(ago - 1), "toolDenialKind": "permission-rule",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true,
+                "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+        t += &format!("{calls}\n{refused}\n");
+    }
     t += &assistant_at("Counted.", &now_minus(160));
     let path = stores.claude_session(SID, &t);
     let fx = Fixture {
@@ -22515,25 +22520,26 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             settle();
         }
         // The words' own boxes, and the pill's box, which is painted. `pill` is null where the view draws none. In it,
-        // `whole`: every letter is inside that box; `word`: the failure's own word is, null for a row with none.
-        let seen = harness::probe(
-            tab,
+        // `whole`: every letter is inside that box, and none under an ellipsis; `word`: the failure's own word is, null
+        // for a row with none.
+        let measure =
             "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
-               return h.getClientRects().length && /^(Background command|mcp__garden-tools__count_every_nest)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               return h.getClientRects().length && /^(Background command|mcp__garden.*__count_.*)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
                var e = h.querySelector('.renderer-title'), s = h.querySelector('.renderer-state'), b = h.getBoundingClientRect(); \
                var r = document.createRange(); r.selectNodeContents(e); var n = r.getBoundingClientRect(); \
                var p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
                var says = h.parentElement.dataset.stateWord, parts = [], w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
                while (w.nextNode()) parts.push(w.currentNode); \
                var inside = function (t, from, to) { var q = document.createRange(); q.setStart(t, from); q.setEnd(t, to); q = q.getBoundingClientRect(); \
-                 return q.width > 0 && q.left >= p.left - 1 && q.right <= p.right + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
+                 var c = t.parentElement.closest('.renderer-state-word, .renderer-state'), k = getComputedStyle(c); c = c.getBoundingClientRect(); \
+                 return q.width > 0 && q.left >= c.left + parseFloat(k.paddingLeft) - 1 && q.right <= c.right - parseFloat(k.paddingRight) + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
                return { state: says === 'blocked' ? says : h.parentElement.dataset.state, folded: h.parentElement.dataset.target !== 'full', lines: r.getClientRects().length, \
                         cut: e.scrollWidth > e.clientWidth + 1, head: Math.round(b.width), title: Math.round(n.width), \
                         columns: getComputedStyle(h).gridTemplateColumns, view: document.getElementById('sessionView').className, \
                         pill: p && { says: s.textContent.trim(), over: Math.round(n.right - p.left), width: Math.round(p.width), \
                                      past: Math.round(p.right - b.right), whole: parts.every(function (t) { return inside(t, 0, t.length); }), \
-                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })",
-        );
+                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })";
+        let seen = harness::probe(tab, measure);
         eprintln!("s1235 {view}: {seen}");
         let rows = seen.as_array().cloned().unwrap_or_default();
         let mut check = |says: &str, ok: bool| {
@@ -22542,9 +22548,14 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         };
         check(
-            "one failed row, one that ended well and one refused, all folded",
+            "one failed row, one that ended well and two refused, all folded",
             rows.iter().map(|r| r["state"].as_str()).collect::<Vec<_>>()
-                == [Some("failed"), Some("completed"), Some("blocked")]
+                == [
+                    Some("failed"),
+                    Some("completed"),
+                    Some("blocked"),
+                    Some("blocked"),
+                ]
                 && rows.iter().all(|r| r["folded"] == true),
         );
         for row in &rows {
@@ -22572,6 +22583,21 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                     if whole.is_some_and(|w| w.iter().any(|s| row["state"] == *s)) {
                         check("the pill is whole", p["whole"] == true);
                     }
+                }
+            }
+        }
+        // A nested row's head: the same rows, each 23px narrower.
+        if pane {
+            let nested = harness::probe(tab, &format!("(function(){{ document.querySelectorAll('.renderer[data-record-id] > button.renderer-head').forEach(function (h) {{ h.style.width = (h.getBoundingClientRect().width - 23) + 'px'; }}); return {measure}; }})()"));
+            eprintln!("s1236 {view}, nested: {nested}");
+            for row in nested.as_array().into_iter().flatten() {
+                let p = &row["pill"];
+                if row["cut"] != false
+                    || p["word"] == false
+                    || p["over"].as_i64().is_none_or(|o| o > 0)
+                    || p["past"].as_i64().is_none_or(|o| o > 0)
+                {
+                    wrong.push(format!("{view}, nested: a title cut or covered, or a failure's word out of sight: {row}"));
                 }
             }
         }
