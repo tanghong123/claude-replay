@@ -6105,12 +6105,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const done = tool("b4", [{ x: "exit 0" }]);
   assert.deepEqual([blocked.word, declined.word, failed.word, done.word], ["blocked", "declined", "failed", ""], "a failure carries its own word, a call that ran well none");
   assert.equal(blocked.pill, "1 lines · blocked", "the pill says what it always said");
-  assert.equal(statePillHtml(blocked.pill, blocked.word), '<span class="renderer-state-more">1 lines · </span>blocked', "the word stands apart from the chips before it");
-  assert.equal(statePillHtml(declined.pill, declined.word), 'declined<span class="renderer-state-more"> · 42ms</span>', "…and after it");
+  assert.equal(statePillHtml(blocked.pill, blocked.word), '<span class="renderer-state-fit"><span class="renderer-state-more">1 lines · </span><span class="renderer-state-word">blocked</span></span>', "the word stands apart from the chips before it, which give way to it (#s1235)");
+  assert.equal(statePillHtml(declined.pill, declined.word), '<span class="renderer-state-fit"><span class="renderer-state-word">declined <span class="renderer-state-more">· 42ms</span></span></span>', "…and after it");
+  assert.equal(statePillHtml("3 lines · failed · exit 1 · 2s", "failed"), '<span class="renderer-state-fit"><span class="renderer-state-more">3 lines · </span><span class="renderer-state-word">failed <span class="renderer-state-more">· exit 1</span> <span class="renderer-state-more">· 2s</span></span></span>', "…each of those apart, so it is dropped whole");
   assert.equal(statePillHtml("blocked", "blocked"), "blocked", "a word alone needs nothing apart");
   assert.equal(statePillHtml(done.pill, done.word), "exit 0", "a pill with no word is its text");
   assert.equal(statePillHtml("a<b", ""), "a&lt;b", "escaped as ever");
-  for (const pill of [blocked.pill, declined.pill, failed.pill]) {
+  for (const pill of [blocked.pill, declined.pill, failed.pill, "3 lines · failed · exit 1 · 2s"]) {
     const word = pill === blocked.pill ? "blocked" : pill === declined.pill ? "declined" : "failed";
     assert.equal(statePillHtml(pill, word).replace(/<[^>]+>/g, ""), pill, `the pill's text is unchanged: ${pill}`);
   }

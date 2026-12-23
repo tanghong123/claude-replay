@@ -138,7 +138,8 @@ its own under the name, at every width (#s1191): beside the name it had 0px on a
 1400px window, one letter per line. So does a background command's description (#s1228): "Background
 command" and its pill left it 71px on a phone held sideways. Beside the open pane there the session has half the
 screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
-Something too wide is now cut at the right
+A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".
+`app_shell_a_folded_rows_pill_covers_none_of_its_title` holds it. Something too wide is now cut at the right
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.

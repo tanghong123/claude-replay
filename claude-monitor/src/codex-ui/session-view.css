@@ -1906,12 +1906,17 @@
 :where(#sessionView) .artifact-stage>img.artifact-image{position:absolute;left:50%;top:50%;transform-origin:center center;will-change:transform;max-width:none;max-height:none;margin:0}
 :where(#sessionView) .artifact-stage[data-pannable="yes"]{cursor:grab}
 :where(#sessionView) .artifact-stage[data-pannable="yes"].dragging{cursor:grabbing}
-:where(#sessionView) .renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+:where(#sessionView) .renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
 :where(#sessionView) .renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
 :where(#sessionView) .renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
+:where(#sessionView) .renderer-state-fit{display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
+:where(#sessionView) .renderer-state-fit>.renderer-state-more{margin-right:1ch}
+:where(#sessionView) .renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
+:where(#sessionView) .renderer-state-word>.renderer-state-more{white-space:nowrap}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) max-content minmax(max-content,1fr)}
 :where(#sessionView) .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
+:where(#sessionView) .renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
 :where(#sessionView) .renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 :where(#sessionView) .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 :where(#sessionView) .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}
