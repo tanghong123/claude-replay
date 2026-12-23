@@ -42,6 +42,9 @@ const PROOF_WINDOW: Duration = Duration::from_secs(15);
 /// 700 MB, and a repeat comes soon after its first run. A message further back stays `unknown`.
 const LOOK_BACK: u64 = 256 * 1024 * 1024;
 
+/// What a repeat whose message was not found says on stderr (#s1215).
+const MAY_STAND_UNSENT: &str = "the text may still stand unsent in the session's input";
+
 /// The most stdin is read for a body: far past the limit, so an over-long body is told as one.
 const STDIN_LIMIT: u64 = 64 * 1024;
 
@@ -522,9 +525,7 @@ pub fn answer_from(record: &Value) -> Outcome {
         Some("failed") => Outcome::Failed(format!(
             "typed before at {at} and left in the input, not sent"
         )),
-        _ => Outcome::Unknown(format!(
-            "typed before at {at}, not seen to start; the text may still stand unsent in the session's input"
-        )),
+        _ => Outcome::Unknown(format!("typed before at {at}, not seen to start")),
     }
 }
 
@@ -539,14 +540,19 @@ fn unsettled(record: &Value) -> bool {
 
 /// What a repeat of an id answers (#s1215), nothing typed: the record of the first, unless that one
 /// leaves open whether the message arrived. Then `arrived` looks for it in the session's transcript,
-/// with no lock held, and one found is kept as `delivered`.
+/// with no lock held, and one found is kept as `delivered`. For one not found, stderr says where the
+/// text may be; the printed line stays the words callers know.
 fn repeat(
     ledger: &Ledger,
     key: &Key,
     found: &Value,
     arrived: impl FnOnce(&Key, &Value) -> bool,
 ) -> Outcome {
-    if !unsettled(found) || !arrived(key, found) {
+    if !unsettled(found) {
+        return answer_from(found);
+    }
+    if !arrived(key, found) {
+        eprintln!("agent-monitor relay: {MAY_STAND_UNSENT}");
         return answer_from(found);
     }
     match ledger.settle(key, found) {
@@ -1239,7 +1245,7 @@ mod tests {
         assert!(o.line().contains("send-keys timed out"), "{}", o.line());
         assert_eq!(
             answer_from(&json!({"at": "T", "status": status})).line(),
-            "unknown: typed before at T, not seen to start; the text may still stand unsent in the session's input",
+            "unknown: typed before at T, not seen to start",
             "a repeat answers it"
         );
     }
@@ -1485,7 +1491,7 @@ mod tests {
             ledger.append(&r).unwrap();
             assert_eq!(
                 answer_from(&ledger.find(&key).unwrap().unwrap()).line(),
-                "unknown: typed before at 2026-12-03T10:00:01Z, not seen to start; the text may still stand unsent in the session's input",
+                "unknown: typed before at 2026-12-03T10:00:01Z, not seen to start",
                 "a relay that stopped while typing is not known to have started"
             );
             r["status"] = json!("delivered");

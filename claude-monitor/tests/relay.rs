@@ -552,8 +552,8 @@ esac
         self.ledger()[0]["at"].as_str().unwrap().to_string()
     }
 
-    /// `id` asked again: `unknown`, in the words that say where the text may be, nothing typed,
-    /// herdr not asked anything and nothing recorded.
+    /// `id` asked again: `unknown`, in the words agent mail's design quotes, and on stderr one line
+    /// saying where the text may be; nothing typed, herdr not asked anything and nothing recorded.
     fn stays_unknown(&self, id: &str, why: &str) {
         let before = (self.sent().len(), self.calls(), self.ledger());
         let (line, stderr, code) = self.relay(id, "hello", true);
@@ -561,12 +561,18 @@ esac
             (line, code),
             (
                 format!(
-                    "unknown: typed before at {}, not seen to start; the text may still stand unsent in the session's input",
+                    "unknown: typed before at {}, not seen to start",
                     self.typed_at()
                 ),
                 4
             ),
             "{why}: {stderr}"
+        );
+        let hints: Vec<&str> = stderr.lines().filter(|l| l.contains("unsent")).collect();
+        assert_eq!(
+            hints,
+            ["agent-monitor relay: the text may still stand unsent in the session's input"],
+            "{why}"
         );
         assert_eq!(
             (self.sent().len(), self.calls(), self.ledger()),
@@ -584,6 +590,7 @@ esac
             (format!("delivered: already, at {}", self.typed_at()), 0),
             "{why}: {stderr}"
         );
+        assert!(!stderr.contains("unsent"), "{why}: {stderr}");
         assert_eq!(
             (self.sent().len(), self.calls()),
             before,
@@ -863,15 +870,8 @@ fn a_relay_not_seen_in_the_transcript_is_unknown() {
         ),
         "{stderr}"
     );
-    let (again, _, code) = w.relay("u1", "hello", true);
-    assert!(
-        again.starts_with("unknown: typed before at ")
-            && again.ends_with(
-                ", not seen to start; the text may still stand unsent in the session's input"
-            ),
-        "{again}"
-    );
-    assert_eq!(code, 4);
+    assert!(!stderr.contains("unsent"), "a first run's words: {stderr}");
+    w.stays_unknown("u1", "asked again");
     assert_eq!(w.sent().len(), 1, "typed once");
 
     // #s1215: the turn started after the proof's window had passed.
