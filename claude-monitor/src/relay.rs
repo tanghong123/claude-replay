@@ -381,7 +381,7 @@ pub fn named_outcome(name: &str, r: NamedRefusal) -> Outcome {
 
 /// Where a relay keeps what it typed: `<state dir>/relayed.jsonl`, one JSON line per change,
 /// the last line for a key the one that speaks, under a file lock beside it. The body is never
-/// kept. An id is forgotten once its last record is over [`REMEMBERED`] old ([`Ledger::trim`]).
+/// kept. An id is forgotten once its last record is over `REMEMBERED` old (`Ledger::trim`).
 pub struct Ledger {
     path: PathBuf,
 }
