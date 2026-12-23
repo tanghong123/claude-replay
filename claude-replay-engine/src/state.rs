@@ -125,12 +125,16 @@ impl Verdict {
 }
 
 /// A tool call with no result yet, as the liveness scan reports it (name best-effort)
-/// and the consumer classifies it (`interactive` via `tool_is_interactive`, #21).
+/// and the consumer classifies it (`interactive` via `tool_is_interactive`, #21, and
+/// `waits_on_background` via `tool_waits_on_background`, #s1222).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingTool {
     pub id: String,
     pub name: String,
     pub interactive: bool,
+    /// The call only waits for the session's own background work to report (#s1222: Claude
+    /// Code's `Yield`), as the adapter's `tool_waits_on_background` says.
+    pub waits_on_background: bool,
     /// The client wrote that the call started (#s1101), which it does only past the permission
     /// gate: the call runs, it does not wait on a person.
     pub started: bool,
@@ -215,6 +219,12 @@ pub const PERMISSION_QUIET_SECS: u64 = 20;
 /// no running child before it reads as stalled (needs attention to unblock).
 pub const STALL_AFTER_SECS: u64 = 600;
 
+/// How long a call that only waits for the session's own background work (#s1222) may sit quiet
+/// with no live child before its result is taken as lost. Of 2,453 finished Yields on denali
+/// (Claude Code 2.1.356), 93 lasted over [`STALL_AFTER_SECS`] and the longest 1,882 seconds, so
+/// the stall window is too short for one.
+pub const BACKGROUND_WAIT_SECS: u64 = 3600;
+
 /// The §4 decision procedure — first match wins. Pure: same signals, same verdict.
 pub fn derive_state(s: &StateSignals) -> Verdict {
     use AgentState::*;
@@ -282,14 +292,24 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     //    id), so it runs only while the stall rule below would not fire: quiet for the stall
     //    window with no live child, it gives way to the rules below and reads as the stall rule
     //    reads (#s1101 review). A turn end after it ends it in the in-flight scan already. A
-    //    started call is never an inferred permission wait, stalled or not.
+    //    started call is never an inferred permission wait, stalled or not. A call that only
+    //    waits for the session's own background work is judged by rule 5a, after these: it says
+    //    nothing about the call beside it, which may be the one that waits on a person.
     let stalled = s.quiet_secs >= STALL_AFTER_SECS && s.tool_children != Some(true);
-    if let Some(t) = s.pending.iter().find(|t| t.started) {
+    if let Some(t) = s
+        .pending
+        .iter()
+        .find(|t| t.started && !t.waits_on_background)
+    {
         if !stalled {
             return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
         }
     }
-    if let Some(t) = s.pending.iter().find(|t| !t.started) {
+    if let Some(t) = s
+        .pending
+        .iter()
+        .find(|t| !t.started && !t.waits_on_background)
+    {
         return match s.tool_children {
             Some(false) if s.quiet_secs >= PERMISSION_QUIET_SECS => Verdict {
                 state: Wait,
@@ -299,6 +319,17 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
             },
             _ => Verdict::observed(Busy, StateReason::Tool, t.name.clone()),
         };
+    }
+    // 5a. A call that only waits for the session's own background work (#s1222, Claude Code's
+    //     Yield): nobody has to act, no `call-started` is written for it and it starts no child,
+    //     so neither the quiet nor the child probe says anything against it. Its result can be
+    //     lost as a started call's can, so quiet for a bound of its own with no live child it
+    //     gives way to the rules below; it is never an inferred permission wait.
+    let lost = s.quiet_secs >= BACKGROUND_WAIT_SECS && s.tool_children != Some(true);
+    if let Some(t) = s.pending.iter().find(|t| t.waits_on_background) {
+        if !lost {
+            return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
+        }
     }
     // 5b. A workflow fleet is still running (#252). This sits AFTER the wait/pending arms —
     // a question still needs answering while a fleet works — and BEFORE every idle arm below,
@@ -722,6 +753,7 @@ mod tests {
             id: "t1".into(),
             name: name.into(),
             interactive,
+            waits_on_background: false,
             started: false,
         }
     }
@@ -852,6 +884,7 @@ mod tests {
             id: "t2".into(),
             name: "Edit".into(),
             interactive: false,
+            waits_on_background: false,
             started: true,
         };
         for pending in [
@@ -892,6 +925,7 @@ mod tests {
             id: "t3".into(),
             name: "Bash".into(),
             interactive: false,
+            waits_on_background: false,
             started: true,
         };
         let mut s = base();
@@ -919,6 +953,184 @@ mod tests {
             (v.state, v.reason, v.detail.as_str()),
             (AgentState::Busy, StateReason::Tool, "Bash"),
             "inside the window it runs"
+        );
+    }
+
+    /// Claude Code's Yield as the consumer hands it over (#s1222): the adapter says it only waits
+    /// for the session's own background work, and no `call-started` is written for it.
+    fn yielded() -> PendingTool {
+        PendingTool {
+            id: "y1".into(),
+            waits_on_background: true,
+            ..pending("Yield", false)
+        }
+    }
+
+    /// Rule 5a (#s1222): a session in Claude Code's Yield waits for its own background work, so it
+    /// is busy whatever the child probe says, past the permission threshold and past the stall
+    /// window (1,882 seconds is the longest measured), up to a bound of its own.
+    #[test]
+    fn a_wait_for_the_sessions_own_background_work_is_busy() {
+        let mut s = base();
+        s.last = TailLast::AssistantMid;
+        s.pending = vec![yielded()];
+        for quiet in [25, STALL_AFTER_SECS, 1_882, BACKGROUND_WAIT_SECS - 1] {
+            for children in [Some(false), None, Some(true)] {
+                s.quiet_secs = quiet;
+                s.tool_children = children;
+                let v = derive_state(&s);
+                assert_eq!(
+                    (v.state, v.reason, v.detail.as_str(), v.confidence),
+                    (
+                        AgentState::Busy,
+                        StateReason::Tool,
+                        "Yield",
+                        Confidence::Observed
+                    ),
+                    "quiet {quiet}, children {children:?}"
+                );
+            }
+        }
+        // A client that wrote such a call as started changes nothing: the bound is this call's.
+        s.quiet_secs = 1_882;
+        s.tool_children = Some(false);
+        s.pending[0].started = true;
+        assert_eq!(derive_state(&s).detail, "Yield");
+    }
+
+    /// #s1222: a Yield whose result was lost (the process killed and resumed into the same file)
+    /// is no wait for good. Quiet for its bound with no live child, it gives way to the rules
+    /// below, and is never an inferred permission wait. A live child keeps it busy at any age.
+    #[test]
+    fn a_background_wait_quiet_past_its_bound_with_no_child_gives_way() {
+        let mut s = base();
+        s.pending = vec![yielded()];
+        s.quiet_secs = BACKGROUND_WAIT_SECS;
+        for children in [Some(false), None] {
+            s.tool_children = children;
+            for (last, reason) in [
+                (TailLast::AssistantMid, StateReason::Stalled),
+                (TailLast::AssistantEnded, StateReason::Done),
+            ] {
+                s.last = last;
+                let v = derive_state(&s);
+                assert_eq!(
+                    (v.state, v.reason),
+                    (AgentState::Idle, reason),
+                    "{last:?}, children {children:?}"
+                );
+            }
+        }
+        s.last = TailLast::AssistantMid;
+        s.tool_children = Some(true);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.detail.as_str()),
+            (AgentState::Busy, StateReason::Tool, "Yield"),
+            "a live child keeps it busy at any age"
+        );
+    }
+
+    /// #s1222: a Yield says nothing about the call beside it (261 of 729 measured had one still
+    /// open). A Bash with no sign that it started is judged as if it were alone: the permission
+    /// wait, by its own name, whichever was called first, and whatever the client wrote of the
+    /// Yield.
+    #[test]
+    fn a_call_waiting_on_a_person_beside_a_background_wait_is_still_that_wait() {
+        let bash = pending("Bash", false);
+        let started_yield = PendingTool {
+            started: true,
+            ..yielded()
+        };
+        for calls in [
+            vec![yielded(), bash.clone()],
+            vec![bash.clone(), yielded()],
+            vec![started_yield, bash.clone()],
+        ] {
+            let mut s = base();
+            s.pending = calls;
+            s.quiet_secs = 25;
+            s.tool_children = Some(false);
+            let v = derive_state(&s);
+            assert_eq!(
+                (v.state, v.reason, v.detail.as_str(), v.confidence),
+                (
+                    AgentState::Wait,
+                    StateReason::Permission,
+                    "Bash",
+                    Confidence::Inferred
+                ),
+                "{:?}",
+                s.pending
+            );
+            // Its own child running: that Bash runs.
+            s.tool_children = Some(true);
+            let v = derive_state(&s);
+            assert_eq!((v.state, v.detail.as_str()), (AgentState::Busy, "Bash"));
+        }
+    }
+
+    /// #s1222: a started call beside a Yield reads as that tool running, whichever came first.
+    /// Once the started call has sat out the stall window, the Yield is what is left.
+    #[test]
+    fn a_started_call_beside_a_background_wait_reads_as_that_tool() {
+        let edit = PendingTool {
+            id: "t2".into(),
+            started: true,
+            ..pending("Edit", false)
+        };
+        for calls in [vec![yielded(), edit.clone()], vec![edit.clone(), yielded()]] {
+            let mut s = base();
+            s.pending = calls;
+            s.quiet_secs = 25;
+            s.tool_children = Some(false);
+            let v = derive_state(&s);
+            assert_eq!(
+                (v.state, v.reason, v.detail.as_str()),
+                (AgentState::Busy, StateReason::Tool, "Edit")
+            );
+            s.quiet_secs = STALL_AFTER_SECS;
+            let v = derive_state(&s);
+            assert_eq!(
+                (v.state, v.reason, v.detail.as_str()),
+                (AgentState::Busy, StateReason::Tool, "Yield")
+            );
+        }
+    }
+
+    /// #s1222, guards: what answers before rule 5 still answers before a Yield. A question asked
+    /// beside it, the client's own wait, a queued prompt, and a process that is gone.
+    #[test]
+    fn a_background_wait_answers_after_the_rules_above_it() {
+        let mut s = base();
+        s.quiet_secs = 25;
+        s.tool_children = Some(false);
+        s.pending = vec![yielded(), pending("AskUserQuestion", true)];
+        assert_eq!(derive_state(&s).reason, StateReason::Question);
+        s.pending = vec![yielded()];
+        s.client_wait = Some(ClientWait::Permission);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.confidence),
+            (
+                AgentState::Wait,
+                StateReason::Permission,
+                Confidence::Observed
+            )
+        );
+        s.client_wait = None;
+        s.queued_prompt = true;
+        assert_eq!(derive_state(&s).reason, StateReason::QueuedPrompt);
+        s.queued_prompt = false;
+        s.process_alive = false;
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.detail.as_str()),
+            (
+                AgentState::Idle,
+                StateReason::ExitedMidWork,
+                "exited with Yield pending"
+            )
         );
     }
 
@@ -1003,6 +1215,7 @@ mod tests {
         // person while the fleet works.
         s.pending = vec![PendingTool {
             interactive: true,
+            waits_on_background: false,
             id: "t1".into(),
             name: "AskUserQuestion".into(),
             started: false,

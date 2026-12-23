@@ -408,6 +408,7 @@ impl StateTracker {
                 .into_iter()
                 .map(|t| PendingTool {
                     interactive: a.tool_is_interactive(&t.name),
+                    waits_on_background: a.tool_waits_on_background(&t.name),
                     id: t.id,
                     name: t.name,
                     started: t.started,
@@ -1073,6 +1074,71 @@ mod tests {
             ),
             (Some("busy"), Some("tool"), Some("Bash")),
             "{cur}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1222 end to end: a live session in Claude Code's Yield (client 2.1.356), which waits for the
+    /// session's own background work and writes no `call-started`, reads `busy · tool · Yield` past
+    /// the permission threshold and past the stall window (1,882 quiet seconds, the longest
+    /// measured), with no child. What the adapter says of the call travels with it: a Bash waiting
+    /// beside a Yield is still the permission wait, by its own name, and an hour's quiet ends it.
+    #[test]
+    fn a_session_waiting_in_a_yield_reads_busy() {
+        let root = scratch("yield");
+        let write = |sid: &str, calls: &[&str]| {
+            let t = root.join(format!("{sid}.jsonl"));
+            let mut text = String::from(concat!(
+                r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"count the terns"},"timestamp":"2026-12-22T01:00:00Z"}"#,
+                "\n",
+                r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_bg","name":"Bash","input":{"command":"count-terns","run_in_background":true}}]},"timestamp":"2026-12-22T01:00:02Z"}"#,
+                "\n",
+                r#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg","content":"Command running in background"}]},"timestamp":"2026-12-22T01:00:03Z"}"#,
+                "\n",
+            ));
+            for call in calls {
+                text.push_str(call);
+                text.push('\n');
+            }
+            std::fs::write(&t, text).unwrap();
+            t
+        };
+        let yielded = r#"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_y","name":"Yield","input":{}}]},"timestamp":"2026-12-22T01:00:05Z"}"#;
+        let bash = r#"{"type":"assistant","uuid":"a3","parentUuid":"a2","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"count-gulls"}}]},"timestamp":"2026-12-22T01:00:05Z"}"#;
+        let alone = write("alone", &[yielded]);
+        let beside = write("beside", &[yielded, bash]);
+        let mut tr = StateTracker::default();
+        let rows = [
+            facts("alone", &alone, Some(4242), 1_882),
+            facts("beside", &beside, Some(4242), 25),
+        ];
+        tr.tick(&root, &rows);
+        tr.tick(&root, &rows);
+        let read = |tr: &StateTracker, sid: &str| {
+            let (v, _) = tr.current(sid).expect("published");
+            (v.state, v.reason, v.detail.clone())
+        };
+        assert_eq!(
+            read(&tr, "alone"),
+            (AgentState::Busy, StateReason::Tool, "Yield".to_string()),
+            "a Yield waits for the session's own work, not for a person"
+        );
+        assert_eq!(
+            read(&tr, "beside"),
+            (
+                AgentState::Wait,
+                StateReason::Permission,
+                "Bash".to_string()
+            ),
+            "the Bash beside it is what waits"
+        );
+        // Its result lost: an hour's quiet with no child ends it, as a stall.
+        let rows = [facts("alone", &alone, Some(4242), 3_600)];
+        tr.tick(&root, &rows);
+        tr.tick(&root, &rows);
+        assert_eq!(
+            read(&tr, "alone"),
+            (AgentState::Idle, StateReason::Stalled, String::new())
         );
         let _ = std::fs::remove_dir_all(&root);
     }
