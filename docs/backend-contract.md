@@ -155,7 +155,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `agent` | string, open set | `claude`, `codex`, `qoderwork`, `qoder`, `qwenwork`, … |
 | `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows |
 | `agentState` | `"busy"`, `"wait"` or `"idle"` | what the agent is doing |
-| `stateReason` | string, open set | why: `thinking`, `tool`, `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, and `idle` |
+| `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, and `idle` |
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
 | `stateConfidence` | `"observed"` or `"inferred"` | |
 | `stateSince` | RFC 3339 string or null | |

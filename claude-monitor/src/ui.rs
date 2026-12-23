@@ -1553,6 +1553,7 @@ mod state_label_tests {
             PlanApproval,
             QueuedPrompt,
             Tool,
+            BackgroundWork,
             Thinking,
             Permission,
             EndedQuestion,
@@ -1568,8 +1569,8 @@ mod state_label_tests {
             // Exhaustive by construction: a new variant fails to compile here until listed.
             match reason {
                 Exited | ExitedMidWork | Question | PlanApproval | QueuedPrompt | Tool
-                | Thinking | Permission | EndedQuestion | Error | Failed | Done | Starting
-                | Stalled | Fleet => (),
+                | BackgroundWork | Thinking | Permission | EndedQuestion | Error | Failed
+                | Done | Starting | Stalled | Fleet => (),
             }
             let key = StateReason::as_str(reason);
             let quoted = format!("\"{key}\":");

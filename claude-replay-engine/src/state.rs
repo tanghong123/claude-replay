@@ -43,6 +43,9 @@ pub enum StateReason {
     QueuedPrompt,
     /// busy — a tool is running (named in `detail`), or its result is being folded.
     Tool,
+    /// busy — the session waits for its own background commands or helpers to report (#s1226:
+    /// Claude Code's `Yield`). Nobody has to act; the `detail` is empty.
+    BackgroundWork,
     /// busy — the model is thinking/streaming (no pending tool, output growing).
     Thinking,
     /// wait (INFERRED) — a pending non-interactive tool, no live tool child, quiet:
@@ -79,6 +82,7 @@ impl StateReason {
             Self::PlanApproval => "plan-approval",
             Self::QueuedPrompt => "queued-prompt",
             Self::Tool => "tool",
+            Self::BackgroundWork => "background-work",
             Self::Thinking => "thinking",
             Self::Permission => "permission",
             Self::EndedQuestion => "ended-question",
@@ -276,13 +280,16 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         return Verdict::observed(Busy, StateReason::QueuedPrompt, "");
     }
     // 4. Growth is the plainest busy — context from what is open: the call beside a background
-    //    wait, as rule 5 names it once the transcript is quiet, else the wait itself (#s1222).
+    //    wait, as rule 5 names it once the transcript is quiet (#s1222), else the wait itself, in
+    //    rule 5a's words (#s1226).
     if s.grew_recently {
         let beside = s.pending.iter().find(|t| !t.waits_on_background);
-        return if let Some(t) = beside.or(s.pending.first()) {
+        return if let Some(t) = beside {
             Verdict::observed(Busy, StateReason::Tool, t.name.clone())
-        } else {
+        } else if s.pending.is_empty() {
             Verdict::observed(Busy, StateReason::Thinking, "")
+        } else {
+            Verdict::observed(Busy, StateReason::BackgroundWork, "")
         };
     }
     // 5. Quiet with pending non-interactive tools: a live child says a tool is genuinely
@@ -329,11 +336,11 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     //     lost as a started call's can. A turn end after it ends it in the in-flight scan, as it
     //     ends a started call; in a turn that never ended, quiet for a bound of its own with no
     //     live child it gives way to the rules below. It is never an inferred permission wait.
+    //     It has a reason of its own (#s1226, Hong's choice on #s1225), and no detail: the tool's
+    //     name says nothing to a person.
     let lost = s.quiet_secs >= BACKGROUND_WAIT_SECS && s.tool_children != Some(true);
-    if let Some(t) = s.pending.iter().find(|t| t.waits_on_background) {
-        if !lost {
-            return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
-        }
+    if !lost && s.pending.iter().any(|t| t.waits_on_background) {
+        return Verdict::observed(Busy, StateReason::BackgroundWork, "");
     }
     // 5b. A workflow fleet is still running (#252). This sits AFTER the wait/pending arms —
     // a question still needs answering while a fleet works — and BEFORE every idle arm below,
@@ -972,7 +979,8 @@ mod tests {
 
     /// Rule 5a (#s1222): a session in Claude Code's Yield waits for its own background work, so it
     /// is busy whatever the child probe says, past the permission threshold and past the stall
-    /// window (1,882 seconds is the longest measured), up to a bound of its own.
+    /// window (1,882 seconds is the longest measured), up to a bound of its own. Its reason is its
+    /// own, `background-work`, and it names no tool (#s1226).
     #[test]
     fn a_wait_for_the_sessions_own_background_work_is_busy() {
         let mut s = base();
@@ -987,8 +995,8 @@ mod tests {
                     (v.state, v.reason, v.detail.as_str(), v.confidence),
                     (
                         AgentState::Busy,
-                        StateReason::Tool,
-                        "Yield",
+                        StateReason::BackgroundWork,
+                        "",
                         Confidence::Observed
                     ),
                     "quiet {quiet}, children {children:?}"
@@ -999,7 +1007,17 @@ mod tests {
         s.quiet_secs = 1_882;
         s.tool_children = Some(false);
         s.pending[0].started = true;
-        assert_eq!(derive_state(&s).detail, "Yield");
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.detail.as_str()),
+            (AgentState::Busy, StateReason::BackgroundWork, "")
+        );
+        // The word other tools read, the same in the row and in the state files.
+        assert_eq!(v.reason.as_str(), "background-work");
+        assert_eq!(
+            serde_json::to_value(v.reason).unwrap(),
+            serde_json::json!("background-work")
+        );
     }
 
     /// #s1222: a Yield whose result was lost (the process killed and resumed into the same file)
@@ -1030,7 +1048,7 @@ mod tests {
         let v = derive_state(&s);
         assert_eq!(
             (v.state, v.reason, v.detail.as_str()),
-            (AgentState::Busy, StateReason::Tool, "Yield"),
+            (AgentState::Busy, StateReason::BackgroundWork, ""),
             "a live child keeps it busy at any age"
         );
     }
@@ -1097,20 +1115,22 @@ mod tests {
             let v = derive_state(&s);
             assert_eq!(
                 (v.state, v.reason, v.detail.as_str()),
-                (AgentState::Busy, StateReason::Tool, "Yield")
+                (AgentState::Busy, StateReason::BackgroundWork, "")
             );
         }
     }
 
     /// #s1222, di-replay's review: while the transcript grows, the call beside a Yield is named, in
-    /// either order, as it is once the transcript is quiet. A Yield alone is named itself.
+    /// either order, as it is once the transcript is quiet. Yields alone, one or two, are the wait
+    /// (#s1226).
     #[test]
     fn a_growing_transcript_names_the_call_beside_a_background_wait() {
         let edit = pending("Edit", false);
-        for (calls, named) in [
-            (vec![yielded(), edit.clone()], "Edit"),
-            (vec![edit, yielded()], "Edit"),
-            (vec![yielded()], "Yield"),
+        for (calls, reason, named) in [
+            (vec![yielded(), edit.clone()], StateReason::Tool, "Edit"),
+            (vec![edit, yielded()], StateReason::Tool, "Edit"),
+            (vec![yielded()], StateReason::BackgroundWork, ""),
+            (vec![yielded(), yielded()], StateReason::BackgroundWork, ""),
         ] {
             let mut s = base();
             s.pending = calls;
@@ -1120,7 +1140,7 @@ mod tests {
                 let v = derive_state(&s);
                 assert_eq!(
                     (v.state, v.reason, v.detail.as_str()),
-                    (AgentState::Busy, StateReason::Tool, named),
+                    (AgentState::Busy, reason, named),
                     "grew: {grew}"
                 );
             }

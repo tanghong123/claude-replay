@@ -2009,7 +2009,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 {
   // `failed` joined in #249: a turn the API killed, as against `error`, a turn that ran a tool
   // that failed and then ended anyway.
-  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet"];
+  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "background-work", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet"];
   assert.deepEqual([...REASONS].sort(), [...engineReasons].sort(), "the table lists exactly the engine's reasons (StateReason::as_str)");
   for (const reason of engineReasons) {
     const { label } = displayState({ agentState: "idle", stateReason: reason });
@@ -2030,6 +2030,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // `stalled` is the blocked bucket, so a healthy fleet would have cried wolf there.
   assert.equal(sessionBucket({ agentState: "busy", stateReason: "fleet" }), "active");
   assert.equal(needsPerson({ agentState: "busy", stateReason: "fleet" }), false);
+  // #s1226 (Hong's choice on #s1225): a session that waits for its own background commands or
+  // helpers says so, and nobody has to act. Its dot keeps the word every busy row's has.
+  const backgroundWork = { agentState: "busy", stateReason: "background-work", stateDetail: "" };
+  assert.equal(displayState(backgroundWork).label, "Waiting on background work");
+  assert.equal(sessionBucket(backgroundWork), "active");
+  assert.equal(needsPerson(backgroundWork), false);
+  assert.deepEqual(denoteState(backgroundWork), { label: "Running", tone: "busy" });
   assert.equal(sessionBucket({ agentState: "idle", stateReason: "failed" }), "blocked");
   assert.equal(sessionBucket({ agentState: "idle", stateReason: "done" }), "idle", "…and a turn that really finished is still idle");
   // Two different failures, two different words: `error` is a turn that ran a tool that failed
@@ -2070,7 +2077,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "blocked").sort(), ["ended-question", "error", "exited-mid-work", "failed", "permission", "plan-approval", "question", "stalled"], "blocked = the wait reasons and the idle reasons that cut the agent's work short");
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "idle").sort(), ["done", "exited"], "idle = finished with nothing owed — a turn that ended with an answer is idle, not blocked");
-  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "active").sort(), ["fleet", "queued-prompt", "starting", "thinking", "tool"], "active = busy");
+  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "active").sort(), ["background-work", "fleet", "queued-prompt", "starting", "thinking", "tool"], "active = busy");
   assert.equal(sessionBucket({ agentState: "wait", stateReason: "never-heard-of" }), "blocked", "an unknown wait reason still blocks");
   assert.equal(sessionBucket({ agentState: "busy", stateReason: "never-heard-of" }), "active");
   assert.equal(sessionBucket({ state: "growing" }), "active", "legacy growing is active");

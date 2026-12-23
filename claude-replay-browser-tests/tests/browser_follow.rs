@@ -20906,6 +20906,63 @@ fn the_app_shell_counts_the_blocked_sessions() {
     );
 }
 
+const YIELD_Y: &str = "eeeeeeee-0000-4000-8000-0000000012c6"; // busy · background-work
+
+/// #s1226 (Hong's choice on #s1225): a session that waits for its own background work says
+/// "Waiting on background work" wherever the app shell words a session's state: the row's hover,
+/// and, with it open, the chip over the session and the chip's hover. The transcript ends on a
+/// Yield with no result, under a live agent process. Its row keeps the running mark, and it counts
+/// under no Blocked. Before, the hover read "Running a tool · Yield", the chip "Running a tool" and
+/// the chip's hover "Yield".
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_says_a_session_waits_on_its_background_work() {
+    let _serial = serial();
+    let base = base("appshell-background-work");
+    let stores = Stores::new(&base);
+    let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
+    let y = stores.claude_session(
+        YIELD_Y,
+        &format!(
+            "{}{}",
+            harness::user_at("count the terns", &t(0)),
+            harness::pending_call_at("toolu_y", "Yield", "{}", &t(1))
+        ),
+    );
+    let _agent = fake_agent(YIELD_Y, &y);
+    let monitor = Monitor::spawn(Kind::V1, 3945, &base, Some(&stores), false);
+    let port = monitor.port;
+    let (_browser, tab) = harness::chrome_tab();
+    tab.navigate_to(&format!(
+        "http://127.0.0.1:{port}/?ui=app&session={YIELD_Y}"
+    ))
+    .unwrap();
+    tab.wait_until_navigated().unwrap();
+    let read = format!(
+        "(function () {{ var row = document.querySelector('.tree-row.session[data-session=\"{YIELD_Y}\"]'), mark = row && row.querySelector('.session-state'), chip = document.getElementById('statusChip'), blocked = document.querySelector('#sessionFilter [data-bucket-count=\"blocked\"]'); return JSON.stringify({{ hover: row ? row.title : '', mark: mark ? mark.getAttribute('aria-label') : '', chip: chip ? chip.textContent : '', chipHover: chip ? chip.title : '', blocked: blocked ? Number(blocked.textContent) : -1 }}); }})()"
+    );
+    let words = "Waiting on background work";
+    let want = serde_json::json!({
+        "hover": format!("{words} · "), "mark": "Running", "chip": words, "chipHover": words,
+        "blocked": 0,
+    });
+    // The verdict takes one stable tick, the process probe up to 10 s and the shell polls every 5 s.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        let raw = eval(&tab, &read, false);
+        seen = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
+        if seen == want {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    drop(monitor);
+    assert_eq!(seen, want, "what the page says of a session in a Yield");
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 const FAILED_F: &str = "eeeeeeee-0000-4000-8000-0000000000f1"; // idle · failed
 const FAILED_D: &str = "eeeeeeee-0000-4000-8000-0000000000d2"; // idle · done
 const FAILED_OPEN: &str = "eeeeeeee-0000-4000-8000-0000000000a3"; // the session the page opens

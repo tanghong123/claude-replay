@@ -30,6 +30,7 @@ const REASON_LABELS = {
   "exited-mid-work": "Exited abnormally",
   thinking: "Thinking",
   tool: "Running a tool",
+  "background-work": "Waiting on background work",
   fleet: "Running a fleet",
   starting: "Starting"
 };
@@ -50,8 +51,8 @@ function displayState(row) {
  * a wait reason, so the reason decides; the state is the fallback for a reason this table has
  * never heard of):
  *
- *   active  — busy: more progress is coming without anyone — thinking, running a tool, starting,
- *             a queued prompt about to run;
+ *   active  — busy: more progress is coming without anyone — thinking, running a tool, waiting on
+ *             its own background work, starting, a queued prompt about to run;
  *   blocked — nothing more happens until a person acts: a WAIT state (a modal — permission, a
  *             question dialog, plan approval), or an idle reason that cut the agent's own work
  *             short — a turn that ended with a question, a failure, a stall, an exit mid-work;
@@ -76,6 +77,7 @@ const REASON_BUCKETS = {
   "queued-prompt": "active",
   thinking: "active",
   tool: "active",
+  "background-work": "active",
   fleet: "active",
   starting: "active",
   done: "idle",

@@ -259,7 +259,7 @@ in exactly one bucket, keyed by the reason it displays:
 
 | Bucket | Tracker vocabulary | Reader's action |
 |---|---|---|
-| **active** | busy: `thinking`, `tool`, `starting`, `queued-prompt` | None. |
+| **active** | busy: `thinking`, `tool`, `background-work`, `starting`, `queued-prompt` | None. |
 | **blocked** (= needs attention) | a `wait` state — `permission`, `question`, `plan-approval` — or an idle reason that cut the agent's work short: `ended-question`, `error`, `failed`, `stalled`, `exited-mid-work` | Act: answer, grant, approve, read the failure. |
 | **idle** | `done` (the turn ended with an answer), `exited` (no process) | Nothing owed. |
 

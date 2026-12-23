@@ -82,11 +82,12 @@ calls it with an empty input to wait until its own background work reports. Nobo
 `call-started` is written for it and it starts no child, so rule 5 took a Yield quiet for 20 seconds
 for a permission wait, wherever herdr was not there to say otherwise. The adapter now names such a
 call (`tool_waits_on_background`, true for Claude's `Yield` alone), `PendingTool` carries it, and rule
-5a of `derive_state` reads it `busy · tool · Yield`, whatever the child probe says. A question, the
+5a of `derive_state` reads it `busy · background-work`, whatever the child probe says. A question, the
 client's own wait and a queued prompt still answer first, and a dead process with one exited mid-work.
 A Yield says nothing about the call beside it, so the other calls are judged first, as if it were not
 there: a Bash that waits on a permission is still that wait, by its own name, and a started call is
-that tool running. While the transcript grows, rule 4 names that other call too. Measured on denali
+that tool running. While the transcript grows, rule 4 names that other call too, and gives the wait's
+own reason when nothing else is open. Measured on denali
 over 2,453 finished Yields: half lasted over 2 minutes, 93 over
 600 seconds, the longest 1,882; in 261 of the 729 in main sessions another call of the same reply was
 still open when the Yield was made; and in 12 live waits the client's status file said `busy`, never
@@ -97,9 +98,25 @@ rule as a started call: a wait cannot outlast the turn it was made in, so a sess
 prompt reads `idle · done`, and a new turn is judged by its own calls
 (`a_turn_end_after_a_yield_ends_it`, `a_yield_with_a_turn_end_after_it_is_done`,
 `a_new_turn_after_a_lost_yield_is_judged_alone`). In a turn that never ended, an hour's quiet with no
-live child gives way to the rules below, never to an inferred permission wait. The list's words are
-the ones for any tool (`a_session_waiting_in_a_yield_reads_busy` in the monitor's `state.rs`, and
-the cases named for a background wait in the engine's).
+live child gives way to the rules below, never to an inferred permission wait
+(`a_session_waiting_in_a_yield_reads_busy` in the monitor's `state.rs`, and the cases named for a
+background wait in the engine's).
+
+**The list says such a session is waiting on background work** (#s1226). With #s1222 alone it read
+"Running a tool", and "Yield" on hover, which sounds like progress. Asked on #s1225, Hong chose on
+2026-12-23: Say "Waiting on background work". It tells the reader that nobody has to act.
+So the wait has a reason word of its own, `background-work`, in the row's `stateReason`, in
+`events.jsonl` and in `current.json`; it is a busy reason, in the active bucket, and its detail is
+empty. The words are in the row's hover, in the chip over the open session and its hover, and on a
+worker's row in the Agents pane. The row's dot still says "Running", as every busy row's does
+(`the_app_shell_says_a_session_waits_on_its_background_work`). herdr's `working` keeps the reason;
+its `blocked` over it is a permission that names no tool, since a Yield is never what waits on a
+person; its `idle` and `done` read as done, as over any busy tool
+(`herdrs_status_over_a_session_waiting_in_a_yield`). A Yield after a running tool is now a change of
+reason, so it writes one event and the row's `stateSince` starts again at the wait
+(`a_yield_after_a_running_tool_publishes_the_wait_and_drops_the_tools_name`). A page older than the
+word reads such a row as "Running", still active. The monitor never reads its state files back; a
+program that parses them with an older `StateEvent` cannot read a line that carries the word.
 
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened

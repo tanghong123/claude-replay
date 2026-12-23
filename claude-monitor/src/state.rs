@@ -591,10 +591,12 @@ impl Drop for ForgetOnExit {
 /// says, herdr deciding it only when it agrees (`blocked`): the client said so itself, and a
 /// herdr rule that missed its dialog must not hide a session that needs a person.
 ///
-/// - `working` is busy: a derived busy reason stays (a tool and its name); the inferred
-///   permission wait on a named tool is that tool running; anything else is thinking.
+/// - `working` is busy: a derived busy reason stays (a tool and its name, a wait for the session's
+///   own background work); the inferred permission wait on a named tool is that tool running;
+///   anything else is thinking.
 /// - `blocked` is a wait: a derived wait stays; a tool the derivation had running is that tool
-///   awaiting permission; anything else a permission.
+///   awaiting permission; anything else a permission that names nothing. A wait for the session's
+///   own background work (#s1226) is among those: it is never what waits on a person.
 /// - `idle` and `done` (finished since the pane was last looked at) are idle: a derived idle
 ///   reason stays (a turn that ended on a question, an error or a failure still asks for a
 ///   person), except a stall, which is the derivation's guess at a turn that should be running;
@@ -1079,10 +1081,11 @@ mod tests {
     }
 
     /// #s1222 end to end: a live session in Claude Code's Yield (client 2.1.356), which waits for the
-    /// session's own background work and writes no `call-started`, reads `busy · tool · Yield` past
-    /// the permission threshold and past the stall window (1,882 quiet seconds, the longest
-    /// measured), with no child. What the adapter says of the call travels with it: a Bash waiting
-    /// beside a Yield is still the permission wait, by its own name, and an hour's quiet ends it.
+    /// session's own background work and writes no `call-started`, reads `busy · background-work`
+    /// (#s1226), naming no tool, past the permission threshold and past the stall window (1,882 quiet
+    /// seconds, the longest measured), with no child; the state files carry that word. What the
+    /// adapter says of the call travels with it: a Bash waiting beside a Yield is still the
+    /// permission wait, by its own name, and an hour's quiet ends it.
     #[test]
     fn a_session_waiting_in_a_yield_reads_busy() {
         let root = scratch("yield");
@@ -1120,9 +1123,26 @@ mod tests {
         };
         assert_eq!(
             read(&tr, "alone"),
-            (AgentState::Busy, StateReason::Tool, "Yield".to_string()),
+            (AgentState::Busy, StateReason::BackgroundWork, String::new()),
             "a Yield waits for the session's own work, not for a person"
         );
+        let cur: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("state/current.json")).unwrap(),
+        )
+        .unwrap();
+        let events = std::fs::read_to_string(root.join("state/events.jsonl")).unwrap();
+        let event = events
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find(|e| e["sid"] == "alone")
+            .expect("its event");
+        for said in [&cur["sessions"][0], &event] {
+            assert_eq!(
+                (said["state"].as_str(), said["reason"].as_str()),
+                (Some("busy"), Some("background-work")),
+                "{said}"
+            );
+        }
         assert_eq!(
             read(&tr, "beside"),
             (
@@ -1175,7 +1195,7 @@ mod tests {
 
     /// #s1222: a wait cannot outlast the turn it was made in. A Yield that never got its result (the
     /// process killed and resumed into the same file), then a turn that ended: the session sits at
-    /// its prompt and reads `idle · done`, not `busy · tool · Yield`.
+    /// its prompt and reads `idle · done`, not `busy · background-work`.
     #[test]
     fn a_yield_with_a_turn_end_after_it_is_done() {
         assert_eq!(
@@ -1200,7 +1220,7 @@ mod tests {
         );
         assert_eq!(
             after_a_lost_yield("yield-new-yield", &[RESUMED, ENDED, prompt, again]),
-            (AgentState::Busy, StateReason::Tool, "Yield".to_string())
+            (AgentState::Busy, StateReason::BackgroundWork, String::new())
         );
     }
 
@@ -1209,8 +1229,60 @@ mod tests {
     fn a_yield_whose_turn_has_not_ended_reads_busy() {
         assert_eq!(
             after_a_lost_yield("yield-open", &[]),
-            (AgentState::Busy, StateReason::Tool, "Yield".to_string())
+            (AgentState::Busy, StateReason::BackgroundWork, String::new())
         );
+    }
+
+    /// #s1226: a Yield made while a tool's verdict stands is a change of reason, so it is published
+    /// after one stable tick, as any busy reason is: the tool's name goes, one event says so, and
+    /// the ticks after it write nothing more.
+    #[test]
+    fn a_yield_after_a_running_tool_publishes_the_wait_and_drops_the_tools_name() {
+        let root = scratch("yield-after-tool");
+        let t = root.join("s1.jsonl");
+        let mut text = String::from(concat!(
+            r#"{"type":"user","sessionId":"s1","uuid":"u1","message":{"role":"user","content":"count the terns"},"timestamp":"2026-12-22T01:00:00Z"}"#,
+            "\n",
+            r#"{"type":"assistant","sessionId":"s1","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"count-terns"}}]},"timestamp":"2026-12-22T01:00:02Z"}"#,
+            "\n",
+        ));
+        std::fs::write(&t, &text).unwrap();
+        let mut tr = StateTracker::default();
+        let read = |tr: &StateTracker| {
+            let (v, _) = tr.current("s1").expect("published");
+            (v.reason, v.detail.clone())
+        };
+        let events = || {
+            std::fs::read_to_string(root.join("state/events.jsonl"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        for _ in 0..2 {
+            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        }
+        assert_eq!(read(&tr), (StateReason::Tool, "Bash".to_string()));
+        assert_eq!(events(), 1);
+
+        text.push_str(concat!(
+            r#"{"type":"user","sessionId":"s1","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_b","content":"Command running in background"}]},"timestamp":"2026-12-22T01:00:03Z"}"#,
+            "\n",
+            r#"{"type":"assistant","sessionId":"s1","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_y","name":"Yield","input":{}}]},"timestamp":"2026-12-22T01:00:05Z"}"#,
+            "\n",
+        ));
+        std::fs::write(&t, &text).unwrap();
+        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        assert_eq!(
+            read(&tr),
+            (StateReason::Tool, "Bash".to_string()),
+            "one tick is not steady yet"
+        );
+        for _ in 0..3 {
+            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        }
+        assert_eq!(read(&tr), (StateReason::BackgroundWork, String::new()));
+        assert_eq!(events(), 2, "one event for the change, none after it");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #s1101 review, end to end: a started call that never got its result, the session taken up
@@ -1497,6 +1569,11 @@ mod tests {
                 (Busy, QueuedPrompt, ""),
             ),
             (
+                seen(Busy, BackgroundWork, ""),
+                "working",
+                (Busy, BackgroundWork, ""),
+            ),
+            (
                 verdict(Wait, Permission, "Bash"),
                 "working",
                 (Busy, Tool, "Bash"),
@@ -1525,6 +1602,11 @@ mod tests {
             ),
             (seen(Busy, Thinking, ""), "blocked", (Wait, Permission, "")),
             (
+                seen(Busy, BackgroundWork, ""),
+                "blocked",
+                (Wait, Permission, ""),
+            ),
+            (
                 seen(Idle, Done, "All set."),
                 "blocked",
                 (Wait, Permission, ""),
@@ -1552,6 +1634,8 @@ mod tests {
                 (Busy, Fleet, "2 running"),
             ),
             (seen(Busy, Tool, "Bash"), "done", (Idle, Done, "")),
+            (seen(Busy, BackgroundWork, ""), "idle", (Idle, Done, "")),
+            (seen(Busy, BackgroundWork, ""), "done", (Idle, Done, "")),
             (seen(Busy, Starting, ""), "idle", (Idle, Done, "")),
             (verdict(Wait, Permission, "Bash"), "idle", (Idle, Done, "")),
         ];
@@ -1815,6 +1899,47 @@ mod tests {
             now_is(&tr, "s1"),
             (AgentState::Wait, StateReason::Permission, true)
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1226 end to end: herdr's word over a session that waits in Yield. `working` agrees and keeps
+    /// the wait's own reason; a dialog herdr sees is a permission that names nothing, since a Yield
+    /// is never what waits on a person; at its prompt the session is done, as after any busy tool.
+    #[test]
+    fn herdrs_status_over_a_session_waiting_in_a_yield() {
+        let (root, t) = herdr_world("herdr-yield");
+        std::fs::write(&t, concat!(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"count the terns"}]},"timestamp":"2026-12-22T01:00:00Z"}"#, "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_y","name":"Yield","input":{}}]},"timestamp":"2026-12-22T01:00:05Z"}"#, "\n",
+        )).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&t)
+            .unwrap()
+            .set_modified(SystemTime::now() - std::time::Duration::from_secs(60))
+            .unwrap();
+        for (status, state, reason) in [
+            ("working", AgentState::Busy, StateReason::BackgroundWork),
+            ("blocked", AgentState::Wait, StateReason::Permission),
+            ("idle", AgentState::Idle, StateReason::Done),
+        ] {
+            let mut tr = StateTracker {
+                herdr: HerdrReader::timed(
+                    Arc::new(move |_: &str| Ok(vec![pane("w1:p1", "s1", status)])),
+                    ms(30),
+                    std::time::Duration::from_secs(10),
+                    std::time::Duration::from_secs(10),
+                ),
+                ..StateTracker::default()
+            };
+            assert!(heard(&tr.herdr, "/s/herdr.sock", |_| true).is_some());
+            let rows = [in_pane("s1", &t, "w1:p1")];
+            tr.tick(&root, &rows);
+            tr.tick(&root, &rows);
+            assert_eq!(now_is(&tr, "s1"), (state, reason, true), "herdr {status}");
+            let (v, _) = tr.current("s1").unwrap();
+            assert_eq!(v.detail, "", "herdr {status} names no tool");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
