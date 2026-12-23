@@ -183,6 +183,14 @@ pub fn project_path_for(agent: Agent, path: &Path) -> Option<PathBuf> {
         .or_else(|| project_path(path))
 }
 
+/// The git repository a session belongs to, for a transcript with a known agent: [`repo_root`]
+/// over [`project_path_for`], so it also places a session whose agent keeps the folder beside the
+/// transcript (Antigravity), where [`repo_root`] alone answers `None`. A session under no
+/// repository gives its own folder, and one whose folder is gone gives that folder as recorded.
+pub fn repo_root_for(agent: Agent, path: &Path) -> Option<PathBuf> {
+    project_path_for(agent, path).map(repo_root_from)
+}
+
 /// The **transcript file path** of sub-agent `child_id` spawned under the session at `root`,
 /// for the given `agent`. Resolves a path; it does **not** parse. `None` if the adapter has no
 /// resolvable child transcript. Routes to the agent adapter's `subagent_source` hook.
@@ -547,16 +555,15 @@ impl SessionKey {
 /// cwd, then apply [`session_key_from`]. The entry point for a consumer that holds a transcript
 /// path (the monitor's scan).
 ///
-/// Resolves through [`repo_root`] and [`project_path`] specifically — matching the monitor's
-/// scan (index.rs:497-498), NOT the pure [`first_cwd`]: a moved/renamed repo's DEAD recorded cwd
-/// would key differently from where it now lives, silently diverging from the monitor. The
-/// disk-grounded pair IS the rule; keep it.
+/// Resolves through [`project_path_for`] and [`repo_root_from`] specifically — matching the
+/// monitor's scan (`index.rs`), NOT the pure [`first_cwd`]: a moved/renamed repo's DEAD recorded
+/// cwd would key differently from where it now lives, silently diverging from the monitor. The
+/// disk-grounded pair IS the rule; keep it. It takes the agent, as an Antigravity session's folder
+/// is not in its transcript: without it every one keyed as [`UNKNOWN_GROUP`] (#s1237).
 pub fn session_key(agent: Agent, transcript: &Path) -> SessionKey {
-    session_key_from(
-        agent,
-        repo_root(transcript).as_deref(),
-        project_path(transcript).as_deref(),
-    )
+    let project = project_path_for(agent, transcript);
+    let repo = project.clone().map(repo_root_from);
+    session_key_from(agent, repo.as_deref(), project.as_deref())
 }
 
 /// The GROUP key ([`SessionKey`]) from ALREADY-RESOLVED paths — the pure form for a consumer
@@ -863,6 +870,54 @@ mod tests {
         assert_eq!(k.path.as_deref(), Some(repo.as_path()));
         assert_eq!(k.label, "myrepo");
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1237: Antigravity's transcript names no folder; a file of its store does. The session is
+    /// in its repository all the same, from a subfolder and from a worktree (whose `.git` is a file).
+    #[test]
+    fn a_session_whose_folder_is_beside_its_transcript_is_in_its_repository() {
+        let base = std::env::temp_dir().join(format!("crskagy{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, worktree) = (base.join("garden"), base.join("wt"));
+        for dir in [&repo.join(".git"), &repo.join("beds/north"), &worktree] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+        let mut folders = serde_json::Map::new();
+        for (n, (cwd, root)) in [
+            (repo.join("beds/north"), &repo),
+            (worktree.clone(), &worktree),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("{n}{n}{n}{n}{n}{n}{n}{n}-0000-4000-8000-000000000000");
+            let logs = base
+                .join("store/brain")
+                .join(&id)
+                .join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let t = logs.join("transcript_full.jsonl");
+            std::fs::write(&t, r#"{"type":"USER_INPUT","content":"count the nests"}"#).unwrap();
+            folders.insert(cwd.display().to_string(), id.into());
+            std::fs::create_dir_all(base.join("store/cache")).unwrap();
+            std::fs::write(
+                base.join("store/cache/last_conversations.json"),
+                serde_json::to_vec(&folders).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(repo_root(&t), None, "the transcript itself names none");
+            assert_eq!(repo_root_for(Agent::ANTIGRAVITY, &t).as_ref(), Some(root));
+            let k = session_key(Agent::ANTIGRAVITY, &t);
+            assert_eq!(k.key, format!("p:{}", root.display()));
+        }
+        // An agent whose transcript names it answers as before.
+        let t = base.join("s.jsonl");
+        let line = serde_json::json!({"type": "user", "cwd": repo.join("beds/north")});
+        std::fs::write(&t, format!("{line}\n")).unwrap();
+        assert_eq!(repo_root_for(Agent::CLAUDE, &t), repo_root(&t));
+        assert_eq!(repo_root(&t), Some(repo));
         let _ = std::fs::remove_dir_all(&base);
     }
 
