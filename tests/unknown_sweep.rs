@@ -119,6 +119,70 @@ fn a_new_top_level_key_is_reported_and_a_known_one_is_not() {
     assert_eq!(rows[0]["example"], SID);
 }
 
+/// #s1223, #s1224: a Yield result (client 2.1.356) and a plugin's kept state (2.1.354), each as
+/// measured, are not reported; one count above 0 is, by its own name. The other shapes that report
+/// are the adapter's cases.
+#[test]
+fn a_yield_result_and_a_plugins_kept_state_are_known_as_measured() {
+    let sweep = |name: &str, events: u32| {
+        let root = scratch(name);
+        let project = root.join("claude").join("-work-elsewhere");
+        std::fs::create_dir_all(&project).unwrap();
+        let said = "Resumed after 3 minutes: something arrived; it follows this line.";
+        let at = |s: u32| format!("2026-12-22T10:00:{s:02}.000Z");
+        let line = |mut record: serde_json::Value, s: u32| {
+            record["sessionId"] = SID.into();
+            record["cwd"] = "/work/elsewhere".into();
+            record["version"] = "2.1.356".into();
+            record["timestamp"] = at(s).into();
+            format!("{record}\n")
+        };
+        let lines = [
+            line(
+                serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}),
+                0,
+            ),
+            line(
+                serde_json::json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "tool_use", "id": "y1", "name": "Yield", "input": {}}]}}),
+                1,
+            ),
+            line(
+                serde_json::json!({"type": "user", "uuid": "u2", "sourceToolAssistantUUID": "a1", "toolUseResult": {"content": said, "eventCount": events, "remainingWakeCount": 0}, "toolResultForClaude": [said], "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "y1", "content": [{"type": "text", "text": said}]}]}}),
+                9,
+            ),
+            line(
+                serde_json::json!({"type": "system", "uuid": "s1", "subtype": "informational", "level": "info", "isMeta": false, "content": "", "pluginRow": {"plugin": "tern-notes", "name": "state:kept", "data": {"key": "isWaiting", "value": false, "isCarried": true}}}),
+                10,
+            ),
+        ];
+        std::fs::write(project.join(format!("{SID}.jsonl")), lines.concat()).unwrap();
+        let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+        assert!(ok, "{err}");
+        assert!(err.contains("scanning 1 transcript"), "{err}");
+        let mut found: Vec<String> = rows(&out)
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r["where"].as_str().unwrap(),
+                    r["name"].as_str().unwrap()
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(sweep("yield-known", 0), Vec::<String>::new());
+    assert_eq!(
+        sweep("yield-counted", 2),
+        [
+            "record.key user.toolResultForClaude",
+            "toolUseResult.key eventCount"
+        ],
+        "a wait that counted two events is news, and so is what was said beside it"
+    );
+}
+
 /// #s1164: the note Claude Code 2.1.354 writes the model after a slow command, whole: one fixed
 /// client text, copied by a script from a real record. A copy of its own, so the case also holds
 /// the adapter's.
