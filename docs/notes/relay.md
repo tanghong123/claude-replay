@@ -44,11 +44,19 @@ first byte (the hook `before_first_byte`, on a herdr server already connected to
 what it came to, so a repeat types nothing and answers from the record, or, where that leaves it
 open, from the transcript (**A repeat of a relay that was killed**, below). The ledger fails closed: a
 file that cannot be read or is not UTF-8, or a line that does not parse but names the id, answers
-`failed` and types nothing; a last line cut short gets its newline before the next record. A
+`failed` and types nothing; a last line cut short gets its newline before the next record. An id is
+forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a
+new one, unless a line that can't be read still names it: that line stays, so the id answers `failed`
+from then on. A relay's last record looks at the ledger's first line (the first not from the future,
+which a clock once ahead leaves), and once that is 31 days old and at least 500 ids can go
+(`TRIM_LEAST`: a full ledger on a quiet Mac would else be written at every relay) it is written again
+with each id's last line, the newest 15,000 ids whatever their age (a clock that jumps ahead can't
+empty it: about the 7 days agent mail keeps a wake id, at its estimate) and every line that can't be
+read, then renamed over the old one, which stays, with nothing left beside it, if any of that fails. A
 per-pane lock holds from the last look through the proof, waited for at most 60 s (then `waiting:
 another relay is typing into this pane`). Its index is Claude-only and `without_writes`: no cost
-ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over
-ssh PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
+ledger, no agent-state pass, no `started-by.json`, and no root claim beside the live monitor. Over ssh
+PATH is `/usr/bin:/bin:…`, where herdr and tmux are not, so a missing one fails by name;
 callers run it through a login shell or with `/opt/homebrew/bin` on PATH. Known, so a caller bounds
 its own retries: a probe that keeps going over its time, a herdr hold before the first byte (a
 draft, a dialog, herdr busy) and a record whose status cannot be read (`waiting: the agent is
@@ -58,6 +66,11 @@ cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
 `the_agent_is_typed_to_only_while_idle`, `the_grant_switch_asks_the_grant_only_while_on`,
 `the_ledger_answers_a_repeat_from_the_last_record_of_its_key`,
 `the_ledger_fails_closed_and_mends_a_cut_line`,
+`the_ledger_forgets_an_id_thirty_days_after_its_last_record`,
+`a_clock_ahead_leaves_the_newest_ids_in_the_ledger`,
+`a_first_record_from_the_future_does_not_stop_the_trim`,
+`a_ledger_that_cannot_be_replaced_leaves_no_file_beside_it`,
+`a_relay_that_ends_trims_the_ledger_or_leaves_it_whole`,
 `a_failure_after_the_first_byte_is_proven_by_the_transcript`,
 `a_relay_waits_a_bounded_time_for_another_relay_into_its_pane`,
 `a_named_session_types_only_into_the_pane_of_the_process_that_gave_the_name`,
@@ -78,10 +91,9 @@ not built yet), and keeps copies of these rules: the answers' first words and re
 statuses; a repeat known by from-box, from-name and id together, never by `--to`, and answered from the
 first one's record; an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
 what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
-you change any of them, say so on agent mail's own task, aries#s1645. The ledger is never trimmed today, and
-bounding it (#s1203) changes how long an id keeps its answer, so that rule is proposed there first. What a
-repeat prints has changed in one case (#s1215, below): where it said `unknown` and the message is in the
-transcript, it says `delivered: already, at <time>`.
+you change any of them, say so on agent mail's own task, aries#s1645. Two have changed since: an id is
+forgotten 30 days after its last record (#s1203, above), and where a repeat said `unknown` and the message is
+in the transcript, it now says `delivered: already, at <time>` (#s1215, below).
 
 **A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the
 first, `typing`, and the message may be with the agent, unsent in its input, or nowhere. A repeat of an
