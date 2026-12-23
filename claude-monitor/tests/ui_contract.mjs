@@ -7512,6 +7512,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
           Date.now = () => realNow() + 60000;
           assert.equal(await w.poll(asks(4), { activityTs: 8 }), "Claude asks Question 4?", "a read that hangs is not waited for");
         } finally { Date.now = realNow; }
+        // Nor in a session that writes nothing meanwhile, as most that wait on a question.
+        const quiet = world();
+        try {
+          assert.equal(await quiet.poll(asks(1), {}, true), READING);
+          assert.equal(await quiet.poll(asks(1)), READING);
+          assert.equal(quiet.reads, 1, "waited for while it may still come");
+          Date.now = () => realNow() + 60000;
+          assert.equal(await quiet.poll(asks(1)), "Claude asks Question 1?", "then given up with no news");
+        } finally { Date.now = realNow; }
       }
       {
         // A read that is out as the box closes opens nothing.

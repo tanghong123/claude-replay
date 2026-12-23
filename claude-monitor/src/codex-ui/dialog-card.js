@@ -19,7 +19,7 @@ function el(tag, cls, text) {
 
 const KIND = { question: "Claude asks", review: "Claude asks", permission: "Claude wants to run", plan: "Claude has a plan" };
 
-const HUNG_MS = 20000; // a read out this long is no longer waited for
+const HUNG_MS = 20000; // a read out this long is no longer waited for: the next poll makes another
 
 export class DialogCard {
   // `toast(text)`, `refreshIndex()`, `askGrant(then)` (the compose box's grant, which runs `then`
@@ -54,7 +54,7 @@ export class DialogCard {
     this.row = row;
     const key = `${row.id}|${row.dialog}|${row.stateSince || ""}`, news = `${row.activityTs || ""}|${row.stateDetail || ""}`;
     const again = key === this.key;
-    if (again && (news === this.news || Date.now() - this.out < HUNG_MS)) return;
+    if (again && (this.out ? Date.now() - this.out < HUNG_MS : news === this.news)) return;
     this.key = key; this.news = news;
     this.load(again);
   }
