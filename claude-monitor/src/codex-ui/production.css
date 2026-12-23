@@ -1367,7 +1367,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    blocked" read "1 lines…", as a call that ran does. So a pill with a word drops whole chips (`statePillHtml`), and
    its word is in its middle. The box is one line tall. The chips after the word wrap below it. Those before it share
    a wrapping row with it, whose lines stack upwards, so where they don't fit theirs is the line cut off. */
-.renderer-state-fit{display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
+.renderer-state-fit{direction:ltr;display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
 .renderer-state-fit>.renderer-state-more{margin-inline-end:1ch}
 .renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
 /* A box of its own, so a chip wraps whole, and so the pill's least width is the word's and no chip's: "· 1m 30s" is
@@ -1397,14 +1397,23 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1236: a title of 18 to 24 characters does so only beside such a word and where a row is narrowest
    (`data-title="mid"`): on a phone upright, whose 24 characters left "blocked" 4px short on a nested row, and beside the
    open pane on one held sideways, where a small phone had a "b…" and a nested row an empty pill. The title takes its
-   whole text first and the state what is left, never less than its word; sideways the target, which had none of the
-   row or a letter or two, has none. Not with a badge or Open all in the head. */
-@media(max-width:620px){.renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}}
-@media(pointer:coarse) and (max-height:500px){
-  #sessionView:not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
-  #sessionView:not(.preview-off) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head>.renderer-state{justify-self:end}
+   whole text first and the state what is left, never less than its word. A word alone needs no more than its own width.
+   With chips after it, only a row of 350px or less gives them the target's column, which had a letter or two there; in
+   a wider one the target keeps what it had. Not with a badge or Open all in the head, nor with the target in full,
+   which has its own row. A view of 620px or less held sideways takes the upright rule: it draws no other pill. */
+@media(max-width:620px){
+  .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))){--title-col:minmax(110px,max-content);--state-col:max-content}
+  .renderer[data-title="mid"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 }
-.renderer:is([data-title="long"],[data-title="mid"])>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"]){container:mid-row/inline-size}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
+}
+@container mid-row (max-width:350px){
+  .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+  .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>:is(.renderer-change,.renderer-open-all))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
+}
+.renderer:is([data-title="long"],[data-title="mid"]:not([data-target="full"]))>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}
 .renderer-change>span{padding:0 5px;border-radius:5px}
