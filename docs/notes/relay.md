@@ -83,3 +83,12 @@ in a bare environment, a stand-in herdr on PATH, and a copy of `bash` named `cla
 `herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
 `a_relay_waits_for_a_busy_agent_and_a_draft`, `a_relay_not_seen_in_the_transcript_is_unknown`
 (no case grants a pane).
+
+**Agent mail relies on the relay as it is** (#s1202, the answer of the relay's maintainer to aries#s3485).
+Its daemon will wake an agent through `agent-monitor relay` on that agent's own Mac (step 11 of its design,
+not built yet), and keeps copies of these rules: the answers' first words and reasons and their exit
+statuses; a repeat known by from-box, from-name and id together, never by `--to`, and answered from the
+first one's record; an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
+what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
+you change any of them, say so on agent mail's own task, aries#s1645. The ledger is never trimmed today, and
+bounding it (#s1203) changes how long an id keeps its answer, so that rule is proposed there first.

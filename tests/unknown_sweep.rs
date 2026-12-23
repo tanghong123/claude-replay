@@ -134,9 +134,24 @@ const SLOW_NOTE: &str = "\
     mention. Still ask for authorization when you normally would, and keep working if the \
     user asked you to.";
 
+/// #s1208: the note clients 2.1.354 and 2.1.355 write the model after some of a person's prompts,
+/// whole. A copy of its own, as `SLOW_NOTE` is.
+const CORRECTIONS_NOTE: &str = "\
+    Before your next step, check it against what the user corrected or asked for earlier in this \
+    session, and keep to it.";
+
+/// Where a client's `critical_system_reminder` sits, and which keys it carries there.
+#[derive(Clone, Copy, PartialEq)]
+enum Sits {
+    /// Between a call's result and the answer, with `slowTurn: true` (#s1164).
+    AfterAResult,
+    /// Right after the prompt, at its timestamp, with no `slowTurn` (#s1208).
+    AfterAPrompt,
+}
+
 /// A Claude store under `root` whose one session makes a Bash call and answers after it, with one
-/// `critical_system_reminder` per `notes` between the result and the answer, as 2.1.354 writes it.
-fn store_with_slow_turn_notes(root: &Path, notes: &[&str]) -> PathBuf {
+/// `critical_system_reminder` per `notes` where it `sits`, as 2.1.354 writes it.
+fn store_with_reminders(root: &Path, sits: Sits, notes: &[&str]) -> PathBuf {
     let project = root.join("claude").join("-work-elsewhere");
     std::fs::create_dir_all(&project).unwrap();
     let record = |uuid: &str, parent: Option<&str>, more: serde_json::Value| {
@@ -170,16 +185,24 @@ fn store_with_slow_turn_notes(root: &Path, notes: &[&str]) -> PathBuf {
                 [{"type": "tool_result", "tool_use_id": "toolu_s1", "content": "41"}]}}),
         ),
     ];
+    let (parent, at) = match sits {
+        Sits::AfterAResult => ("r1", lines.len()),
+        Sits::AfterAPrompt => ("u1", 1),
+    };
     for (i, note) in notes.iter().enumerate() {
-        lines.push(record(
+        let mut attachment = serde_json::json!({"type": "critical_system_reminder",
+            "onlyAsSystemMessage": true, "content": note});
+        if sits == Sits::AfterAResult {
+            attachment["slowTurn"] = true.into();
+        }
+        let note = record(
             &format!("n{i}"),
-            Some("r1"),
-            serde_json::json!({"type": "attachment",
-                "attachment": {"type": "critical_system_reminder", "onlyAsSystemMessage": true,
-                    "slowTurn": true, "content": note},
+            Some(parent),
+            serde_json::json!({"type": "attachment", "attachment": attachment,
                 "rendered": [{"content": format!("<system-reminder>{note}</system-reminder>")}],
                 "renderedRole": "system"}),
-        ));
+        );
+        lines.insert(at + i, note);
     }
     lines.push(record(
         "a2",
@@ -192,16 +215,10 @@ fn store_with_slow_turn_notes(root: &Path, notes: &[&str]) -> PathBuf {
     path
 }
 
-/// #s1164: a `critical_system_reminder` holding the client's slow-command note is known by its
-/// WHOLE text: not reported, and the session draws exactly what it draws without the record. The
-/// same record with the text changed anywhere, its `slowTurn` still true, is reported each time
-/// and draws nothing either. Here rather than beside the type's unit case, whose example and
-/// counts in the process-wide registry a second case would race.
-///
-/// Dropping the text from the attachment arm turns the first half red; matching a prefix of it, or
-/// `slowTurn` alone, or listing the type in `ATTACHMENT_TYPES_KNOWN`, turns the second.
-#[test]
-fn the_slow_turn_note_is_known_by_its_whole_text() {
+/// A `critical_system_reminder` holding `note` is known by its WHOLE text: not reported, and the
+/// session draws exactly what it draws without the record. The same record holding any of `changed`
+/// is reported each time and draws nothing either.
+fn assert_known_by_its_whole_text(name: &str, sits: Sits, note: &str, changed: &[String]) {
     let drawn = |root: &Path, path: &Path| {
         let (out, err, ok) = run(
             root,
@@ -212,33 +229,21 @@ fn the_slow_turn_note_is_known_by_its_whole_text() {
         assert!(out.contains("The counts are in."), "{out}");
         out
     };
-    let bare = scratch("slow-turn-bare");
-    let without = drawn(&bare, &store_with_slow_turn_notes(&bare, &[]));
+    let bare = scratch(&format!("{name}-bare"));
+    let without = drawn(&bare, &store_with_reminders(&bare, sits, &[]));
 
-    let root = scratch("slow-turn");
-    let path = store_with_slow_turn_notes(&root, &[SLOW_NOTE]);
+    let root = scratch(name);
+    let path = store_with_reminders(&root, sits, &[note]);
     let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
     assert!(ok, "{err}");
     assert!(err.contains("scanning 1 transcript"), "{err}");
     assert_eq!(out, "", "the note is known");
     assert_eq!(drawn(&root, &path), without, "and draws nothing");
 
-    let opening = SLOW_NOTE.split_once(" Still ").unwrap().0;
-    let changed = [
-        // Its first two sentences alone, the whole with more after or before it, and one short.
-        opening.to_string(),
-        format!("{SLOW_NOTE} And more."),
-        format!("First. {SLOW_NOTE}"),
-        SLOW_NOTE.strip_suffix('.').unwrap().to_string(),
-        // A word changed in the middle, and a text that names the command and its time.
-        SLOW_NOTE.replacen("about a minute", "about an hour", 1),
-        SLOW_NOTE.replacen("One of your commands was", "./tally took 17 s, which is", 1),
-        String::new(),
-    ];
     let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
-    assert!(!changed.contains(&SLOW_NOTE), "each one is changed");
-    let root = scratch("slow-turn-changed");
-    let path = store_with_slow_turn_notes(&root, &changed);
+    assert!(!changed.contains(&note), "each one is changed");
+    let root = scratch(&format!("{name}-changed"));
+    let path = store_with_reminders(&root, sits, &changed);
     let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
     assert!(ok, "{err}");
     let rows = rows(&out);
@@ -251,6 +256,112 @@ fn the_slow_turn_note_is_known_by_its_whole_text() {
         drawn(&root, &path),
         without,
         "reported, and still not drawn"
+    );
+}
+
+/// #s1164: the client's slow-command note. Every changed text keeps `slowTurn` true. Here rather
+/// than beside the type's unit case, whose example and counts in the process-wide registry a second
+/// case would race.
+///
+/// Dropping the text from the attachment arm turns the first half red; matching a prefix of it, or
+/// `slowTurn` alone, or listing the type in `ATTACHMENT_TYPES_KNOWN`, turns the second.
+#[test]
+fn the_slow_turn_note_is_known_by_its_whole_text() {
+    let opening = SLOW_NOTE.split_once(" Still ").unwrap().0;
+    let changed = [
+        // Its first two sentences alone, the whole with more after or before it, and one short.
+        opening.to_string(),
+        format!("{SLOW_NOTE} And more."),
+        format!("First. {SLOW_NOTE}"),
+        SLOW_NOTE.strip_suffix('.').unwrap().to_string(),
+        // A word changed in the middle, and a text that names the command and its time.
+        SLOW_NOTE.replacen("about a minute", "about an hour", 1),
+        SLOW_NOTE.replacen("One of your commands was", "./tally took 17 s, which is", 1),
+        String::new(),
+    ];
+    assert_known_by_its_whole_text("slow-turn", Sits::AfterAResult, SLOW_NOTE, &changed);
+}
+
+/// #s1208: the client's note to keep to what the person corrected, after their prompt. Dropping the
+/// text from the attachment arm turns the first half red; matching a prefix of it turns the second.
+#[test]
+fn the_corrections_note_is_known_by_its_whole_text() {
+    let changed = [
+        // Cut short, one short, and the whole with more after or before it.
+        CORRECTIONS_NOTE.split_once(',').unwrap().0.to_string(),
+        CORRECTIONS_NOTE.strip_suffix('.').unwrap().to_string(),
+        format!("{CORRECTIONS_NOTE} And more."),
+        format!("First. {CORRECTIONS_NOTE}"),
+        // A word changed in the middle, and a text that names the correction.
+        CORRECTIONS_NOTE.replacen("earlier", "just now", 1),
+        CORRECTIONS_NOTE.replacen(
+            "what the user corrected or asked for",
+            "\"count the plovers, not the terns\", as the user said",
+            1,
+        ),
+    ];
+    assert_known_by_its_whole_text(
+        "corrections",
+        Sits::AfterAPrompt,
+        CORRECTIONS_NOTE,
+        &changed,
+    );
+}
+
+/// #s1210: a line that is `{}` holds nothing, so a file of it says nothing. A record with any key
+/// and no type still reports as `(absent)`, and so does a line that is no object at all.
+///
+/// Taking the empty object out of the last arm, `(absent)` onto a known list, or a line that is no
+/// object into the quiet arm turns this red.
+#[test]
+fn an_empty_object_is_no_record_type() {
+    let root = scratch("empty-object");
+    let write = |project: &str, id: &str, body: &str| {
+        let project = root.join("claude").join(project);
+        std::fs::create_dir_all(&project).unwrap();
+        let path = project.join(format!("{id}.jsonl"));
+        std::fs::write(path, body).unwrap();
+    };
+    let ordinary = r#"{"type":"user","cwd":"/work/elsewhere","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-09-25T00:00:00Z"}"#;
+    write("-work-elsewhere", SID, &format!("{ordinary}\n"));
+    write(
+        "-work-empty",
+        "11111111-2222-4333-8444-555555555555",
+        "{}\n",
+    );
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 2 transcript"), "{err}");
+    assert_eq!(out, "", "an empty object is nothing new");
+
+    write(
+        "-work-odd",
+        "22222222-3333-4444-8555-666666666666",
+        "{\"plovers\":41}\n",
+    );
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 3 transcript"), "{err}");
+    let rows = rows(&out);
+    assert_eq!(rows.len(), 1, "{out}");
+    assert_eq!(rows[0]["where"], "record.type");
+    assert_eq!(rows[0]["name"], "(absent)");
+    assert_eq!(rows[0]["count"], 1, "the empty object is not one of them");
+
+    write(
+        "-work-no-object",
+        "33333333-4444-4555-8666-777777777777",
+        "[]\n0\n",
+    );
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 4 transcript"), "{err}");
+    let rows = self::rows(&out);
+    assert_eq!(rows.len(), 1, "{out}");
+    assert_eq!(rows[0]["name"], "(absent)");
+    assert_eq!(
+        rows[0]["count"], 3,
+        "a list and a number are no records either"
     );
 }
 

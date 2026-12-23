@@ -1709,10 +1709,10 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
 /// attachment arm claims a record only when its content is exactly this marker, the slow-command
-/// note (`SLOW_COMMAND_REMINDER`) or the time-gap sentence (`is_time_gap_reminder`) below, and any
-/// other content under the type still reaches the unknown sweep. REVISIT (a RENDER question for
-/// the owner): a content other than these three, or the record in a main transcript with something
-/// a reader would want named.
+/// note (`SLOW_COMMAND_REMINDER`), the note on corrections (`CORRECTIONS_REMINDER`) or the time-gap
+/// sentence (`is_time_gap_reminder`) below, and any other content under the type still reaches the
+/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these four, or
+/// the record in a main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 
 /// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
@@ -1742,6 +1742,25 @@ const SLOW_COMMAND_REMINDER: &str = "\
     create, look at what it contains, and ask first if it holds anything the user didn't \
     mention. Still ask for authorization when you normally would, and keep working if the \
     user asked you to.";
+
+/// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
+/// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
+/// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
+/// `renderedRole: system` as for the marker. Measured on hong-devserver, 2026-12-22: 17 records in
+/// 14 sessions, one or two in each, all in main transcripts, the text the same in every one. On the
+/// 8 whose neighbours were read it follows a prompt a person typed, on the line after it; why some
+/// prompts get one and others don't was not measured. It says neither what was corrected nor
+/// anything else of the session, and the prompt it follows is on the page, so nothing is drawn, as
+/// for the slow-command note.
+///
+/// The words are not in the 2.1.355 program, which does hold the slow-command note's and both
+/// time-gap wordings (read on maunakea, 2026-12-22). So they reach the client some other way, and
+/// can change with no new version. Known by the WHOLE text, so a reworded note still reaches the
+/// sweep. REVISIT (a RENDER question for the owner): a wording that names a correction, or anything
+/// else of the session.
+const CORRECTIONS_REMINDER: &str = "\
+    Before your next step, check it against what the user corrected or asked for earlier in this \
+    session, and keep to it.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -2573,9 +2592,11 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // a call the client refused before it ran. Measured 2026-12-22 on maunakea: 1 record, a
             // Bash call in a main session, beside `toolDenialKind` "permission-rule" and
             // `toolResultRemedy`. The advice, one line, is how the result's text opens, and the card
-            // draws that text. Known only while the text holds it (`refusal_as_measured`). Unread.
-            // REVISIT: a refusal whose text lacks the advice, or a key beside it, reports, and then
-            // the card may owe the reader what the text leaves out.
+            // draws that text. Known only while the text holds it. #s1209: also `{only_names_call:
+            // true}` on a call a permission rule refused, 1 record on hong-devserver. Both are judged
+            // in `refusal_as_measured`, which says what each means. Unread. REVISIT: a refusal
+            // whose text lacks the advice, or a key beside either, reports, and then the card may
+            // owe the reader what the text leaves out.
             TOOL_REFUSAL,
             // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
             // result the client wrote itself when a call's input failed validation, so the call
@@ -3477,28 +3498,39 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
 /// What the client told the model when it refused a call (#s1185).
 const TOOL_REFUSAL: &str = "toolRefusal";
 
-/// Whether a `toolRefusal` value is in the one shape measured (#s1185, Claude Code 2.1.355): exactly
-/// `{advice}`, a string that the record's own failed result holds, so its card already says it.
+/// Whether a `toolRefusal` value is in one of the two shapes measured (Claude Code 2.1.355), each an
+/// object of one key on a record that is one failed result with a text. The client describes the
+/// field, in its own program, as its fixed words in the text of a refused call, for a host that
+/// shows only the cause; the card shows the whole text, so neither shape carries anything to draw.
+/// - `{advice}` (#s1185): a string the result's own text holds.
+/// - `{only_names_call: true}` (#s1209), beside `toolDenialKind` `permission-rule`: by the client's
+///   description, the text says only that this call was denied and names no rule, so a host may
+///   leave the text out. 1 record on hong-devserver, 2026-12-22; a second refusal by a permission
+///   rule in the same session has no such key.
+///
+/// Any other shape reports. REVISIT: `lead`, which the description names beside `advice` (how the
+/// text opens, before the reason auto mode's check gave) and no record has shown;
+/// `only_names_call` false, beside another key, or beside another `toolDenialKind`.
 fn refusal_as_measured(x: &Value, record: &Value) -> bool {
-    let advice = x
-        .as_object()
-        .filter(|o| o.len() == 1)
-        .and_then(|o| o.get("advice"))
-        .and_then(Value::as_str)
-        .filter(|advice| !advice.trim().is_empty());
+    let Some(refusal) = x.as_object().filter(|o| o.len() == 1) else {
+        return false;
+    };
     let results = record.pointer("/message/content").and_then(Value::as_array);
-    advice
-        .zip(results)
-        .is_some_and(|(advice, blocks)| match &blocks[..] {
-            [only] => {
-                only.get("is_error").and_then(Value::as_bool) == Some(true)
-                    && only
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| text.contains(advice))
-            }
-            _ => false,
-        })
+    let Some([result]) = results.map(Vec::as_slice) else {
+        return false;
+    };
+    if result.get("is_error").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let text = result.get("content").and_then(Value::as_str);
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return false;
+    };
+    if let Some(advice) = refusal.get("advice").and_then(Value::as_str) {
+        return !advice.trim().is_empty() && text.contains(advice);
+    }
+    refusal.get("only_names_call").and_then(Value::as_bool) == Some(true)
+        && record.get("toolDenialKind").and_then(Value::as_str) == Some("permission-rule")
 }
 
 /// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
@@ -4738,6 +4770,9 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // #s18: the list before a Qwenwork TodoWrite; see `newTodos`.
     "oldTodos",
     "originalFile",
+    // #s1218 (client 2.1.355; 1 ScheduleWakeup result on maunakea, 2026-12-22, none on hong-devserver
+    // over four days): `false`, beside `scheduledFor`. Known only so (`outside_loop_as_measured`).
+    "outsideLoop",
     // #s1123 (client 2.1.353; 7 Agent results in one main session on denali, measured
     // 2026-12-19 by counts and types only): a completed web-fetch sub-agent's
     // `{tried, missed}`, two whole numbers. In each, `tried` (5, 3, 3, 3, 3, 1, 1) is the number of
@@ -5740,7 +5775,8 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
     // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
     // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result; #s1185:
-    // `savedMemories` only as measured on a Bash result.
+    // `savedMemories` only as measured on a Bash result; #s1218: `outsideLoop` only as measured on a
+    // wakeup's.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5751,6 +5787,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
         }
         PAGE_COUNTS => !page_counts_as_measured(tur),
         SAVED_MEMORIES => !saved_memories_as_measured(tur),
+        OUTSIDE_LOOP => !outside_loop_as_measured(tur),
         _ => false,
     };
     obj.keys()
@@ -5799,6 +5836,17 @@ fn saved_memories_as_measured(tur: &Value) -> bool {
                 let both = count("added").zip(count("updated"));
                 o.len() == 2 && both.is_some_and(|(added, updated)| added > 0 || updated > 0)
             })
+}
+
+/// A scheduled wakeup's result saying whether it was asked for outside a loop (#s1218).
+const OUTSIDE_LOOP: &str = "outsideLoop";
+
+/// Whether a result's `outsideLoop` is in the shape measured (#s1218, client 2.1.355): `false`, on a
+/// ScheduleWakeup result (one with `scheduledFor`). The client's program names the key and doesn't say
+/// what it means. REVISIT when it arrives `true`: by its name that wakeup may never come, and then the
+/// card should say so.
+fn outside_loop_as_measured(tur: &Value) -> bool {
+    tur.get("scheduledFor").is_some() && tur.get(OUTSIDE_LOOP) == Some(&Value::Bool(false))
 }
 
 /// What a Bash result's output reported that its exit code hid (#s827, `hiddenRunFailure`), when
@@ -8024,13 +8072,15 @@ fn decode_record(
                     .is_some_and(|c| {
                         c == CRITICAL_REMINDER_MARKER
                             || c == SLOW_COMMAND_REMINDER
+                            || c == CORRECTIONS_REMINDER
                             || is_time_gap_reminder(c)
                     })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
                 // a tool call's results came minutes after the call; #s1164: its note that a
-                // command was slow. Nothing drawn, nothing reported; another content under the
-                // type falls through to the sweep below.
+                // command was slow; #s1208: its note to keep to what the person corrected.
+                // Nothing drawn, nothing reported; another content under the type falls
+                // through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
@@ -8078,6 +8128,9 @@ fn decode_record(
                     v.get("subtype").and_then(|x| x.as_str()),
                     SYSTEM_SUBTYPES_KNOWN,
                 );
+            } else if v.as_object().is_some_and(serde_json::Map::is_empty) {
+                // #s1210: `{}` holds nothing, so nothing was dropped. A record with any key and
+                // no type still reports as `(absent)`, which joins no known list.
             } else if !other.is_some_and(|t| also_known.contains(&t)) {
                 note_unknown_shape(v, UnknownAt::RecordType, other, RECORD_TYPES_KNOWN);
             }
@@ -24403,6 +24456,36 @@ mod tests {
         );
     }
 
+    /// #s1218: `outsideLoop` is known as measured on client 2.1.355, `false` on a scheduled wakeup's
+    /// result, and reports with any other value and on any other result.
+    #[test]
+    fn a_wakeup_outside_a_loop_is_known_only_as_measured() {
+        let on_wakeup = |said: Value| {
+            serde_json::json!({"scheduledFor": 1_782_000_000_000_u64, "clampedDelaySeconds": 60,
+                "wasClamped": false, "stopped": false, "cancelledWakeups": 0, "outsideLoop": said})
+        };
+        let as_measured = on_wakeup(Value::Bool(false));
+        assert!(
+            unknown_tool_result_keys(&as_measured).is_empty(),
+            "{as_measured}"
+        );
+        for said in [
+            Value::Bool(true),
+            Value::Null,
+            serde_json::json!(0),
+            serde_json::json!("false"),
+        ] {
+            let tur = on_wakeup(said);
+            assert_eq!(unknown_tool_result_keys(&tur), ["outsideLoop"], "{tur}");
+        }
+        let elsewhere = serde_json::json!({"stopped": false, "outsideLoop": false});
+        assert_eq!(
+            unknown_tool_result_keys(&elsewhere),
+            ["outsideLoop"],
+            "on a result that schedules nothing"
+        );
+    }
+
     /// #s1185: `toolRefusal`, what the client told the model on refusing a call, is known while the
     /// failed result's own text says it, and reports when the card would not.
     #[test]
@@ -24454,6 +24537,79 @@ mod tests {
                 ["toolRefusal"],
                 "{why}"
             );
+        }
+    }
+
+    /// #s1209: a `toolRefusal` saying only that the result's text names the call and no rule is known
+    /// as it was met, alone on a call a permission rule refused, and reports in any other shape.
+    /// Taking `only_names_call` out of `refusal_as_measured` turns the first half red; dropping its
+    /// value, the denial's kind, the failed result or its text from the check turns a row of the second.
+    #[test]
+    fn a_tool_refusal_that_only_names_the_call_is_known_only_as_measured() {
+        let record = |refusal: Value, kind: Value, error: bool| {
+            serde_json::json!({"type": "user", "toolDenialKind": kind, "toolRefusal": refusal,
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                    "content": "Permission to use Bash with command ./tally has been denied.",
+                    "is_error": error}]}})
+        };
+        let names = || serde_json::json!({"only_names_call": true});
+        let rule = || Value::from("permission-rule");
+        assert_eq!(
+            unknown_record_keys(&record(names(), rule(), true), "user", &[]),
+            Vec::<&str>::new()
+        );
+        let mut two = record(names(), rule(), true);
+        let first = two["message"]["content"][0].clone();
+        two["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(first);
+        let holding = |content: Value| {
+            let mut r = record(names(), rule(), true);
+            r["message"]["content"][0]["content"] = content;
+            r
+        };
+        for (record, why) in [
+            (holding(Value::Null), "no text"),
+            (holding(Value::from(" \n")), "a blank text"),
+            (
+                holding(serde_json::json!([{"type": "text", "text": "denied"}])),
+                "a list for a text",
+            ),
+            (
+                record(serde_json::json!({"only_names_call": false}), rule(), true),
+                "the value false",
+            ),
+            (
+                record(serde_json::json!({"only_names_call": "true"}), rule(), true),
+                "a word for a value",
+            ),
+            (
+                record(
+                    serde_json::json!({"only_names_call": true, "advice": "has been denied."}),
+                    rule(),
+                    true,
+                ),
+                "beside advice the text holds",
+            ),
+            (
+                record(
+                    serde_json::json!({"lead": "Permission to use"}),
+                    rule(),
+                    true,
+                ),
+                "a key not met yet",
+            ),
+            (
+                record(names(), Value::from("user-rejected"), true),
+                "another kind of denial",
+            ),
+            (record(names(), Value::Null, true), "no kind of denial"),
+            (record(names(), rule(), false), "not a failed result"),
+            (two, "one of two results"),
+        ] {
+            let unknown = unknown_record_keys(&record, "user", &[]);
+            assert!(unknown.contains(&"toolRefusal"), "{why}: {unknown:?}");
         }
     }
 

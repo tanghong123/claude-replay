@@ -21929,7 +21929,7 @@ fn long_name_fixture(name: &str) -> Fixture {
         t += &harness::carried_file_at(&format!("/w/{f}"), f, &now_minus(196 - i as u64));
     }
     let wide = ["petrel_station_reading"; 4].join("_");
-    // A cell wraps down to single letters, so only many columns make a table wider than its box.
+    // Many columns: a cell's words stay whole (#s1205), so the table is wider than its box.
     let row = |word: &str| format!("| {} |\\n", [word; 24].join(" | "));
     let table = format!("{}|{}\\n{}", row("station"), "---|".repeat(24), row("100"));
     t += &assistant_at(
@@ -22018,6 +22018,181 @@ fn long_tool_fixture(name: &str) -> Fixture {
         path,
         turns: 21,
     }
+}
+
+/// A session whose last reply holds five tables: 24 columns of short words, 24 of Chinese, one of two columns whose
+/// first cell is a path no phone could show whole, one with that path in a Chinese sentence, and one of five columns
+/// whose first cell is prose that ends in an address. `ends`: the reply ends its turn, and is drawn as its final answer.
+fn table_words_fixture(name: &str, ends: bool) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let row = |cells: &[String]| format!("| {} |\\n", cells.join(" | "));
+    let table = |head: Vec<String>, body: Vec<String>| {
+        format!(
+            "{}|{}\\n{}\\n",
+            row(&head),
+            "---|".repeat(head.len()),
+            row(&body)
+        )
+    };
+    let each = |f: &dyn Fn(usize) -> String| (0..24).map(f).collect::<Vec<_>>();
+    let path = format!("/w/petrel/{}.md", ["skua_rollout_notes"; 5].join("_"));
+    let reply = [
+        table(
+            each(&|i| format!("station {i}")),
+            each(&|i| format!("{}00", i + 1)),
+        ),
+        table(
+            each(&|i| format!("观测站点{i}")),
+            each(&|_| "风暴之后数量一致".into()),
+        ),
+        table(
+            vec!["file".into(), "what changed".into()],
+            vec![
+                path.clone(),
+                "The counts agree with the last season's.".into(),
+            ],
+        ),
+        table(
+            vec!["文件".into(), "改动".into()],
+            vec![
+                format!("观测站点的笔记在 {path}，已核对。"),
+                "数量一致".into(),
+            ],
+        ),
+        table(
+            ["what was done", "station", "count", "season", "state of it"].map(String::from).to_vec(),
+            [
+                "Documentation and implementation described https://petrel.example/w/skua/rollout_notes_of_the_last_season",
+                "the burrow survey",
+                "one hundred and twelve",
+                "the last season",
+                "nothing left to settle",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ),
+    ]
+    .join("\\n");
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: show me the tables", &now_minus(60));
+    let said = assistant_at(&reply, &now_minus(50));
+    t += &if ends {
+        said.replacen(
+            "\"content\":",
+            "\"stop_reason\":\"end_turn\",\"content\":",
+            1,
+        )
+    } else {
+        said
+    };
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 21,
+    }
+}
+
+/// #s1205 (the walk of #s1186): a table's cells broke their words anywhere, so a phone drew a 24-column table's
+/// headings one letter to a line, and only then let it scroll. Held upright, sideways and in a wide window: no short
+/// word and no number breaks, a Chinese cell keeps four characters to a line, and the table scrolls in its own box; a
+/// path no phone could show whole still breaks inside its cell, so its table fits, in a Chinese sentence too; and no
+/// table widens the transcript. Read in a turn's final answer, whose first column has a narrower floor of its own (a
+/// long word beside an address broke there), and in a message inside a turn, whose first column has no floor but these.
+/// A final answer also wraps its prose with `text-wrap:pretty`, and in Safari's engine that stood Chinese one character
+/// to a line in a cell with room for four. Chrome lays the same cell out well, so here the cells are held to plain
+/// wrapping by their computed style; what Safari draws is the Simulator walk's to see.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_table_s_words_stay_whole() {
+    let _serial = serial();
+    let last = table_words_fixture("table-words-app", true);
+    let inside = table_words_fixture("table-words-inside-app", false);
+    let mut missed = Vec::new();
+    for (view, size, ends) in [
+        ("a phone upright", Some((390, 844)), true),
+        ("a phone upright, inside a turn", Some((390, 844)), false),
+        ("a phone sideways", Some((874, 292)), true),
+        ("a wide window, inside a turn", None, false),
+    ] {
+        let fx = if ends { &last } else { &inside };
+        let page = if let Some((w, h)) = size {
+            let page = open_phone(Surface::AppShell, fx, 8955, "");
+            harness::phone(&page.tab, w, h);
+            page
+        } else {
+            open(Surface::AppShell, fx, 8956)
+        };
+        let tab = &page.tab;
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        let seen = harness::probe(
+            tab,
+            "[].slice.call(document.querySelectorAll('#transcript .markdown-table-scroll')).map(function (s) { \
+               var words = 0, broken = [], thin = 0, pretty = 0; \
+               [].slice.call(s.querySelectorAll('th,td')).forEach(function (c) { \
+                 var walk = document.createTreeWalker(c, 4), n, r = document.createRange(), all = document.createRange(); all.selectNodeContents(c); \
+                 while ((n = walk.nextNode())) Array.from(n.data.matchAll(/[A-Za-z0-9]{2,24}/g)).forEach(function (m) { \
+                   if (/[\\w/.]/.test(n.data[m.index - 1] || '') || /[\\w/]/.test(n.data[m.index + m[0].length] || '')) return; \
+                   words++; r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); if (r.getClientRects().length > 1) broken.push(m[0]); }); \
+                 if (/pretty/.test(getComputedStyle(c).textWrap)) pretty++; \
+                 var han = (c.textContent.match(/[\\u4e00-\\u9fff]/g) || []).length; \
+                 if (han && all.getClientRects().length > Math.ceil(han / 4) + 1) thin++; }); \
+               return { words: words, broken: broken.length, first: broken[0] || null, thin: thin, pretty: pretty, within: /pretty/.test(getComputedStyle(s).textWrap), over: s.scrollWidth - s.clientWidth }; })",
+        );
+        let all = seen.as_array().expect("the tables' readings");
+        assert_eq!(all.len(), 5, "{view}: the five tables are drawn: {seen}");
+        assert_eq!(
+            harness::probe(
+                tab,
+                "!!document.querySelector('#transcript .final-answer .markdown-table-scroll')"
+            ),
+            serde_json::json!(ends),
+            "{view}: premise: which kind of message holds the tables"
+        );
+        let n = |i: usize, k: &str| all[i][k].as_i64().unwrap_or(-1);
+        assert!(
+            n(0, "words") >= 48 && n(2, "words") >= 3 && n(4, "words") >= 20,
+            "{view}: the words were read: {seen}"
+        );
+        assert!(
+            !ends || all[1]["within"] == true,
+            "{view}: premise: a final answer wraps its prose prettily: {seen}"
+        );
+        for i in 0..5 {
+            if n(i, "pretty") != 0 {
+                missed.push(format!(
+                    "{view}: table {i} wraps its cells prettily: {seen}"
+                ));
+            }
+        }
+        for i in [0, 1, 2, 4] {
+            if n(i, "broken") != 0 || n(i, "thin") != 0 {
+                missed.push(format!("{view}: table {i} breaks its words: {seen}"));
+            }
+        }
+        if n(0, "over") < 100 || n(1, "over") < 100 {
+            missed.push(format!(
+                "{view}: a table of 24 columns scrolls in its own box: {seen}"
+            ));
+        }
+        for i in [2, 3] {
+            if n(i, "over") > 1 {
+                missed.push(format!(
+                    "{view}: a long path breaks inside its cell, and table {i} fits: {seen}"
+                ));
+            }
+        }
+        let (_, width, client) = transcript_sideways(tab);
+        if width != client {
+            missed.push(format!(
+                "{view}: the transcript is {width}px wide in {client}px"
+            ));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
 
 /// #s1191 (the review of #s1186): a call's target shown in full sat beside its tool's name, in what the name left. A

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordStore } from "../../claude-monitor/src/codex-ui/record-store.js";
-import { PROMPT_CLAMP_LINES, PROMPT_MIN_HIDDEN, promptExpanderHtml, promptHiddenLines, rawTurnHtml, renderUnit, rendererStartsClosed, changeBadgeHtml, statePillHtml, groupImageRuns, imageRunHtml, imageThumbHtml, isChangedNotice, promptNoticesHtml } from "../../claude-monitor/src/codex-ui/components.js";
+import { cellKind, PROMPT_CLAMP_LINES, PROMPT_MIN_HIDDEN, promptExpanderHtml, promptHiddenLines, rawTurnHtml, renderUnit, rendererStartsClosed, changeBadgeHtml, statePillHtml, groupImageRuns, imageRunHtml, imageThumbHtml, isChangedNotice, promptNoticesHtml } from "../../claude-monitor/src/codex-ui/components.js";
 import { attachmentCapability, canReveal, referenceAction, revealQuery, stampQuery } from "../../claude-replay-html/src/html/shared/capabilities.js";
 import { costDisplay, reportedCostDisplay } from "../../claude-replay-html/src/html/shared/cost-display.js";
 import { fleetGroups } from "../../claude-replay-html/src/html/shared/fleet.js";
@@ -7969,4 +7969,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(emptyAgentsLine(["qoder"], "fr"), "No sessions found for qoder");
   assert.equal(emptyAgentsLine([{ agent: "codex" }, "", null, "qoder"], "en", nameOf), "No sessions found for Qoder");
   console.log("#s1059 empty agents line cases passed");
+}
+
+/* #s1205: which floor of its own a table cell needs. The rules it feeds are held in a browser (scenarios.rs). */
+{
+  for (const plain of ["", "station 12", "2026-12-22T17:00:00Z", "a".repeat(24), "观测站"]) assert.equal(cellKind(plain), "", plain);
+  // A path beside Chinese, or right against it, still has to break: marked `cjk` it widened its table by its whole length.
+  for (const long of ["a".repeat(25), "see /w/petrel/skua_rollout_notes.md twice", "观测站点 /w/petrel/skua_rollout_notes_and_more.md", "观测站点见/w/petrel/skua_rollout_notes.md。"]) assert.equal(cellKind(long), "long", long);
+  for (const cjk of ["观测站点0", "ペトレル", "바다제비들", "风暴之后，各观测站点的数量与上一季保持一致，没有发现新的差异。", "观测站点 station_12（已核对）"]) assert.equal(cellKind(cjk), "cjk", cjk);
+  console.log("#s1205 table cell cases passed");
 }

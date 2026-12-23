@@ -7,6 +7,17 @@ use harness::{
 };
 use std::{sync::atomic::Ordering, time::Duration};
 
+/// A made-up queued message `height` px high, so the runtime panel covers that much more. It stands in a
+/// queue box of its own: the app redraws its box whenever what it may control changes. On one CI run the row
+/// was gone and the composer stood alone (#s1204), most likely because a snapshot came late. The redraw is
+/// made here too, so a row the app can take away is gone before the case looks.
+fn queue_row(tab: &headless_chrome::Tab, height: u32) {
+    eval(
+        tab,
+        &format!("(() => {{ const q = document.createElement('section'); q.className = 'shared-queue'; const d = document.createElement('div'); d.style.height = '{height}px'; d.textContent = 'queued'; q.append(d); document.querySelector('.shared-runtime').append(q); document.getElementById('sharedQueue').innerHTML = ''; return true; }})()"),
+    );
+}
+
 fn wait(tab: &headless_chrome::Tab, condition: &str) {
     until(
         tab,
@@ -1680,7 +1691,7 @@ fn native_desktop_search_step_never_leaves_a_match_under_the_composer() {
     // reveals it. The queued row is taller than the panel may grow (32dvh), so the panel stands at
     // that cap at any window height: at 150px, on a page with its whole window (#s710) CI's Linux
     // Chrome landed the marker 4px above the panel, in sight with no reveal.
-    eval(&tab, "(() => { const q = document.querySelector('.shared-runtime .shared-queue'); const d = document.createElement('div'); d.style.height = '400px'; d.textContent = 'queued'; q.append(d); return true; })()");
+    queue_row(&tab, 400);
     wait(&tab, "getComputedStyle(document.querySelector('.shared-runtime')).display !== 'none' && document.querySelector('.shared-runtime').getBoundingClientRect().height > 100");
     eval(&tab, "(() => { const b = document.getElementById('transcriptSearchInput'); b.value = 'marker'; b.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
     wait(
@@ -1805,7 +1816,7 @@ fn native_narrow_search_step_at_the_end_keeps_the_field_focused_with_no_software
         "JSON.stringify({ app: document.getElementById('app').className, boxes: [...document.querySelectorAll('.header-searchbox')].map(b => { const r = b.getBoundingClientRect(); let p = b, chain = []; while (p && chain.length < 6) { chain.push(p.id || p.className.toString().slice(0, 30)); p = p.parentElement; } return { r: [r.left, r.top, r.width, r.height], d: getComputedStyle(b).display, chain }; }), dock: document.getElementById('phoneDock') && document.getElementById('phoneDock').getBoundingClientRect().toJSON(), w: innerWidth, h: innerHeight })",
     );
     // The runtime panel grown to its cap (32dvh) by a tall queued row, over the transcript's end.
-    eval(&tab, "(() => { const q = document.querySelector('.shared-runtime .shared-queue'); const d = document.createElement('div'); d.style.height = '400px'; d.textContent = 'queued'; q.append(d); return true; })()");
+    queue_row(&tab, 400);
     wait(&tab, "getComputedStyle(document.querySelector('.shared-runtime')).display !== 'none' && document.querySelector('.shared-runtime').getBoundingClientRect().height > 100");
     // A click on the search box opens the find pill with the field focused, as a phone's tap does.
     eval(
@@ -1949,14 +1960,17 @@ fn native_search_steps_move_on_when_the_composer_covers_the_whole_column() {
     wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show') && document.getElementById('transcript').innerText.includes('answer 5')");
     eval(
         &tab,
-        "(() => { const i = document.getElementById('composeInput'); i.value = 'draft line 1\\ndraft line 2\\ndraft line 3\\ndraft line 4\\ndraft line 5'; i.dispatchEvent(new Event('input', { bubbles: true })); const q = document.querySelector('.shared-runtime .shared-queue'); const d = document.createElement('div'); d.style.height = '240px'; d.textContent = 'queued'; q.append(d); return true; })()",
+        "(() => { const i = document.getElementById('composeInput'); i.value = 'draft line 1\\ndraft line 2\\ndraft line 3\\ndraft line 4\\ndraft line 5'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
     );
+    queue_row(&tab, 240);
     harness::resize(&tab, 1280.0, 380.0);
-    // The premise: the topmost cover reaches the transcript's top, so nothing is in sight above it.
+    // The premise: the topmost cover reaches the transcript's top, so nothing is in sight above it. Both
+    // covers have to be there: how much of this window is page depends on the browser (237 px on the
+    // build box, 293 on GitHub), and on the shorter page the composer covers the column without the panel.
     let cover = "(() => { const t = document.getElementById('transcript').getBoundingClientRect(); const tops = [document.getElementById('composer'), document.querySelector('.shared-runtime')].filter(e => e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0).map(e => Math.round(e.getBoundingClientRect().top)); return JSON.stringify({ col: [Math.round(t.top), Math.round(t.bottom)], tops, h: innerHeight }); })()";
     until(
         &tab,
-        &format!("(() => {{ const g = JSON.parse({cover}); return g.h <= 380 && g.tops.length > 0 && Math.min(...g.tops) <= g.col[0]; }})()"),
+        &format!("(() => {{ const g = JSON.parse({cover}); return g.h <= 380 && g.tops.length === 2 && Math.min(...g.tops) <= g.col[0]; }})()"),
         "the composer and its runtime panel to reach the transcript's top",
         Duration::from_secs(5),
         cover,
