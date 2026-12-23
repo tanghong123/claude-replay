@@ -3511,7 +3511,7 @@ fn plugin_row_as_measured(x: &Value, record: &Value) -> bool {
                     && data["key"].is_string()
                     && data
                         .get("isCarried")
-                        .is_none_or(|c| *c == Value::from(true))
+                        .is_none_or(|c| c.as_bool() == Some(true))
             })
 }
 
@@ -7896,7 +7896,7 @@ fn decode_record(
                         ) => msgs.extend(
                             rows_in_place_of(told, text)
                                 .into_iter()
-                                .map(Message::TaskDelivery),
+                                .map(|row| Message::TaskDelivery(Box::new(row))),
                         ),
                         (m, _) => msgs.push(m),
                     }
@@ -10102,7 +10102,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     if let (Some(told), [Block::ToolResult(line)]) = (told, &out[at..]) {
                         let rows = rows_in_place_of(told, line.clone());
                         out.truncate(at);
-                        out.extend(rows.into_iter().map(Block::TaskDelivery));
+                        out.extend(
+                            rows.into_iter()
+                                .map(|row| Block::TaskDelivery(Box::new(row))),
+                        );
                     }
                 } else if let Some(arr) = content.as_array() {
                     let fallback = (!injected)
@@ -11789,7 +11792,7 @@ impl<'a> Delivery<'a> {
             ],
         ) && only(result.as_object()?, &["content", "isError"])
             && word("status") == Some("completed")
-            && d["roundLayout"] == Value::from(2);
+            && d["roundLayout"] == 2;
         let (code, path) = word("statusMessage")?
             .strip_prefix("Exited with code ")?
             .split_once(". Full output: ")?;
@@ -11803,7 +11806,7 @@ impl<'a> Delivery<'a> {
         };
         (whole
             && !path.is_empty()
-            && result["isError"] == Value::from(exit_code != 0)
+            && result["isError"] == (exit_code != 0)
             && word("taskId").is_some_and(|id| !id.is_empty()))
         .then_some(Delivery {
             task: word("taskId")?,
@@ -11854,7 +11857,7 @@ impl<'a> Delivery<'a> {
                 .filter(|_| agreed && tag_inner(el, "event").is_none())
                 .map(|(description, _)| description),
             line,
-            execution: agreed.then(|| ToolExecution {
+            execution: agreed.then_some(ToolExecution {
                 status: Some(if self.exit_code == 0 {
                     ToolStatus::Completed
                 } else {
@@ -12008,9 +12011,9 @@ fn pickup_told<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<Vec<To
 
 /// A main session's rows for a notice between turns, in place of `line`, the one line it drew
 /// (#s1221): the first of them states that line, so `--json` is what it was.
-fn rows_in_place_of(told: Vec<Told<'_>>, line: String) -> Vec<Box<TaskDelivery>> {
+fn rows_in_place_of(told: Vec<Told<'_>>, line: String) -> Vec<TaskDelivery> {
     let rows = told.into_iter().filter_map(|t| match t {
-        Told::Row(row) => Some(row),
+        Told::Row(row) => Some(*row),
         Told::Agent(_) | Told::Line(_) => None,
     });
     let mut rows: Vec<_> = rows.collect();
