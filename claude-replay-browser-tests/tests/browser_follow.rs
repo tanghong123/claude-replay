@@ -20963,6 +20963,111 @@ fn the_app_shell_says_a_session_waits_on_its_background_work() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #s1229 (the iPhone walk before v1.701.0): on an upright phone a session's state was a dot of one of a few colours,
+/// its words nowhere: a view of 560px or less draws no chip, a finger has no hover, and Info didn't say it. Now Info's
+/// card says it where the bar doesn't, and only there. Held at six sizes, each with Info open: the words are drawn
+/// whole once, in the bar's chip or in the card. A question's own text comes under the words, as the chip's hover has
+/// it. The glyphs' bar moves the session's heading into the card, chip and all, so nothing is said twice there.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn info_says_a_session_s_state_where_the_bar_does_not() {
+    let _serial = serial();
+    let base = base("appshell-info-state");
+    let stores = Stores::new(&base);
+    let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
+    // A name long enough that a narrow bar cuts the chip to its dot. The second question has words before it.
+    let ask = "{\"questions\":[{\"question\":\"Which colour?\"}]}";
+    let sessions = [
+        (YIELD_Y, "", "Yield", "{}"),
+        (BUCKET_Q, "", "AskUserQuestion", ask),
+        (INFO_SAID, "Which colour?", "AskUserQuestion", ask),
+    ];
+    let _agents = sessions.map(|(sid, said, tool, input)| {
+        let said = if said.is_empty() {
+            String::new()
+        } else {
+            harness::assistant_at(said, &t(1))
+        };
+        let path = stores.claude_session(
+            sid,
+            &format!(
+                "{}{said}{}{{\"type\":\"custom-title\",\"customTitle\":\"Harbour tide table notes for the spring survey of every station\"}}\n",
+                harness::user_at("count the terns", &t(0)),
+                harness::pending_call_at("toolu_y", tool, input, &t(2))
+            ),
+        );
+        fake_agent(sid, &path)
+    });
+    let monitor = Monitor::spawn(Kind::V1, 3933, &base, Some(&stores), false);
+    let (_browser, tab) = harness::chrome_tab();
+    // What is drawn of the state, and where: `none`, `dot` or its words, whole or cut.
+    let read = "(function () { \
+        var says = function (e) { if (!e || !e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') return 'none'; \
+          if (getComputedStyle(e).fontSize === '0px') return 'dot'; \
+          return e.innerText.replace(/\\s+/g, ' ').trim() + (e.scrollWidth > e.clientWidth + 1 ? ' (cut)' : ''); }; \
+        var chip = document.getElementById('statusChip'), pop = document.getElementById('infoPopover'), info = document.querySelector('.info-state'), v = document.getElementById('sessionView'); \
+        return JSON.stringify({ open: pop.classList.contains('open'), chip: says(chip), chipIn: pop.contains(chip) ? 'card' : 'bar', info: says(info), \
+          dot: info && info.getClientRects().length ? getComputedStyle(info.querySelector('.state-dot')).backgroundColor !== 'rgba(0, 0, 0, 0)' : null, \
+          width: Math.round(v.querySelector('.workspace').getBoundingClientRect().width) }); })()";
+    let mut wrong = Vec::new();
+    for (sid, words, detail) in [
+        (YIELD_Y, "Waiting on background work", ""),
+        (BUCKET_Q, "Awaiting an answer", ""),
+        (INFO_SAID, "Awaiting an answer", " Which colour?"),
+    ] {
+        let cut = format!("{words} (cut)");
+        for (view, on, width, height, chip, chip_in, info) in [
+            ("upright", "phone", 390, 844, "none", "bar", true),
+            ("sideways", "phone", 844, 390, words, "bar", false),
+            ("a touch column", "touch", 900, 900, &cut, "bar", true),
+            ("a desktop", "mouse", 1440, 900, words, "bar", false),
+            ("a narrow column", "mouse", 950, 900, "dot", "bar", true),
+            ("the glyphs' bar", "mouse", 520, 900, words, "card", false),
+        ] {
+            harness::clear_metrics(&tab);
+            if on == "phone" {
+                harness::phone(&tab, width, height);
+            } else {
+                harness::touch_screen(&tab, on == "touch");
+                harness::resize(&tab, f64::from(width), f64::from(height));
+            }
+            tab.navigate_to(&format!(
+                "http://127.0.0.1:{}/?ui=app&session={sid}",
+                monitor.port
+            ))
+            .unwrap();
+            tab.wait_until_navigated().unwrap();
+            let want = serde_json::json!({
+                "open": true, "chip": chip, "chipIn": chip_in, "dot": if info { Some(true) } else { None },
+                "info": if info { format!("{words}{detail}") } else { "none".to_string() },
+            });
+            // Info is pressed once the state is known: the verdict takes one stable tick, the process probe up to 10 s
+            // and the shell polls every 5 s.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let mut seen = serde_json::Value::Null;
+            while Instant::now() < deadline {
+                eval(&tab, "(function () { if (document.getElementById('infoPopover').classList.contains('open')) return 0; var b = [document.getElementById('phoneInfo'), document.querySelector('.outline-footer-info')].filter(function (e) { return e && e.getClientRects().length; })[0]; if (b) b.click(); return 1; })()", false);
+                let raw = eval(&tab, read, false);
+                seen = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
+                if want.as_object().unwrap().iter().all(|(k, v)| seen[k] == *v) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if !want.as_object().unwrap().iter().all(|(k, v)| seen[k] == *v) {
+                wrong.push(format!("{words}, {view}: want {want}, seen {seen}"));
+            }
+        }
+    }
+    harness::clear_metrics(&tab);
+    drop(monitor);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+const INFO_SAID: &str = "aaaaaaaa-0000-4000-8000-000000001229"; // wait · question, its words before it
+
 const FAILED_F: &str = "eeeeeeee-0000-4000-8000-0000000000f1"; // idle · failed
 const FAILED_D: &str = "eeeeeeee-0000-4000-8000-0000000000d2"; // idle · done
 const FAILED_OPEN: &str = "eeeeeeee-0000-4000-8000-0000000000a3"; // the session the page opens

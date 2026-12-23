@@ -35,7 +35,10 @@ a sibling of the drawer in `#app`, because the workspace is isolated under the s
 the top bar would sit under the drawer. **The top bar is ONE row and never hides** (#s37,
 `design/phone-landscape.md`, the owner): handle slot, the title with the current turn as its SUBTITLE
 (`#turnSubtitle`; the transcript's sticky strip is hidden on a phone but still updated, which
-`harness::sticky_turn` reads), Info, right pane. The title and its subtitle are ONE target — two
+`harness::sticky_turn` reads), Info, right pane. A view of 560px or less has no room for the status
+chip, so Info's card says the session's state at its head (#s1229, `paintInfoState`), as it does where a
+wider touch view cuts the chip's words or a tight bar has only its dot, and nowhere else, since the bar says
+it (#170). The title and its subtitle are ONE target — two
 stacked in a 48px row would each be half a finger — opening the session's menu; turns are chosen in
 the Turns pane. The menu's first row is "Go to the top" (#s967, the owner's decision s969): iOS's
 status-bar tap never reaches the transcript, an element's scroller and not the document's (viewport.md),

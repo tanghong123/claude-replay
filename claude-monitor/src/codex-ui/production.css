@@ -1857,6 +1857,16 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView .info-popover>.session-heading>.crumb{display:block;flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:11px}
 #sessionView .info-popover>.session-heading>.status-chip{flex:none;max-width:none}
 #sessionView .info-popover>.session-heading>.session-copy-menu{left:0;right:0;width:auto;top:calc(100% + 2px)}
+/* #s1229: the state's words at the head of Info's card, where the bar draws no chip (a phone's view of 560px or less),
+   or cuts it or has only its dot (`chip-cut`, set by `fitHeading`). Not under the session's own heading (the glyphs'
+   bar), whose chip says it there. */
+.info-state{display:none}
+#sessionView .info-popover>.info-state.chip-cut:not(:empty){display:block}
+@media(max-width:560px){#sessionView .info-popover>.info-state:not(:empty){display:block}}
+#sessionView .info-popover>.session-heading~.info-state:not(:empty){display:none}
+.info-state{margin:0 0 6px;padding:4px 7px 9px;border-bottom:1px solid var(--line);color:var(--ink);font-size:12.5px;font-weight:570;line-height:1.4}
+.info-state>span{display:flex;align-items:center;gap:7px}
+.info-state>small{display:block;margin-top:2px;color:var(--sub);font-size:11.5px;font-weight:400;overflow-wrap:anywhere}
 @media(max-width:760px) and (hover:hover){.drawer-handle:hover{background:var(--hover)}}
 /* The list's rows are touch targets on a touch screen, wherever the list is drawn (#s431 stage 2,
    design/pane-layout.md): a finger needs 44px in an iPad's sidebar as in a phone's drawer, and a

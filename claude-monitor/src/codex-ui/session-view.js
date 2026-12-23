@@ -1036,8 +1036,12 @@ function fitHeading() {
   const heading = sessionTitle.parentElement, crumb = byId("sessionCrumb"), chip = byId("statusChip");
   if (!heading?.classList.contains("session-heading") || !crumb) return;
   heading.classList.toggle("crumb-off", false); heading.classList.toggle("chip-dot", false);
-  if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) return;
   const cut = node => node.scrollWidth > node.clientWidth + 1;
+  if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) {
+    // #s1229: a phone reader wide enough for the chip keeps its words even where they are cut.
+    setClass(infoState, chip && cut(chip) ? "info-state chip-cut" : "info-state");
+    return;
+  }
   const cap = parseFloat(getComputedStyle(sessionTitle).maxWidth);
   const squeezed = cut(sessionTitle) && !(sessionTitle.getBoundingClientRect().width >= cap - 1);
   // A crumb not drawn is off too, so the heading's least is then the lower one with no crumb in it,
@@ -1052,6 +1056,15 @@ function fitHeading() {
   // #s598: then the status chip, with the crumb as just decided: where its words are cut (squeezed
   // beside the name, or past its max-width), it shows only its dot (`chip-dot`), its words its title.
   heading.classList.toggle("chip-dot", !!chip?.querySelector(".state-dot") && cut(chip));
+  // #s1229: and Info says it.
+  setClass(infoState, heading.classList.contains("chip-dot") ? "info-state chip-cut" : "info-state");
+}
+/** #s1229: the state's words at the head of Info's card, for where the bar doesn't say them whole: a phone's view of 560px
+ *  or less draws no chip, a wider one may cut it, and a tight bar has only its dot, whose tooltip a finger can't reach.
+ *  Written with the chip and shown by the stylesheet only there (#170: elsewhere it would say again what the bar says). */
+var infoState; // the Info card's, once it is made: a header can be drawn during module evaluation
+function paintInfoState(words, detail) {
+  setMarkup(infoState, words && `<span>${words}</span>${detail ? `<small>${escapeText(detail)}</small>` : ""}`);
 }
 /** At the next frame: the bar, the search box beside the heading and the header's text each change
  *  what fits, and the answer changes the box's room in turn, so it is read once they have settled. */
@@ -1158,6 +1171,7 @@ function paintHeader() {
     setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), liveMeta.agent_type ? `Sub-agent · ${liveMeta.agent_type}` : "Sub-agent");
     setTitle(byId("statusChip"), "");
+    paintInfoState(escapeText(byId("statusChip")?.textContent));
     setAttr(sessionTitle, "tabindex", 0);
     setHidden(sessionCopyMenu, false);
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), liveMeta.sid || selectedId());
@@ -1170,6 +1184,7 @@ function paintHeader() {
     setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), "None selected");
     setTitle(byId("statusChip"), "");
+    paintInfoState("");
     setAttr(sessionTitle, "tabindex", -1);
     setHidden(sessionCopyMenu, true);
     setSessionCopyMenu(false);
@@ -1183,7 +1198,10 @@ function paintHeader() {
     ? `${agentName(row.agent)} · worker of ${starter.name || starter.id}`
     : `${agentName(row.agent)} · ${row._group?.label || ""}`);
   setClass(byId("statusChip"), `status-chip ${state.state} ${state.reason}`);
-  setMarkup(byId("statusChip"), `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
+  const stateWords = `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`;
+  setMarkup(byId("statusChip"), stateWords);
+  // A question nothing was said before has the tool's name for its detail, which says nothing to a person.
+  paintInfoState(stateWords, state.reason === "question" && /^\w+$/.test(row.stateDetail || "") ? "" : row.stateDetail);
   // The chip's words are its title too, for a bar that cuts them short.
   setTitle(byId("statusChip"), `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   const meta = recordState.session === row.id ? (recordState.meta || {}) : {};
@@ -4841,6 +4859,10 @@ panesMenu.onclick = event => {
   popover.id = "infoPopover";
   popover.setAttribute("role", "dialog");
   popover.setAttribute("aria-label", "Session details");
+  infoState = document.createElement("div"); // `paintInfoState` writes it
+  infoState.className = "info-state";
+  infoState.id = "infoState";
+  popover.append(infoState);
   if (infoBody) popover.append(infoBody);
   if (infoCard) infoCard.remove();
   uiState.navPanes.delete("session");
