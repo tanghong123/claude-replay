@@ -28313,6 +28313,240 @@ fn scenario_a_mid_turn_task_notice_is_a_row_of_its_run() {
     }
 }
 
+/// #s1221, #s1222: a main session whose background commands ended, each with its output beside its
+/// notice (client 2.1.356's `taskDelivery`): one that went well and one that failed, mid-turn among
+/// the calls of a run; one a Yield waited for, its long output cut by the client; one that printed
+/// nothing; and one between turns. The cut one names a file that is really there.
+fn background_ends_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let whole = base.join("b3.output");
+    std::fs::write(&whole, "PROBE-S1221-START\nPROBE-S1221-CUT\n").unwrap();
+    let whole = whole.display().to_string();
+    let end = |task: &str, code: i32, text: &str, ago: u64, mid: bool| {
+        let how = if code == 0 {
+            "completed (exit code 0)".to_string()
+        } else {
+            format!("failed with exit code {code}")
+        };
+        let notice = format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"count {task}\" {how}</summary>\n</task-notification>");
+        let path = if task == "b3" { &whole } else { "/w/b.output" };
+        let text = if task == "b3" {
+            format!("[… earlier output omitted; full output: {path}]\n{text}")
+        } else {
+            text.to_string()
+        };
+        let content = if text.is_empty() {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{"type": "text", "text": text}])
+        };
+        let given = serde_json::json!({"taskId": task, "status": "completed",
+            "statusMessage": format!("Exited with code {code}. Full output: {path}"),
+            "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
+            "result": {"content": content, "isError": code != 0}, "roundLayout": 2});
+        let mut v = if mid {
+            serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command",
+                "commandMode": "task-notification", "prompt": notice, "taskDelivery": given}})
+        } else {
+            serde_json::json!({"type": "user", "origin": {"kind": "task-notification"},
+                "taskDelivery": given, "message": {"role": "user", "content": notice}})
+        };
+        v["version"] = "2.1.356".into();
+        v["timestamp"] = now_minus(ago).into();
+        if task == "b3" {
+            v["yieldCallId"] = "toolu_y".into();
+        }
+        format!("{v}\n")
+    };
+    let mut t = String::new();
+    t += &user_at("first prompt", &now_minus(300));
+    t += &assistant_at(&answer, &now_minus(295));
+    t += &user_at("count the nests", &now_minus(280));
+    t += &harness::tool_open_at("c1", &now_minus(278));
+    t += &harness::tool_result_at("c1", &now_minus(277));
+    t += &end("b1", 0, "PROBE-S1221-WELL 41 nests", 276, true);
+    t += &harness::tool_open_at("c2", &now_minus(275));
+    t += &harness::tool_result_at("c2", &now_minus(274));
+    t += &end("b2", 3, "PROBE-S1221-BAD nest 7 gone", 273, true);
+    t += &harness::tool_open_at("c3", &now_minus(272));
+    t += &harness::tool_result_at("c3", &now_minus(271));
+    let waited = "Resumed after 1 minute: something arrived; it follows this line.";
+    t += &format!(
+        "{}\n",
+        serde_json::json!({"type": "assistant", "timestamp": now_minus(270), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_y", "name": "Yield", "input": {}}]}})
+    );
+    t += &format!(
+        "{}\n",
+        serde_json::json!({"type": "user", "timestamp": now_minus(265), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_y", "content": waited}]}})
+    );
+    t += &end("b3", 0, "PROBE-S1221-CUT", 264, true);
+    t += &end("b4", 0, "", 263, true);
+    t += &assistant_at("All four are in.", &now_minus(260));
+    t += &end("b5", 4, "PROBE-S1221-LATE", 200, false);
+    t += &assistant_at("The last is in.", &now_minus(199));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 2,
+    }
+}
+
+/// #s1221, #s1222 — a background command's end is a line where its notice arrives, on both pages, at
+/// a desktop's width and a phone's: what it was, its exit code and its time, its output folded under
+/// it. Mid-turn it is a row of its run, between the calls it came between; after a Yield it follows
+/// that call; between turns it is a line of its own, never the person's words. An output the client
+/// cut says so and offers the file, whose path is nowhere in the text. Before, a main session's page
+/// drew none of the mid-turn ones, and between turns the notice's line alone.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_background_commands_end_is_a_line_with_its_output() {
+    let _serial = serial();
+    let mut wrong = Vec::new();
+    for (surface, phone, port) in [
+        (Surface::Classic, None, 0),
+        (Surface::Classic, Some((390, 844)), 0),
+        (Surface::AppShell, None, 3921),
+        (Surface::AppShell, Some((390, 844)), 3922),
+    ] {
+        let page = if surface == Surface::Classic {
+            "classic"
+        } else {
+            "app"
+        };
+        let width = if phone.is_some() { "phone" } else { "desktop" };
+        let fx = background_ends_fixture(&format!("background-ends-{page}-{width}"));
+        let opened = open_page_as(surface, &fx, port, "mountall=1", phone, false);
+        watch_for_settle(&opened.tab);
+        settle();
+        let sel = match surface {
+            Surface::Classic => ".blk",
+            Surface::AppShell => ".renderer",
+        };
+        // Each end's card, found by its command's description: the words a reader sees in it, the
+        // words of the outermost card it stands in, whether that is itself, and whether it stays
+        // within the window. `order` is what a reader meets going down the transcript.
+        let js = format!(
+            "(function(sel){{ \
+               var all = [...document.querySelectorAll(sel)]; \
+               var seen = {{ link: [...document.querySelectorAll('a, [data-reference-path]')].filter(function(e){{ return e.innerText === 'b3.output'; }}).length }}; \
+               ['b1', 'b2', 'b3', 'b4', 'b5'].forEach(function(k){{ \
+                 var e = all.filter(function(e){{ return e.textContent.indexOf('count ' + k) >= 0; }}).pop(); \
+                 if (!e) return; \
+                 var top = e; for (var p = e; p; p = p.parentElement) if (p.matches(sel)) top = p; \
+                 var r = e.getBoundingClientRect(); \
+                 seen[k] = {{ text: e.innerText.replace(/\\s+/g, ' '), alone: top === e, run: top.innerText.replace(/\\s+/g, ' '), \
+                   failed: e.dataset.state === 'failed' || !!e.querySelector('.chip.fail'), \
+                   fits: r.width > 0 && r.left >= -1 && r.right <= window.innerWidth + 1 }}; }}); \
+               var body = document.body.innerText; \
+               seen.path = body.indexOf('/b3.output') >= 0 || body.indexOf('earlier output omitted') >= 0; \
+               seen.markup = body.indexOf('task-notification') >= 0; \
+               seen.order = ['follows this line', 'count b3', 'count b4', 'All four are in.', 'count b5', 'The last is in.'] \
+                 .map(function(w){{ return body.lastIndexOf(w); }}); \
+               return JSON.stringify(seen); }})({sel:?})"
+        );
+        let look = || -> serde_json::Value {
+            eval(&opened.tab, &js)
+                .as_str()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let shut = look();
+        open_everything(&opened.tab, surface);
+        settle();
+        let open = look();
+        let mut check = |what: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{page} {width}: {what}: {open}"));
+            }
+        };
+        let says = |v: &serde_json::Value, k: &str, words: &str| {
+            v[k]["text"].as_str().is_some_and(|t| t.contains(words))
+        };
+        for (k, ended, printed) in [
+            ("b1", "exit 0", "PROBE-S1221-WELL 41 nests"),
+            ("b2", "exit 3", "PROBE-S1221-BAD nest 7 gone"),
+            ("b3", "exit 0", "PROBE-S1221-CUT"),
+            ("b5", "exit 4", "PROBE-S1221-LATE"),
+        ] {
+            check(
+                &format!("{k} is a line saying what it was"),
+                says(&open, k, &format!("Background command count {k}")),
+            );
+            check(&format!("{k} opens on its output"), says(&open, k, printed));
+            check(
+                &format!("{k} is within the window"),
+                open[k]["fits"] == true,
+            );
+            check(
+                &format!("{k} is in the failure style only when it failed"),
+                open[k]["failed"] == !ended.ends_with(" 0"),
+            );
+            // The app shell hides every call's state word in a view of 620px or less, so a phone
+            // has the failure from the style alone (`.renderer-state` in production.css).
+            if surface == Surface::Classic || phone.is_none() {
+                check(
+                    &format!("{k} says how it ended and its time"),
+                    says(&open, k, ended) && says(&open, k, "1m 30s"),
+                );
+            }
+        }
+        // The one that printed nothing says how it ended and no more. Its record has no fold, and
+        // both pages offer their chevron all the same: the classic page over nothing, the app
+        // shell over an empty result box.
+        let bare = says(&open, "b4", "Background command count b4")
+            && open["b4"]["text"].as_str().is_some_and(|t| {
+                t.replace(['▸', '⎿', '#'], "")
+                    .replace("exit 0 · 1m 30s", "")
+                    .trim()
+                    == "Background command count b4"
+            });
+        check("the one that printed nothing shows nothing more", bare);
+        // Mid-turn: rows of one run, between the calls they came between.
+        let run = open["b1"]["run"].as_str().unwrap_or_default();
+        let at: Vec<Option<usize>> = ["echo c1", "count b1", "echo c2", "count b2", "echo c3"]
+            .iter()
+            .map(|w| run.find(w))
+            .collect();
+        check(
+            "the two mid-turn are rows of the run, in their places",
+            at.iter().all(Option::is_some) && at.is_sorted() && open["b2"]["run"] == run,
+        );
+        for k in ["b3", "b4", "b5"] {
+            check(
+                &format!("{k} is a line of its own"),
+                open[k]["alone"] == true,
+            );
+        }
+        let order: Vec<i64> = open["order"]
+            .as_array()
+            .map(|o| o.iter().filter_map(|x| x.as_i64()).collect())
+            .unwrap_or_default();
+        check(
+            "what the Yield waited for follows it, and the one between turns the reply before it",
+            order.len() == 6 && order[0] >= 0 && order.is_sorted(),
+        );
+        check(
+            "the cut one says its start was left out",
+            says(&open, "b3", "The start of the output was left out")
+                && !says(&open, "b1", "left out"),
+        );
+        check("and offers the file by its name", open["link"] == 1);
+        check("a file's path is nowhere", open["path"] == false);
+        check("nor the client's markup", open["markup"] == false);
+        check(
+            "the one between turns starts shut",
+            says(&shut, "b5", "count b5") && !says(&shut, "b5", "PROBE-S1221-LATE"),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A session where a Bash call that built the code was followed by the compiler findings the client
 /// put into the model's context (#s16: a `diagnostics` attachment, client 2.1.288), then the reply
 /// that acts on them.

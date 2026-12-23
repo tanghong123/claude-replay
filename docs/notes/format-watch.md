@@ -278,6 +278,10 @@ What `--unknown` reports:
 - `record.key attachment.yieldCallId`: anything but a non-empty string on a mid-turn pickup of tasks'
   notices.
 
+A command that printed nothing has a record with no fold, and the terminal offers nothing to open.
+Both web pages still put their chevron on it: the classic page draws one on every call, and the app
+shell gives every call's result a box, an empty one too.
+
 A delivery not as measured says nothing of how the command ended: the row is the notice's own line.
 Not met yet: what a killed or timed-out command writes, and a Yield that a Monitor's event ended,
 which draws the notice's line with the event under it. The cases: `background_ends` in the Claude
