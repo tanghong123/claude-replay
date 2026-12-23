@@ -94,12 +94,6 @@ pub fn message_in_record(line: &str) -> Option<(String, Relay)> {
     })
 }
 
-/// The relayed message a prompt's text is, on the same terms: for a prompt the client has
-/// queued, which is no turn yet.
-pub fn message_in_prompt(text: &str) -> Option<(String, Relay)> {
-    read(text, || text.to_string()).map(|r| (r.from, r.relay))
-}
-
 /// A tag's attributes, ` name="value"` each, then `>`: each name and its value unescaped, and how
 /// far the tag runs, its `>` included. Anything else, or a name given twice, and it is not the
 /// envelope (a name read two ways is read neither way). A name the writer does not write today is
@@ -297,8 +291,6 @@ pub(crate) mod tests {
         ] {
             assert!(message_in_record(&line).is_none(), "{why}");
         }
-        assert_eq!(message_in_prompt(&pasted(REAL)).expect("queued").0, "Aries");
-        assert!(message_in_prompt(&format!("see {REAL}")).is_none());
     }
 
     #[test]

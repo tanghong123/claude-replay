@@ -105,25 +105,26 @@ Found means the message itself, not a mention of it (`arrived_in`):
 - Its time is the record's `at` or later, to the second: one from before the typing is not this relay's.
   No offset is kept: the time holds for a transcript written again since, and for a record from before
   this rule.
-- A message still in the client's queue counts, as it does for the first run's proof, unless it was taken
-  back out (`popAll`, which puts it in the input again, or a `remove` with no pickup). So one
-  queued in a session that ends before it takes it up reads `delivered`, by either proof.
+- A message still in the client's queue has not arrived: the person may take it back, or the session end
+  first. It answers `unknown` until its pickup or its turn is there.
 
 It reads at most the last 256 MB, a line at a time, and parses only the lines that hold the id. A last
 line cut short is not read, so a repeat a moment later may find it. The ledger's lock is not held while it
 reads. It is taken again to write, and the last record read again under it: of two repeats at once one
 writes, and a relay that settled its own record meanwhile keeps its answer. A relay that meets the id's
 record only at its first byte (another one typed it while this one waited) answers the same way. The
-first run's own proof is looser: any appended line that holds ` id="…"` is enough for it.
+first run's own proof is looser: any appended line that holds ` id="…"` is enough for it, a queued
+message's too.
 
 The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the relay at the point named:
 `a_relay_killed_after_its_enter_is_delivered_when_asked_again`,
 `a_relay_killed_before_its_enter_stays_unknown_and_types_nothing`,
 `a_message_only_mentioned_or_another_senders_is_not_delivered`,
+`a_message_still_queued_is_unknown_until_it_is_picked_up`,
 `a_transcript_that_cannot_be_read_leaves_the_relay_unknown`,
 `a_failed_relay_stays_failed_whatever_the_transcript_shows`,
 `two_repeats_at_once_settle_a_killed_relay_once`,
 `a_relay_that_meets_a_killed_ones_record_as_it_types_is_a_repeat`; and beside the code,
 `a_repeat_looks_only_for_an_open_record_and_holds_no_lock_as_it_does`,
-`a_queued_message_arrived_unless_it_was_taken_back` and
+`a_message_is_looked_for_in_the_look_back_and_since_the_typing` and
 `a_transcript_line_records_a_relays_message_only_as_a_prompt`.

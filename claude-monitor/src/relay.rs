@@ -588,10 +588,10 @@ fn arrived_in_store(key: &Key, found: &Value) -> bool {
 /// Whether the last `look_back` bytes of `transcript` hold the message of `key` as a prompt of the
 /// session's, recorded at `since` or later (the ledger's times and the client's are one clock's; one
 /// from before the typing is not this relay's). It is read a line at a time, and only a line that
-/// holds the id is parsed. The message is the whole relay envelope with the key's id,
-/// box and name, where the fold makes it its sender's turn: a typed prompt or a queued one's pickup
-/// (`claude_relay::message_in_record`). One still in the client's queue counts too, as it does for
-/// the first run's own proof, unless it was taken back out: `popAll` puts it in the input again.
+/// holds the id is parsed. The message is the whole relay envelope with the key's id, box and name,
+/// where the fold makes it its sender's turn: a typed prompt or a queued one's pickup
+/// (`claude_relay::message_in_record`). One still in the client's queue has not arrived: the person
+/// may take it back, or the session end first. Its pickup, or its turn, is what a later repeat finds.
 fn arrived_in(transcript: &Path, key: &Key, since: i64, look_back: u64) -> std::io::Result<bool> {
     use claude_replay_core::{claude_relay, metrics::parse_ts};
     use std::io::{BufRead, Seek};
@@ -607,39 +607,27 @@ fn arrived_in(transcript: &Path, key: &Key, since: i64, look_back: u64) -> std::
     file.seek(std::io::SeekFrom::Start(start))?;
     let mut lines = std::io::BufReader::new(file.take(look_back));
     let needle = id_in_transcript(&key.id);
-    let mut queued = false;
     let mut line = Vec::new();
     loop {
         line.clear();
         if lines.read_until(b'\n', &mut line)? == 0 {
-            return Ok(queued);
+            return Ok(false);
         }
         let line = String::from_utf8_lossy(&line);
-        let names = line.contains(&needle);
-        if !names && !(queued && line.contains("\"queue-operation\"")) {
+        if !line.contains(&needle) {
             continue;
         }
         // The first line may be cut by the look back, and the last by a write still going on.
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let text = |name: &str| v.get(name).and_then(Value::as_str);
-        if !text("timestamp")
+        let since_then = v
+            .get("timestamp")
+            .and_then(Value::as_str)
             .and_then(parse_ts)
-            .is_some_and(|at| at >= since)
-        {
-            continue;
-        }
-        let content = || text("content").and_then(claude_relay::message_in_prompt);
-        match (text("type"), text("operation")) {
-            (Some("queue-operation"), Some("enqueue")) => queued |= ours(content()),
-            (Some("queue-operation"), Some("popAll")) => queued = false,
-            // Picked up mid-turn, its pickup is a record of its own.
-            (Some("queue-operation"), Some("remove")) => {
-                queued &= text("content").is_some() && !ours(content())
-            }
-            _ if ours(claude_relay::message_in_record(&line)) => return Ok(true),
-            _ => {}
+            .is_some_and(|at| at >= since);
+        if since_then && ours(claude_relay::message_in_record(&line)) {
+            return Ok(true);
         }
     }
 }
@@ -1647,83 +1635,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// #s1215: a message still in the client's queue arrived; one taken back out of it did not,
-    /// unless its pickup or its turn is there. And no more of the file is read than the look back.
+    /// #s1215: no more of a transcript is read than the look back, and only what was recorded in the
+    /// second of the typing or later counts.
     #[test]
-    fn a_queued_message_arrived_unless_it_was_taken_back() {
-        let dir = scratch("queued");
+    fn a_message_is_looked_for_in_the_look_back_and_since_the_typing() {
+        let dir = scratch("back");
         let path = dir.join("t.jsonl");
         let a = parse_args(&args(&[])).unwrap();
         let key = Key::of(&a);
-        let mine = envelope(&a, "herdr", "hello");
-        let at = "2026-12-22T12:00:00.250Z";
         let since = 1_797_940_800; // 2026-12-22T12:00:00Z
-        let queue = |op: &str, content: Option<&str>| {
-            let mut v = json!({"type": "queue-operation", "operation": op, "timestamp": at});
-            if let Some(content) = content {
-                v["content"] = json!(content);
-            }
-            v
-        };
-        let turn = json!({"type": "user", "timestamp": at,
-            "message": {"role": "user", "content": mine}});
-        let pickup = json!({"type": "attachment", "timestamp": at, "attachment":
-            {"type": "queued_command", "commandMode": "prompt", "prompt": mine}});
-        let put = queue("enqueue", Some(&mine));
-        for (why, lines, arrived) in [
-            ("queued", vec![put.clone()], true),
-            (
-                "queued, quoted in another prompt",
-                vec![queue("enqueue", Some(&format!("see {mine}")))],
-                false,
-            ),
-            (
-                "queued and started",
-                vec![put.clone(), queue("dequeue", None)],
-                true,
-            ),
-            (
-                "put back in the input",
-                vec![put.clone(), queue("popAll", Some("something else"))],
-                false,
-            ),
-            (
-                "taken out by its words",
-                vec![put.clone(), queue("remove", Some(&mine))],
-                false,
-            ),
-            (
-                "one taken out unnamed",
-                vec![put.clone(), queue("remove", None)],
-                false,
-            ),
-            (
-                "another taken out",
-                vec![put.clone(), queue("remove", Some("something else"))],
-                true,
-            ),
-            (
-                "picked up mid-turn",
-                vec![put.clone(), queue("remove", Some(&mine)), pickup],
-                true,
-            ),
-            (
-                "back in the input and then sent",
-                vec![put.clone(), queue("popAll", None), turn.clone()],
-                true,
-            ),
-        ] {
-            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-            std::fs::write(&path, text).unwrap();
-            assert_eq!(
-                arrived_in(&path, &key, since, LOOK_BACK).unwrap(),
-                arrived,
-                "{why}"
-            );
-        }
+        let turn = json!({"type": "user", "timestamp": "2026-12-22T12:00:00.250Z",
+            "message": {"role": "user", "content": envelope(&a, "herdr", "hello")}});
         // The turn is the last line; a look back one byte short of it reads it cut.
         std::fs::write(&path, format!("{{}}\n{turn}\n")).unwrap();
         let whole = turn.to_string().len() as u64 + 1;
+        assert!(arrived_in(&path, &key, since, LOOK_BACK).unwrap());
         assert!(arrived_in(&path, &key, since, whole).unwrap());
         assert!(!arrived_in(&path, &key, since, whole - 1).unwrap());
         // The second it was typed in counts, the one before does not.

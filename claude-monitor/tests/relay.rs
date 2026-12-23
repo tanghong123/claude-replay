@@ -1010,6 +1010,28 @@ fn a_message_only_mentioned_or_another_senders_is_not_delivered() {
     w.is_delivered("m1", "the message itself");
 }
 
+/// #s1215: a message in the client's queue has not arrived, as the person may take it back or the
+/// session end first: unknown, and nothing kept. Once the agent picks it up it has.
+#[test]
+fn a_message_still_queued_is_unknown_until_it_is_picked_up() {
+    let w = World::new("q");
+    w.killed("q1", "enter");
+    let ours = pasted(&w.envelope("q1", "Aries", "hong-devserver"));
+    let queue =
+        |op: &str| w.line(json!({"type": "queue-operation", "operation": op, "content": ours}));
+    w.appends(&queue("enqueue"));
+    w.stays_unknown("q1", "queued");
+    w.appends(&queue("remove"));
+    w.stays_unknown("q1", "out of the queue, and no pickup");
+    w.appends(
+        &w.line(json!({"type": "attachment", "uuid": "p1", "attachment":
+        {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
+        "prompt": ours}})),
+    );
+    w.is_delivered("q1", "picked up");
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
+}
+
 /// #s1215: a transcript that is gone, or can't be read, proves nothing: unknown, as before.
 #[test]
 fn a_transcript_that_cannot_be_read_leaves_the_relay_unknown() {
