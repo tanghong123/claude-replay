@@ -1948,7 +1948,8 @@ mod tests {
     }
 
     /// #s1215: a trim (#s1203) before the repeat, while it reads the transcript or after it kept what it
-    /// found changes nothing: it finds the open record, settles it, and the next one finds that.
+    /// found changes nothing: it finds the open record, settles it, and the next one finds that. One old
+    /// enough to be forgotten, and dropped as the repeat reads, is kept again, whole.
     #[test]
     fn a_repeat_finds_its_record_whenever_a_trim_ran() {
         let dir = scratch("open-trim");
@@ -1989,6 +1990,22 @@ mod tests {
             let next = repeat(&ledger, &key, &kept, |_, _| panic!("{when}: settled"));
             assert_eq!(next.line(), already, "{when}");
         }
+        let long_ago = "2020-01-01T00:00:00Z";
+        let mut oldest = open;
+        oldest["at"] = json!(long_ago);
+        oldest["updated"] = json!(long_ago);
+        std::fs::write(&path, format!("{oldest}\n{old}")).unwrap();
+        let said = repeat(&ledger, &key, &oldest, |_, _| {
+            assert!(ledger.trim(now, TRIM_LEAST).unwrap());
+            assert!(ledger.find(&key).unwrap().is_none(), "the trim took it");
+            true
+        });
+        let already = format!("delivered: already, at {long_ago}");
+        assert_eq!(said.line(), already);
+        let kept = ledger.find(&key).unwrap().expect("kept again");
+        assert_eq!(kept["sid"], "s");
+        let next = repeat(&ledger, &key, &kept, |_, _| panic!("settled"));
+        assert_eq!(next.line(), already);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
