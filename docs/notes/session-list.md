@@ -16,7 +16,10 @@ plan's approval. A row that waits on a question says the question (#s1231): the 
 one, which `tail_pulse` reads by the adapter's `tool_question` and `derive_state` finds by the call's id. A
 question whose result was lost is over with its turn: the tail holds its call unanswered for good. The published row takes each
 tick's detail while its state and reason stand, so a question asked right after another is the one it
-says; `events.jsonl` gets no line for that. While the client keeps the call out of
+says; `events.jsonl` gets no line for that. An answered question leaves the row at the second tick in a
+row that finds the agent at work, whatever work each finds (#s1233: both had to find the same, and a row
+waited on through thinking, a tool and thinking again); a new reason inside the published state still
+needs the same one twice. While the client keeps the call out of
 the transcript it has only the agent's last words, which may be an earlier turn's; with neither, it
 says nothing more, never the tool's name. **herdr's own status decides where herdr can see** (#s238, Hong: "herdr's status is very
 reliable, since the agent's process runs inside it"): herdr reads each pane's agent off the screen

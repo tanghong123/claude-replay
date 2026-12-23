@@ -312,6 +312,10 @@ impl StateTracker {
             // consumer is waiting to hear. Everything else needs one stable tick, the
             // anti-flap the growth hold gives the rail. A wait herdr SAW is no inference to
             // steady either (#s238).
+            // What must hold is the state: an agent at work changes its kind of work from one
+            // tick to the next, and a row that waited on both to hold went on saying it waited on
+            // the reader after the answer (#s1233). A new reason inside the published state is
+            // the lesser news, and holds as a pair, so that work writes no event a tick.
             let immediate = matches!(
                 verdict.reason,
                 StateReason::Question
@@ -319,7 +323,13 @@ impl StateTracker {
                     | StateReason::Exited
                     | StateReason::ExitedMidWork
             ) || (by_herdr && verdict.state == AgentState::Wait);
-            let stable = staged.candidate == Some(key);
+            let same_state = staged
+                .published
+                .as_ref()
+                .is_some_and(|(p, _)| p.state == verdict.state);
+            let stable = staged
+                .candidate
+                .is_some_and(|c| c == key || (!same_state && c.0 == verdict.state));
             if differs && (immediate || stable) {
                 // A first sighting that is merely idle·exited is bookkeeping, not news:
                 // publishing hundreds of them on every monitor restart would bury the
@@ -1425,6 +1435,87 @@ mod tests {
         assert!(cur["scanned_at"].as_str().is_some_and(|s| !s.is_empty()));
         assert_eq!(cur["sessions"][0]["sid"], "s1");
         assert_eq!(cur["sessions"][0]["state"], "idle");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1233: an answered question leaves the row once the agent has been at work for two ticks,
+    /// though each finds another kind of work. Inside the published state a new reason still needs
+    /// two ticks alike, so work that changes every tick writes nothing more, and one odd tick
+    /// between two alike publishes nothing.
+    #[test]
+    fn an_answer_takes_the_question_off_the_row_whatever_work_follows() {
+        use AgentState::{Busy, Wait};
+        let root = scratch("answered");
+        let t = root.join("s1.jsonl");
+        let user = |content: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{content}]}},"timestamp":"2026-08-14T10:00:00Z"}}"#
+            )
+        };
+        let agent = |stop: &str, content: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":{stop},"content":[{content}]}},"timestamp":"2026-08-14T10:00:05Z"}}"#
+            )
+        };
+        let result = |id: &str| {
+            user(&format!(
+                r#"{{"type":"tool_result","tool_use_id":"toolu_{id}","content":"ok","is_error":false}}"#
+            ))
+        };
+        let bash = |id: &str| {
+            agent(
+                "null",
+                &format!(
+                    r#"{{"type":"tool_use","id":"toolu_{id}","name":"Bash","input":{{"command":"true"}}}}"#
+                ),
+            )
+        };
+        let go = r#"{"type":"text","text":"go"}"#;
+        let ask = r#"{"type":"tool_use","id":"toolu_q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which color?"}]}}"#;
+        let mut tr = StateTracker::default();
+        let mut lines = vec![user(go)];
+        // The line written since the tick before, whether the session is still growing, and what the
+        // row then says, with the events written so far.
+        let steps = [
+            (
+                Some(agent("null", ask)),
+                true,
+                (Wait, StateReason::Question),
+                1,
+            ),
+            (Some(result("q1")), true, (Wait, StateReason::Question), 1),
+            (Some(bash("b1")), true, (Busy, StateReason::Tool), 2),
+            (Some(result("b1")), true, (Busy, StateReason::Tool), 2),
+            (Some(bash("b2")), true, (Busy, StateReason::Tool), 2),
+            (Some(result("b2")), true, (Busy, StateReason::Tool), 2),
+            (None, true, (Busy, StateReason::Thinking), 3),
+            (
+                Some(agent(
+                    r#""end_turn""#,
+                    r#"{"type":"text","text":"All set."}"#,
+                )),
+                false,
+                (Busy, StateReason::Thinking),
+                3,
+            ),
+            (Some(user(go)), true, (Busy, StateReason::Thinking), 3),
+        ];
+        for (i, (line, growing, says, events)) in steps.into_iter().enumerate() {
+            lines.extend(line);
+            std::fs::write(&t, lines.join("\n") + "\n").unwrap();
+            let row = RowFacts {
+                growing,
+                ..facts("s1", &t, Some(4242), 5)
+            };
+            tr.tick(&root, &[row]);
+            let (verdict, _) = tr.current("s1").unwrap();
+            let ev = std::fs::read_to_string(root.join("state/events.jsonl")).unwrap();
+            assert_eq!(
+                ((verdict.state, verdict.reason), ev.lines().count()),
+                (says, events),
+                "tick {i}:\n{ev}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
