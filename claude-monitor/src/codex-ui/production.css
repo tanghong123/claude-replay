@@ -1520,6 +1520,33 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    walk). Upright a phone's head never holds the two in one row, and held sideways stacking leaves
    the command more room than one row would. */
 #sessionView.pl-phone .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail,.wait)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) min-content minmax(max-content,1fr)}
+/* #s1239: beside the open pane on a phone held sideways, a call with a badge had its state past the row: the badge and
+   the state kept their whole width there, the command already had none, and "outside the sandbox" alone is 130px. There
+   the badge and a failure's word have their room first, then the state's other chips, then the command, so a row that
+   had room for all of them is drawn as it was. Below 345px a long badge and the longest word don't both fit, and below
+   260px a change's counts and that word don't: there the badge ends in an ellipsis. A state with no such word ends in one
+   itself. The selectors are as long as the rule above, for two badges, which they come after. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"]):has(>.renderer-head>.renderer-change>:not(.wait)){container:badge-row/inline-size}
+}
+@container badge-row (max-width:430px){
+  #sessionView.pl-phone .renderer:not([data-target="full"])[data-state-word]>.renderer-head:has(>.renderer-change>:is(span,button):not(.wait)):has(>.renderer-state){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) min-content minmax(min-content,max-content)}
+}
+@container badge-row (max-width:365px){
+  #sessionView.pl-phone .renderer:not([data-target="full"]):not([data-state-word])>.renderer-head:has(>.renderer-change>:is(span,button):not(.wait)):has(>.renderer-state){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) min-content minmax(0,max-content)}
+  #sessionView.pl-phone .renderer:not([data-target="full"]):not([data-state-word])>.renderer-head:has(>.renderer-change>:is(span,button):not(.wait)):has(>.renderer-state)>.renderer-state{justify-self:stretch}
+}
+@container badge-row (max-width:345px){
+  #sessionView.pl-phone .renderer:not([data-target="full"])[data-state-word]>.renderer-head:has(>.renderer-change>:is(.sandbox,.hiddenfail):not(.wait)):has(>.renderer-state){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,min-content) min-content}
+  #sessionView .renderer:not([data-target="full"])>.renderer-head>.renderer-change,
+  #sessionView .renderer:not([data-target="full"])>.renderer-head>.renderer-change>span:not(.wait){min-width:0;overflow:hidden;text-overflow:ellipsis}
+}
+@container badge-row (max-width:270px){
+  #sessionView.pl-phone .renderer:not([data-target="full"]):not([data-state-word])>.renderer-head:has(>.renderer-change>:is(span,button):not(.wait)):has(>.renderer-state){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,min-content) minmax(0,max-content)}
+}
+@container badge-row (max-width:260px){
+  #sessionView.pl-phone .renderer:not([data-target="full"])[data-state-word]>.renderer-head:has(>.renderer-change>:is(span,button):not(.wait)):has(>.renderer-state){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,min-content) min-content}
+}
 /* #s1054: the failed calls a fold hides, counted where the fold shows. A failed call was red on its
    own row only, and a folded run or Agent process hides that row, so a session that read Done gave
    no sign a command inside it had failed. A run's head counts the failed calls nested in it, in the

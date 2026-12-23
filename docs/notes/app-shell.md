@@ -139,9 +139,13 @@ with its flex row (`.chip.wait`, last among the chips): at a phone's width its c
 the open pane hides it too (#s1238), as a head with a badge column gives the pill its whole width, and
 beside a name of 17 characters or more the pill ended past the row. Where the note is hidden the row is
 laid out as one that did not wait. A row that shows its target in full keeps the note, on the badges'
-own line, and there the pill gives way as in a row without a badge. Cases:
-`*_gives_a_command_room_before_a_wait_note` and `app_shell_a_folded_rows_pill_covers_none_of_its_title` in
-`scenarios.rs`.
+own line, and there the pill gives way as in a row without a badge. A call with another badge had its
+state past the row there too, with any name (#s1239: "outside the sandbox" is 130px): the badge and a
+failure's word have their room first, then the state's other chips, then the command, and in the
+narrowest rows the badge ends in an ellipsis. Each row is a size container (`badge-row`) for that, so a
+rule holds at the width of the row and not of the window. Cases:
+`*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title` and
+`app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` in `scenarios.rs`.
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
