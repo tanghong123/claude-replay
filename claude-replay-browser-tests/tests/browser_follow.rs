@@ -34314,7 +34314,9 @@ fn the_app_grants_a_live_pane_through_its_own_confirm_layer_and_passcode_field()
 /// `window.__answers` what was answered; `window.__since` stands for a new wait. With
 /// `window.__closeOnAnswer` set, an answer closes the dialog, as the client's does: a case that
 /// closed it by hand before its tap raced the next sessions poll, which took the card away first.
-const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) return reply(window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null })); if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); if (window.__closeOnAnswer) { window.__dialog = null; window.__asking = false; } return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
+/// `window.__reads` counts the dialog's reads and `window.__polls` the session's rows handed out;
+/// `window.__detail`, when set, is the row's words, and a read waits for `window.__slow` (#s1234).
+const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__reads = 0; window.__polls = 0; window.__slow = null; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) { window.__reads++; var said = window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null }); return window.__slow ? window.__slow.then(function () { return reply(said); }) : reply(said); } if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); if (window.__closeOnAnswer) { window.__dialog = null; window.__asking = false; } return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; window.__polls++; if (window.__detail) v.stateDetail = window.__detail; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
 
 /// The dialogs the stub hands out, as `/api/dialog` gives them (the server offers a permission's
 /// Yes and No only, and no written answer to a question that takes several choices).
@@ -34491,6 +34493,137 @@ fn a_herdr_dialog_is_answered_from_the_compose_box() {
         Duration::from_secs(5),
         "JSON.stringify(window.__answers)",
     );
+}
+
+/// #s1234: a question asked right after another is the same wait to the row (`stateSince` stands), and
+/// the client may keep both out of the transcript, so the row's words need not change either. The
+/// card shows the new one: it reads the pane again once the session has written something, as the
+/// answer between the two is, or once the row's words change. Read again, a dialog it shows already
+/// is left as it is, ticks and all; so it is while a read fails, and the next poll tries again. A
+/// read slower than a poll still counts.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_answer_card_shows_a_question_asked_right_after_another() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = phone_world_at(9466, "dialog-next-question", 390, 844, "");
+    harness::eval(
+        &tab,
+        &format!(
+            "window.__dialog = {DIALOG_TICKS}; window.__detail = 'The survey is ready.'; 'ok'"
+        ),
+    );
+    harness::eval(&tab, &STUB_DIALOG.replace("__SID__", PHONE_SID));
+    harness::eval(&tab, "document.getElementById('writeSwitch').click(); 'ok'");
+    harness::until(
+        &tab,
+        "document.getElementById('dockCompose').classList.contains('asks')",
+        "✎ to say Claude is asking",
+        Duration::from_secs(15),
+        "document.getElementById('dockCompose').className",
+    );
+    phone_tap(&tab, "#dockCompose");
+    let shown = "(function(){ var c = document.getElementById('composeDialog'), t = c.querySelector('.dialog-text'), b = c.querySelector('.dialog-body'); return (c.hidden ? 'hidden' : t ? t.textContent : c.textContent) + '|' + [...c.querySelectorAll('input[data-choice]')].map(function (i) { return i.dataset.choice + (i.checked ? '+' : '-'); }).join(',') + '|' + (!!b && b === window.__body); })()";
+    let says = |want: &str, what: &str| {
+        harness::until(
+            &tab,
+            &format!("{shown} === '{want}'"),
+            what,
+            Duration::from_secs(15),
+            &format!("{shown} + ' reads ' + window.__reads + ' polls ' + window.__polls"),
+        );
+    };
+    let count = |of: &str| harness::eval(&tab, of).as_u64().unwrap_or(0);
+    let reaches = |of: &str, n: u64, what: &str| {
+        harness::until(
+            &tab,
+            &format!("{of} >= {n}"),
+            what,
+            Duration::from_secs(15),
+            &format!("{shown} + ' reads ' + window.__reads + ' polls ' + window.__polls"),
+        );
+    };
+    says(
+        "Which plots should be counted today?|1-,2+,3-|false",
+        "the first question, its ticks as the pane has them",
+    );
+    phone_tap(&tab, "#composeDialog .dialog-tick:nth-child(1)");
+    harness::eval(
+        &tab,
+        "window.__body = document.querySelector('#composeDialog .dialog-body'); 'ok'",
+    );
+    let ticked = "Which plots should be counted today?|1+,2+,3-|true";
+    says(ticked, "Plot A ticked too");
+
+    // The session writes something, the same question still open: read again, nothing redrawn.
+    let reads = count("window.__reads");
+    harness::append(
+        &path,
+        &harness::assistant_at("a note while it waits", &harness::now_minus(60)),
+    );
+    reaches("window.__reads", reads + 1, "the pane to be read again");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls after it");
+    says(ticked, "the ticks to stand, in the same card");
+
+    // A read that fails takes no question away, and is tried again though nothing else is written.
+    harness::eval(
+        &tab,
+        "window.__dialogReply = { ok: false, code: 'held', error: 'the pane could not be read' }; 'ok'",
+    );
+    let reads = count("window.__reads");
+    harness::append(
+        &path,
+        &harness::assistant_at("another note", &harness::now_minus(50)),
+    );
+    reaches("window.__reads", reads + 2, "a failed read tried again");
+    says(ticked, "the ticks to stand through a failed read");
+
+    // The answer is written, and the next question is open before the row says anything else.
+    harness::eval(
+        &tab,
+        &format!("window.__dialogReply = null; window.__dialog = {DIALOG_ONE}; 'ok'"),
+    );
+    harness::append(
+        &path,
+        &harness::assistant_at("counted from the answer", &harness::now_minus(40)),
+    );
+    says(
+        "Which ridge should the survey start on?||false",
+        "the next question in the card, the wait's start as it was",
+    );
+
+    // The row's words alone change: read again. The read is slower than the polls that follow it.
+    let next = DIALOG_ONE.replace("\"q1\"", "\"q2\"").replace(
+        "Which ridge should the survey start on?",
+        "Which ridge is next?",
+    );
+    let reads = count("window.__reads");
+    harness::eval(
+        &tab,
+        &format!("window.__slow = new Promise(function (go) {{ window.__go = go; }}); window.__dialog = {next}; window.__detail = 'Which ridge is next?'; 'ok'"),
+    );
+    reaches("window.__reads", reads + 1, "a read once the words change");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls while it is out");
+    says(
+        "Which ridge should the survey start on?||false",
+        "the card as it is until the read is back",
+    );
+    harness::eval(&tab, "window.__go(); 'ok'");
+    says("Which ridge is next?||false", "the question the words name");
+
+    // A new wait on the same dialog, whose first read is overtaken by another: the card shows the
+    // dialog again, not that it is being read.
+    let reads = count("window.__reads");
+    harness::eval(
+        &tab,
+        "window.__slow = new Promise(function (go) { window.__go = go; }); window.__since = '2'; 'ok'",
+    );
+    reaches("window.__reads", reads + 1, "a read for the new wait");
+    harness::eval(&tab, "window.__detail = 'Which ridge, then?'; 'ok'");
+    reaches("window.__reads", reads + 2, "another before it is back");
+    harness::eval(&tab, "window.__go(); 'ok'");
+    says("Which ridge is next?||false", "the dialog of the new wait");
 }
 
 /// #s236: the page's own answer for `/api/send` (`window.__sendAnswer`, refused at first), counted

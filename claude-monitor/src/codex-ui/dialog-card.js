@@ -29,6 +29,8 @@ export class DialogCard {
     this.box.hidden = true;
     this.box.setAttribute("role", "group");
     this.key = "";
+    this.news = "";
+    this.says = null; // the last read's answer as the card has it; null until a wait's first
     this.row = null;
     this.dialog = null;
     this.busy = false;
@@ -36,18 +38,22 @@ export class DialogCard {
   }
   mount(before) { before.before(this.box); }
   // The open box's row (null when the box is shut or resumes an idle session): load its dialog when
-  // the row says it holds one, and again when that wait is a new one.
+  // the row says it holds one, and again when that wait is a new one. A question asked right after
+  // another is the same wait to the row (#s1234), and the client may keep both out of the
+  // transcript; the answer between them is written there. So the pane is read again, the card as it
+  // is meanwhile, whenever the session has written something or the row's words have changed.
   sync(row) {
     if (this.ended) return;
     if (!row?.dialog) { this.clear(); return; }
     this.row = row;
-    const key = `${row.id}|${row.dialog}|${row.stateSince || ""}`;
-    if (key === this.key) return;
-    this.key = key;
-    this.load();
+    const key = `${row.id}|${row.dialog}|${row.stateSince || ""}`, news = `${row.activityTs || ""}|${row.stateDetail || ""}`;
+    const again = key === this.key;
+    if (again && news === this.news) return;
+    this.key = key; this.news = news;
+    this.load(again);
   }
   clear() {
-    this.key = ""; this.row = null; this.dialog = null;
+    this.key = ""; this.news = ""; this.says = null; this.row = null; this.dialog = null;
     // Every poll of a session with no dialog comes here: it writes only what changes (#s753).
     if (!this.box.hidden) this.box.hidden = true;
     if (this.box.firstChild) this.box.replaceChildren();
@@ -58,13 +64,23 @@ export class DialogCard {
   destroy() { this.ended = true; this.clear(); }
   get active() { return !this.box.hidden && !!this.dialog; }
   get freeText() { return this.dialog?.choices.find(c => c.freeText) || null; }
-  async load() {
+  async load(again) {
     const row = this.row, load = ++this.loads;
     if (!row) return;
-    this.show([el("p", "dialog-wait", "Reading the session's dialog…")]);
+    if (!again) {
+      this.says = null;
+      this.show([el("p", "dialog-wait", "Reading the session's dialog…")]);
+    }
     let d;
     try { d = await backend().fetch(`/api/dialog?target=${target(row)}`, { cache: "no-store" }).then(json); } catch (_) { d = { ok: false, error: "could not reach the monitor" }; }
-    if (this.ended || load !== this.loads || this.row !== row) return;
+    // By id: each poll hands sync() a new object for the same row.
+    if (this.ended || load !== this.loads || this.row?.id !== row.id) return;
+    // Read again, what the card says already is left alone, a person's ticks with it; and a read
+    // that failed takes no dialog away: the next poll reads once more.
+    const says = d.dialog?.fingerprint || (d.ok ? (d.open ? "open" : "") : `${d.code || ""}|${d.error || ""}`);
+    if (again && says === this.says) return;
+    if (again && this.dialog && !d.ok && d.code !== "no-consent") { this.news = ""; return; }
+    this.says = says;
     this.dialog = null;
     if (d.code === "no-consent") { this.showGrant(); return; }
     if (!d.ok) { this.show([el("p", "dialog-wait", d.error || "The dialog could not be read: answer it in the session.")]); return; }
