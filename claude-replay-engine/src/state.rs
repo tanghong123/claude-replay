@@ -194,6 +194,9 @@ pub struct StateSignals {
     pub ends_with_question: bool,
     /// The final assistant text's first line (detail for idle verdicts).
     pub final_line: Option<String>,
+    /// The first line of the question an open call puts to the reader (#s1231), as the adapter's
+    /// `tool_question` reads it.
+    pub asked_line: Option<String>,
     /// The last tool result in the tail reported failure (#23).
     pub last_tool_error: bool,
     /// A workflow fleet this session launched still has members RUNNING (#252). A `Workflow`
@@ -252,7 +255,12 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         } else {
             (
                 StateReason::Question,
-                s.final_line.clone().unwrap_or_else(|| t.name.clone()),
+                // The question itself (#s1231). The last prose may be an earlier turn's: a call can
+                // be the first thing a turn says.
+                s.asked_line
+                    .clone()
+                    .or_else(|| s.final_line.clone())
+                    .unwrap_or_default(),
             )
         };
         return Verdict::observed(Wait, reason, what);
@@ -442,6 +450,9 @@ pub struct TailPulse {
     pub last: TailLast,
     /// The last assistant prose in the window (full text; consumers first-line it).
     pub final_text: Option<String>,
+    /// The question a call in the window puts to the reader and has no result for yet (#s1231; full
+    /// text too), the first of several.
+    pub asked: Option<String>,
     pub queued_prompt: bool,
     pub last_tool_error: bool,
     /// The turn's last word was a FAILURE note — the API failed, or the agent reported the turn
@@ -583,6 +594,8 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     // another session's), before the agent said anything, and where that word is.
     let mut failed_since_word = false;
     let mut word_at = 0usize;
+    // #s1231: the open calls that ask the reader something, by id.
+    let mut asked: Vec<(String, String)> = Vec::new();
     let mut opens = opens.into_iter().peekable();
     for (at, m) in msgs.iter().enumerate() {
         while opens.next_if(|&o| o <= at).is_some() {
@@ -681,8 +694,16 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 pulse.last_failure = true;
                 failed_since_word = true;
             }
-            Message::ToolResult { is_error, .. } => {
+            Message::ToolUse {
+                id, name, input, ..
+            } => asked.extend(adapter.tool_question(name, input).map(|q| (id.clone(), q))),
+            Message::ToolResult {
+                tool_use_id,
+                is_error,
+                ..
+            } => {
                 pulse.last_tool_error = *is_error == Some(true);
+                asked.retain(|(id, _)| id != tool_use_id);
             }
             Message::QueueOp {
                 op, content, prose, ..
@@ -709,6 +730,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
         }
     }
     pulse.queued_prompt = queue.iter().any(|(_, typed)| *typed);
+    pulse.asked = asked.into_iter().next().map(|(_, q)| q);
     // #s1025: a request that failed before the agent said a word leaves the opening word as the
     // last one, so the session read as starting, and as stalled ten minutes on, never as failed.
     // When the last line with an opinion ENDED the turn (Claude's API error record, which says
@@ -799,8 +821,19 @@ mod tests {
             (AgentState::Wait, StateReason::Question)
         );
         assert_eq!(v.detail, "Which option?");
+        // #s1231: the call's own question before the last prose, which may be an earlier turn's;
+        // and with neither, nothing: a tool's name tells a person nothing.
+        s.asked_line = Some("Which colour?".into());
+        assert_eq!(derive_state(&s).detail, "Which colour?");
+        (s.asked_line, s.final_line) = (None, None);
+        assert_eq!(derive_state(&s).detail, "");
+        s.asked_line = Some("Which colour?".into());
         s.pending = vec![pending("ExitPlanMode", true)];
-        assert_eq!(derive_state(&s).reason, StateReason::PlanApproval);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.reason, v.detail.as_str()),
+            (StateReason::PlanApproval, "plan ready for approval")
+        );
     }
 
     /// Rule 2b (#s76): the client's own word that it waits on the reader is a wait, whatever

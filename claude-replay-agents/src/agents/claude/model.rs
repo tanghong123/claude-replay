@@ -6372,6 +6372,16 @@ pub(crate) fn tool_is_interactive(name: &str) -> bool {
     matches!(name, "AskUserQuestion" | "ExitPlanMode")
 }
 
+/// The first question an `AskUserQuestion` puts to the reader (#s1231), as [`asked_from_input`]
+/// reads them.
+pub(crate) fn tool_question(name: &str, input: &Value) -> Option<String> {
+    asked_from_input(name, input)?
+        .questions
+        .into_iter()
+        .map(|q| q.question)
+        .find(|q| !q.trim().is_empty())
+}
+
 /// The tool that only waits for the session's own background work to report (#s1222, client
 /// 2.1.356).
 pub(crate) fn tool_waits_on_background(name: &str) -> bool {

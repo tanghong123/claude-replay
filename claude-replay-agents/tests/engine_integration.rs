@@ -1566,6 +1566,37 @@ fn a_rewritten_prefix_demotes_the_cursor_to_a_cold_fold() {
     );
 }
 
+/// #s1231: the tail names the question an open call puts to the person: the first call of two still
+/// open, and none once each has its result.
+#[test]
+fn tail_pulse_names_the_question_an_open_call_asks() {
+    use claude_replay_engine::state::tail_pulse;
+    let ask = |id: &str, question: &str| {
+        format!(
+            r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"{id}","name":"AskUserQuestion","input":{{"questions":[{{"question":"{question}"}}]}}}}]}},"timestamp":"2026-08-14T10:00:05Z"}}"#
+        )
+    };
+    let result = |id: &str| {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"so"}}]}},"timestamp":"2026-08-14T10:00:09Z"}}"#
+        )
+    };
+    let earlier = r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"I read both charts."}]},"timestamp":"2026-08-14T10:00:01Z"}"#;
+    let mut lines = vec![
+        earlier.to_string(),
+        ask("toolu_1", "Which colour?"),
+        ask("toolu_2", "Which size?"),
+    ];
+    let asked = |lines: &[String]| tail_pulse(&ClaudeAdapter, &tmp1(&(lines.join("\n") + "\n")));
+    let p = asked(&lines);
+    assert_eq!(p.asked.as_deref(), Some("Which colour?"));
+    assert_eq!(p.final_text.as_deref(), Some("I read both charts."));
+    lines.push(result("toolu_1"));
+    assert_eq!(asked(&lines).asked.as_deref(), Some("Which size?"));
+    lines.push(result("toolu_2"));
+    assert_eq!(asked(&lines).asked, None);
+}
+
 /// #194: `tail_pulse` over a Claude-shaped tail through the adapter's own decoder —
 /// the last conversational word (with the adapter's turn vocabulary), the final text,
 /// the error flag, and a queued prompt.

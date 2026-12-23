@@ -101,6 +101,7 @@ struct ContentFacts {
     pending: Vec<PendingTool>,
     last: claude_replay_core::state::TailLast,
     final_text: Option<String>,
+    asked: Option<String>,
     queued_prompt: bool,
     last_tool_error: bool,
     /// The turn's last word was a failure note (#249) — see `StateSignals::last_failure`.
@@ -274,6 +275,7 @@ impl StateTracker {
                     last: content.last,
                     ends_with_question: content.ends_with_question,
                     final_line: content.final_text.as_deref().map(first_line_snippet),
+                    asked_line: content.asked.as_deref().map(first_line_snippet),
                     last_tool_error: content.last_tool_error,
                     last_failure: content.last_failure,
                     fleet_running,
@@ -427,6 +429,7 @@ impl StateTracker {
                     pending,
                     last: pulse.last,
                     final_text: pulse.final_text,
+                    asked: pulse.asked,
                     queued_prompt: pulse.queued_prompt,
                     last_tool_error: pulse.last_tool_error,
                     last_failure: pulse.last_failure,
@@ -1328,7 +1331,7 @@ mod tests {
         let t = root.join("s1.jsonl");
         std::fs::write(&t, concat!(
             r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"go"}]},"timestamp":"2026-08-14T10:00:00Z"}"#, "\n",
-            r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":null,"content":[{"type":"text","text":"Which color?"},{"type":"tool_use","id":"toolu_q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which color?"}]}}]},"timestamp":"2026-08-14T10:00:05Z"}"#, "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":null,"content":[{"type":"text","text":"I read both."},{"type":"tool_use","id":"toolu_q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which color?"}]}}]},"timestamp":"2026-08-14T10:00:05Z"}"#, "\n",
         )).unwrap();
 
         let mut tr = StateTracker::default();
@@ -1340,7 +1343,8 @@ mod tests {
             (e.state, e.reason),
             (AgentState::Wait, StateReason::Question)
         );
-        assert!(e.detail.contains("Which color?"), "detail: {}", e.detail);
+        // The call's own question, not the words before it (#s1231).
+        assert_eq!(e.detail, "Which color?");
         assert_eq!(e.pid, Some(4242));
 
         // The question is answered and the turn ends.

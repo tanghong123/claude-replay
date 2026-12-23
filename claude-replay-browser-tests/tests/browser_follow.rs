@@ -20975,19 +20975,19 @@ fn info_says_a_session_s_state_where_the_bar_does_not() {
     let base = base("appshell-info-state");
     let stores = Stores::new(&base);
     let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
-    // A name long enough that a narrow bar cuts the chip to its dot. The second question has words before it.
+    // A name long enough that a narrow bar cuts the chip to its dot. The question is the call's own (#s1231), not the
+    // words said before it.
     let ask = "{\"questions\":[{\"question\":\"Which colour?\"}]}";
     let sessions = [
-        (YIELD_Y, "", "Yield", "{}"),
-        (BUCKET_Q, "", "AskUserQuestion", ask),
-        (INFO_SAID, "Which colour?", "AskUserQuestion", ask),
+        (YIELD_Y, String::new(), "Yield", "{}"),
+        (
+            BUCKET_Q,
+            harness::assistant_at("I read both charts.", &t(1)),
+            "AskUserQuestion",
+            ask,
+        ),
     ];
     let _agents = sessions.map(|(sid, said, tool, input)| {
-        let said = if said.is_empty() {
-            String::new()
-        } else {
-            harness::assistant_at(said, &t(1))
-        };
         let path = stores.claude_session(
             sid,
             &format!(
@@ -21012,8 +21012,7 @@ fn info_says_a_session_s_state_where_the_bar_does_not() {
     let mut wrong = Vec::new();
     for (sid, words, detail) in [
         (YIELD_Y, "Waiting on background work", ""),
-        (BUCKET_Q, "Awaiting an answer", ""),
-        (INFO_SAID, "Awaiting an answer", " Which colour?"),
+        (BUCKET_Q, "Awaiting an answer", " Which colour?"),
     ] {
         let cut = format!("{words} (cut)");
         for (view, on, width, height, chip, chip_in, info) in [
@@ -21065,8 +21064,6 @@ fn info_says_a_session_s_state_where_the_bar_does_not() {
     drop(stores);
     let _ = std::fs::remove_dir_all(&base);
 }
-
-const INFO_SAID: &str = "aaaaaaaa-0000-4000-8000-000000001229"; // wait · question, its words before it
 
 const FAILED_F: &str = "eeeeeeee-0000-4000-8000-0000000000f1"; // idle · failed
 const FAILED_D: &str = "eeeeeeee-0000-4000-8000-0000000000d2"; // idle · done

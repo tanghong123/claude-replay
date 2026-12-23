@@ -187,6 +187,9 @@ impl TranscriptAdapter for ClaudeAdapter {
     fn tool_is_interactive(&self, name: &str) -> bool {
         agents::claude::model::tool_is_interactive(name)
     }
+    fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+        agents::claude::model::tool_question(name, input)
+    }
     fn tool_waits_on_background(&self, name: &str) -> bool {
         agents::claude::model::tool_waits_on_background(name)
     }
@@ -488,6 +491,9 @@ impl TranscriptAdapter for QoderAdapter {
     fn tool_is_interactive(&self, name: &str) -> bool {
         agents::claude::model::tool_is_interactive(name)
     }
+    fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+        agents::claude::model::tool_question(name, input)
+    }
     // …and Claude's turn-lifecycle vocabulary (#194), for the same reason.
     fn turn_ended(&self, raw_line: &str) -> Option<bool> {
         agents::claude::model::turn_ended(raw_line)
@@ -648,6 +654,9 @@ macro_rules! qwork_family_adapter {
             // Claude Code's tool vocabulary, so Claude's interactive set (#21).
             fn tool_is_interactive(&self, name: &str) -> bool {
                 agents::claude::model::tool_is_interactive(name)
+            }
+            fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+                agents::claude::model::tool_question(name, input)
             }
             // …and Claude's turn-lifecycle vocabulary (#194), for the same reason.
             fn turn_ended(&self, raw_line: &str) -> Option<bool> {
@@ -1357,6 +1366,23 @@ mod sniff_tests {
             );
             for tool in ["Bash", "Edit", "Read", "Agent", "run_command", ""] {
                 assert!(!a.tool_is_interactive(tool), "{:?} / {tool:?}", a.agent());
+            }
+            // #s1231: the call that asks gives its first question's text, and no other call one.
+            let ask =
+                serde_json::json!({"questions": [{"question": " "}, {"question": "Which one?"}]});
+            assert_eq!(
+                a.tool_question("AskUserQuestion", &ask).as_deref(),
+                expect_claude_family.then_some("Which one?"),
+                "{:?}",
+                a.agent()
+            );
+            for (tool, input) in [("Bash", &ask), ("AskUserQuestion", &serde_json::json!({}))] {
+                assert_eq!(
+                    a.tool_question(tool, input),
+                    None,
+                    "{:?} / {tool}",
+                    a.agent()
+                );
             }
         }
     }

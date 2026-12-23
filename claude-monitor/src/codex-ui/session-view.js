@@ -1200,8 +1200,7 @@ function paintHeader() {
   setClass(byId("statusChip"), `status-chip ${state.state} ${state.reason}`);
   const stateWords = `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`;
   setMarkup(byId("statusChip"), stateWords);
-  // A question nothing was said before has the tool's name for its detail, which says nothing to a person.
-  paintInfoState(stateWords, state.reason === "question" && /^\w+$/.test(row.stateDetail || "") ? "" : row.stateDetail);
+  paintInfoState(stateWords, row.stateDetail);
   // The chip's words are its title too, for a bar that cuts them short.
   setTitle(byId("statusChip"), `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   const meta = recordState.session === row.id ? (recordState.meta || {}) : {};

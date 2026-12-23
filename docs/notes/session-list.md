@@ -12,7 +12,10 @@ out of the transcript until it resolves, so the pending-tool rules read such a s
 it records the wait in `<claude home>/sessions/<pid>.json` (`status: waiting`, `waitingFor`: `input
 needed` or `permission prompt`), which `client_wait` reads for a session with a live process, found
 by the `sessionId` it names (the newest file speaks), a permission prompt in plan mode being the
-plan's approval. **herdr's own status decides where herdr can see** (#s238, Hong: "herdr's status is very
+plan's approval. A row that waits on a question says the question (#s1231): the open call's own first
+one, which `tail_pulse` reads by the adapter's `tool_question`. While the client keeps the call out of
+the transcript it has only the agent's last words, which may be an earlier turn's; with neither, it
+says nothing more, never the tool's name. **herdr's own status decides where herdr can see** (#s238, Hong: "herdr's status is very
 reliable, since the agent's process runs inside it"): herdr reads each pane's agent off the screen
 it draws, by the rules of its detection manifest (the title's spinner is `working`, a dialog's form
 `blocked`; `herdr agent explain <pane>` names the rule that matched), and its Claude hook only names

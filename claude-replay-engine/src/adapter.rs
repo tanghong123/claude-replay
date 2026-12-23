@@ -560,6 +560,12 @@ pub trait TranscriptAdapter: Sync {
     fn tool_is_interactive(&self, _name: &str) -> bool {
         false
     }
+    /// The question a call of this tool puts to the person (#s1231): its first question's text, so a
+    /// row that waits on an answer can say to what. `None` for a call that asks none, and for an
+    /// agent whose question call hasn't been read: the row then says only that it waits.
+    fn tool_question(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
+    }
     /// Whether a tool of this `name` only waits for the session's OWN background work to
     /// report (#s1222): Claude Code's `Yield`. Nobody has to act on such a call, and it starts
     /// no process of its own, so while it is open the session is busy however quiet it is
