@@ -152,6 +152,22 @@ its comment in the code gives:
 - a `note` part of length 0 in a framed Agent result's `toolResultParts` (#s1196), only where the
   frame opens the text. No other part may be empty.
 
+Two features of Claude Code 2.1.354 and 2.1.356 write four keys, each unread and known only as
+measured on denali (the daily review, 2026-12-23):
+- the Yield tool waits until background work reports. Its result is `{content, eventCount,
+  remainingWakeCount}` (#s1223), and the two counts, 0 on all 1,739 results found, are known only
+  while 0 on a result with that sentence (`yield_count_as_measured`). One above 0 reports: by its
+  name it may say what a card could show;
+- beside that result, `toolResultForClaude` (#s1223) is a list of one string, the sentence `content`
+  and the result's text hold too, which the card draws. It is known only while all three are the
+  same (`yield_text_as_measured`), whatever they say: three wordings were met and there may be more.
+  The shutdown note under the same name (#s1125, above) is read as before;
+- the record key `pluginRow` (#s1224), a plugin keeping its own state, only as `{plugin, name, data}`
+  named `state:kept` with `data` a `key`, a `value` and at most `isCarried`, on an `informational`
+  record at level info with no text (`plugin_row_as_measured`). The plugin and its key are not
+  looked at. Another name or a record with text reports: a plugin may be drawing a row for the
+  person, and whether the page shows it is a question of its own.
+
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
@@ -166,8 +182,10 @@ The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_
 `a_refusals_advice_is_known_only_while_its_text_says_it`,
 `a_tool_refusal_that_only_names_the_call_is_known_only_as_measured`,
 `an_interrupt_by_the_system_is_known_only_in_a_sub_agent`,
-`an_advisor_warnings_date_is_known_only_while_its_text_says_it` and
-`an_empty_note_part_is_known_only_where_the_frame_opens_the_text`. Keys known only
+`an_advisor_warnings_date_is_known_only_while_its_text_says_it`,
+`an_empty_note_part_is_known_only_where_the_frame_opens_the_text`,
+`a_yield_results_keys_are_known_only_as_measured` and
+`a_plugins_kept_state_is_known_only_as_measured`. Keys known only
 beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 

@@ -2558,6 +2558,16 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // were not measured. READ the same way (`KILLED_AT_SHUTDOWN_BREAKS`): the note behind
             // exactly two or three breaks, the text ending with that same string; any other count
             // reports and the call reads as before.
+            // #s1223 (client 2.1.356): the same name with new content, on the result of the new
+            // Yield tool, which waits until background work reports. Found by the daily review on
+            // denali, 2026-12-23: a list of one string, the sentence that `toolUseResult.content`
+            // and the result's text hold too, compared by eye on 6 records and never seen to
+            // differ. Three wordings were met (something arrived; nothing has reported yet, with a
+            // number of tasks still running; an earlier call in the same reply already waited), and
+            // the search for others did not finish, so the wording is not looked at. IGNORE: the
+            // card draws that sentence already, as the result's text. Known only while it is the
+            // same sentence on such a result (`yield_text_as_measured`). REVISIT when it differs
+            // from the result's text: the model was then told something the card does not show.
             TOOL_RESULT_FOR_CLAUDE,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3340,6 +3350,21 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // Unread. REVISIT: the date's year is not compared with anything, so a date a year or
             // more away is silent while its month and day are the text's.
             ADVISOR_WARNING_DATE,
+            // #s1224 (client 2.1.354): an object, a plugin keeping a small piece of its own state in
+            // the transcript so that it can read it back; that is what its names say, the client's
+            // program was not read. Measured by the daily review on denali, 2026-12-23: 8 records in
+            // one main session, over about 19 hours, each `informational` at level info, `isMeta`
+            // false and `content` empty. The object is `{plugin, name, data}`: the plugin
+            // cc-plugin-plan, the name "state:kept", and `data` `{key, value}` with, on the last 6,
+            // `isCarried` true. The key is "isWaiting" on all 8 and the value true on the first and
+            // false on the rest. What "isWaiting" means to that plugin was not found out; it is not
+            // the session's state, which the monitor reads elsewhere. IGNORE: the record has no
+            // text, and an informational record at level info draws nothing, so the page loses
+            // nothing. Known only in that shape (`plugin_row_as_measured`), whatever the plugin and
+            // the key, since any plugin may keep its state this way. REVISIT when another row name
+            // arrives, or a record with content: that may be a row a plugin draws for the person,
+            // and whether the page shows it is a RENDER question.
+            PLUGIN_ROW,
             // #s854: the same copy marker as on an `attachment`, whose comment there carries the
             // measurement. On the branch measured, one `system` record had it — the parent's
             // compact boundary, copied with the rest.
@@ -3413,13 +3438,59 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         TOOL_RESULT_PARTS => tool_result_parts_as_measured(x, record),
         // #s1125: only the client's note for a command it killed while shutting down, behind two
         // or three line breaks (#s1152), the value measured and the one `killed_at_shutdown` reads.
-        TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
+        // #s1223: or, on a Yield result, the sentence its text already holds.
+        TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record) || yield_text_as_measured(x, record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
         ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
+        PLUGIN_ROW => plugin_row_as_measured(x, record),
         _ => true,
     }
+}
+
+/// A piece of its own state that a plugin keeps in the transcript (#s1224).
+const PLUGIN_ROW: &str = "pluginRow";
+
+/// Whether a `pluginRow` is as measured (#s1224, Claude Code 2.1.354): `{plugin, name, data}` named
+/// `state:kept`, its `data` a `key` and a `value` and at most `isCarried` beside them, on an
+/// `informational` record at level info with nothing to draw. Which plugin and which key is not
+/// looked at.
+fn plugin_row_as_measured(x: &Value, record: &Value) -> bool {
+    let field = |k: &str| record.get(k).and_then(Value::as_str);
+    let holds = |o: &serde_json::Map<String, Value>, all: &[&str], more: &[&str]| {
+        all.iter().all(|k| o.contains_key(*k))
+            && o.keys()
+                .all(|k| all.contains(&k.as_str()) || more.contains(&k.as_str()))
+    };
+    field("subtype") == Some("informational")
+        && field("level") == Some("info")
+        && field("content") == Some("")
+        && x.as_object()
+            .is_some_and(|row| holds(row, &["plugin", "name", "data"], &[]))
+        && x.get("name").and_then(Value::as_str) == Some("state:kept")
+        && x.get("data")
+            .and_then(Value::as_object)
+            .is_some_and(|data| holds(data, &["key", "value"], &["isCarried"]))
+}
+
+/// Whether a `toolResultForClaude` on a Yield result is as measured (#s1223, Claude Code 2.1.356): a
+/// list of one string, the sentence that result's `toolUseResult.content` holds, on a record of one
+/// result whose text, which the card draws, is that sentence too.
+fn yield_text_as_measured(x: &Value, record: &Value) -> bool {
+    let Some([Value::String(said)]) = x.as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let results = record.pointer("/message/content").and_then(Value::as_array);
+    let Some([result]) = results.map(Vec::as_slice) else {
+        return false;
+    };
+    let drawn = match result.get("content") {
+        Some(Value::Array(blocks)) if blocks.len() != 1 => return false,
+        Some(content) => result_text(content),
+        None => return false,
+    };
+    record.get("toolUseResult").and_then(yield_sentence) == Some(said) && drawn == *said
 }
 
 /// The date in the client's warning that an advisor model is going away (#s1196).
@@ -4689,6 +4760,16 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // in its string table, so the client likely writes more words; each reports until a
     // transcript shows it. (1) now reads: a word `EXIT_MEANINGS` does not pair with its phrase.
     "exitMeaning",
+    // #s1223, Yield (client 2.1.356), the tool that waits until background work reports: a number,
+    // with `remainingWakeCount` below. Its result is exactly `{content, eventCount,
+    // remainingWakeCount}`, the first the sentence the card draws as the result's text. Found by the
+    // daily review on denali, 2026-12-23: both counts are 0 on all 1,739 results a search found, in
+    // main sessions and sub-agents, on results that say something arrived as well, so they tell a
+    // reader nothing today. Unread. Known only while 0 on a result with that sentence
+    // (`yield_count_as_measured`, `unknown_tool_result_keys`). REVISIT when one is above 0: by their
+    // names they may say how many events ended the wait and how many wakes are left, which a card
+    // could show.
+    "eventCount",
     // #s424, ToolSearch (client 2.1.319; in its output schema since at least 2.1.317): the MCP
     // servers that failed to connect, each `{name, error}`. One result on aries-black,
     // 2026-11-07, three entries, beside an empty `matches`. The result's text names each failed
@@ -4825,6 +4906,8 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // #277, CronCreate: whether the job repeats ("Scheduled recurring job …" in its text).
     "recurring",
     "remaining",
+    // #s1223, Yield: see `eventCount`.
+    "remainingWakeCount",
     "replaceAll",
     "resolvedModel",
     "result",
@@ -5776,7 +5859,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123,
     // #s1155: `pageCounts` only as measured on a web-fetch sub-agent's completed result; #s1185:
     // `savedMemories` only as measured on a Bash result; #s1218: `outsideLoop` only as measured on a
-    // wakeup's.
+    // wakeup's; #s1223: a Yield result's two counts only while 0.
     let unmet_value = |k: &str| match k {
         "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
@@ -5788,6 +5871,7 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
         PAGE_COUNTS => !page_counts_as_measured(tur),
         SAVED_MEMORIES => !saved_memories_as_measured(tur),
         OUTSIDE_LOOP => !outside_loop_as_measured(tur),
+        "eventCount" | "remainingWakeCount" => !yield_count_as_measured(tur, k),
         _ => false,
     };
     obj.keys()
@@ -5847,6 +5931,23 @@ const OUTSIDE_LOOP: &str = "outsideLoop";
 /// card should say so.
 fn outside_loop_as_measured(tur: &Value) -> bool {
     tur.get("scheduledFor").is_some() && tur.get(OUTSIDE_LOOP) == Some(&Value::Bool(false))
+}
+
+/// Whether one of a Yield result's two counts is as measured (#s1223, client 2.1.356): 0, on a
+/// result with the sentence the card draws (`content`, a string).
+fn yield_count_as_measured(tur: &Value, count: &str) -> bool {
+    tur.get("content").is_some_and(Value::is_string)
+        && tur.get(count).and_then(Value::as_u64) == Some(0)
+}
+
+/// The sentence of a Yield result in the shape measured (#s1223): its `content`, with both counts
+/// beside it and 0. No other result is known to carry the counts.
+fn yield_sentence(tur: &Value) -> Option<&str> {
+    ["eventCount", "remainingWakeCount"]
+        .iter()
+        .all(|count| yield_count_as_measured(tur, count))
+        .then(|| tur.get("content").and_then(Value::as_str))
+        .flatten()
 }
 
 /// What a Bash result's output reported that its exit code hid (#s827, `hiddenRunFailure`), when
@@ -24310,8 +24411,9 @@ mod tests {
         // (#s1115), `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
         // (#s1125, a Bash result's one string text),
         // `a_refusals_advice_is_known_only_while_its_text_says_it` (#s1185, a failed result's),
-        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line)
-        // and `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's).
+        // `an_interrupt_by_the_system_is_known_only_in_a_sub_agent` (#s1195, a marker's one line),
+        // `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's) and
+        // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
@@ -24319,6 +24421,7 @@ mod tests {
             TOOL_REFUSAL,
             INTERRUPTED_BY_SYSTEM,
             ADVISOR_WARNING_DATE,
+            PLUGIN_ROW,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
@@ -24484,6 +24587,212 @@ mod tests {
             ["outsideLoop"],
             "on a result that schedules nothing"
         );
+    }
+
+    /// #s1223: the Yield tool's result (client 2.1.356) holds two counts and, beside it, the
+    /// sentence the card draws. Each is known as measured: a count while 0 on a result with that
+    /// sentence, `toolResultForClaude` while it is that sentence and no more.
+    #[test]
+    fn a_yield_results_keys_are_known_only_as_measured() {
+        const SAID: &str = "Resumed after 3 minutes: something arrived; it follows this line.";
+        let blocks = |text: &str| serde_json::json!([{"type": "text", "text": text}]);
+        let result = |content: Value| serde_json::json!([{"type": "tool_result", "tool_use_id": "y1", "content": content}]);
+        let tur = |events: Value, wakes: Value| serde_json::json!({"content": SAID, "eventCount": events, "remainingWakeCount": wakes});
+        let zeros = || tur(Value::from(0), Value::from(0));
+        assert!(unknown_tool_result_keys(&zeros()).is_empty());
+        for other in [
+            Value::from(1),
+            Value::from(-1),
+            Value::from("0"),
+            Value::Null,
+        ] {
+            assert_eq!(
+                unknown_tool_result_keys(&tur(other.clone(), Value::from(0))),
+                ["eventCount"],
+                "{other}"
+            );
+            assert_eq!(
+                unknown_tool_result_keys(&tur(Value::from(0), other.clone())),
+                ["remainingWakeCount"],
+                "{other}"
+            );
+        }
+        for content in [None, Some(Value::Null), Some(blocks(SAID))] {
+            let mut counts = serde_json::json!({"eventCount": 0, "remainingWakeCount": 0});
+            if let Some(content) = content {
+                counts["content"] = content;
+            }
+            assert_eq!(
+                unknown_tool_result_keys(&counts),
+                ["eventCount", "remainingWakeCount"],
+                "without the sentence: {counts}"
+            );
+        }
+
+        let record = |tur: Value, for_claude: Value, content: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.356", "toolUseResult": tur,
+                "toolResultForClaude": for_claude, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": content}})
+        };
+        let said = || serde_json::json!([SAID]);
+        for text in [blocks(SAID), Value::from(SAID)] {
+            let r = record(zeros(), said(), result(text));
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{r}"
+            );
+        }
+        const OTHER: &str = "The build finished; read its log first.";
+        let one_count = serde_json::json!({"content": SAID, "eventCount": 0});
+        let two_texts =
+            serde_json::json!([{"type": "text", "text": SAID}, {"type": "text", "text": OTHER}]);
+        let two_results = Value::Array(
+            [result(blocks(SAID)), result(blocks(OTHER))]
+                .iter()
+                .flat_map(|r| r.as_array().unwrap().clone())
+                .collect(),
+        );
+        for (r, why) in [
+            (
+                record(
+                    zeros(),
+                    serde_json::json!([SAID, SAID]),
+                    result(blocks(SAID)),
+                ),
+                "two strings",
+            ),
+            (
+                record(zeros(), serde_json::json!([]), result(blocks(SAID))),
+                "an empty list",
+            ),
+            (
+                record(zeros(), Value::from(SAID), result(blocks(SAID))),
+                "a string, not a list",
+            ),
+            (
+                record(zeros(), serde_json::json!([OTHER]), result(blocks(SAID))),
+                "another string than the card draws",
+            ),
+            (
+                record(zeros(), said(), result(blocks(OTHER))),
+                "a result text that is another",
+            ),
+            (
+                record(zeros(), serde_json::json!([OTHER]), result(blocks(OTHER))),
+                "a string the tool's own result does not hold",
+            ),
+            (
+                record(zeros(), said(), result(two_texts)),
+                "a result of two texts",
+            ),
+            (record(zeros(), said(), two_results), "two results"),
+            (
+                record(
+                    tur(Value::from(2), Value::from(0)),
+                    said(),
+                    result(blocks(SAID)),
+                ),
+                "a count above 0",
+            ),
+            (
+                record(one_count, said(), result(blocks(SAID))),
+                "one count alone",
+            ),
+            (
+                record(
+                    serde_json::json!({"content": SAID}),
+                    said(),
+                    result(blocks(SAID)),
+                ),
+                "another tool's result",
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultForClaude"],
+                "{why}: {r}"
+            );
+        }
+    }
+
+    /// #s1224: `pluginRow`, a plugin's own state kept in the transcript (client 2.1.354), is known on
+    /// a record with nothing to draw, whatever the plugin and its key, and reports in any other
+    /// shape.
+    #[test]
+    fn a_plugins_kept_state_is_known_only_as_measured() {
+        let row = |data: Value| serde_json::json!({"plugin": "tern-notes", "name": "state:kept", "data": data});
+        let kept = || row(serde_json::json!({"key": "isWaiting", "value": true}));
+        let record = |row: Value| {
+            serde_json::json!({"type": "system", "subtype": "informational", "level": "info",
+                "isMeta": false, "content": "", "version": "2.1.354", "pluginRow": row})
+        };
+        for known in [
+            kept(),
+            row(serde_json::json!({"key": "isWaiting", "value": false, "isCarried": true})),
+            row(serde_json::json!({"key": "nests", "value": 4})),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record(known.clone()), "system", &[]),
+                Vec::<&str>::new(),
+                "{known}"
+            );
+        }
+        let on = |k: &str, v: Value| {
+            let mut r = record(kept());
+            r[k] = v;
+            r
+        };
+        let without = |k: &str| {
+            let mut r = record(kept());
+            r.as_object_mut().unwrap().remove(k);
+            r
+        };
+        let with = |k: &str, v: Value| {
+            let mut row = kept();
+            row[k] = v;
+            record(row)
+        };
+        for (r, why) in [
+            (with("name", Value::from("state:shown")), "another row name"),
+            (with("name", Value::Null), "a row with no name"),
+            (with("text", Value::from("hello")), "an extra key"),
+            (
+                record(serde_json::json!({"name": "state:kept", "data": {"key": "a", "value": 1}})),
+                "no plugin",
+            ),
+            (with("data", Value::from("isWaiting")), "data not an object"),
+            (
+                record(row(serde_json::json!({"key": "isWaiting"}))),
+                "a key with no value",
+            ),
+            (
+                record(row(serde_json::json!({"value": true}))),
+                "a value with no key",
+            ),
+            (
+                record(row(
+                    serde_json::json!({"key": "a", "value": 1, "label": "hello"}),
+                )),
+                "an extra key in its data",
+            ),
+            (record(Value::from("state:kept")), "a word"),
+            (on("content", Value::from("4 nests")), "a record with text"),
+            (without("content"), "a record with no content"),
+            (on("level", Value::from("notice")), "at level notice"),
+            (on("level", Value::from("warning")), "on a drawn warning"),
+            (without("level"), "at no level"),
+            (
+                on("subtype", Value::from("status")),
+                "on another system record",
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "system", &[]),
+                ["pluginRow"],
+                "{why}: {r}"
+            );
+        }
     }
 
     /// #s1185: `toolRefusal`, what the client told the model on refusing a call, is known while the
