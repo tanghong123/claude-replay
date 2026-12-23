@@ -120,6 +120,7 @@ The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the
 `a_relay_killed_after_its_enter_is_delivered_when_asked_again`,
 `a_relay_killed_before_its_enter_stays_unknown_and_types_nothing`,
 `a_message_only_mentioned_or_another_senders_is_not_delivered`,
+`a_message_in_another_sessions_transcript_is_not_delivered`,
 `a_message_still_queued_is_unknown_until_it_is_picked_up`,
 `a_transcript_that_cannot_be_read_leaves_the_relay_unknown`,
 `a_failed_relay_stays_failed_whatever_the_transcript_shows`,

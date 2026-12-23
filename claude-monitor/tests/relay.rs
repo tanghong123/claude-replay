@@ -1010,6 +1010,23 @@ fn a_message_only_mentioned_or_another_senders_is_not_delivered() {
     w.is_delivered("m1", "the message itself");
 }
 
+/// #s1215: the message in another session's transcript is not this session's turn, however exact.
+#[test]
+fn a_message_in_another_sessions_transcript_is_not_delivered() {
+    let w = World::new("o");
+    w.killed("o1", "enter");
+    let own = std::fs::read_to_string(&w.transcript).unwrap();
+    w.appends(&w.typed(&w.envelope("o1", "Aries", "hong-devserver")));
+    let with_it = std::fs::read_to_string(&w.transcript).unwrap();
+    let sid = format!("5e1a7940{}", &w.sid[8..]);
+    let theirs = w.transcript.with_file_name(format!("{sid}.jsonl"));
+    std::fs::write(&theirs, with_it.replace(&w.sid, &sid)).unwrap();
+    std::fs::write(&w.transcript, own).unwrap();
+    w.stays_unknown("o1", "in another session's transcript");
+    std::fs::write(&w.transcript, with_it).unwrap();
+    w.is_delivered("o1", "in its own");
+}
+
 /// #s1215: a message in the client's queue has not arrived, as the person may take it back or the
 /// session end first: unknown, and nothing kept. Once the agent picks it up it has.
 #[test]
