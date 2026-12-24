@@ -3380,12 +3380,33 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-end",
+        3300,
+        "document.activeElement.blur()",
+    );
+}
+
+/// The same tap where the press gives the focus to Save itself, as Chrome on Android does and iOS does
+/// not: the sheet hears a focus come as well as one go.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap_that_focuses_save() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-focus",
+        3301,
+        "b.focus({ preventScroll: true })",
+    );
+}
+
+/// `press` is what the tap's mousedown does with the focus: a script over `b`, the Save under it.
+fn one_tap_saves_a_note_at_the_documents_end(world: &str, port: u16, press: &str) {
     let _serial = serial();
-    let (base, stores, repo, state) = shared_review_world("mdrev-sheet-save-end");
+    let (base, stores, repo, state) = shared_review_world(world);
     lengthen_guide(&repo);
     let m = Monitor::spawn_with(
         Kind::V1,
-        3300,
+        port,
         &base,
         Some(&stores),
         true,
@@ -3470,7 +3491,7 @@ fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap() {
     // commands on Linux, with room for a frame between them, which a tap never has.
     eval(
         &tab,
-        &format!("(async function(){{ var x = {}, y = {}, at = function(){{ return document.elementFromPoint(x, y); }}, send = function(el, k){{ el.dispatchEvent(new MouseEvent(k, {{ bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0 }})); }}; var b = at(); send(b, 'mousedown'); document.activeElement.blur(); for (var i = 0; i < 5; i++) await Promise.resolve(); var up = at(); send(up, 'mouseup'); if (up === b) b.click(); else send(b.closest('.ann-draft'), 'click'); return up === b; }})()", at[0], at[1]),
+        &format!("(async function(){{ var x = {}, y = {}, at = function(){{ return document.elementFromPoint(x, y); }}, send = function(el, k){{ el.dispatchEvent(new MouseEvent(k, {{ bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0 }})); }}; var b = at(); send(b, 'mousedown'); {press}; for (var i = 0; i < 5; i++) await Promise.resolve(); var up = at(); send(up, 'mouseup'); if (up === b) b.click(); else send(b.closest('.ann-draft'), 'click'); return up === b; }})()", at[0], at[1]),
     );
     until(
         &tab,

@@ -707,11 +707,14 @@ export class Preview {
     // session view's ride does: a tap on Save takes the focus at its mousedown, and its mouseup and
     // click come in the same run. Grown back between them, a sheet scrolled to its document's end
     // clamped its scroller, the note's card moved from under the finger, and Save got no click (#s1253).
+    // iOS leaves the focus nowhere then; Chrome on Android gives it to Save, so a focus that comes to
+    // no field waits as well.
     const fitAfterLeaving = event => {
       const to = event.relatedTarget;
       if (to && sheet.contains(to) && takesKeyboard(to)) return;
       fitNextFrame();
     };
+    const fitAfterArriving = event => { if (takesKeyboard(event.target)) fitSoon(); else fitNextFrame(); };
     const close = () => {
       if (this.reviewSheet !== state) return;
       this.reviewSheet = null;
@@ -719,7 +722,7 @@ export class Preview {
       viewport?.removeEventListener("scroll", fit);
       sized?.disconnect();
       if (frame) cancelAnimationFrame(frame);
-      sheet.removeEventListener("focusin", fitSoon);
+      sheet.removeEventListener("focusin", fitAfterArriving);
       sheet.removeEventListener("focusout", fitAfterLeaving);
       removeEventListener("keydown", onKey, true);
       removeEventListener("focusin", onFocus, true);
@@ -752,7 +755,7 @@ export class Preview {
     addEventListener("focusin", onFocus, true);
     viewport?.addEventListener("resize", fit);
     viewport?.addEventListener("scroll", fit);
-    sheet.addEventListener("focusin", fitSoon);
+    sheet.addEventListener("focusin", fitAfterArriving);
     sheet.addEventListener("focusout", fitAfterLeaving);
     sized?.observe(sheet);
     closeBtn.onclick = close;
