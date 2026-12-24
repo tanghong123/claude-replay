@@ -6145,10 +6145,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(slow([".a:has(.b)>.c>:is(.d,.e)", ".a:has(.b)>.c>:is(span,b).d", ":is(.a:has(.b)>.c>.d,span)", ".a>:is(span:has(.b),b)", "@supports selector(:has(a))"].map(selector => selector + "{x:y}").join("")), [], "and not the ones that were fast, nor an at-rule");
   assert.deepEqual(slow(productionCss), [], "production.css, as it is written, has none of this shape");
   // The generator writes conditions of its own: a `:has()` before a phone's rule for every button of the page was one
-  // (#s1245). So the three sheets made from it are read as they are served. Two others are not: shared-Codex mode's
-  // (monitor.css, #s1250), which has the shape, and mdrev's, a release of its own.
-  const served = name => slow(readFileSync(new URL(`../../claude-monitor/src/codex-ui/${name}`, import.meta.url), "utf8"));
-  for (const name of ["app-shell.css", "session-view.css", "session-list.css"]) assert.deepEqual(served(name), [], `${name} has none`);
+  // (#s1245), and shared-Codex mode's sheet had 28 of the shape while nothing read it (#s1250). So every sheet of ours is
+  // read as it is served, a new one too. mdrev's is a release of its own, and is not.
+  const sheets = ["codex-ui", "codex-workspace"].flatMap(folder => readdirSync(new URL(`../src/${folder}/`, import.meta.url)).filter(name => name.endsWith(".css")).map(name => `${folder}/${name}`));
+  for (const name of ["codex-ui/app-shell.css", "codex-ui/session-view.css", "codex-ui/session-list.css", "codex-ui/detached.css", "codex-ui/native-entry.css", "codex-workspace/monitor.css"]) assert.ok(sheets.includes(name), `${name} is read`);
+  for (const name of sheets) assert.deepEqual(slow(readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")), [], `${name} has none`);
   console.log("#s1239 send head and slow rule cases passed");
 }
 

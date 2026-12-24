@@ -40527,7 +40527,8 @@ fn a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page() {
 
 /// The other half of #s731: a text change restyles what it touched, not the whole page, whatever
 /// else the page holds. Measured beside 120,000 plain elements, and beside 40,000 of each control
-/// (#s1245: four phone rules ended in a bare `button`, `input`, `textarea` and `select`), against a restyle of them all
+/// (#s1245: four phone rules ended in a bare `button`, `input`, `textarea` and `select`; #s1250: shared-Codex mode's
+/// sheet had 28 such rules, for more tags), against a restyle of them all
 /// (a custom property on the root, which every element inherits). The search box's
 /// `.header-searchbox:has(.search-chips.has-chips) input::placeholder`, beside the app's own
 /// `:root:has(…)` rules, made the text change cost as much as the whole restyle; written as a
@@ -40557,15 +40558,40 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
         "(document.getElementById('sessionTitle')||{}).textContent",
     );
     // Each tag beside its own bulk, against a restyle of that bulk: a rule that restyles every button would be lost
-    // among 120,000 spans.
-    let mut slow = Vec::new();
-    for (tag, count) in [
+    // among 120,000 spans. Then again with shared-Codex mode's sheet in the page, as that mode adds it (#s1250), beside
+    // the other tags its rules end in too, and with one of each thing those rules style: Chrome asks about a rule's
+    // `:has()` only once an element has matched what comes after it, so in a page without them the old sheet cost nothing.
+    let app = [
         ("span", 120_000),
         ("button", 40_000),
         ("input", 40_000),
         ("textarea", 40_000),
         ("select", 40_000),
-    ] {
+    ];
+    let shared = ["summary", "p", "pre", "strong", "small"].map(|tag| (tag, 40_000));
+    let rounds = [
+        (false, app.to_vec()),
+        (true, [&app[..], &shared[..]].concat()),
+    ];
+    let mut slow = Vec::new();
+    for (with_shared, tag, count) in rounds.iter().flat_map(|(with_shared, tags)| {
+        tags.iter().map(|(tag, count)| (*with_shared, *tag, *count))
+    }) {
+        if with_shared {
+            harness::eval(&tab, "document.getElementById('s1250') || (function(){ var link = document.createElement('link'); link.id = 's1250'; link.rel = 'stylesheet'; link.href = '/codex-workspace/monitor.css'; document.head.appendChild(link); var held = document.createElement('div'); held.className = 'shared-stop shared-queue shared-field shared-connection-help shared-session-conflict ws-approval'; held.style.cssText = 'display:block;position:absolute;left:-9999px;top:0'; held.innerHTML = '<span>x</span><button>x</button><select></select><input><summary>x</summary><p>x</p><pre>x</pre><strong>x</strong><small>x</small>'; document.body.appendChild(held); })()");
+            harness::until(
+                &tab,
+                "(function(){ var link = document.getElementById('s1250'); return !!link.sheet && link.sheet.cssRules.length > 100; })()",
+                "shared-Codex mode's sheet in the page",
+                Duration::from_secs(10),
+                "document.getElementById('s1250').outerHTML",
+            );
+        }
+        let page = if with_shared {
+            "with shared-Codex mode's sheet, "
+        } else {
+            ""
+        };
         let measured = harness::eval(
             &tab,
             &format!(
@@ -40597,11 +40623,13 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
             all >= 10.0,
             "restyling {count} {tag}s took {all}ms, too little to tell a whole restyle from none: {measured}"
         );
-        eprintln!("one text change beside {count} {tag}s: {text}ms; all of them restyled: {all}ms");
-        // With no such rule a change cost a thirtieth or less; with one, a fifth to a half.
+        eprintln!(
+            "{page}one text change beside {count} {tag}s: {text}ms; all of them restyled: {all}ms"
+        );
+        // With no such rule a change cost 1/28 of that or less, on a busy box too; with one, 0.18 to 1.5 of it.
         if text * 10.0 >= all {
             slow.push(format!(
-                "beside {count} {tag}s one text change cost {text}ms, against {all}ms to restyle them all"
+                "{page}beside {count} {tag}s one text change cost {text}ms, against {all}ms to restyle them all"
             ));
         }
     }
@@ -40642,9 +40670,9 @@ fn the_apps_phone_rules_come_and_go_with_the_phone_view() {
     );
     harness::eval(
         &tab,
-        "(function(){ ['input','textarea','select'].forEach(function (t) { var e = document.createElement(t); e.className = 's1245'; e.style.cssText = 'position:absolute;left:-9999px;top:0'; document.body.appendChild(e); }); return 1; })()",
+        "(function(){ [document.body, document.querySelector('#app .sidebar')].forEach(function (place) { ['input','textarea','select'].forEach(function (t) { var e = document.createElement(t); e.className = 's1245'; e.style.cssText = 'position:absolute;left:-9999px;top:0'; place.appendChild(e); }); }); return 1; })()",
     );
-    let read = "(function(){ var size = function (e) { return getComputedStyle(e).fontSize; }; return JSON.stringify({ w: innerWidth, h: innerHeight, phone: document.getElementById('sessionView').classList.contains('pl-phone'), search: size(document.getElementById('searchInput')), planted: [].map.call(document.querySelectorAll('.s1245'), size), press: getComputedStyle(document.getElementById('searchBtn')).userSelect, toast: Math.round(parseFloat(getComputedStyle(document.getElementById('toast')).bottom)) }); })()";
+    let read = "(function(){ var size = function (e) { return getComputedStyle(e).fontSize; }; return JSON.stringify({ w: innerWidth, h: innerHeight, phone: document.getElementById('sessionView').classList.contains('pl-phone'), planted: [].map.call(document.querySelectorAll('.s1245'), size), press: getComputedStyle(document.getElementById('searchBtn')).userSelect, toast: Math.round(parseFloat(getComputedStyle(document.getElementById('toast')).bottom)) }); })()";
     let mut wrong = Vec::new();
     for (width, height, phone) in [
         (390, 844, true),
@@ -40668,9 +40696,8 @@ fn the_apps_phone_rules_come_and_go_with_the_phone_view() {
             serde_json::from_str(seen.as_str().unwrap_or("{}")).unwrap_or_default();
         eprintln!("s1245 {seen}");
         let planted = seen["planted"].as_array().cloned().unwrap_or_default();
-        let right = planted.len() == 3
+        let right = planted.len() == 6
             && planted.iter().all(|size| (size == "16px") == phone)
-            && (!phone || seen["search"] == "16px")
             && (seen["press"] == "none") == phone
             && seen["toast"] == if phone { 74 } else { 28 };
         if !right {

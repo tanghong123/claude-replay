@@ -15,7 +15,9 @@ time it was measured: a `:has()` before a last part that names no class, id or a
 The generator had written four more, a phone's rules for every `button`, `input`, `textarea` and `select` of the page,
 which the case, with only spans, did not see (#s1245): it measures beside each of those tags now, and those rules hang
 on a class the app copies from the view to the page's root (`view-phone`). Shared-Codex mode's own sheet,
-`monitor.css`, has the shape still and is not read (#s1250). And a poll that changes
+`monitor.css`, had 28 selectors of the shape, unread by either check; its phone rules hang on the same class now, its
+rules for a phone held sideways on the view itself, which holds what they style, and both checks read it (#s1250):
+`ui_contract.mjs` reads every sheet of ours, and the case measures again with that sheet in the page. And a poll that changes
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,
