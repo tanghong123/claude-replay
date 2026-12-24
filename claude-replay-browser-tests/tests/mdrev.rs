@@ -3638,10 +3638,8 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         "the note's Save lies where the keyboard will be, the pane's document down to {edge}px from the window's foot: {before}"
     );
     // The keyboard rises, as `a_note_stays_above_the_keyboard` raises it.
-    eval(
-        &tab,
-        "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
-    );
+    let raise = "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()";
+    eval(&tab, raise);
     let visible = format!(
         "(function(){{ var g = JSON.parse({geometry}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
@@ -3684,10 +3682,53 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         &tab,
         "(function(){ delete visualViewport.height; delete visualViewport.offsetTop; window.__kb = 0; document.activeElement.blur(); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
     );
+    let filled = format!("Math.round(document.querySelector('#previewBody').getBoundingClientRect().bottom) === {foot} && document.querySelector('#preview').style.paddingBottom === ''");
     until(
         &tab,
-        &format!("Math.round(document.querySelector('#previewBody').getBoundingClientRect().bottom) === {foot} && document.querySelector('#preview').style.paddingBottom === ''"),
+        &filled,
         "the pane's document at the window's foot again once the keyboard is down",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // The focus leaves the field and no click follows (a press that ends elsewhere, #s1253's review): the
+    // pane fills again by itself, whatever the keyboard says.
+    let refocus = "(function(){ document.querySelector('#previewBody .ann-draft textarea').focus({ preventScroll: true }); return true; })()";
+    let again = |why: &str| {
+        eval(&tab, refocus);
+        eval(&tab, raise);
+        until(&tab, &visible, why, Duration::from_secs(5), &geometry);
+    };
+    again("the note above the keyboard a second time");
+    eval(
+        &tab,
+        "(function(){ document.activeElement.blur(); return true; })()",
+    );
+    until(
+        &tab,
+        &filled,
+        "the pane's document at the window's foot once the focus has left the field, with no click",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // A trackpad comes with the keyboard up, and the pointer is fine: the pane isn't kept any more, and the
+    // raise goes with the keyboard's next word (#s1256: it stayed until the document went).
+    again("the note above the keyboard a third time");
+    harness::touch_screen(&tab, false);
+    until(
+        &tab,
+        "!matchMedia('(pointer: coarse)').matches",
+        "the pointer turned fine",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    eval(
+        &tab,
+        "(function(){ delete visualViewport.height; delete visualViewport.offsetTop; window.__kb = 0; visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    until(
+        &tab,
+        &filled,
+        "the pane's document at the window's foot once the pointer is fine",
         Duration::from_secs(5),
         &geometry,
     );

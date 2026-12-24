@@ -156,20 +156,22 @@ function revealInSheet(sheet, field) {
 /** Keeps what a layer holds above an on-screen keyboard while a field inside it has the focus (#s627, the
  *  review sheet; #s1255, the preview pane), and brings the field (mdrev's note card) into view: again when
  *  the field changes, or what it is keyed on (`fitted`: the height it was fitted to, else the layer's own
- *  height) changes, never for a pan of the same band and never while a pinch has the page zoomed. `shown`
- *  says whether the layer still stands. Returns what ends it, the layer left as its rules draw it. */
-function keepAboveKeyboard(sheet, shown) {
+ *  height) changes, never for a pan of the same band and never while a pinch has the page zoomed. `applies`
+ *  says whether the layer is to be kept so now; where it no longer is, the next fit gives back what was
+ *  raised. Returns what ends it, the layer left as its rules draw it. */
+function keepAboveKeyboard(sheet, applies) {
   const viewport = window.visualViewport;
   let fitted = "", fittedField = null;
   // `rest` and `laidAt`: the view's top as it rested and its place in the layout then, and whether
   // the last fit found the reader typing (`fitAboveKeyboard`).
   const applied = { foot: 0, rest: 0, laidAt: 0, typing: false };
   const fit = () => {
-    if (!shown()) return;
     let at = viewRoot.active();
     while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
-    // As the ride reads it (`typesInto`): a frame inside takes the keyboard too.
-    const typing = !!at && (takesKeyboard(at) || at.localName === "iframe");
+    // As the ride reads it (`typesInto`): a frame inside takes the keyboard too. Where the layer isn't kept
+    // any more (the pane, once a trackpad has made the pointer fine) it is as if nobody typed, so what was
+    // raised comes down: left on, the document would stand cut short until it went.
+    const typing = applies() && !!at && (takesKeyboard(at) || at.localName === "iframe");
     const field = typing && sheet.contains(at) ? at : null;
     const height = fitAboveKeyboard(sheet, field, viewport, applied, typing);
     // A pinch is the reader's: nothing is brought into view while the page is zoomed. The key is
