@@ -36026,23 +36026,46 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 }
 
 /// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
-/// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, with the
-/// run's target cut and in full, and with each set of badges a run can have: every badge ends before the arrows and holds
-/// its own words, and none is over another, the title or the target. The badges are put into a real run's heading.
+/// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, and at
+/// three beside the open pane on one held sideways, with the run's target cut and in full, and with each set of badges a
+/// run can have: every badge ends before the arrows and holds its own words, or ends them in an ellipsis; none is over
+/// another, the title or the target; and none breaks between its words while the row has room for it whole. The badges
+/// are put into a real run's heading.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
     let _serial = serial();
     let fx = failed_calls_fixture("scenario-run-badges-app");
-    let page = open_phone(Surface::AppShell, &fx, 3467, "");
+    let page = open_phone(Surface::AppShell, &fx, 9526, "");
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
     let run = "[].slice.call(document.querySelectorAll('.renderer')).filter(function (r) { \
         return r.querySelector(':scope>.renderer-children-toggle') && r.querySelector(':scope>.renderer-head>.renderer-change>.failcount'); }).pop()";
     let mut wrong = Vec::new();
-    for width in [390, 375, 360, 320] {
-        harness::phone(tab, width, 844);
+    for (width, height) in [
+        (390, 844),
+        (375, 812),
+        (360, 780),
+        (320, 693),
+        (844, 390),
+        (667, 375),
+        (640, 360),
+    ] {
+        harness::phone(tab, width, height);
+        if width > height {
+            eval(
+                tab,
+                "(function(){ if (document.querySelector('#sessionView').classList.contains('preview-off')) document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
         settle();
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -36073,7 +36096,10 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
                  seen.push({{ set: set, full: full, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
-                   out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return words(e).right - e.getBoundingClientRect().right; }}))), \
+                   out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
+                   broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
+                     e.style.cssText = 'position:absolute;white-space:nowrap'; var whole = e.getBoundingClientRect().width; e.style.cssText = ''; \
+                     return whole + 20 <= arrows.left - words(at('.renderer-title')).right; }}).length, \
                    tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); \
                box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
         eprintln!("s1244 {width}px: {seen}");
@@ -36090,15 +36116,9 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 || n("past") > 0
                 || n("out") > 0
                 || n("over") > 0
+                || n("broke") > 0
             {
-                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, or over another part: {row}"));
-            }
-        }
-        // The tally alone stays on one line where the row has room for it.
-        if width == 390 {
-            let one = &seen[0];
-            if one["tall"][0].as_i64().is_none_or(|t| t > 20) {
-                wrong.push(format!("{width}px: the tally breaks though it fits: {one}"));
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, or broken though it fits: {row}"));
             }
         }
     }

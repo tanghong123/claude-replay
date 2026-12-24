@@ -1517,7 +1517,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    command, and the stacked badges cannot use their share: at an iPhone's 390px the test call's
    column was 166px around a 143px badge while its command read two characters (the iOS Simulator
    walk). Upright a phone's head never holds the two in one row, and held sideways stacking leaves
-   the command more room than one row would. */
+   the command more room than one row would. A run's heading in a row of 380px or less goes by #s1244's
+   rule instead (below): its target gives way before its badges stack. */
 #sessionView.pl-phone .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail,.wait)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) min-content minmax(max-content,1fr)}
 /* #s1239: beside the open pane on a phone held sideways, a call with a badge had its state past the row: the badge and
    the state kept their whole width there, the command already had none, and "outside the sandbox" alone is 130px. No
@@ -1532,7 +1533,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer>.renderer-head>.renderer-chevron{flex:0 0 11px}
   #sessionView .renderer>.renderer-head>.renderer-title{flex:none}
   #sessionView .renderer>.renderer-head>.renderer-target{flex:0 1000000000000 auto}
-  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change{flex:0 1 auto;min-width:0;--badge-min:0;--badge-over:hidden}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change{flex:0 1 auto;min-width:0;white-space:nowrap;--badge-min:0;--badge-over:hidden}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.sandbox~span:not(.wait),>span~.sandbox){flex:1 1 min-content;flex-wrap:wrap;row-gap:2px}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.hiddenfail~span:not(.wait),>span~.hiddenfail){flex:0 1 min-content}
   /* Asked of every badge, and answered by the box above: with that box's `:has()` before a bare `span`, any text
@@ -1556,7 +1557,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    and "outside the sandbox" ran on under the arrows of an open run. In a row of 380px or less the target gives way first,
    down to nothing, then the badges go on more lines, then a badge breaks between its words. A row with room for them all
    is drawn as the grid drew it. What a badge may do is asked of the box they stand in, and they inherit it: a `:has()`
-   before a bare `span` restyles every span of the page (#s1239). */
+   before a bare `span` restyles every span of the page (#s1239). Beside the open pane on a phone held sideways the
+   badges keep #s1239's layout, which goes by their whole width and ends one in an ellipsis; only the tally, which has
+   none, breaks there. */
 .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
 @container run-row (max-width:380px){
   #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
@@ -1564,6 +1567,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-title{flex:none}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-target{flex:0 1000000 auto;min-width:0}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px;white-space:normal;text-wrap:balance}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
 }
 .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}

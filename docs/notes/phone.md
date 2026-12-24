@@ -149,8 +149,8 @@ names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_side
 
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less the
 target gives way first, then the badges go on more lines, then a badge breaks between its words. It is a container
-query on the row, since the row, not the screen, is what is narrow: a 390px phone has a heading of about 297px, and the
-open pane leaves less on one held sideways.
+query on the row, since the row, not the screen, is what is narrow: a 390px phone has a heading of 320px, and one held
+sideways has as little beside the open pane. There #s1239's layout stands, and only the count of failed calls breaks.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
