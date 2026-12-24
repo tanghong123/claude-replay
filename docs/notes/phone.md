@@ -134,8 +134,9 @@ since the focus, a search of the browser's own or a script can still slide such 
 (a code block, a table) has a box of its own that does. A tool's long name (an MCP one can be 76
 characters, 222px past the edge) takes lines in its head: past 24 characters its column may give way
 (`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. The one exception is a name of
-18 to 24 characters beside a failure's word (`data-title="mid"`, #s1236): it gives way on a phone upright,
-and beside the open pane on one held sideways, so that the word stays whole. A long name's target, shown in full, takes a row of
+18 to 24 characters (`data-title="mid"`): beside a failure's word (#s1236) it gives way on a phone upright,
+and beside the open pane on one held sideways, so that the word stays whole; and with its target shown in full, at
+every width (below). A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
 1400px window, one letter per line. So does that of a name of 18 to 24 characters, whether the call failed (#s1242) or not
 (#s1246), and a background command's description (#s1228): "Background

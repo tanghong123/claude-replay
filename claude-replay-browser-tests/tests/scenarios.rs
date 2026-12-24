@@ -22281,7 +22281,7 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
                                  past: Math.round(Math.max(n.right, t.right) - b.right), \
                                  state: (function () {{ var s = h.querySelector('.renderer-state'), was = s.innerHTML; s.textContent = 'completed · 12m 3s'; \
                                    var p = s.getClientRects().length ? s.getBoundingClientRect() : null, q = at('.renderer-title'); \
-                                   var ok = !p || p.left >= q.right - 1 && p.right <= b.right && p.top < q.bottom && getComputedStyle(s).overflowX !== 'visible'; \
+                                   var ok = !p || p.left >= q.right - 1 && p.right <= b.right - parseFloat(getComputedStyle(h).paddingRight) + 1 && p.top < q.bottom && getComputedStyle(s).overflowX !== 'visible'; \
                                    s.innerHTML = was; return ok; }})() }}; }})()"
                 ),
             );
