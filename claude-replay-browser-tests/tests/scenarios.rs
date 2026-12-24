@@ -36090,6 +36090,8 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
                  box.innerHTML = html; if (full) r.dataset.target = 'full'; else delete r.dataset.target; \
                  var arrows = r.querySelector(':scope>.renderer-children-toggle').getBoundingClientRect(), badges = [].slice.call(box.children), \
+                     css = getComputedStyle(head), gaps = at('.renderer-state').getClientRects().length ? 3 : 2, \
+                     room = head.getBoundingClientRect().right - parseFloat(css.paddingRight) - words(at('.renderer-title')).right - gaps * parseFloat(css.columnGap), \
                      parts = [words(at('.renderer-title')), at('.renderer-target').getBoundingClientRect()].concat(badges.map(function (e) {{ return e.getBoundingClientRect(); }})) \
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
@@ -36099,7 +36101,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
                      e.style.cssText = 'position:absolute;white-space:nowrap'; var whole = e.getBoundingClientRect().width; e.style.cssText = ''; \
-                     return whole + 20 <= arrows.left - words(at('.renderer-title')).right; }}).length, \
+                     return whole + 1 <= room; }}).length, room: Math.round(room), \
                    tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); \
                box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
         eprintln!("s1244 {width}px: {seen}");
