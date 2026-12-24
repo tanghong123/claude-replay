@@ -2418,6 +2418,9 @@ mod tests {
             until("the asker goes round, or has gone", || {
                 asks.load(SeqCst) >= before + 3 || tr.herdr.servers.lock().unwrap().is_empty()
             });
+            // Without its word the row could stay busy only because a guess is held back.
+            let word = tr.herdr.answer("/s/herdr.sock");
+            assert!(word.is_some(), "read {read}: herdr's word is there");
             tr.tick(&root, &rows);
             assert_eq!(now_is(&tr, "s1"), busy, "read {read}");
         }

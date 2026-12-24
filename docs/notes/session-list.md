@@ -38,7 +38,9 @@ while a tick has looked in the last 30 s and every 4 s for an hour after, an ans
 program that reads the list every couple of minutes with no page open: at 30 s the asker was gone
 by its next read, and a session herdr read working showed as stalled until someone opened the page
 (#s1266). A stall or an inferred permission wait is not published before herdr's first word on a
-server the monitor has just met; an ask that failed counts as one. Also, an answer asked BEFORE the transcript's last
+server the monitor has just met; an ask that failed counts as one. Until then such a session reads idle (inferred),
+which with a read every couple of minutes is one or two reads after a restart; and a list read less often than once
+an hour meets the server anew at every read, so there it goes on reading so. Also, an answer asked BEFORE the transcript's last
 write is not used, since the newer evidence wins (a question answered, a prompt submitted after
 herdr looked). A wait herdr saw publishes at once, and the row's `stateSource` says `herdr` or
 `derived`. The app shell's session filter (a glyph in the sidebar's head-actions row,
