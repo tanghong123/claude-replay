@@ -472,6 +472,15 @@ mod tests {
             r.body == std::fs::read(vendored).unwrap(),
             "the vendored entry, byte for byte"
         );
+        // #s1251: its first line says the licence notices are in this folder.
+        let r = serve(&get(
+            &format!("mdrev/{}/THIRD-PARTY-NOTICES.txt", mdrev::VERSION),
+            "",
+        ));
+        assert_eq!(
+            (r.code, r.content_type),
+            ("200 OK", "text/plain; charset=utf-8")
+        );
         assert_eq!(
             serve(&get("mdrev/0.16.45/mdrev.js", "")).code,
             "404 Not Found",
@@ -754,6 +763,18 @@ mod tests {
             !reads.admits("GET", "api/mdrev/stat", ""),
             "no root is a file's, refused"
         );
+        for (query, admitted) in [
+            ("root=%2Frepo&path=a.md&cap=x", false),
+            ("root=held&path=h%2Fa.md&cap=x", true),
+        ] {
+            for route in ["api/mdrev/stat", "api/mdrev/edit-offer"] {
+                assert_eq!(
+                    reads.admits("GET", route, query),
+                    admitted,
+                    "{route}?{query}"
+                );
+            }
+        }
         assert!(
             reads.admits("POST", "api/mdrev/hold", ""),
             "held text is not a file"

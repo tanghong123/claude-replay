@@ -439,6 +439,88 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
     );
 }
 
+/// #s1251: what is asked of the host's mdrev routes as the pane opens a document, and refused. The
+/// viewer falls back from a route the host lacks, so a pin that asks for a new one shows it as an
+/// error in the console and nowhere else: 1.1.101 did, with `edit-offer`. Each fetch is taken as it
+/// is made, since the page's own record of its requests leaves out one whose answer is never
+/// read; and any error counts, since a route we lack is a 404 only when the request names a
+/// document (it is a 400 with no `root`, a 403 with no `path`). `REFUSED` lists what is refused on
+/// purpose (`contract` says why, route by route). A route that joins it here is to be served, or
+/// refused on purpose and listed. A route asked later, only in
+/// a tab of its own, or by an `EventSource` isn't seen.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_viewer_asks_for_no_route_the_host_lacks() {
+    const REFUSED: [&str; 5] = [
+        "log 501",
+        "open 404", // the app's own, of held text: whether its path is a file here
+        "pages/agent/seen 404",
+        "recents 404",
+        "review 404", // shared review, which the pane doesn't offer
+    ];
+    const WATCH: &str = r#"(function () {
+      const f = window.fetch; window.__asked = [];
+      window.fetch = function (u, init) {
+        const route = new URL(u && u.url || u, location.href).pathname.split(/\/api\/mdrev[^/]*\//)[1];
+        const r = f.apply(this, arguments);
+        if (route) {
+          const a = { route: route, status: 'unanswered' };
+          window.__asked.push(a);
+          r.then(x => { a.status = x.status; }, () => { a.status = 'failed'; });
+        }
+        return r;
+      };
+      return 'ok';
+    })()"#;
+    // Each route with its answer, once each.
+    const ASKED: &str =
+        "[...new Set(window.__asked.map(a => a.route + ' ' + a.status))].sort().join(', ')";
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-routes");
+    let m = Monitor::spawn(Kind::V1, 9529, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    eval(&tab, WATCH);
+    for (what, title) in [("held text", "Field notes"), ("a file", "The guide")] {
+        eval(
+            &tab,
+            "window.__asked.length = 0; window.__seen = ''; window.__seenAt = performance.now(); 'ok'",
+        );
+        if what == "a file" {
+            open_guide(&tab, &repo);
+        } else {
+            open_notes(&tab);
+        }
+        // Open, every request answered, and two seconds without a route not asked for before.
+        let settled = format!(
+            "(function () {{ const now = {ASKED}, h = document.querySelector('#previewBody .mdrev-host h1'); \
+               if (now !== window.__seen) {{ window.__seen = now; window.__seenAt = performance.now(); }} \
+               return !!h && h.textContent.trim() === {title:?} && /(^|, )text 200/.test(now) \
+                 && !/unanswered/.test(now) && performance.now() - window.__seenAt > 2000; }})()"
+        );
+        until(
+            &tab,
+            &settled,
+            "the viewer to open the document and ask for what it wants",
+            Duration::from_secs(45),
+            ASKED,
+        );
+        // The list the wait ended on: a poll asked since would stand in a new one unanswered.
+        let asked = eval(&tab, "window.__seen");
+        let asked = asked.as_str().unwrap();
+        eprintln!("#s1251: {what}: {asked}");
+        let lacked: Vec<&str> = asked
+            .split(", ")
+            .filter(|r| {
+                let status = r.rsplit(' ').next().unwrap();
+                status.parse::<u16>().map_or(true, |n| n >= 400) && !REFUSED.contains(r)
+            })
+            .collect();
+        assert!(lacked.is_empty(), "{what}: {lacked:?} of {asked}");
+    }
+}
+
 /// #s876: every read of the viewer's text, in the order it was ASKED: the document and revision it
 /// names, the `If-None-Match` it sent, and its answer (status, `ETag`, body length), with the times
 /// asked and answered, the mount it came from, and the three frames below the read in mdrev's
