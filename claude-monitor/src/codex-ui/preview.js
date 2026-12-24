@@ -696,19 +696,21 @@ export class Preview {
       fitted = band; fittedField = field;
     };
     const fitSoon = () => queueMicrotask(fit);
+    let frame = 0;
+    const fitNextFrame = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); }); };
     // The sheet laid out at another size (the app's web view shortened for the keyboard, a window
     // resized, the fit itself) fits again in the next frame: outside the observer's report, since a fit
     // changes the box it watches, and after the layout the report came from.
-    let frame = 0;
-    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); });
-    });
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitNextFrame);
     // Focus going from one field of the sheet to another: the focusin that follows refits, and the
-    // sheet does not grow back in between.
+    // sheet does not grow back in between. Focus leaving the fields waits for the next frame, as the
+    // session view's ride does: a tap on Save takes the focus at its mousedown, and its mouseup and
+    // click come in the same run. Grown back between them, a sheet scrolled to its document's end
+    // clamped its scroller, the note's card moved from under the finger, and Save got no click (#s1253).
     const fitAfterLeaving = event => {
       const to = event.relatedTarget;
       if (to && sheet.contains(to) && takesKeyboard(to)) return;
-      fitSoon();
+      fitNextFrame();
     };
     const close = () => {
       if (this.reviewSheet !== state) return;
