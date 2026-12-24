@@ -3367,11 +3367,15 @@ function revealHitsSideways() {
   }
 }
 function markSearch() {
-  if (recordState.search) { markRoots(viewport.window); revealHitsSideways(); return; }
   // The query gone: only the roots holding marks are written.
   const held = new Set();
-  viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
-  held.forEach(root => unmarkRoot(root));
+  if (!recordState.search) viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
+  // The marks can move the page at the session's end on an iPhone (`keepOffset`, #s1244). Inside a
+  // transaction the placement comes after them.
+  const top = !viewport.transacting && (recordState.search || held.size) ? viewport.frame.scrollTop() : null;
+  if (recordState.search) markRoots(viewport.window);
+  else held.forEach(root => unmarkRoot(root));
+  if (top != null) viewport.keepOffset(top);
   revealHitsSideways();
 }
 /** The outermost record root holding `node` in the window, or null. */
