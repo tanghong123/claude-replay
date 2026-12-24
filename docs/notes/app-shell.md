@@ -135,8 +135,21 @@ from about 560px up, even at 1000px (the coordinator's call on #s1107's review: 
 head's height are right, so it stays). A narrow view
 (620px or less) hides it with the pill and the time it qualifies. The classic page does the same
 with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
-0px with the sandbox mark alone, and the note no longer shows beside it. Cases:
-`*_gives_a_command_room_before_a_wait_note` in `scenarios.rs`.
+0px with the sandbox mark alone, and the note no longer shows beside it. A phone held sideways beside
+the open pane hides it too (#s1238), as a head with a badge column gives the pill its whole width, and
+beside a name of 17 characters or more the pill ended past the row. Where the note is hidden the row is
+laid out as one that did not wait. A row that shows its target in full keeps the note, on the badges'
+own line, and there the pill gives way as in a row without a badge. A call with another badge had its
+state past the row there too, with any name (#s1239: "outside the sandbox" is 130px). Such a head is a
+flex row there, whose parts give way in turn, by shares far apart: the command, down to nothing; the
+state, down to its failure's word; then the badge, which ends in an ellipsis. A long badge beside a
+change's counts goes under them where the command would be cut. A row with room for all of them is drawn
+as the grid drew it. A send with Open all has no column for the note at any width: it is drawn as one
+that did not wait, and the state's hover says it. A rule here that has a `:has()` ends in a class, never
+in a bare `span`: any text that changed then restyled every span of the page (`ui_contract.mjs` looks for
+that shape, and `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it). Cases:
+`*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title` and
+`app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` in `scenarios.rs`.
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
