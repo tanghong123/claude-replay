@@ -1503,6 +1503,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-target{grid-row:2;grid-column:2/-1}
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>:is(.renderer-change,.renderer-open-all){grid-row:auto;grid-column:2/-1}
+/* Badges take the width the row has and ask none of its columns for more: sized by them, the name's column cut the
+   failure's words in a wide row, and the state's took the last letter of the name in the narrowest. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-change{justify-self:stretch;contain:inline-size;flex-wrap:wrap;row-gap:2px}
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3;justify-self:end}
 /* #s827: a head whose hidden-failure mark sits beside another badge (the sandbox's, a change's
    counts) wraps its badges where a row cannot hold them, one above the other, its badge column no
