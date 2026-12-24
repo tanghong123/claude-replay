@@ -446,8 +446,8 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
 /// read; and any error counts, since a route we lack is a 404 only when the request names a
 /// document (it is a 400 with no `root`, a 403 with no `path`). `REFUSED` lists what is refused on
 /// purpose (`contract` says why, route by route). A route that joins it here is to be served, or
-/// refused on purpose and listed. A route asked later, only in a
-/// tab of its own, or by an `EventSource` isn't seen.
+/// refused on purpose and listed. A route asked later, only in
+/// a tab of its own, or by an `EventSource` isn't seen.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn the_viewer_asks_for_no_route_the_host_lacks() {
@@ -456,7 +456,7 @@ fn the_viewer_asks_for_no_route_the_host_lacks() {
         "open 404", // the app's own, of held text: whether its path is a file here
         "pages/agent/seen 404",
         "recents 404",
-        "review 404", // the app's own, of a file: whether shared review is set up here
+        "review 404", // shared review, which the pane doesn't offer
     ];
     const WATCH: &str = r#"(function () {
       const f = window.fetch; window.__asked = [];
@@ -506,7 +506,8 @@ fn the_viewer_asks_for_no_route_the_host_lacks() {
             Duration::from_secs(45),
             ASKED,
         );
-        let asked = eval(&tab, ASKED);
+        // The list the wait ended on: a poll asked since would stand in a new one unanswered.
+        let asked = eval(&tab, "window.__seen");
         let asked = asked.as_str().unwrap();
         eprintln!("#s1251: {what}: {asked}");
         let lacked: Vec<&str> = asked
