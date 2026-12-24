@@ -1522,6 +1522,35 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1246: a call that did not fail has no word to keep, so its state is cut in what the title leaves it. */
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head{grid-template-columns:11px minmax(110px,max-content) minmax(0,1fr)}
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head>.renderer-state{max-width:100%}
+/* #s1264: a name of up to 17 characters (`data-title` "tiny", "short" from 8, "near" from 13) leaves its target room in most rows, so
+   there the row decides. Where it is too narrow for the name, the state it draws and 110px of target, the target in
+   full has a row of its own as beside a middling name: beside the open pane on a phone held sideways "2 lines · failed ·
+   14s" left it 8px, or none, one letter a line in a row 1,708px tall. The widths are those of the widest such name with
+   the longest usual state: a failure's word with its chips, then any other. A view of 620px or less draws no state but
+   "blocked" and "declined", so its rows have a name and widths of their own. The head carries the layout in
+   properties, and each width only sets them. A badge or Open all keeps the layout it has. A name of up to 7 characters
+   ("Bash", the commonest) needs less, so its rows have a name of their own too. */
+.renderer:is([data-title="short"],[data-title="near"])[data-target="full"]{container:full-row/inline-size}
+@media(max-width:620px){.renderer:is([data-title="short"],[data-title="near"])[data-target="full"]{container-name:narrow-full-row}}
+.renderer[data-title="tiny"][data-target="full"]{container:tiny-row/inline-size}
+@media(max-width:620px){.renderer[data-title="tiny"][data-target="full"]{container-name:narrow-tiny-row}}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--own-title:max-content;--own-state:minmax(0,1fr);grid-template-columns:var(--own-cols,11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content)))}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"][data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--own-state:minmax(min-content,1fr)}
+.renderer[data-title="near"][data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--own-title:minmax(110px,max-content)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-title{overflow-wrap:anywhere}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-target{grid-area:var(--own-target,auto)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-change{grid-area:var(--own-note,2/3)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-state{grid-area:var(--own-state-at,auto);justify-self:var(--own-state-side,stretch)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"][data-state="completed"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-state{max-width:var(--own-state-most,108px)}
+@container full-row (max-width:560px){#sessionView .renderer[data-target="full"]>.renderer-head:has(>.renderer-state>.renderer-state-fit){--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container full-row (max-width:430px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:380px){#sessionView .renderer[data-target="full"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:310px){#sessionView .renderer[data-title="near"][data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:270px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container tiny-row (max-width:470px){#sessionView .renderer[data-target="full"]>.renderer-head:has(>.renderer-state>.renderer-state-fit){--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container tiny-row (max-width:350px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-tiny-row (max-width:300px){#sessionView .renderer[data-target="full"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-tiny-row (max-width:240px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
 /* #s827: a head whose hidden-failure mark sits beside another badge (the sandbox's, a change's
    counts) wraps its badges where a row cannot hold them, one above the other, its badge column no
    narrower than its widest badge: in one row "reported failed tests" (143px) and "outside the
