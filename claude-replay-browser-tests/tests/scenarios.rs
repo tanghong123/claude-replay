@@ -36025,6 +36025,86 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
 }
 
+/// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
+/// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, with the
+/// run's target cut and in full, and with each set of badges a run can have: every badge ends before the arrows and holds
+/// its own words, and none is over another, the title or the target. The badges are put into a real run's heading.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-run-badges-app");
+    let page = open_phone(Surface::AppShell, &fx, 3467, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    let run = "[].slice.call(document.querySelectorAll('.renderer')).filter(function (r) { \
+        return r.querySelector(':scope>.renderer-children-toggle') && r.querySelector(':scope>.renderer-head>.renderer-change>.failcount'); }).pop()";
+    let mut wrong = Vec::new();
+    for width in [390, 375, 360, 320] {
+        harness::phone(tab, width, 844);
+        settle();
+        let mut last = serde_json::Value::Null;
+        for _ in 0..6 {
+            last = eval(tab, &format!("(function(){{ var r = {run}; if (!r) return 'missing'; if (!r.classList.contains('closed')) return 'open'; r.querySelector(':scope>.renderer-head').click(); return 'clicked'; }})()"));
+            if last == serde_json::json!("open") {
+                break;
+            }
+            settle();
+        }
+        assert_eq!(
+            last,
+            serde_json::json!("open"),
+            "{width}px: a click opens the run"
+        );
+        let seen = harness::probe(tab, &format!("(function(){{ \
+               var r = {run}, head = r.querySelector(':scope>.renderer-head'), at = function (s) {{ return head.querySelector(':scope>' + s); }}, \
+                   box = at('.renderer-change'), was = box.innerHTML, had = r.dataset.target, seen = []; \
+               var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+               var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, \
+                   two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
+                   counts = b('add', '+1204') + b('del', '−387'), out = b('sandbox', 'outside the sandbox'), hid = b('hiddenfail', 'reported failed tests'); \
+               [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
+                 box.innerHTML = html; if (full) r.dataset.target = 'full'; else delete r.dataset.target; \
+                 var arrows = r.querySelector(':scope>.renderer-children-toggle').getBoundingClientRect(), badges = [].slice.call(box.children), \
+                     parts = [words(at('.renderer-title')), at('.renderer-target').getBoundingClientRect()].concat(badges.map(function (e) {{ return e.getBoundingClientRect(); }})) \
+                       .filter(function (p) {{ return p.width > 0; }}), over = 0; \
+                 parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
+                   if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
+                 seen.push({{ set: set, full: full, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                   past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
+                   out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return words(e).right - e.getBoundingClientRect().right; }}))), \
+                   tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); \
+               box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
+        eprintln!("s1244 {width}px: {seen}");
+        let seen = seen.as_array().cloned().unwrap_or_default();
+        if seen.len() != 16 {
+            wrong.push(format!(
+                "{width}px: not eight sets, cut and in full: {seen:?}"
+            ));
+        }
+        for row in &seen {
+            let n = |k: &str| row[k].as_i64().unwrap_or(99);
+            if n("arrows") < 20
+                || n("arrows") == 99
+                || n("past") > 0
+                || n("out") > 0
+                || n("over") > 0
+            {
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, or over another part: {row}"));
+            }
+        }
+        // The tally alone stays on one line where the row has room for it.
+        if width == 390 {
+            let one = &seen[0];
+            if one["tall"][0].as_i64().is_none_or(|t| t > 20) {
+                wrong.push(format!("{width}px: the tally breaks though it fits: {one}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Every flash goes, so a landing is told by its own; then the last control `selector` matches
 /// takes focus, and `key` is pressed on it.
 fn focus_and_press(tab: &headless_chrome::Tab, selector: &str, key: &str, what: &str) {
