@@ -40370,7 +40370,8 @@ fn a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page() {
 }
 
 /// The other half of #s731: a text change restyles what it touched, not the whole page, whatever
-/// else the page holds. Measured beside 120,000 plain elements, against a restyle of all of them
+/// else the page holds. Measured beside 120,000 plain elements, and beside 40,000 of each control
+/// (#s1245: four phone rules ended in a bare `button`, `input`, `textarea` and `select`), against a restyle of them all
 /// (a custom property on the root, which every element inherits). The search box's
 /// `.header-searchbox:has(.search-chips.has-chips) input::placeholder`, beside the app's own
 /// `:root:has(…)` rules, made the text change cost as much as the whole restyle; written as a
@@ -40399,39 +40400,131 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
         Duration::from_secs(30),
         "(document.getElementById('sessionTitle')||{}).textContent",
     );
-    let measured = harness::eval(
-        &tab,
-        r#"(function(){
+    // Each tag beside its own bulk, against a restyle of that bulk: a rule that restyles every button would be lost
+    // among 120,000 spans.
+    let mut slow = Vec::new();
+    for (tag, count) in [
+        ("span", 120_000),
+        ("button", 40_000),
+        ("input", 40_000),
+        ("textarea", 40_000),
+        ("select", 40_000),
+    ] {
+        let measured = harness::eval(
+            &tab,
+            &format!(
+                r#"(function(){{
   var bulk = document.createElement('div');
   bulk.style.cssText = 'position:absolute;left:-99999px;top:0;width:200px';
-  var html = '';
-  for (var i = 0; i < 120000; i++) html += '<span>x</span>';
-  bulk.innerHTML = html;
+  bulk.innerHTML = '<{tag}>x</{tag}>'.repeat({count});
   document.body.appendChild(bulk);
   var stray = document.createElement('div'); stray.textContent = 'a'; document.body.appendChild(stray);
   document.body.offsetHeight;
-  function least(write){ var best = Infinity; for (var i = 0; i < 5; i++) { document.body.offsetHeight; write(i); var a = performance.now(); getComputedStyle(stray).color; best = Math.min(best, performance.now() - a); } return Math.round(best * 10) / 10; }
-  var text = least(function(i){ stray.textContent = 'b' + i; });
-  var all = least(function(i){ document.documentElement.style.setProperty('--s731-probe', String(i)); });
+  function least(write){{ var best = Infinity; for (var i = 0; i < 5; i++) {{ document.body.offsetHeight; write(i); var a = performance.now(); getComputedStyle(stray).color; best = Math.min(best, performance.now() - a); }} return best; }}
+  var text = least(function(i){{ stray.textContent = 'b' + i; }});
+  var all = least(function(i){{ document.documentElement.style.setProperty('--s731-probe', String(i)); }});
   document.documentElement.style.removeProperty('--s731-probe');
+  var held = bulk.getElementsByTagName('{tag}').length;
   bulk.remove(); stray.remove();
-  return JSON.stringify({text: text, all: all});
-})()"#,
-    );
-    let measured: serde_json::Value =
-        serde_json::from_str(measured.as_str().unwrap_or("{}")).unwrap_or_default();
-    let (text, all) = (
-        measured["text"].as_f64().unwrap_or(f64::NAN),
-        measured["all"].as_f64().unwrap_or(f64::NAN),
-    );
+  return JSON.stringify({{text: text, all: all, held: held}});
+}})()"#
+            ),
+        );
+        let measured: serde_json::Value =
+            serde_json::from_str(measured.as_str().unwrap_or("{}")).unwrap_or_default();
+        let (text, all) = (
+            measured["text"].as_f64().unwrap_or(f64::NAN),
+            measured["all"].as_f64().unwrap_or(f64::NAN),
+        );
+        assert_eq!(measured["held"], count, "the page held {tag}s: {measured}");
+        assert!(
+            all >= 10.0,
+            "restyling {count} {tag}s took {all}ms, too little to tell a whole restyle from none: {measured}"
+        );
+        eprintln!("one text change beside {count} {tag}s: {text}ms; all of them restyled: {all}ms");
+        // With no such rule a change cost a thirtieth or less; with one, a fifth to a half.
+        if text * 10.0 >= all {
+            slow.push(format!(
+                "beside {count} {tag}s one text change cost {text}ms, against {all}ms to restyle them all"
+            ));
+        }
+    }
     assert!(
-        all >= 10.0,
-        "restyling 120,000 elements took {all}ms, too little to tell a whole restyle from none: {measured}"
+        slow.is_empty(),
+        "some rule makes a text change restyle every element of a tag:\n{}",
+        slow.join("\n")
     );
-    eprintln!("one text change: {text}ms; the whole page restyled: {all}ms");
+}
+
+/// #s1245: the app's rules for a phone's controls hold exactly while the view is the phone reader, also in a page that
+/// grows past it and comes back, upright and sideways: a field is 16px (under it, iOS zooms the page at a tap), one that
+/// stands outside the app's element too, a long press selects no button's glyph, and the toast clears the dock.
+#[test]
+#[ignore = "browser: requires a local Chrome"]
+fn the_apps_phone_rules_come_and_go_with_the_phone_view() {
+    let _serial = harness::serial();
+    let base = harness::base("s1245-phone-rules");
+    let stores = harness::Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000001245";
+    let jsonl = [
+        harness::user_at("hello", &harness::rfc3339_secs_ago(90)),
+        harness::assistant_at("hi there", &harness::rfc3339_secs_ago(80)),
+    ]
+    .concat();
+    stores.claude_session(sid, &jsonl);
+    let monitor = Monitor::spawn(Kind::V1, 9528, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::phone(&tab, 390, 844);
+    monitor.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "!!document.getElementById('sessionView') && !!document.getElementById('searchInput') && document.getElementById('sessionTitle').textContent !== 'Agent Monitor'",
+        "the session open in the app",
+        Duration::from_secs(30),
+        "(document.getElementById('sessionTitle')||{}).textContent",
+    );
+    harness::eval(
+        &tab,
+        "(function(){ ['input','textarea','select'].forEach(function (t) { var e = document.createElement(t); e.className = 's1245'; e.style.cssText = 'position:absolute;left:-9999px;top:0'; document.body.appendChild(e); }); return 1; })()",
+    );
+    let read = "(function(){ var size = function (e) { return getComputedStyle(e).fontSize; }; return JSON.stringify({ w: innerWidth, h: innerHeight, phone: document.getElementById('sessionView').classList.contains('pl-phone'), search: size(document.getElementById('searchInput')), planted: [].map.call(document.querySelectorAll('.s1245'), size), press: getComputedStyle(document.getElementById('searchBtn')).userSelect, toast: Math.round(parseFloat(getComputedStyle(document.getElementById('toast')).bottom)) }); })()";
+    let mut wrong = Vec::new();
+    for (width, height, phone) in [
+        (390, 844, true),
+        (1200, 900, false),
+        (844, 390, true),
+        (1200, 900, false),
+        (390, 844, true),
+    ] {
+        harness::phone(&tab, width, height);
+        harness::until(
+            &tab,
+            &format!("innerWidth === {width} && document.getElementById('sessionView').classList.contains('pl-phone') === {phone}"),
+            &format!("the view at {width}x{height}, a phone's: {phone}"),
+            Duration::from_secs(10),
+            read,
+        );
+        // The toast glides to its place in 200ms.
+        std::thread::sleep(Duration::from_millis(400));
+        let seen = harness::eval(&tab, read);
+        let seen: serde_json::Value =
+            serde_json::from_str(seen.as_str().unwrap_or("{}")).unwrap_or_default();
+        eprintln!("s1245 {seen}");
+        let planted = seen["planted"].as_array().cloned().unwrap_or_default();
+        let right = planted.len() == 3
+            && planted.iter().all(|size| (size == "16px") == phone)
+            && (!phone || seen["search"] == "16px")
+            && (seen["press"] == "none") == phone
+            && seen["toast"] == if phone { 74 } else { 28 };
+        if !right {
+            wrong.push(seen.to_string());
+        }
+    }
     assert!(
-        text * 5.0 < all,
-        "one text change cost {text}ms, against {all}ms to restyle the whole page: some rule makes a text change restyle everything"
+        wrong.is_empty(),
+        "a phone's rules for a control hold where the view is a phone's, and nowhere else:\n{}",
+        wrong.join("\n")
     );
 }
 

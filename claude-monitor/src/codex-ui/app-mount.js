@@ -20,7 +20,7 @@ import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
 import { mountSessionView, OPTIONAL_CONTROLS as VIEW_CONTROLS } from "./session-view.js";
 import { page, viewRoot } from "./view-root.js";
-import { arrangeApp, GLIDE_MS, islandSide, LIST_MIN, onScreenTurn } from "./pane-layout.js";
+import { arrangeApp, GLIDE_MS, islandSide, LIST_MIN, onScreenTurn, saysPhone } from "./pane-layout.js";
 
 /** Every option `mountApp` takes; any other name is refused (stage 2: one server; stage 3, #s595:
  *  several machines and the assets the app carries; stage 4, #s596: the native app's own). Each is in
@@ -1070,6 +1070,11 @@ paintWrite();
 // for a reader with none remembered) reads the box it will have beside the list.
 arrangeList();
 mountView();
+/** Whether the view is the phone reader, said again on the page's root (`view-phone`) for the app's own rules
+ *  (`APP_ARRANGED` in scripts/session-view-css.mjs): the toast and every input and button of the page, some of
+ *  them outside the app's element. The view decides it, so this only copies its class, whenever it changes. */
+function sayViewPhone() { page.html().classList.toggle("view-phone", saysPhone(viewRoot.element())); }
+new MutationObserver(sayViewPhone).observe(viewRoot.element(), { attributes: true, attributeFilter: ["class"] });
 /** Mount the session view in its element, with what the app passes it: on the one server, or over
  *  several machines (#s595) on the machine it is mounted on now, with the list's rows and the ids it
  *  passes back mapped between the list's and the machine's own (`forView`). */
@@ -1124,6 +1129,7 @@ viewHandle = mountSessionView(viewRoot.element(), {
   // narrows for the outline but never folds for it), and none on the rail or in the drawer.
   room: () => (typeof listArranged?.list === "number" ? listArranged.list - LIST_MIN : 0),
 });
+sayViewPhone();
 }
 // The rail's write button reaches the write switch itself (#54): the demo clicks the write
 // BUTTON, whose handler ignores a click that lands on a button — a programmatic click does.
