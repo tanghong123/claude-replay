@@ -2017,12 +2017,38 @@
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
 }
-:where(#sessionView) .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}
+:where(#sessionView) .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) max-content minmax(0,max-content) 25px}
+:where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-count{overflow:hidden;text-overflow:ellipsis}
 :where(#sessionView) .process-fail>.fail-sum{display:none}
 :where(#sessionView.pl-max-w-620) .process-fail>.fail-words{display:none}
 :where(#sessionView.pl-max-w-620) .process-fail>.fail-sum{display:inline}
-:where(#sessionView) .process-fail{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
-:where(#sessionView) .process-fail>.fail-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
+:where(#sessionView) .process-surface-headbar:has(>.process-surface-summary>.process-fail){container:process-head/inline-size}
+@container process-head (max-width:662px){
+:where(#sessionView) .process-fail[data-kinds="5"]>.fail-words{display:none}
+:where(#sessionView) .process-fail[data-kinds="5"]>.fail-sum{display:inline}
+}
+@container process-head (max-width:574px){
+:where(#sessionView) .process-fail[data-kinds="4"]>.fail-words{display:none}
+:where(#sessionView) .process-fail[data-kinds="4"]>.fail-sum{display:inline}
+}
+@container process-head (max-width:492px){
+:where(#sessionView) .process-fail[data-kinds="3"]>.fail-words{display:none}
+:where(#sessionView) .process-fail[data-kinds="3"]>.fail-sum{display:inline}
+}
+@container process-head (max-width:410px){
+:where(#sessionView) .process-fail[data-kinds="2"]>.fail-words{display:none}
+:where(#sessionView) .process-fail[data-kinds="2"]>.fail-sum{display:inline}
+}
+@container process-head (max-width:337px){
+:where(#sessionView) .process-fail>.fail-words{display:none}
+:where(#sessionView) .process-fail>.fail-sum{display:inline}
+:where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-count{display:none}
+}
+@container process-head (max-width:250px){
+:where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
+:where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
+}
+:where(#sessionView) .process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
 :where(#sessionView) .process-fail:focus-visible,:where(#sessionView) .renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){
 :where(#sessionView) .process-fail:hover,:where(#sessionView) .renderer-change>.failcount:hover,#sessionView .outline-fail:hover{background:color-mix(in srgb,var(--red) 18%,var(--bg))}

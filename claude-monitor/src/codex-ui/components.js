@@ -298,11 +298,13 @@ export function failJumpHtml(cls, ids, text, where, tag = "span", short = false)
   const go = ids.length > 1 ? "go to each in turn" : "go to it";
   const role = tag === "button" ? ' type="button"' : ' role="button" tabindex="0"';
   // `short`: the words and a ✕ with the number, of which a narrow head shows the second (CSS), so a
-  // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card.
+  // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card. How
+  // many kinds of failure the words name (`data-kinds`) says how much room they need (#s1267).
   const inner = short
     ? `<span class="fail-words">${escapeText(text)}</span><span class="fail-sum" aria-hidden="true">✕${ids.length}</span>`
     : escapeText(text);
-  return `<${tag} class="${cls}"${role} data-fail-jump="${escapeText(ids.join(" "))}" title="${escapeText(`${text} in ${where}: ${go}`)}" aria-label="${escapeText(`${text} in ${where}, ${go}`)}">${inner}</${tag}>`;
+  const kinds = short ? ` data-kinds="${text.split(" · ").length}"` : "";
+  return `<${tag} class="${cls}"${role} data-fail-jump="${escapeText(ids.join(" "))}" title="${escapeText(`${text} in ${where}: ${go}`)}" aria-label="${escapeText(`${text} in ${where}, ${go}`)}"${kinds}>${inner}</${tag}>`;
 }
 
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart
