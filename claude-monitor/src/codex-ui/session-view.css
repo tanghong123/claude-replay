@@ -1994,6 +1994,7 @@
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
+#sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
 }
 @container run-row (max-width:285px){
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
