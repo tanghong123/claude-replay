@@ -873,32 +873,50 @@ impl MetricsAccumulator for agents::antigravity::metrics::MetricsAcc {
 
 #[cfg(test)]
 mod folder_tests {
+    use std::path::Path;
+
     /// #s1241: an adapter that reads the folder outside the transcript says so by the agent alone,
     /// which nothing else can hold it to: a trait can't tell a hook written from its default.
     #[test]
     fn an_adapter_with_a_project_dir_of_its_own_says_so_by_agent() {
-        let code: String = include_str!("adapters.rs")
-            .lines()
-            .map(|line| line.split("//").next().unwrap_or("").trim())
-            .collect::<Vec<_>>()
-            .join(" ");
+        // Every file of the crate, so an adapter that gets a file of its own is held to it too.
+        let mut files = Vec::new();
+        let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read the crate's source") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
         let (hook, answer) = (
             concat!("fn project_", "dir("),
             concat!("fn folder_beside_", "transcript(&self) -> bool { true }"),
         );
         let mut with_one = Vec::new();
-        for block in code
-            .split(concat!("impl Transcript", "Adapter for "))
-            .skip(1)
-        {
-            let name = block.split_whitespace().next().unwrap();
-            assert_eq!(
-                block.contains(hook),
-                block.contains(answer),
-                "{name}: a project_dir of its own and folder_beside_transcript go together"
-            );
-            if block.contains(hook) {
-                with_one.push(name);
+        for file in files {
+            let code = std::fs::read_to_string(&file)
+                .expect("read source")
+                .lines()
+                .map(|line| line.split("//").next().unwrap_or("").trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for block in code
+                .split(concat!("impl Transcript", "Adapter for "))
+                .skip(1)
+            {
+                let name = block.split_whitespace().next().unwrap().to_owned();
+                assert_eq!(
+                    block.contains(hook),
+                    block.contains(answer),
+                    "{name}: a project_dir of its own and folder_beside_transcript go together"
+                );
+                if block.contains(hook) {
+                    with_one.push(name);
+                }
             }
         }
         assert_eq!(with_one, ["AntigravityAdapter"], "the scan reads the impls");
