@@ -1645,12 +1645,14 @@ class VirtualWindow {
   keepOffset(top) {
     if (this.transacting || this.dragging || this.gliding() || this.inFlight() || !this.laidOut()) return;
     const now = this.frame.scrollTop();
-    if (top - now <= 1) return;
-    this.frame.scrollTo(top);
-    const kept = this.frame.scrollTop();
-    if (kept - now <= 1) return;
-    this.ownOffset(kept, now);
-    this.trace("unclamped", { from: Math.round(now), top: Math.round(kept) });
+    if (!this.count || top - now <= 1 || this.furthestTop() - now <= 1) return;
+    // The offset now is the clamp's, no echo for `readTop` to take a write in place of: a letter typed
+    // within `ECHO_MS` of the last clamps the page onto the same offset again.
+    this.forgetWrites();
+    this.place(this.modelAt(top));
+    // iOS may report the clamp once more (#s1013).
+    this.clampedFrom = { top: now, at: performance.now() };
+    this.trace("unclamped", { from: Math.round(now), top: Math.round(this.wrote) });
   }
 
   /** The engine's latest instant write while no scroll event has reported it, with the writes before

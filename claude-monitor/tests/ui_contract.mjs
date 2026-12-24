@@ -5442,6 +5442,43 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       top = 8501;
       assert.equal(jump.readTop(), 5000, "an instant write inside the window keeps the offset from before the clamp an echo, read as the latest write (#s1020)");
     }
+    // #s1244: a search's marks at the session's end left the page a line shorter for one layout, and the
+    // browser clamped the offset onto that end (an iPhone, 6495 to 6477 of a page 7158 tall before and
+    // after). The offset is put back by `place`, so no further than the end it can reach, and the write
+    // is the engine's own: neither its event nor one that reports the clamp again is the reader's.
+    {
+      let top = 0, height = 7158;
+      const H = 663, writes = [];
+      const frame = {
+        scrollTop: () => top, scrollHeight: () => height, clientHeight: () => H, viewportTop: () => 0,
+        scrollTo: y => { writes.push(y); top = y; }, // as iOS took a write past the end: kept as asked
+      };
+      const at = (now, fields = {}) => {
+        top = now; writes.length = 0;
+        return Object.assign(engineAt(), { frame, lastWrite: null, padDebt: 0, count: 2, prefix: [0, 4000, 7138], contentTop: () => 20 }, fields);
+      };
+      const vw = at(6477);
+      vw.keepOffset(6495);
+      assert.deepEqual(writes, [6495], "an offset the marks moved up is written back where it was (#s1244)");
+      assert.ok(vw.ownScroll(6495) && vw.clampEcho(6477) && !vw.clampEcho(6480), "…and its event is the engine's own, as is one more report of the clamp (#s1244)");
+      top = 6477;
+      vw.keepOffset(6495);
+      assert.deepEqual(writes, [6495, 6495], "…and again for a letter typed inside the echo window, where the clamp is no echo (#s1244)");
+      const quiet = (what, now, fields) => { const e = at(now, fields); e.keepOffset(6495); assert.deepEqual(writes, [], `nothing is written ${what} (#s1244)`); };
+      quiet("where nothing moved", 6495);
+      quiet("where the offset went down", 6600);
+      quiet("under a finger", 6477, { dragging: true });
+      quiet("in a glide", 6477, { glides: true, touchGlide: true });
+      quiet("while a smooth write travels", 6477, { wrote: { from: 6000, to: 6495, last: 6477 } });
+      quiet("inside a transaction", 6477, { transacting: true });
+      quiet("in a hidden box", 6477, { frame: { ...frame, laidOut: () => false } });
+      quiet("on an empty page", 6477, { count: 0 });
+      height = 7140;
+      quiet("where the page is really shorter and the offset is at its end", 6477);
+      height = 7150;
+      at(6477).keepOffset(6495);
+      assert.deepEqual(writes, [6487], "a page a little shorter is written to its end, never past it (#s767, #s1244)");
+    }
     assert.match(engine, /this\.ownOffset\(startTop, startTop - moved\);/, "the transaction gives the offset from before the clamp, where P was read (#s1013)");
     assert.match(engine, /return this\.echoOf\(top\) \|\| this\.clampEcho\(top\) \? this\.wrote : top;/, "…and a transaction that reads during the echo takes the clamp (#s1013)");
   }
