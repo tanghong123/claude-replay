@@ -1987,9 +1987,14 @@
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-chevron{flex:0 0 11px}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-title{flex:none}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-target{flex:0 1000000 auto;min-width:0}
-#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px;white-space:normal;text-wrap:balance}
-#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal}
+#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
+#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
+#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
+}
+@container run-row (max-width:285px){
+#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
+#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
 }
 :where(#sessionView) .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}
 :where(#sessionView) .process-fail>.fail-sum{display:none}

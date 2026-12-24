@@ -147,10 +147,12 @@ edge instead of reachable by a drag, so give anything new that can hold a long w
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
 
-A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less the
-target gives way first, then the badges go on more lines, then a badge breaks between its words. It is a container
-query on the row, since the row, not the screen, is what is narrow: a 390px phone has a heading of 320px, and one held
-sideways has as little beside the open pane. There #s1239's layout stands, and only the count of failed calls breaks.
+A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
+badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
+count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
+breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
+narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There #s1239's
+layout stands, and only the count of failed calls breaks.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
