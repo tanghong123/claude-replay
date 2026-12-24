@@ -148,8 +148,9 @@ as the grid drew it. A send with Open all has no column for the note at any widt
 that did not wait, and the state's hover says it. A rule here that has a `:has()` ends in a class, never
 in a bare `span`: any text that changed then restyled every span of the page (`ui_contract.mjs` looks for
 that shape, and `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it). Cases:
-`*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title` and
-`app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` in `scenarios.rs`.
+`*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title`,
+`app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` and, for a send with Open all (#s1252),
+`app_shell_a_send_of_several_files_gives_its_full_target_a_row` in `scenarios.rs`.
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
