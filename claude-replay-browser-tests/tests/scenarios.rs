@@ -22417,6 +22417,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
     fault('the name is cut or broken', title.scrollWidth > title.clientWidth + 1 || name.height > (box.width < 280 ? 44 : 24));
     fault('a state is drawn or missing', !!pill !== (!narrow || refused));
     fault('the target is over the name', over(target, name));
+    if (n && n.querySelector('.add')) return { row: title.textContent + ' with counts', letters: letters, stopped: refused, head: Math.round(box.width), under: under, faults: pill && pill.width > 109 || under ? ['a row with a badge lost the layout it had'] : [] };
     if (letters > 7) fault('the head is taller than its lines', box.height > lines * 20 + 80);
     if (pill && letters > 7) {
       fault('the state is over the name', over(pill, name));
@@ -22438,7 +22439,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
   var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool; })[0]; };
   var plant = function (target) {
     var ends = [['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
-    var ids = [], calls = function (where) { var all = [];
+    var ids = [], calls = function (where) { var all = [{ t: 'block', id: 'lab-counts-' + where, kind: 'tool', tool: 'NotebookEdit', fold: true, open: 0, body: [{ p: 'text', text: 'ok' }], head: { name: 'NotebookEdit', target: target, chips: [{ c: 'add', x: '+3' }, { x: '1,200 lines' }, { x: '12m 30s' }] } }]; ids.push('lab-counts-' + where);
       ['TaskGet', 'WebFetch', 'NotebookEdit', 'garden_count_nest'].forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) {
         var id = ['lab', where, tool, i, waited].join('-'); ids.push(id);
         all.push({ t: 'block', id: id, kind: 'tool', tool: tool, fold: true, open: 0, body: [{ p: 'text', text: 'ok' }],
@@ -22466,7 +22467,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
 /// are in full, one by itself and one in a run; then rows of names of 7, 8, 12 and 17 characters, with every kind of
 /// state, waited or not, by themselves and in a run, are drawn by the page's own modules at the view's width and at
 /// every width a row can have. A target in full is at least 110px wide or on one line, the name and the state are in
-/// sight, and nothing is over anything. A name of 7 characters keeps its target beside it at every width, and in a wide
+/// sight, and nothing is over anything. A row with a change's counts keeps its own layout. A name of 7 characters keeps its target beside it at every width, and in a wide
 /// window every name does.
 /// `CR_FULL_TARGET_SCREENSHOTS=<dir>` saves the two calls as PNGs in both themes, for a person to look at.
 #[test]
@@ -22608,7 +22609,7 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
                     .is_some_and(|r| r.ends_with("in a run")),
             format!("{pressed:?}"),
         );
-        check("96 rows are drawn", own.len() == 96, own.len().to_string());
+        check("98 rows are drawn", own.len() == 98, own.len().to_string());
         // The drawn rows stand where the pressed ones do, so what they show is what a session's own would.
         check(
             "a drawn row is as wide as the pressed one",
@@ -22622,12 +22623,12 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
         check(
             "every row at the view's own width",
             at_home.is_empty(),
-            format!("{} of 96, first {:?}", at_home.len(), at_home.first()),
+            format!("{} of 98, first {:?}", at_home.len(), at_home.first()),
         );
         let swept = planted["wrong"].as_array().cloned().unwrap_or_default();
         check(
             "every row at every width",
-            planted["tried"] == 96 * 28 && swept.is_empty(),
+            planted["tried"] == 98 * 28 && swept.is_empty(),
             format!(
                 "{} of {}, such as {:?}",
                 swept.len(),
@@ -23394,9 +23395,9 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         }
         // Its target in full, as a click on it leaves the row: under its own name and under the short one. Beside the
-        // longer name the target takes a row of its own, as it had no width at all there. Beside the short one a narrow
-        // row cuts the word, as it does for a call that did not wait. Its group's body lets any word break, which a
-        // call in no group has not from there, so the row is measured without it.
+        // longer name the target takes a row of its own, as it had no width at all there, and so it does under the
+        // shorter one, of 17 characters, in rows as narrow as these (#s1264). The group's body lets any word break, which
+        // a call in no group has not from there, so the row is measured without it.
         if pane && whole.is_some() {
             for name in [
                 "mcp__garden__count_b",
@@ -23406,7 +23407,7 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 let mid = name.starts_with("mcp__garden");
                 let full = harness::probe(tab, &format!("(function(){{ \
                        var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
-                       n.textContent = '{name}'; if (!{mid}) delete e.dataset.title; e.dataset.target = 'full'; if ({mid}) e.style.width = '255px'; \
+                       n.textContent = '{name}'; if (!{mid}) e.dataset.title = 'near'; e.dataset.target = 'full'; if ({mid}) e.style.width = '255px'; \
                        var g = e.parentElement.closest('.renderer-body'); if (g) g.style.overflowWrap = 'normal'; \
                        var seen = {measure}.filter(function (r) {{ return r.name === '{name}' && !r.folded; }})[0]; \
                        var at = e.querySelector('.renderer-state').getBoundingClientRect(), by = n.getBoundingClientRect(); at = (at.top + at.bottom) / 2; \
@@ -23418,7 +23419,7 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                     || p["over"].as_i64().is_none_or(|o| o > 0)
                     || p["past"].as_i64().is_none_or(|o| o > 0)
                     || p["word"] != true && (mid || full["head"].as_i64() > Some(271))
-                    || mid && full["target"].as_i64() <= Some(100)
+                    || full["target"].as_i64() <= Some(100)
                     || full["beside"] != true
                 {
                     wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or off the name's line, or its target squeezed: {full}"));

@@ -1983,7 +1983,7 @@
 :where(#sessionView) .renderer:is([data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-target{grid-area:var(--own-target,auto)}
 :where(#sessionView) .renderer:is([data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-change{grid-area:var(--own-note,2/3)}
 :where(#sessionView) .renderer:is([data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-state{grid-area:var(--own-state-at,auto);justify-self:var(--own-state-side,stretch)}
-:where(#sessionView) .renderer:is([data-title="short"],[data-title="near"])[data-target="full"][data-state="completed"]>.renderer-head>.renderer-state{max-width:var(--own-state-most,108px)}
+:where(#sessionView) .renderer:is([data-title="short"],[data-title="near"])[data-target="full"][data-state="completed"]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait)))>.renderer-state{max-width:var(--own-state-most,108px)}
 @container full-row (max-width:560px){
 #sessionView .renderer[data-target="full"]>.renderer-head:has(>.renderer-state>.renderer-state-fit){--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}
 }
