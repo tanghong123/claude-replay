@@ -6083,13 +6083,27 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // element of that tag, whatever the page holds (the search box's placeholder, #s731, then a badge's span, #s1239).
   // `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it, in a real Chrome.
   const cut = (text, at) => { const out = [""]; let depth = 0; for (const ch of text) { if ("([".includes(ch)) depth++; if (")]".includes(ch)) depth--; if (!depth && at.includes(ch)) out.push(""); else out[out.length - 1] += ch; } return out.filter(part => part.trim()); };
-  const bare = part => { let was; do { was = part; part = part.replace(/:(?:not|has)\([^()]*\)/g, ""); } while (part !== was); return !/[.#[]/.test(part); };
+  // A part's own text, and each `:name(…)` in it with what its brackets hold.
+  const read = part => { const calls = []; let text = "", depth = 0, from = 0; for (let i = 0; i < part.length; i++) { if (part[i] === "(") { if (!depth++) from = i + 1; } else if (part[i] === ")") { if (!--depth) { const name = text.match(/:([\w-]*)$/)[1]; text = text.slice(0, -name.length - 1); calls.push([name, part.slice(from, i)]); } } else if (!depth) text += part[i]; } return { text, calls }; };
+  const early = parts => parts.slice(0, -1).some(part => part.includes(":has("));
+  // A last part is each thing its `:is()` or `:where()` may be (#s1243): one alternative with no name is enough, and a
+  // `:has()` may stand before the last part of an alternative. What `:not()` and `:has()` hold names nothing.
+  const restyles = (last, after) => {
+    const { text, calls } = read(last), either = calls.filter(([name]) => name === "is" || name === "where");
+    if (!either.length) return after && !/[.#[]/.test(text);
+    const rest = text + either.slice(1).map(([name, inside]) => `:${name}(${inside})`).join("");
+    return cut(either[0][1], ",").some(one => { const parts = cut(one.trim(), " >+~"); return restyles(parts.at(-1) + rest, after || early(parts)); });
+  };
   const slow = css => css.replace(/\/\*[\s\S]*?\*\//g, "").split(/[{}]/).filter(text => text.includes(":has(")).flatMap(text => cut(text, ",")).filter(selector => {
     const parts = cut(selector.trim(), " >+~");
-    return parts.slice(0, -1).some(part => part.includes(":has(")) && bare(parts.at(-1));
+    return restyles(parts.at(-1), early(parts));
   });
   assert.deepEqual(slow(".a:has(.b) input::placeholder{x:y}.a:has(>.b)>.c>span:not(.d,.e){x:y}.a:has(.b)>.c{x:y}.a>span:has(.b){x:y}"), [".a:has(.b) input::placeholder", ".a:has(>.b)>.c>span:not(.d,.e)"], "the check sees both shapes that were slow, and no other");
-  assert.deepEqual(slow(productionCss), [], "no rule makes a text change restyle every element of a tag");
+  // #s1243: four more spellings of the second, each measured as slow, and what is beside each of them that is not.
+  const spelt = [".a:has(.b)>.c>span:not(:is(.d,.e))", ".a:has(.b)>.c>:is(.d,span)", ".a:has(.b)>.c>:where(span,.d)", ":is(.a:has(.b)>.c>span,.d)"];
+  assert.deepEqual(slow(spelt.map(selector => selector + "{x:y}").join("")), spelt, "whatever brackets it is spelt with");
+  assert.deepEqual(slow([".a:has(.b)>.c>:is(.d,.e)", ".a:has(.b)>.c>:is(span,b).d", ":is(.a:has(.b)>.c>.d,span)", ".a>:is(span:has(.b),b)", ".a:has(.b)>:is(span,b):is(.d,.e)"].map(selector => selector + "{x:y}").join("")), [], "and a name that every alternative has is a name");
+  assert.deepEqual(slow(productionCss), [], "the page's own rules have none of this shape");
   console.log("#s1239 send head and slow rule cases passed");
 }
 
