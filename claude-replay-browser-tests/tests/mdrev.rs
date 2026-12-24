@@ -3454,6 +3454,159 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
     );
 }
 
+/// #s1253: a note on the document's last line, the keyboard up, and one tap on its Save. The press takes
+/// the focus from the field, and the sheet used to grow back to the window's foot at once, before the
+/// tap's mouseup: scrolled to its end, the taller sheet moved the note's card down, and Save got no
+/// click (on the rig iPhone, both notes of twelve that were on the last paragraph). The one tap files
+/// the note, and the sheet then fills the window again.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-end",
+        3300,
+        "document.activeElement.blur()",
+    );
+}
+
+/// The same tap where the press gives the focus to Save itself, as Chrome on Android does and iOS does
+/// not: the sheet hears a focus come as well as one go.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap_that_focuses_save() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-focus",
+        3301,
+        "b.focus({ preventScroll: true })",
+    );
+}
+
+/// `press` is what the tap's mousedown does with the focus: a script over `b`, the Save under it.
+fn one_tap_saves_a_note_at_the_documents_end(world: &str, port: u16, press: &str) {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world(world);
+    lengthen_guide(&repo);
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        port,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (_browser, tab) = chrome_tab();
+    harness::phone(&tab, 440, 956);
+    open_shell(&m, &tab);
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        &format!("!!document.querySelector('#previewBody .mdrev-host h1') && {REVIEW_OFFERED}"),
+        "the guide in the pane, with its Review control",
+        Duration::from_secs(30),
+        PANE,
+    );
+    assert_eq!(eval(&tab, PRESS_REVIEW).as_str(), Some("more"));
+    until(
+        &tab,
+        "!!document.querySelector('.review-sheet .mdrev-host h1') && !!document.querySelector('.review-sheet .doc p')",
+        "the review sheet, its document drawn",
+        Duration::from_secs(30),
+        "(document.querySelector('.review-sheet') || {innerText: 'no sheet'}).innerText.slice(0, 200)",
+    );
+    let two_frames = harness::TWO_FRAMES;
+    assert_eq!(
+        eval(
+            &tab,
+            "(function(){ var sc = document.querySelector('.review-sheet .doc p').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; if (!sc) return false; window.__sc = sc; sc.scrollTop = sc.scrollHeight; return sc.scrollTop > 0; })()"
+        ),
+        true,
+        "the sheet scrolled to the guide's end"
+    );
+    eval(&tab, two_frames);
+    start_a_note(
+        &tab,
+        "ps.filter(function(p){ return /^Berth 40 /.test(p.textContent); })[0]",
+    );
+    // The keyboard rises, as `a_note_stays_above_the_keyboard` raises it; the reader types, and is at
+    // the document's end.
+    eval(
+        &tab,
+        "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    let visible = format!(
+        "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && Math.abs(g.sheet[1] - bottom) <= 1 && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
+    );
+    until(
+        &tab,
+        &visible,
+        "the sheet ending above the keyboard, the note's Save in view",
+        Duration::from_secs(5),
+        NOTE_GEOMETRY,
+    );
+    tab.type_str("ferry moved").unwrap();
+    eval(
+        &tab,
+        "(function(){ window.__sc.scrollTop = window.__sc.scrollHeight; return true; })()",
+    );
+    eval(&tab, two_frames);
+    until(
+        &tab,
+        &visible,
+        "Save in view at the document's end",
+        Duration::from_secs(5),
+        NOTE_GEOMETRY,
+    );
+    // What the page hears of the tap, and where Save is as the sheet has changed under it: the case
+    // proves nothing where the taller sheet moves no card.
+    let at = eval(
+        &tab,
+        "(function(){ window.__heard = []; ['mousedown', 'focusout', 'mouseup', 'click'].forEach(function(k){ addEventListener(k, function(e){ var s = document.querySelector('.review-sheet').getBoundingClientRect(); window.__heard.push(k + ' ' + (e.target.className || e.target.localName) + ' sheet ' + Math.round(s.height)); }, true); }); var r = document.querySelector('.review-sheet .ann-draft .ann-composer-row button.primary').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2, window.__sc.scrollHeight - window.__sc.clientHeight - window.__kb, Math.round(window.__sc.scrollTop)]); })()",
+    );
+    let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap();
+    assert!(
+        at[3] > at[2] + 40.0,
+        "at the document's end the taller sheet would move the note's card: {at:?}"
+    );
+    // The rest of a phone's tap in one run, as iOS sends it (2 ms from mousedown to click on the rig
+    // iPhone): the press takes the focus from the field, the listeners' microtasks run, and mouseup and
+    // click go to what is under the finger by then. `finger_tap` sends the press and the lift by two
+    // commands on Linux, with room for a frame between them, which a tap never has.
+    eval(
+        &tab,
+        &format!("(async function(){{ var x = {}, y = {}, at = function(){{ return document.elementFromPoint(x, y); }}, send = function(el, k){{ el.dispatchEvent(new MouseEvent(k, {{ bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0 }})); }}; var b = at(); send(b, 'mousedown'); {press}; for (var i = 0; i < 5; i++) await Promise.resolve(); var up = at(); send(up, 'mouseup'); if (up === b) b.click(); else send(b.closest('.ann-draft'), 'click'); return up === b; }})()", at[0], at[1]),
+    );
+    until(
+        &tab,
+        "!document.querySelector('.review-sheet .ann-draft textarea')",
+        "the note filed by the one tap on Save, its draft gone",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__heard)",
+    );
+    // The keyboard goes down after the tap, as iOS's does, and the sheet fills the window.
+    until(
+        &tab,
+        "(function(){ var s = document.querySelector('.review-sheet').getBoundingClientRect(); return Math.abs(s.bottom - innerHeight) <= 1 && s.top <= 1; })()",
+        "the sheet at the window's foot again, no field having the focus",
+        Duration::from_secs(5),
+        "JSON.stringify(document.querySelector('.review-sheet').getBoundingClientRect())",
+    );
+    let (mut notes, mut dirs) = (String::new(), vec![repo.join(".mdrev")]);
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if f.path().is_dir() {
+                dirs.push(f.path());
+            } else {
+                notes += &std::fs::read_to_string(f.path()).unwrap_or_default();
+            }
+        }
+    }
+    assert_eq!(
+        notes.matches("ferry moved").count(),
+        1,
+        "the note filed once: {notes}"
+    );
+}
+
 /// The review of 491330b6 (#s627): a pinch while the reader types on a phone reader. iOS lifts the
 /// page by scrolling it (here 120px, the document made taller so it can) and the ride moves the view
 /// back over the scroll; a pinch makes the ride let go, so the view sits 120px up until the scale is 1

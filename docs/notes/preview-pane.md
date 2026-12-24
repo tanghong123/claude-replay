@@ -146,5 +146,10 @@ or come before shared review is set up, `a_phone_offers_review_with_others_only_
 (`preview.js`) mounts the document with `mountMarkdown(…, {review: true})` in `.review-sheet` over the
 whole app (z 95: above the drawer, below the toasts), and its 44px close control unmounts it — no
 navigation, so the transcript's offset is unchanged (`a_phone_reviews_in_a_full_screen_sheet_and_…`).
+When the focus leaves its fields, or comes to something that is no field, the sheet fits again in the
+next frame, never at once (#s1253): a tap on Save takes the focus at its mousedown, and a sheet grown
+back before the mouseup clamped a document scrolled to its end, moved the note's card from under the
+finger, and Save got no click (`a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap`, and
+`…_on_one_tap_that_focuses_save` for Chrome on Android, which focuses the button it presses).
 The mount element is a flex ITEM with a height, never a flex container: as one it squeezed mdrev into
 a shrink-to-fit column, which the case now catches by hit-testing the heading.
