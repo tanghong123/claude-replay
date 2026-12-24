@@ -3759,6 +3759,76 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         away,
         "the pane left where the reader scrolled it while typing"
     );
+    // A pinch, the note scrolled out of view: nothing moves while the page is zoomed, and back at a scale
+    // of 1 the note is brought into view once, as in the review sheet. The reader is by the document's
+    // start, clear of its end, where the pane at its whole height clamps their place (the step after).
+    let place = || -> (i64, i64) {
+        let v = eval(
+            &tab,
+            &format!("(function(){{ var sc = {scroller}; return JSON.stringify([Math.round(sc.scrollTop), Math.round(sc.scrollHeight - sc.clientHeight)]); }})()"),
+        );
+        let v: Vec<i64> = serde_json::from_str(v.as_str().unwrap_or("[]")).unwrap();
+        (v[0], v[1])
+    };
+    let pinch_in = "(function(){ Object.defineProperty(visualViewport, 'scale', { configurable: true, get: function () { return 1.6; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()";
+    let pinch_out = "(function(){ delete visualViewport.scale; visualViewport.dispatchEvent(new Event('resize')); return visualViewport.scale === 1; })()";
+    let kb = eval(&tab, "window.__kb").as_i64().unwrap();
+    eval(
+        &tab,
+        &format!("(function(){{ {scroller}.scrollTop = 20; return true; }})()"),
+    );
+    let (away, end) = place();
+    assert!(
+        away == 20 && away + kb + 40 <= end && eval(&tab, &visible) == false,
+        "scrolled to {away} of {end}, clear of the clamp, the note out of view: {}",
+        eval(&tab, &geometry)
+    );
+    assert_eq!(eval(&tab, pinch_in), true, "a pinch in");
+    eval(&tab, harness::TWO_FRAMES);
+    assert_eq!(
+        place().0,
+        away,
+        "the pane left where the reader scrolled it while the page is zoomed"
+    );
+    assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
+    until(
+        &tab,
+        &visible,
+        "the note brought into view once, back at a scale of 1",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // The reader at the document's end: the raise comes off while the page is zoomed, so the end moves up by
+    // it and takes them along, by that and no more, and back at a scale of 1 the note is above the keyboard
+    // again.
+    eval(
+        &tab,
+        &format!(
+            "(function(){{ var sc = {scroller}; sc.scrollTop = sc.scrollHeight; return true; }})()"
+        ),
+    );
+    eval(&tab, harness::TWO_FRAMES);
+    let at_end = place().0;
+    assert_eq!(
+        eval(&tab, pinch_in),
+        true,
+        "a pinch in at the document's end"
+    );
+    eval(&tab, harness::TWO_FRAMES);
+    let clamped = place().0;
+    assert!(
+        (at_end - clamped - (kb - edge)).abs() <= 1,
+        "the reader moved by the raise alone, {}px: {at_end} to {clamped}",
+        kb - edge
+    );
+    assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
+    until(
+        &tab,
+        &visible,
+        "the note above the keyboard again after a pinch at the document's end",
+        Duration::from_secs(5),
+        &geometry,
+    );
     // The keyboard put away: the document fills the pane again, and nothing of the fit is left on it.
     eval(
         &tab,
