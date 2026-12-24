@@ -33,8 +33,12 @@ screen). A wait the derivation OBSERVED (a pending question or plan, the client'
 stands whatever herdr says, so a dialog herdr's rules miss never hides a session that needs a
 person; `unknown`, no entry, or another session named there leaves the derivation alone. herdr is
 asked on a clock of its own (`HerdrReader`: one asker thread per server, an `agent list` every 2 s
-while a tick has wanted that server in the last 30 s, an answer standing for 10 s), so a tick never
-waits on herdr and an answer is never a page poll old; an answer asked BEFORE the transcript's last
+while a tick has looked in the last 30 s and every 4 s for an hour after, an answer standing for
+10 s), so a tick never waits on herdr and an answer is never a page poll old. The hour is for a
+program that reads the list every couple of minutes with no page open: at 30 s the asker was gone
+by its next read, and a session herdr read working showed as stalled until someone opened the page
+(#s1266). A stall or an inferred permission wait is not published before herdr's first word on a
+server the monitor has just met; an ask that failed counts as one. Also, an answer asked BEFORE the transcript's last
 write is not used, since the newer evidence wins (a question answered, a prompt submitted after
 herdr looked). A wait herdr saw publishes at once, and the row's `stateSource` says `herdr` or
 `derived`. The app shell's session filter (a glyph in the sidebar's head-actions row,

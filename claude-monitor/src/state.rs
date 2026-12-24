@@ -219,6 +219,20 @@ impl StateTracker {
                     .map(|p| (p.status.clone(), p.focused)),
                 _ => None,
             };
+            // #s1266: the monitor has only just met this pane's server, and herdr has not said
+            // its first word yet.
+            let herdr_unheard = match (&f.pane, f.pid) {
+                (
+                    Some(crate::index::PaneAddr::Herdr {
+                        socket: Some(socket),
+                        ..
+                    }),
+                    Some(_),
+                ) if !f.parked && matches!(herdr_answers.get(socket), Some(None)) => {
+                    self.herdr.first_ask_out(socket)
+                }
+                _ => false,
+            };
             let (herdr_status, herdr_focused) = match herdr_status {
                 Some((status, focused)) => (Some(status), focused),
                 None => (None, false),
@@ -327,10 +341,17 @@ impl StateTracker {
                 .published
                 .as_ref()
                 .is_some_and(|(p, _)| p.state == verdict.state);
+            // #s1266: a stall, or a permission nobody saw asked for, is a guess that the agent is
+            // not at work, and herdr is about to say whether it is. Until its first word on this
+            // server the guess is neither published nor staged; an ask that failed is a word too,
+            // so a herdr that does not answer holds nothing back.
+            let guess = herdr_unheard
+                && (verdict.reason == StateReason::Stalled
+                    || verdict.confidence == claude_replay_core::state::Confidence::Inferred);
             let stable = staged
                 .candidate
                 .is_some_and(|c| c == key || (!same_state && c.0 == verdict.state));
-            if differs && (immediate || stable) {
+            if differs && !guess && (immediate || stable) {
                 // A first sighting that is merely idle·exited is bookkeeping, not news:
                 // publishing hundreds of them on every monitor restart would bury the
                 // signal consumers subscribe for.
@@ -389,7 +410,9 @@ impl StateTracker {
                     _ => None,
                 };
             }
-            staged.candidate = Some(key);
+            if !guess {
+                staged.candidate = Some(key);
+            }
 
             if let Some((p, since)) = &staged.published {
                 snapshot.push(serde_json::json!({
@@ -461,15 +484,29 @@ impl StateTracker {
     }
 }
 
-/// How often herdr is asked while a session sits in one of its panes.
+/// How often herdr is asked while a session sits in one of its panes and a tick looked within
+/// `HERDR_LOOKED`.
 const HERDR_ASK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How recently a tick must have looked for herdr to be asked at the full pace: a page polls
+/// every few seconds.
+const HERDR_LOOKED: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How many times slower herdr is asked after that. Twice `HERDR_ASK` and the longest ask
+/// (`HERDR_STEP`) together stay inside `HERDR_FRESH`, so the answer a rare look meets stands.
+const HERDR_SLOWER: u32 = 2;
 
 /// How long herdr's last answer stands. A server that stopped answering (gone, hung, its socket
 /// no longer this user's) leaves its sessions to the derivation after this.
 const HERDR_FRESH: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// How long a server is still asked after the last tick that wanted it (no page is polling).
-const HERDR_WANTED: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a server is still asked after the last tick that wanted it. A tick runs only when
+/// something reads the list, and with no page open that may be a program that reads it every
+/// couple of minutes. At 30 s (#s1266) the asker had gone by the next such read, every tick met
+/// the server anew with no answer, and a session herdr read working showed as stalled for as long
+/// as no page was open. An ask costs about 7 ms of CPU (denali, 2026-12-24, herdr 0.9.5), so the
+/// slower pace is about 0.2% of one core.
+const HERDR_WANTED: std::time::Duration = std::time::Duration::from_secs(3600);
 
 type HerdrRead = dyn Fn(&str) -> anyhow::Result<Vec<crate::control::HerdrPane>> + Send + Sync;
 
@@ -484,7 +521,8 @@ pub(crate) struct HerdrAnswer {
 }
 
 /// herdr's word on its panes' agents (#s238): one `herdr agent list` per server every
-/// `HERDR_ASK`, on a thread of its own while a tick has wanted that server within `HERDR_WANTED`.
+/// `HERDR_ASK`, on a thread of its own while a tick has wanted that server within `HERDR_WANTED`,
+/// `HERDR_SLOWER` times slower once none has within `HERDR_LOOKED`.
 /// The scan holds the state lock and a herdr step may take seconds (`HERDR_STEP`), so a tick
 /// never asks: it takes the last answer while it is fresh, and the first tick that meets a server
 /// has none yet and derives as before. One asker per server, and it alone forgets its server,
@@ -503,6 +541,8 @@ struct HerdrServer {
     /// The asker thread serving it, 0 for none.
     asker: u64,
     wanted: Option<Instant>,
+    /// An ask has ended, well or not, since the monitor met the server (#s1266).
+    asked: bool,
     answer: Option<HerdrAnswer>,
 }
 
@@ -564,6 +604,7 @@ impl HerdrReader {
                         let Some(server) = all.get_mut(&socket).filter(|s| s.asker == id) else {
                             return;
                         };
+                        server.asked = true;
                         if let Ok(panes) = answer {
                             server.answer = Some(HerdrAnswer {
                                 asked_at,
@@ -571,11 +612,13 @@ impl HerdrReader {
                                 panes,
                             });
                         }
-                        if server.wanted.is_none_or(|w| w.elapsed() > wanted_for) {
+                        let unread = server.wanted.map(|w| w.elapsed());
+                        if unread.is_none_or(|t| t > wanted_for) {
                             return;
                         }
                         drop(all);
-                        std::thread::sleep(every);
+                        let looked = unread.is_some_and(|t| t <= HERDR_LOOKED);
+                        std::thread::sleep(if looked { every } else { every * HERDR_SLOWER });
                     }
                 });
             if spawned.is_err() {
@@ -587,6 +630,15 @@ impl HerdrReader {
             .as_ref()
             .filter(|a| a.got.elapsed() <= self.fresh)
             .cloned()
+    }
+
+    /// Whether the first ask of this server is still out: herdr has neither answered nor failed
+    /// to since the monitor met it (#s1266). `HERDR_STEP` bounds it.
+    fn first_ask_out(&self, socket: &str) -> bool {
+        let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
+        servers
+            .get(socket)
+            .is_some_and(|s| s.asker != 0 && !s.asked)
     }
 }
 
@@ -2296,6 +2348,221 @@ mod tests {
             now_is(&tr, "plain"),
             (AgentState::Wait, StateReason::Permission, true),
             "as does a dialog in a pane that is not parked"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A session whose turn never ended, with no call pending, an hour quiet: by its transcript
+    /// alone a stall (#s1266).
+    fn silent_world(tag: &str) -> (PathBuf, RowFacts) {
+        let (root, t) = herdr_world(tag);
+        std::fs::write(&t, concat!(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"count the terns"}]},"timestamp":"2026-12-24T17:00:00Z"}"#, "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":null,"content":[{"type":"text","text":"Counting."}]},"timestamp":"2026-12-24T17:00:05Z"}"#, "\n",
+        )).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&t)
+            .unwrap()
+            .set_modified(SystemTime::now() - std::time::Duration::from_secs(3_600))
+            .unwrap();
+        let row = RowFacts {
+            quiet_secs: 3_600,
+            ..in_pane("s1", &t, "w1:p1")
+        };
+        (root, row)
+    }
+
+    /// Wait until `ok`, for a test that waits on the asker's thread.
+    fn until(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "still waiting until {what}");
+            std::thread::sleep(ms(5));
+        }
+    }
+
+    /// #s1266: with no page open the list may be read only every couple of minutes (denali on
+    /// 2026-12-24: 133 s apart). herdr is still asked between two such reads, so each of them
+    /// finds its word and a session herdr reads working never shows as stalled.
+    #[test]
+    fn a_session_herdr_reads_working_stays_busy_between_rare_reads() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let (root, row) = silent_world("herdr-rare");
+        let rows = [row];
+        let asks = Arc::new(AtomicUsize::new(0));
+        let a = asks.clone();
+        let mut tr = StateTracker {
+            herdr: HerdrReader::timed(
+                Arc::new(move |_: &str| {
+                    a.fetch_add(1, SeqCst);
+                    Ok(vec![pane("w1:p1", "s1", "working")])
+                }),
+                ms(20),
+                HERDR_FRESH,
+                HERDR_WANTED,
+            ),
+            ..StateTracker::default()
+        };
+        assert!(heard(&tr.herdr, "/s/herdr.sock", |_| true).is_some());
+        tr.tick(&root, &rows);
+        tr.tick(&root, &rows);
+        let busy = (AgentState::Busy, StateReason::Thinking, true);
+        assert_eq!(now_is(&tr, "s1"), busy);
+        for read in 1..=4 {
+            // The last read is made 133 s old, and the asker goes round on that at least once.
+            if let Some(s) = tr.herdr.servers.lock().unwrap().get_mut("/s/herdr.sock") {
+                s.wanted = Instant::now().checked_sub(std::time::Duration::from_secs(133));
+            }
+            let before = asks.load(SeqCst);
+            until("the asker goes round, or has gone", || {
+                asks.load(SeqCst) >= before + 3 || tr.herdr.servers.lock().unwrap().is_empty()
+            });
+            tr.tick(&root, &rows);
+            assert_eq!(now_is(&tr, "s1"), busy, "read {read}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1266: a monitor that has just started has no word from herdr until the first ask ends, and
+    /// on a busy Mac that may be after a few reads. Until then a stall, or a permission nobody saw
+    /// asked for, is not published: what herdr then says is.
+    #[test]
+    fn a_restarted_monitor_publishes_no_guess_before_herdrs_first_word() {
+        let (root, silent) = silent_world("herdr-first");
+        let asking = root.join("s2.jsonl");
+        std::fs::write(&asking, concat!(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"count the terns"}]},"timestamp":"2026-12-24T17:00:00Z"}"#, "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"make"}}]},"timestamp":"2026-12-24T17:00:05Z"}"#, "\n",
+        )).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&asking)
+            .unwrap()
+            .set_modified(SystemTime::now() - std::time::Duration::from_secs(120))
+            .unwrap();
+        let rows = [
+            silent,
+            RowFacts {
+                quiet_secs: 120,
+                ..in_pane("s2", &asking, "w1:p2")
+            },
+        ];
+        // What the transcripts say with no herdr to ask.
+        let mut alone = StateTracker::default();
+        let bare: Vec<RowFacts> = rows
+            .iter()
+            .map(|r| RowFacts {
+                pane: None,
+                ..facts(&r.sid, &r.path, r.pid, r.quiet_secs)
+            })
+            .collect();
+        alone.tick(&root, &bare);
+        alone.tick(&root, &bare);
+        let stalled = (AgentState::Idle, StateReason::Stalled, false);
+        let guessed = (AgentState::Wait, StateReason::Permission, false);
+        assert_eq!(now_is(&alone, "s1"), stalled);
+        assert_eq!(now_is(&alone, "s2"), guessed);
+
+        for answers in [true, false] {
+            let (go, gate) = std::sync::mpsc::channel::<()>();
+            let gate = Mutex::new(gate);
+            let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let a = asks.clone();
+            let mut tr = StateTracker {
+                herdr: HerdrReader::timed(
+                    Arc::new(move |_: &str| {
+                        if a.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                            // The first ask is out until the test lets it end.
+                            let _ = gate.lock().unwrap().recv();
+                        }
+                        if !answers {
+                            anyhow::bail!("herdr did not answer");
+                        }
+                        Ok(vec![
+                            pane("w1:p1", "s1", "working"),
+                            pane("w1:p2", "s2", "working"),
+                        ])
+                    }),
+                    ms(20),
+                    HERDR_FRESH,
+                    HERDR_WANTED,
+                ),
+                ..StateTracker::default()
+            };
+            for read in 1..=4 {
+                tr.tick(&root, &rows);
+                for sid in ["s1", "s2"] {
+                    assert!(
+                        tr.current(sid).is_none(),
+                        "{sid}, read {read}, herdr not heard yet: {:?}",
+                        tr.current(sid)
+                    );
+                }
+            }
+            go.send(()).unwrap();
+            until("the first ask has ended", || {
+                asks.load(std::sync::atomic::Ordering::SeqCst) >= 2
+            });
+            tr.tick(&root, &rows);
+            tr.tick(&root, &rows);
+            if answers {
+                assert_eq!(
+                    now_is(&tr, "s1"),
+                    (AgentState::Busy, StateReason::Thinking, true)
+                );
+                assert_eq!(
+                    now_is(&tr, "s2"),
+                    (AgentState::Busy, StateReason::Tool, true)
+                );
+            } else {
+                // A herdr that does not answer holds nothing back.
+                assert_eq!(now_is(&tr, "s1"), stalled);
+                assert_eq!(now_is(&tr, "s2"), guessed);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The other side of #s1266: herdr's word stands only while herdr goes on answering. Once its
+    /// last answer has aged out the transcript decides again, so a herdr that is gone keeps no
+    /// session busy.
+    #[test]
+    fn a_herdr_that_stops_answering_leaves_a_silent_session_stalled() {
+        let (root, row) = silent_world("herdr-gone");
+        let rows = [row];
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let g = gone.clone();
+        let mut tr = StateTracker {
+            herdr: HerdrReader::timed(
+                Arc::new(move |_: &str| {
+                    if g.load(std::sync::atomic::Ordering::SeqCst) {
+                        anyhow::bail!("herdr did not answer");
+                    }
+                    Ok(vec![pane("w1:p1", "s1", "working")])
+                }),
+                ms(20),
+                ms(1500),
+                HERDR_WANTED,
+            ),
+            ..StateTracker::default()
+        };
+        assert!(heard(&tr.herdr, "/s/herdr.sock", |_| true).is_some());
+        tr.tick(&root, &rows);
+        tr.tick(&root, &rows);
+        assert_eq!(
+            now_is(&tr, "s1"),
+            (AgentState::Busy, StateReason::Thinking, true)
+        );
+        gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        until("the last answer has aged out", || {
+            tr.herdr.answer("/s/herdr.sock").is_none()
+        });
+        tr.tick(&root, &rows);
+        tr.tick(&root, &rows);
+        assert_eq!(
+            now_is(&tr, "s1"),
+            (AgentState::Idle, StateReason::Stalled, false)
         );
         let _ = std::fs::remove_dir_all(&root);
     }
