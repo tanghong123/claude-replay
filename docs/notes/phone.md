@@ -140,7 +140,12 @@ every width (below). A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
 1400px window, one letter per line. So does that of a name of 18 to 24 characters, whether the call failed (#s1242) or not
 (#s1246), and a background command's description (#s1228): "Background
-command" and its pill left it 71px on a phone held sideways. A send of several files does the same, with Open all
+command" and its pill left it 71px on a phone held sideways. Under a name of 8 to 17 characters
+(`data-title="short"`, or `"near"` from 13, written only while the target is in full) it has that row only where the
+call's own row is too narrow for the name, the state and 110px of target (#s1264): a container query with one width for
+a failure's word with chips, one for any other state, and narrower ones for a view of 620px or less, which draws no
+state but "blocked" and "declined". Beside the open pane such a name left it 8px or none.
+`app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable` holds it at every width. A send of several files does the same, with Open all
 on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
 beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
 target, then the state down to a failure's word, never the button, which goes under them with the target in a
