@@ -22424,6 +22424,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
       fault('the state is past the row', pill.right > box.right || pill.left < box.left);
       fault('the state is off the name\'s line', (pill.top + pill.bottom) / 2 < name.top || (pill.top + pill.bottom) / 2 > name.bottom);
       fault('the state is too narrow to see', pill.width < 20);
+      fault('the state ends short of the row', pill.right < box.right - parseFloat(getComputedStyle(h).paddingRight) - 1.5);
       if (word) {
         var walk = document.createTreeWalker(s, 4), seen = false;
         while (walk.nextNode()) { var i = walk.currentNode.data.indexOf(word); if (i < 0) continue; var r = document.createRange(); r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + word.length); r = r.getBoundingClientRect();
@@ -22436,7 +22437,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
   };
   var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool; })[0]; };
   var plant = function (target) {
-    var ends = [['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '120 lines', '12m 3s'], ['', '2 lines']];
+    var ends = [['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
     var ids = [], calls = function (where) { var all = [];
       ['TaskGet', 'WebFetch', 'NotebookEdit', 'garden_count_nest'].forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) {
         var id = ['lab', where, tool, i, waited].join('-'); ids.push(id);
@@ -22582,7 +22583,7 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
         for row in own.iter().filter(|r| {
             r["row"]
                 .as_str()
-                .is_some_and(|n| n.contains("14s") || n.contains("120 lines"))
+                .is_some_and(|n| n.contains("14s") || n.contains("1,200 lines"))
         }) {
             eprintln!("s1264 {view}: {row}");
         }
@@ -22656,7 +22657,7 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The two pressed calls of the case above, as PNGs in both themes.
+/// The two pressed calls of the case above, as PNGs in both themes, each with its name clear of the headings that stick.
 fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str) {
     use headless_chrome::protocol::cdp::Page;
     let Some(dir) = std::env::var_os("CR_FULL_TARGET_SCREENSHOTS") else {
@@ -22667,7 +22668,7 @@ fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str) {
     for theme in ["light", "dark"] {
         eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
         for tool in ["garden_count_nest", "mcp__garden__list"] {
-            eval(tab, &format!("(function(){{ var r = __lab.real('{tool}'); if (r) r.scrollIntoView({{ block: r.getBoundingClientRect().height > 200 ? 'start' : 'center' }}); return 1; }})()"));
+            eval(tab, &format!("(function(){{ var r = __lab.real('{tool}'); if (r) {{ r.scrollIntoView({{ block: 'start' }}); document.querySelector('.transcript').scrollTop -= 90; }} return 1; }})()"));
             settle();
             let png = tab
                 .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
