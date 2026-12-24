@@ -2,7 +2,7 @@
 
 `gate.sh` builds the working tree, renders a fixed fixture set (text dumps, single-file
 HTML, bundles) and diffs it against a known-good `BASE`, printing
-`BYTE-IDENTICAL: PASS/FAIL`. Every change is gated on PASS (alongside
+`BYTE-IDENTICAL: PASS/FAIL` and exiting 0 on PASS alone. Every change is gated on PASS (alongside
 `cargo fmt --check` / `clippy` / `cargo test`).
 
 - **Scripts** live here (in git). **Data** — `BASE/`, `NOW/`, and the frozen inputs —
