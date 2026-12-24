@@ -1560,9 +1560,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    stacks with them, their box no wider than the widest (#s827), and the target has the rest. A tally keeps to one line
    while the target can give way, then breaks between its words; any other badge breaks only in a row of 285px or less,
    which may not hold the widest whole. What a badge may do is asked of the box they stand in, and they inherit it: a `:has()`
-   before a bare `span` restyles every span of the page (#s1239). Beside the open pane on a phone held sideways the
-   badges keep #s1239's layout, which goes by their whole width and ends one in an ellipsis; only the tally, which has
-   none, breaks there. */
+   before a bare `span` restyles every span of the page (#s1239). Beside the open pane on a phone held sideways,
+   badges with no tally ahead of them keep #s1239's layout, which goes by their whole width and ends one in an
+   ellipsis; a tally, and the badges beside it, follow the rules here. A Thinking run's state is a word that is never
+   drawn (`reasoning`), so in such a row it holds no room either. */
 .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
 @container run-row (max-width:380px){
   #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
@@ -1573,6 +1574,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
+  #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
 }
 @container run-row (max-width:285px){
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}

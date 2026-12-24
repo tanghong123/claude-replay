@@ -151,8 +151,10 @@ A run's heading with an arrows button keeps its badges clear of the arrows (#s12
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
 breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
-narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There #s1239's
-layout stands, and only the count of failed calls breaks.
+narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges
+with no count of failed calls ahead of them keep #s1239's layout, which ends one in an ellipsis; a count, and the
+badges beside it, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a row it
+holds no room.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
