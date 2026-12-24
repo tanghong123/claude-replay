@@ -44,7 +44,7 @@ export const indexState = {
   // #s387: each arranged section's own order and grouping (the reader's, beside the app's), keyed
   // `L:<source>:<section id>` — the reader's, never the app's — remembered like the arrangement.
   sectionViews: json("am-prod-section-views", {}),
-  // #s561 (Hong: "a check box to group agents by machine"): a list over several machines arranged
+  // #s561 (the owner: "a check box to group agents by machine"): a list over several machines arranged
   // machine first, a head per machine holding its own tree. Remembered like the arrangement; it
   // changes nothing while the list holds one machine.
   byMachine: localStorage.getItem("am-prod-by-machine") === "1",

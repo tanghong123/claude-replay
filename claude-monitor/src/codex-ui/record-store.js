@@ -23,7 +23,7 @@ export const HEAD_PIECE_BYTES = 1024 * 1024;
 export const SPAN_BYTES = 256 * 1024;
 
 /** How much of the head a page reading it turn by turn keeps, in bytes of the log (#s285,
- *  design/slow-links.md §6.6; Hong on #s290: "Read up to about 16 MB, then only what I visit"). The
+ *  design/slow-links.md §6.6; the owner on #s290: "Read up to about 16 MB, then only what I visit"). The
  *  rest behind the reader is read in the background until the turns read hold this much; after that
  *  only what the reader visits or a jump names is read, and the turns farthest from the reader are let
  *  go as they move (`drop`). A head smaller than this is read whole, as before. The largest logs
@@ -34,7 +34,7 @@ export const KEEP_BYTES = 16 * 1024 * 1024;
  *  brings no whole record) before the page starts the session over. A network drop is never
  *  counted: a phone out of signal keeps what it has and tries again every few seconds, however
  *  long. A drop costs the record in flight, so a record larger than what the link carries between
- *  drops would never finish; the largest record measured across hong-devserver's sessions was
+ *  drops would never finish; the largest record measured across one machine's sessions was
  *  682 KB, against drops 3 MB or more apart. */
 const HEAD_REFUSALS = 12;
 
@@ -142,7 +142,7 @@ export class RecordStore {
     // generation, so a pull in flight when a head read or the turn index met a 409 came back to a
     // fresh cursor and an empty store, and was applied there as a resync: with the open turn's
     // provisional zone going on from `provisional_from` above 0, its truncate LENGTHENED the empty
-    // array to that index, and the empty slots threw at `record.head` in the view, as Hong saw in
+    // array to that index, and the empty slots threw at `record.head` in the view, as the owner saw in
     // the app. A reply to a cursor the store no longer holds is dropped; the next pull asks again.
     const asked = this.cursor;
     const stale = () => generation !== this.generation || this.cursor !== asked;

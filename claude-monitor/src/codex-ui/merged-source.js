@@ -1,4 +1,4 @@
-// The merged source (#s541, design/monitor-hub.md D6; Hong's choice on #s539: "build the merge into
+// The merged source (#s541, design/monitor-hub.md D6; the owner's choice on #s539: "build the merge into
 // the kit (each part its own server, a machine label and stale heads on rows)"). ONE server, answered
 // in the page, over the session lists of several machines, each read through that machine's own
 // backend handle. A host that lists the sessions of more than one machine (the native app, over

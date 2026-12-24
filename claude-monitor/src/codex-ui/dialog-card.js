@@ -1,4 +1,4 @@
-// #s298 (Hong chose Way 1 on #s299): the dialog a live Claude session holds in its herdr pane — a
+// #s298 (the owner chose Way 1 on #s299): the dialog a live Claude session holds in its herdr pane — a
 // question, a permission prompt, a plan's approval — read off the pane (/api/dialog) and shown in
 // the compose box above its field, the box being the session's foot on a desktop and on a phone.
 // A tap answers it (/api/answer): the server reads the pane again, refuses a dialog that is not

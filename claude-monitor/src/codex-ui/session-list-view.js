@@ -70,7 +70,7 @@ export const MOUNT_OPTIONS = Object.freeze([
  *    another app's arrangement (`/api/layout`) and its hides and restores (`/api/ignore`). Left out,
  *    the list reads the page's handle, which `useBackend` and the view's own `backend` option set,
  *    as it always has. Given, neither moves it: a list over one server beside a view on another
- *    (#s540, Hong's choice on #s539: each part keeps its own server).
+ *    (#s540, the owner's choice on #s539: each part keeps its own server).
  *  - `keyboard`: "engaged" (the default) or "page", as `KEYBOARD_MODES` says. Engaged, the list
  *    answers its keys (the next and the previous session, ↓ and ↑) only while a row of its own has the
  *    focus, and leaves every other key to the page. "page" is the app's mode: the list binds no list
@@ -541,7 +541,7 @@ function treeAction(target, kind) {
 }
 
 /** #s940: a head's mark for the sessions under it that need a person (`needsYou`: `rows` are the rows
- *  it groups as the list shows them). Since #s1015 it is a red dot, not a pill of words (Hong: "I
+ *  it groups as the list shows them). Since #s1015 it is a red dot, not a pill of words (the owner: "I
  *  don't think we need a verbose xx needs you badge, I am thinking just showing a red-dot on the
  *  parent folders (the agent name, and the folder)"). The words stay its name and its hover title,
  *  so a screen reader, a pointer and a voice user still hear how many. Where the session filter
@@ -570,7 +570,7 @@ function machineState(key) {
   return indexState.machines.find(entry => entry.machine === key) || { machine: key, label: key, state: "live", since: null, error: null };
 }
 /** The name a machine goes by in the list: its label, cut to the host name's first label where that
- *  keeps it apart from the list's other machines (#s561, Hong: "limit to the first dot component
+ *  keeps it apart from the list's other machines (#s561, the owner: "limit to the first dot component
  *  maybe"; `machineShortLabel`). */
 const machineName = entry => machineShortLabel(entry.label, indexState.machines.map(other => other.label));
 /** A machine and how it answers; `name` gives the whole label instead, for a title. */
@@ -979,7 +979,7 @@ if (shows("arrangements")) sheetParts.push(`<div class="scope-menu-head"><strong
 <button class="scope-option" type="button" role="radio" aria-checked="false" data-arrange="flat" data-flat title="One list, most recent activity first, without the agent and project groups: each session names its project and agent"><span class="scope-check"></span><span>One list by activity</span></button>
 ${ARRANGE_SOURCES.map(key => `<button class="scope-option arrange-app" type="button" role="radio" aria-checked="false" data-arrange="${key}" title="${escapeText(`The sessions ${ARRANGE_LABELS[key]} shows, in its sections and order, following it as it changes; everything else under “Not in ${ARRANGE_LABELS[key]}”`)}"><span class="scope-check"></span><span class="arrange-text"><span>Like ${escapeText(ARRANGE_LABELS[key])}</span><small class="arrange-note" data-arrange-note="${key}"></small></span></button>`).join("")}
 </div>`);
-// #s561 (Hong: "extend the filter menu to have another check box to group agents by machine (right
+// #s561 (the owner: "extend the filter menu to have another check box to group agents by machine (right
 // above include idle)"): Group by machine, after the states and before Include hidden, drawn with the
 // states and shown while the list holds more than one machine (`paintMachinePart`, at the mount, as
 // the sheet opens and at each draw: the markup does not hide it, so a list of one machine that showed

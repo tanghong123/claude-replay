@@ -1,4 +1,4 @@
-// A relayed message from the person, verified (#s272): Hong's DingTalk messages, dashboard replies
+// A relayed message from the person, verified (#s272): the owner's DingTalk messages, dashboard replies
 // and card taps, which aries-inbox types into the Aries session. The record is the person's turn
 // (`kind: "user"`, their words in its body) with an `inbox` object beside it: who sent it, where
 // from, what kind, when, what it is about, a relay's agent and task, what it replies to (`reply_to`)

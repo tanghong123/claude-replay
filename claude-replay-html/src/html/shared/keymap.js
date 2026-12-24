@@ -11,7 +11,7 @@
 // a text field — typing is typing — nor inside a guest the page mounted (`inGuest`, #270), nor
 // with a platform modifier held (⌘K stays the shell's own).
 //
-// A `command` binding is the one exception (#s509, Hong's ruling on #s508: "⌘F opens the session's
+// A `command` binding is the one exception (#s509, the owner's ruling on #s508: "⌘F opens the session's
 // own search (a second ⌘F goes to the browser)"). It is pressed WITH the platform's command key
 // (`COMMAND_KEY`: ⌘ on macOS and iPadOS, Ctrl elsewhere, the key the browser's own find answers
 // to) and nothing else held, and it fires from a text field only inside an element the page marks

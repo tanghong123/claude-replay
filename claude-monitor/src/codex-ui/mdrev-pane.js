@@ -73,7 +73,7 @@ async function servedVersion(handle) {
  *  #s352: a page outlives the monitor that served it. The monitor serves only the release pinned
  *  into it, so after an upgrade that moved the pin (its LaunchAgent restarts it onto the new build)
  *  a page loaded before it asks for a bundle the monitor answers 404, and the pane fell back to its
- *  plain text: Hong saw a Markdown file as raw source. So a failed load asks the monitor which
+ *  plain text: the owner saw a Markdown file as raw source. So a failed load asks the monitor which
  *  version it serves and, when that is another, loads that one. An older shell with a newer bundle
  *  is the safe way round: what the host passes is mdrev's embedding contract, and the bundle then
  *  talks to the routes of the monitor that shipped it. A host that carries its own bundle (`assets`,
@@ -253,7 +253,7 @@ export async function mountMarkdown(el, item, { review = false } = {}) {
   };
 }
 
-/** Whether `handle`'s server offers shared review (#s733, Hong on #s732: the phone's Review control
+/** Whether `handle`'s server offers shared review (#s733, the owner on #s732: the phone's Review control
  *  is "hidden where shared review is not set up"): its review prefix answers a document's review
  *  state, where a monitor with no mdrev viewer key answers 404, its prefix then being the pane's own
  *  (#s6, #s10). Anything but a 404 counts as offered, so the sheet itself says what went wrong. Only

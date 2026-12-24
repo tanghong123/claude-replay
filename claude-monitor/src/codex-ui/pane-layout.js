@@ -314,7 +314,7 @@ export function mountPaneLayout(element, { signal, onChange, inputs, onArrange, 
   // #s887: the toggle glides the pane's column, and the pane's head and body keep the open column's
   // width through the glide (`pl-sliding`, the width in `--pl-slide-width`), so the column clips them
   // as it narrows or widens and the pane slides out and in. Laid out at every width the glide passed,
-  // the document was drawn squeezed into an ever narrower column before it went (Hong on the Mac app,
+  // the document was drawn squeezed into an ever narrower column before it went (the owner on the Mac app,
   // 2026-12-06: "it first narrows the pane to a very small one, and then closed it"; measured: mdrev's
   // toolbar wrapped from 46px to 100px tall on the way). The width is the arrangement's open column on
   // whichever side of the toggle the pane is open, read from the decisions, never from the page (the
