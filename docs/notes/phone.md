@@ -140,7 +140,12 @@ every width (below). A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
 1400px window, one letter per line. So does that of a name of 18 to 24 characters, whether the call failed (#s1242) or not
 (#s1246), and a background command's description (#s1228): "Background
-command" and its pill left it 71px on a phone held sideways. Beside the open pane there the session has half the
+command" and its pill left it 71px on a phone held sideways. A send of several files does the same, with Open all
+on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
+beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
+target, then the state down to a failure's word, never the button, which goes under them with the target in a
+row of 300px or less.
+`app_shell_a_send_of_several_files_gives_its_full_target_a_row` holds it. Beside the open pane there the session has half the
 screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
 A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".
 `app_shell_a_folded_rows_pill_covers_none_of_its_title` holds it. Something too wide is now cut at the right

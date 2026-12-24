@@ -1481,6 +1481,15 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    or lay over the name, beside the open pane on a phone held sideways. */
 .renderer[data-target="full"]>.renderer-head:has(>.renderer-change)>.renderer-state{justify-self:stretch}
 .renderer[data-target="full"]>.renderer-head>.renderer-change:has(>.sandbox):not(:has(>.hiddenfail,>.failcount)){grid-column:3/-1;flex-wrap:wrap;row-gap:2px}
+/* #s1252: a send of several files has its target in full on a row of its own under the name, at every width, and
+   Open all on the row after it. Between the name, the button and the state it had nothing beside the open pane on a
+   phone held sideways: one letter per line, in a row 730px tall. The state is cut in what the name leaves it, down
+   to a failure's word. */
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr)}
+.renderer[data-target="full"][data-state-word]>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(min-content,1fr)}
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all)>.renderer-target{grid-row:2;grid-column:2/-1}
+.renderer[data-target="full"]>.renderer-head>.renderer-open-all{grid-row:3;grid-column:2/-1}
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all)>.renderer-state{grid-row:1;grid-column:3;max-width:100%}
 /* #s1191: beside a long title (`data-title`, #s1186) the target in full had what the title left, which on a phone
    was nothing: at 390px an 86-character one drew one letter per line, in a head 1,730px tall, and in a 1400px window
    it had 5px. There the target takes a row of its own under the title, the head's whole width, at every width, and
@@ -1546,6 +1555,22 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer>.renderer-head>.renderer-change>span:not(.wait,.failcount){min-width:var(--badge-min,auto);overflow:var(--badge-over,visible);text-overflow:ellipsis}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{min-width:min-content}
+}
+/* #s1252: so is a send's row with Open all, which failed or was declined 26 to 39px past its end there. The button
+   stays whole, and in a row of 300px or less, which can't hold it beside the name and a failure's word, it goes
+   under them, after the target. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all){display:flex}
+  #sessionView .renderer>.renderer-head>.renderer-open-all{flex:none}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:has(>.renderer-open-all)>.renderer-state{min-width:min-content}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"]):has(>.renderer-head>.renderer-open-all){container:send-row/inline-size}
+}
+@container send-row (max-width:300px){
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all){display:grid;grid-template-columns:11px var(--title-col,max-content) minmax(min-content,1fr)}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-state{grid-row:1;grid-column:3;justify-self:end;max-width:100%}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-target{grid-row:2;grid-column:2;contain:inline-size}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head>.renderer-open-all{grid-row:2;grid-column:3}
 }
 /* #s1054: the failed calls a fold hides, counted where the fold shows. A failed call was red on its
    own row only, and a folded run or Agent process hides that row, so a session that read Done gave
