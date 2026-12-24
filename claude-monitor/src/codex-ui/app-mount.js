@@ -1071,8 +1071,10 @@ paintWrite();
 arrangeList();
 mountView();
 /** Whether the view is the phone reader, said again on the page's root (`view-phone`) for the app's own rules
- *  (`APP_ARRANGED` in scripts/session-view-css.mjs): the toast and every input and button of the page, some of
- *  them outside the app's element. The view decides it, so this only copies its class, whenever it changes. */
+ *  (`APP_ARRANGED` in scripts/session-view-css.mjs), the toast, every field of the page and the buttons of the view
+ *  and the app, and for shared-Codex mode's (monitor.css), whose dialogs stand outside both. A `:has()` on the root
+ *  would say it too, and make every text change restyle each button of the page (#s1245, #s1250). The view decides
+ *  it, so this only copies its class, whenever it changes. */
 function sayViewPhone() { page.html().classList.toggle("view-phone", saysPhone(viewRoot.element())); }
 new MutationObserver(sayViewPhone).observe(viewRoot.element(), { attributes: true, attributeFilter: ["class"] });
 /** Mount the session view in its element, with what the app passes it: on the one server, or over

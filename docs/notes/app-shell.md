@@ -48,7 +48,8 @@ the outline (290px), each shown where it fits beside the parts before it, the re
 session and the pane by the share the pane's drag sets (`am-demo-pane-share`, equal until dragged).
 `pane-layout.js` decides it: `arrangeView` for the view from its own box (its rules read the `pl-*`
 classes it sets), `arrangeApp` for the app's list from the window (`#app.app-drawer`, the rail, or
-the list at a width; the app's phone rules read `app-drawer` and the view's `pl-phone`); the app lays
+the list at a width; the app's phone rules read `app-drawer` and `view-phone`,
+the view's `pl-phone` said again on the page's root, #s1245); the app lays
 its list out again at every change of the root's width, also one no `resize` announces (#s593:
 Safari's page zoom on an iPad fires none), and reads a short screen from the phone query's own
 `max-height:500px`, never `innerHeight`, which the iOS app's web view reported 60 to 90 ms late as the
