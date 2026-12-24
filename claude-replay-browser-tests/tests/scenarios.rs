@@ -22396,7 +22396,7 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
 /// A target no phone and no window of these cases shows whole on one line.
 const COUNT_NESTS: &str = "count --every nest in the south garden's plots and compare each with the last season's ringing log, then flag whatever differs by more than two from what the plots' own keepers wrote down in the spring";
 
-/// What [`app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable`] asks of the page. `faults` reads one
+/// What [`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable`] asks of the page. `faults` reads one
 /// row whose target is in full; `real` finds a row by its tool's name; `plant` draws, with the page's own modules, a row
 /// of every name and state, waited or not, by itself and in a run, beside the view's own group; `sweep` gives them all
 /// one width after another.
@@ -22411,15 +22411,16 @@ const FULL_TARGET_LAB: &str = r#"(function () {
     var word = row.dataset.stateWord || '', refused = word === 'blocked' || word === 'declined', faults = [], letters = title.textContent.length;
     var fault = function (says, bad) { if (bad) faults.push(says); };
     var under = target.top >= name.bottom - 1, lines = Math.round(words(q('.renderer-target')).height / 20);
-    fault('the target is a strip', letters > 7 && target.width < 110 && lines > 1);
-    fault('the target is under a short name', letters < 8 && under);
+    fault('the target is a strip', target.width < 110 && lines > 1);
+    var most = narrow ? (refused ? 65 : 0) : q('.renderer-state>.renderer-state-fit') ? 229 : 108;
+    fault('the target is under a name the row can hold it beside', under && box.width - 76 - name.width - most > (letters < 8 ? 150 : 210));
     fault('the target is past the row', target.right > box.right + 1);
     fault('the name is cut or broken', title.scrollWidth > title.clientWidth + 1 || name.height > (box.width < 280 ? 44 : 24));
     fault('a state is drawn or missing', !!pill !== (!narrow || refused));
     fault('the target is over the name', over(target, name));
     if (n && n.querySelector('.add')) return { row: title.textContent + ' with counts', letters: letters, stopped: refused, head: Math.round(box.width), under: under, faults: pill && pill.width > 109 || under ? ['a row with a badge lost the layout it had'] : [] };
-    if (letters > 7) fault('the head is taller than its lines', box.height > lines * 20 + 80);
-    if (pill && letters > 7) {
+    fault('the head is taller than its lines', box.height > lines * 20 + 80);
+    if (pill) {
       fault('the state is over the name', over(pill, name));
       fault('the state is over the target', over(pill, target));
       fault('the state is past the row', pill.right > box.right || pill.left < box.left);
@@ -22440,7 +22441,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
   var plant = function (target) {
     var ends = [['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
     var ids = [], calls = function (where) { var all = [{ t: 'block', id: 'lab-counts-' + where, kind: 'tool', tool: 'NotebookEdit', fold: true, open: 0, body: [{ p: 'text', text: 'ok' }], head: { name: 'NotebookEdit', target: target, chips: [{ c: 'add', x: '+3' }, { x: '1,200 lines' }, { x: '12m 30s' }] } }]; ids.push('lab-counts-' + where);
-      ['TaskGet', 'WebFetch', 'NotebookEdit', 'garden_count_nest'].forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) {
+      ['Bash', 'TaskGet', 'WebFetch', 'NotebookEdit', 'garden_count_nest'].forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) {
         var id = ['lab', where, tool, i, waited].join('-'); ids.push(id);
         all.push({ t: 'block', id: id, kind: 'tool', tool: tool, fold: true, open: 0, body: [{ p: 'text', text: 'ok' }],
           head: { name: tool, target: target, chips: end.slice(1).map(function (x) { return { c: end[0], x: x }; }).concat(waited ? [{ c: 'wait', x: 'waited 12s' }] : []) } }); }); }); });
@@ -22463,16 +22464,17 @@ const FULL_TARGET_LAB: &str = r#"(function () {
 /// #s1264 (the iPhone walk of v1.708.0's landing): a name of 17 characters is one under those whose full target has a
 /// row of its own at every width, and beside a failure's state on a phone held sideways with the pane open it left its
 /// target 8px, one letter a line in a row 1,388px tall; in a run it left none, and the name and the state were out of
-/// sight. The row's own width decides for a name of 8 to 17 characters. Two real calls are pressed until their targets
-/// are in full, one by itself and one in a run; then rows of names of 7, 8, 12 and 17 characters, with every kind of
-/// state, waited or not, by themselves and in a run, are drawn by the page's own modules at the view's width and at
-/// every width a row can have. A target in full is at least 110px wide or on one line, the name and the state are in
-/// sight, and nothing is over anything. A row with a change's counts keeps its own layout. A name of 7 characters keeps its target beside it at every width, and in a wide
-/// window every name does.
+/// sight. "Bash" left 70px there, and none beside a state that also says the exit code. The row's own width decides for
+/// a name of up to 17 characters. Three real calls are pressed until their targets are in full, two by themselves and
+/// one in a run; then rows of names of 4, 7, 8, 12 and 17 characters, with every kind of state, waited or not, by
+/// themselves and in a run, are drawn by the page's own modules at the view's width and at every width a row can have.
+/// A target in full is at least 110px wide or on one line, the name and the state are in sight, and nothing is over
+/// anything. The target is under its name only where the row can't hold the two, the state and 110px: in a wide window
+/// it is beside every name. A row with a change's counts keeps its own layout.
 /// `CR_FULL_TARGET_SCREENSHOTS=<dir>` saves the two calls as PNGs in both themes, for a person to look at.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
+fn app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable() {
     let _serial = serial();
     let base = base("full-target-names-app");
     let stores = Stores::new(&base);
@@ -22487,7 +22489,9 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
     t += &user_at("Count the nests again.", &now_minus(200));
     t += &call("alone", "garden_count_nest", 190);
     t += &assistant_at("That failed, so I list them first.", &now_minus(170));
-    t += &call("nested", "mcp__garden__list", 160);
+    t += &call("short", "Bash", 168);
+    t += &assistant_at("That failed too.", &now_minus(152));
+    t += &call("nested", "mcp__garden__list", 150);
     t += &harness::bash_call_at("ls plots", "ls", &now_minus(140));
     t += &tool_result_text("ls", "north\\nsouth", &now_minus(139));
     t += &assistant_at("The south count needs you.", &now_minus(130));
@@ -22557,12 +22561,12 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
             &format!("(function(){{ window.__lab = {FULL_TARGET_LAB}; return 1; }})()"),
         );
         // One fold at a time, then each call: its output, and its whole target. A press draws the rows again.
-        for _ in 0..12 {
+        for _ in 0..16 {
             let left = eval(
                 tab,
                 "(function(){ \
                    var shut = document.querySelector('.process-surface.closed [data-process-toggle], .renderer.closed[data-renderer-kind=activity]>.renderer-head'); if (shut) { shut.click(); return 1; } \
-                   var row = ['garden_count_nest', 'mcp__garden__list'].map(__lab.real).filter(function (r) { return !r || r.dataset.target !== 'full'; })[0]; \
+                   var row = ['garden_count_nest', 'Bash', 'mcp__garden__list'].map(__lab.real).filter(function (r) { return !r || r.dataset.target !== 'full'; })[0]; \
                    if (row) row.querySelector('.renderer-head').click(); return row ? 1 : 0; })()",
             );
             if left == 0 {
@@ -22572,13 +22576,13 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
         }
         let pressed = harness::probe(
             tab,
-            "['garden_count_nest', 'mcp__garden__list'].map(function (tool) { var r = __lab.real(tool); return r && r.dataset.target === 'full' ? __lab.read(r) : null; })",
+            "['garden_count_nest', 'Bash', 'mcp__garden__list'].map(function (tool) { var r = __lab.real(tool); return r && r.dataset.target === 'full' ? __lab.read(r) : null; })",
         );
         eprintln!("s1264 {view}, pressed: {pressed}");
         full_target_screenshots(tab, view);
         let planted = harness::probe(
             tab,
-            &format!("__lab.sweep({target}, [250, 260, 270, 280, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 410, 430, 440, 460, 480, 500, 520, 540, 560, 570, 590, 610, 640])"),
+            &format!("__lab.sweep({target}, [240, 250, 260, 270, 280, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 410, 430, 440, 460, 480, 500, 520, 540, 560, 570, 590, 610, 640])"),
         );
         let own = planted["own"].as_array().cloned().unwrap_or_default();
         for row in own.iter().filter(|r| {
@@ -22601,15 +22605,19 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
         };
         let pressed = pressed.as_array().cloned().unwrap_or_default();
         check(
-            "the pressed calls, one by itself and one in a run, are whole",
-            pressed.len() == 2
+            "the pressed calls, two by themselves and one in a run, are whole",
+            pressed.len() == 3
                 && faulty(&pressed).is_empty()
-                && pressed[1]["row"]
+                && pressed[2]["row"]
                     .as_str()
                     .is_some_and(|r| r.ends_with("in a run")),
             format!("{pressed:?}"),
         );
-        check("98 rows are drawn", own.len() == 98, own.len().to_string());
+        check(
+            "122 rows are drawn",
+            own.len() == 122,
+            own.len().to_string(),
+        );
         // The drawn rows stand where the pressed ones do, so what they show is what a session's own would.
         check(
             "a drawn row is as wide as the pressed one",
@@ -22623,12 +22631,12 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
         check(
             "every row at the view's own width",
             at_home.is_empty(),
-            format!("{} of 98, first {:?}", at_home.len(), at_home.first()),
+            format!("{} of 122, first {:?}", at_home.len(), at_home.first()),
         );
         let swept = planted["wrong"].as_array().cloned().unwrap_or_default();
         check(
             "every row at every width",
-            planted["tried"] == 98 * 28 && swept.is_empty(),
+            planted["tried"] == 122 * 29 && swept.is_empty(),
             format!(
                 "{} of {}, such as {:?}",
                 swept.len(),
@@ -22658,7 +22666,7 @@ fn app_shell_a_name_of_8_to_17_characters_keeps_its_full_target_readable() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The two pressed calls of the case above, as PNGs in both themes, each with its name clear of the headings that stick.
+/// The three pressed calls of the case above, as PNGs in both themes, each with its name clear of the headings that stick.
 fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str) {
     use headless_chrome::protocol::cdp::Page;
     let Some(dir) = std::env::var_os("CR_FULL_TARGET_SCREENSHOTS") else {
@@ -22668,7 +22676,7 @@ fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     for theme in ["light", "dark"] {
         eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
-        for tool in ["garden_count_nest", "mcp__garden__list"] {
+        for tool in ["garden_count_nest", "Bash", "mcp__garden__list"] {
             eval(tab, &format!("(function(){{ var r = __lab.real('{tool}'); if (r) {{ r.scrollIntoView({{ block: 'start' }}); document.querySelector('.transcript').scrollTop -= 90; }} return 1; }})()"));
             settle();
             let png = tab
