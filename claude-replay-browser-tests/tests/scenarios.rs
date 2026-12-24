@@ -22397,7 +22397,7 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
 const COUNT_NESTS: &str = "count --every nest in the south garden's plots and compare each with the last season's ringing log, then flag whatever differs by more than two from what the plots' own keepers wrote down in the spring";
 
 /// What [`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable`] asks of the page. `faults` reads one
-/// row whose target is in full; `real` finds a row by its tool's name; `plant` draws, with the page's own modules, a row
+/// row whose target is in full; `real` finds this case's own row by its tool's name; `plant` draws, with the page's own modules, a row
 /// of every name and state, waited or not, by itself and in a run, beside the view's own group; `sweep` gives them all
 /// one width after another.
 const FULL_TARGET_LAB: &str = r#"(function () {
@@ -22437,7 +22437,7 @@ const FULL_TARGET_LAB: &str = r#"(function () {
     if (note) fault('the note is over another part, or past the row', over(note, target) || over(note, name) || pill && over(note, pill) || note.right > box.right + 1 || note.bottom > box.bottom + 1);
     return { row: title.textContent + ' [' + s.textContent.trim() + ']' + (n ? ' waited' : '') + (row.parentElement.closest('.renderer') ? ' in a run' : ''), letters: letters, stopped: refused, head: Math.round(box.width), tall: Math.round(box.height), target: Math.round(target.width), lines: lines, under: under, faults: faults };
   };
-  var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool; })[0]; };
+  var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool && h.querySelector('.renderer-target').textContent.indexOf('count --every nest') === 0; })[0]; };
   var plant = function (target) {
     var ends = [['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
     var ids = [], calls = function (where) { var all = [{ t: 'block', id: 'lab-counts-' + where, kind: 'tool', tool: 'NotebookEdit', fold: true, open: 0, body: [{ p: 'text', text: 'ok' }], head: { name: 'NotebookEdit', target: target, chips: [{ c: 'add', x: '+3' }, { x: '1,200 lines' }, { x: '12m 30s' }] } }]; ids.push('lab-counts-' + where);
@@ -22465,8 +22465,8 @@ const FULL_TARGET_LAB: &str = r#"(function () {
 /// row of its own at every width, and beside a failure's state on a phone held sideways with the pane open it left its
 /// target 8px, one letter a line in a row 1,388px tall; in a run it left none, and the name and the state were out of
 /// sight. "Bash" left 70px there, and none beside a state that also says the exit code. The row's own width decides for
-/// a name of up to 17 characters. Three real calls are pressed until their targets are in full, two by themselves and
-/// one in a run; then rows of names of 4, 7, 8, 12 and 17 characters, with every kind of state, waited or not, by
+/// a name of up to 17 characters. Three real calls are pressed until their targets are in full, one by itself and two
+/// in a run (a "Bash" is always in one); then rows of names of 4, 7, 8, 12 and 17 characters, with every kind of state, waited or not, by
 /// themselves and in a run, are drawn by the page's own modules at the view's width and at every width a row can have.
 /// A target in full is at least 110px wide or on one line, the name and the state are in sight, and nothing is over
 /// anything. The target is under its name only where the row can't hold the two, the state and 110px: in a wide window
@@ -22561,7 +22561,7 @@ fn app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable() {
             &format!("(function(){{ window.__lab = {FULL_TARGET_LAB}; return 1; }})()"),
         );
         // One fold at a time, then each call: its output, and its whole target. A press draws the rows again.
-        for _ in 0..16 {
+        for _ in 0..24 {
             let left = eval(
                 tab,
                 "(function(){ \
@@ -22605,12 +22605,12 @@ fn app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable() {
         };
         let pressed = pressed.as_array().cloned().unwrap_or_default();
         check(
-            "the pressed calls, two by themselves and one in a run, are whole",
+            "the pressed calls, one by itself and two in a run, are whole",
             pressed.len() == 3
                 && faulty(&pressed).is_empty()
-                && pressed[2]["row"]
-                    .as_str()
-                    .is_some_and(|r| r.ends_with("in a run")),
+                && pressed[1..]
+                    .iter()
+                    .all(|p| p["row"].as_str().is_some_and(|r| r.ends_with("in a run"))),
             format!("{pressed:?}"),
         );
         check(
