@@ -22306,6 +22306,14 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
                 "createdAt": now_minus(270), "lastUpdatedAt": now_minus(180),
                 "result": {"content": [{"type": "text", "text": "nest 7: two eggs gone"}], "isError": true}, "roundLayout": 2}}});
     t += &format!("{end}\n");
+    // #s1242: and a call that a rule stopped, whose name is 24 characters.
+    let name = "mcp__garden__count_nests";
+    let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(178), "message": {"id": "msg-mid", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "mid", "name": name, "input": {"command": format!("count --every {what}")}}]}});
+    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(177), "toolDenialKind": "permission-rule",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "mid", "is_error": true,
+            "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+    t += &format!("{asked}\n{refused}\n");
     t += &assistant_at("Looked.", &now_minus(170));
     let path = stores.claude_session(SID, &t);
     let fx = Fixture {
@@ -22334,8 +22342,15 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
         }
         // A wide window holds the short name's target whole on one line, so it is never shown in full there.
         let tools: &[(&str, bool)] = match size {
-            Some((390, _)) => &[("Background command", true), ("NotebookEdit", false)],
-            _ => &[("Background command", true)],
+            Some((390, _)) => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+                ("NotebookEdit", false),
+            ],
+            _ => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+            ],
         };
         for &(tool, own_row) in tools {
             let head = format!(
@@ -22389,14 +22404,19 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
                     (1..=4).contains(&n("lines")) && n("width") * 2 > n("head"),
                 );
                 let upright = matches!(size, Some((390, _)));
+                let refused = tool != "Background command";
+                let says: &[&str] = match (refused, upright) {
+                    (true, _) => &["blocked"],
+                    _ => &["exit 3", "1m 30s"],
+                };
                 check(
                     "the pill is whole, beside the name and over nothing",
-                    if upright {
+                    if upright && !refused {
                         seen["pill"].is_null()
                     } else {
                         seen["pill"]["says"]
                             .as_str()
-                            .is_some_and(|s| s.contains("exit 3") && s.contains("1m 30s"))
+                            .is_some_and(|s| says.iter().all(|w| s.contains(w)))
                             && seen["pill"]["cut"] == false
                             && seen["pill"]["inside"] == true
                             && seen["pill"]["clear"] == true
@@ -22418,6 +22438,8 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
 /// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower. What
 /// makes the room there takes none from a target that has some, nor any in a view that draws a failed call no pill, and
 /// a title beside its target in full, which has a row of its own, is broken between its words alone.
+/// #s1242 (the iPhone walk of v1.704.0): that target has its own row in every view, not only beside the pane. Between a
+/// name of 18 to 24 characters and a failure's pill it stood in a strip, at worst one letter a line.
 /// #s1238: a call that waited for a person has a note beside its pill, "waited 12s", and there the pill kept its whole
 /// width, past the row's end. Beside the open pane such a row is drawn as one that didn't wait.
 #[test]
@@ -22747,6 +22769,49 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 {
                     wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or off the name's line, or its target squeezed: {full}"));
                 }
+            }
+        }
+        // #s1242: a name of 18, 21 and 24 characters beside a failure, its target in full, in every view: the target has
+        // a row of its own under the name, and the name and the failure's word stay in sight. The row is the first
+        // failed call's, given each name and a long target, and the pill of the command that ended or of the stopped call.
+        let shown = harness::probe(tab, &format!("(function(){{ \
+               var named = function (t, state) {{ return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) {{ \
+                 return r.querySelector('.renderer-title').textContent === t && (!state || r.dataset.state === state); }})[0]; }}; \
+               var e = named('mcp__garden__count_a'), at = function (sel) {{ return e.querySelector('.renderer-head>' + sel); }}, seen = [], \
+                   pills = [['failed', named('Background command', 'failed')], ['blocked', named('mcp__garden__count_nests')]].map(function (p) {{ \
+                     return [p[0], p[1].querySelector('.renderer-state').innerHTML]; }}), \
+                   was = ['.renderer-title', '.renderer-target', '.renderer-state'].map(function (sel) {{ return at(sel).innerHTML; }}), word = e.dataset.stateWord; \
+               var box = function (x) {{ var r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }}; \
+               e.dataset.target = 'full'; at('.renderer-target').textContent = 'Count the nests of every plot in the south garden'; \
+               ['mcp__garden__count', 'mcp__garden__count_ab', 'mcp__garden__count_nests'].forEach(function (name) {{ pills.forEach(function (pill) {{ \
+                 at('.renderer-title').textContent = name; at('.renderer-state').innerHTML = pill[1]; e.dataset.stateWord = pill[0]; \
+                 var r = {measure}.filter(function (r) {{ return !r.folded; }})[0], n = box(at('.renderer-title')), t = box(at('.renderer-target')); \
+                 seen.push({{ name: name, word: pill[0], head: r.head, cut: r.cut, title: r.title, pill: r.pill, \
+                             under: t.top >= n.bottom - 1, wide: Math.round(t.width), tall: Math.round(t.height / 20) }}); }}); }}); \
+               ['.renderer-title', '.renderer-target', '.renderer-state'].forEach(function (sel, i) {{ at(sel).innerHTML = was[i]; }}); \
+               e.dataset.stateWord = word; delete e.dataset.target; return seen; }})()"));
+        eprintln!("s1242 {view}, in full: {shown}");
+        let shown = shown.as_array().cloned().unwrap_or_default();
+        if shown.len() != 6 {
+            wrong.push(format!("{view}: not three names with two pills: {shown:?}"));
+        }
+        for row in &shown {
+            let (p, n) = (&row["pill"], |k: &str| row[k].as_i64().unwrap_or(-1));
+            let pill = if whole.is_none() && row["word"] == "failed" {
+                p.is_null()
+            } else {
+                p["word"] == true
+                    && p["over"].as_i64().is_some_and(|o| o <= 0)
+                    && p["past"].as_i64().is_some_and(|o| o <= 0)
+            };
+            if !pill
+                || row["cut"] != false
+                || n("title") <= 100
+                || row["under"] != true
+                || n("wide") * 2 <= n("head")
+                || !(1..=3).contains(&n("tall"))
+            {
+                wrong.push(format!("{view}: with its target in full, a name of 18 to 24 characters beside a failure has it in a strip, or its name or its word is out of sight: {row}"));
             }
         }
         // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
