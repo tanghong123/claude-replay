@@ -28763,7 +28763,9 @@ fn scenario_a_mid_turn_task_notice_is_a_row_of_its_run() {
 /// #s1221, #s1222: a main session whose background commands ended, each with its output beside its
 /// notice (client 2.1.356's `taskDelivery`): one that went well and one that failed, mid-turn among
 /// the calls of a run; one a Yield waited for, its long output cut by the client; one that printed
-/// nothing; and one between turns. The cut one names a file that is really there.
+/// nothing; and one between turns. The cut one names a file that is really there. And two searches
+/// that found nothing (#s1248), whose exit 1 the client calls no failure: one beside the one that
+/// failed, and one between turns.
 fn background_ends_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -28775,10 +28777,10 @@ fn background_ends_fixture(name: &str) -> Fixture {
     std::fs::write(&whole, "PROBE-S1221-START\nPROBE-S1221-CUT\n").unwrap();
     let whole = whole.display().to_string();
     let end = |task: &str, code: i32, text: &str, ago: u64, mid: bool| {
-        let how = if code == 0 {
-            "completed (exit code 0)".to_string()
-        } else {
-            format!("failed with exit code {code}")
+        let how = match code {
+            0 => "completed (exit code 0)".to_string(),
+            1 => "completed (exit code 1: No matches found)".to_string(),
+            _ => format!("failed with exit code {code}"),
         };
         let notice = format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"count {task}\" {how}</summary>\n</task-notification>");
         let path = if task == "b3" { &whole } else { "/w/b.output" };
@@ -28795,7 +28797,7 @@ fn background_ends_fixture(name: &str) -> Fixture {
         let given = serde_json::json!({"taskId": task, "status": "completed",
             "statusMessage": format!("Exited with code {code}. Full output: {path}"),
             "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
-            "result": {"content": content, "isError": code != 0}, "roundLayout": 2});
+            "result": {"content": content, "isError": code > 1}, "roundLayout": 2});
         let mut v = if mid {
             serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command",
                 "commandMode": "task-notification", "prompt": notice, "taskDelivery": given}})
@@ -28820,6 +28822,7 @@ fn background_ends_fixture(name: &str) -> Fixture {
     t += &harness::tool_open_at("c2", &now_minus(275));
     t += &harness::tool_result_at("c2", &now_minus(274));
     t += &end("b2", 3, "PROBE-S1221-BAD nest 7 gone", 273, true);
+    t += &end("b6", 1, "PROBE-S1248-NONE 0 nests", 273, true);
     t += &harness::tool_open_at("c3", &now_minus(272));
     t += &harness::tool_result_at("c3", &now_minus(271));
     let waited = "Resumed after 1 minute: something arrived; it follows this line.";
@@ -28836,6 +28839,8 @@ fn background_ends_fixture(name: &str) -> Fixture {
     t += &assistant_at("All four are in.", &now_minus(260));
     t += &end("b5", 4, "PROBE-S1221-LATE", 200, false);
     t += &assistant_at("The last is in.", &now_minus(199));
+    t += &end("b7", 1, "PROBE-S1248-LATE", 150, false);
+    t += &assistant_at("Nothing there.", &now_minus(149));
     let path = stores.claude_session(SID, &t);
     Fixture {
         base,
@@ -28850,6 +28855,10 @@ fn background_ends_fixture(name: &str) -> Fixture {
 /// that call; between turns it is a line of its own, never the person's words. An output the client
 /// cut says so and offers the file, whose path is nowhere in the text. Before, a main session's page
 /// drew none of the mid-turn ones, and between turns the notice's line alone.
+///
+/// #s1248: a search that found nothing exits 1 and has not failed, so it is in no failure's style, its
+/// run counts one failure and not two, and the client's words for the exit open its output. Before,
+/// it was the notice's line alone.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn scenario_a_background_commands_end_is_a_line_with_its_output() {
@@ -28882,7 +28891,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             "(function(sel){{ \
                var all = [...document.querySelectorAll(sel)]; \
                var seen = {{ link: [...document.querySelectorAll('a, [data-reference-path]')].filter(function(e){{ return e.innerText === 'b3.output'; }}).length }}; \
-               ['b1', 'b2', 'b3', 'b4', 'b5'].forEach(function(k){{ \
+               ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7'].forEach(function(k){{ \
                  var e = all.filter(function(e){{ return e.textContent.indexOf('count ' + k) >= 0; }}).pop(); \
                  if (!e) return; \
                  var top = e; for (var p = e; p; p = p.parentElement) if (p.matches(sel)) top = p; \
@@ -28893,6 +28902,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
                var body = document.body.innerText; \
                seen.path = body.indexOf('/b3.output') >= 0 || body.indexOf('earlier output omitted') >= 0; \
                seen.markup = body.indexOf('task-notification') >= 0; \
+               seen.fails = [...document.querySelectorAll('.process-fail, .failcount')].map(function(e){{ return e.dataset.failJump.split(' ').length; }}); \
                seen.order = ['follows this line', 'count b3', 'count b4', 'All four are in.', 'count b5', 'The last is in.'] \
                  .map(function(w){{ return body.lastIndexOf(w); }}); \
                return JSON.stringify(seen); }})({sel:?})"
@@ -28920,6 +28930,16 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             ("b2", "exit 3", "PROBE-S1221-BAD nest 7 gone"),
             ("b3", "exit 0", "PROBE-S1221-CUT"),
             ("b5", "exit 4", "PROBE-S1221-LATE"),
+            (
+                "b6",
+                "exit 1",
+                "[exit 1: No matches found] PROBE-S1248-NONE 0 nests",
+            ),
+            (
+                "b7",
+                "exit 1",
+                "[exit 1: No matches found] PROBE-S1248-LATE",
+            ),
         ] {
             check(
                 &format!("{k} is a line saying what it was"),
@@ -28932,7 +28952,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             );
             check(
                 &format!("{k} is in the failure style only when it failed"),
-                open[k]["failed"] == !ended.ends_with(" 0"),
+                open[k]["failed"] == ["b2", "b5"].contains(&k),
             );
             // The app shell hides every call's state word in a view of 620px or less, so a phone
             // has the failure from the style alone (`.renderer-state` in production.css).
@@ -28956,15 +28976,25 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
         check("the one that printed nothing shows nothing more", bare);
         // Mid-turn: rows of one run, between the calls they came between.
         let run = open["b1"]["run"].as_str().unwrap_or_default();
-        let at: Vec<Option<usize>> = ["echo c1", "count b1", "echo c2", "count b2", "echo c3"]
-            .iter()
-            .map(|w| run.find(w))
-            .collect();
+        let at: Vec<Option<usize>> = [
+            "echo c1", "count b1", "echo c2", "count b2", "count b6", "echo c3",
+        ]
+        .iter()
+        .map(|w| run.find(w))
+        .collect();
         check(
             "the two mid-turn are rows of the run, in their places",
             at.iter().all(Option::is_some) && at.is_sorted() && open["b2"]["run"] == run,
         );
-        for k in ["b3", "b4", "b5"] {
+        if surface == Surface::AppShell {
+            check(
+                "each run that holds a failure counts one",
+                shut["fails"]
+                    .as_array()
+                    .is_some_and(|f| !f.is_empty() && f.iter().all(|n| n == 1)),
+            );
+        }
+        for k in ["b3", "b4", "b5", "b7"] {
             check(
                 &format!("{k} is a line of its own"),
                 open[k]["alone"] == true,
