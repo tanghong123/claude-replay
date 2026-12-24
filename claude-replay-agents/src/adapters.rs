@@ -793,6 +793,9 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn project_dir(&self, path: &Path) -> Option<PathBuf> {
         agents::antigravity::discover::project_dir(path)
     }
+    fn folder_beside_transcript(&self) -> bool {
+        true
+    }
     fn session_card(
         &self,
         path: &Path,
@@ -865,6 +868,40 @@ impl MetricsAccumulator for agents::antigravity::metrics::MetricsAcc {
         span: Option<(f64, f64)>,
     ) {
         Self::reseed(self, tokens, extra, span);
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    /// #s1241: an adapter that reads the folder outside the transcript says so by the agent alone,
+    /// which nothing else can hold it to: a trait can't tell a hook written from its default.
+    #[test]
+    fn an_adapter_with_a_project_dir_of_its_own_says_so_by_agent() {
+        let code: String = include_str!("adapters.rs")
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or("").trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (hook, answer) = (
+            concat!("fn project_", "dir("),
+            concat!("fn folder_beside_", "transcript(&self) -> bool { true }"),
+        );
+        let mut with_one = Vec::new();
+        for block in code
+            .split(concat!("impl Transcript", "Adapter for "))
+            .skip(1)
+        {
+            let name = block.split_whitespace().next().unwrap();
+            assert_eq!(
+                block.contains(hook),
+                block.contains(answer),
+                "{name}: a project_dir of its own and folder_beside_transcript go together"
+            );
+            if block.contains(hook) {
+                with_one.push(name);
+            }
+        }
+        assert_eq!(with_one, ["AntigravityAdapter"], "the scan reads the impls");
     }
 }
 

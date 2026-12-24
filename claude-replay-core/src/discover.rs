@@ -192,6 +192,13 @@ pub fn repo_root_for(agent: Agent, path: &Path) -> Option<PathBuf> {
     project_path_for(agent, path).map(repo_root_from)
 }
 
+/// Whether `agent` keeps a session's folder beside the transcript, where [`project_path_for`] and
+/// [`repo_root_for`] read it and [`project_path`] and [`repo_root`] answer `None`: true for
+/// Antigravity. By the agent alone, for a caller that has its name and no transcript to look at.
+pub fn folder_beside_transcript(agent: Agent) -> bool {
+    crate::adapter::adapter(agent).folder_beside_transcript()
+}
+
 /// The **transcript file path** of sub-agent `child_id` spawned under the session at `root`,
 /// for the given `agent`. Resolves a path; it does **not** parse. `None` if the adapter has no
 /// resolvable child transcript. Routes to the agent adapter's `subagent_source` hook.
@@ -921,6 +928,17 @@ mod tests {
         assert_eq!(repo_root(&t), Some(repo));
         assert_eq!(session_key(Agent::QODERWORK, &t).key, "a:qoderwork");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1241: the same, asked by the agent alone.
+    #[test]
+    fn one_agent_keeps_its_sessions_folder_beside_the_transcript() {
+        let beside: Vec<_> = crate::adapter::adapters()
+            .iter()
+            .map(|a| a.agent())
+            .filter(|&agent| folder_beside_transcript(agent))
+            .collect();
+        assert_eq!(beside, [Agent::ANTIGRAVITY]);
     }
 
     #[test]

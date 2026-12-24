@@ -378,9 +378,17 @@ pub trait TranscriptAdapter: Sync {
     /// agent never needs a carve-out in Claude's sniff to be detected correctly.
     fn sniff(&self, head: &Value) -> SniffClaim;
 
-    /// Project directory from store metadata held outside the transcript.
+    /// Project directory from store metadata held outside the transcript. An adapter that has one
+    /// says so in [`folder_beside_transcript`](Self::folder_beside_transcript) too.
     fn project_dir(&self, _path: &Path) -> Option<PathBuf> {
         None
+    }
+
+    /// Whether this agent keeps a session's folder beside the transcript, never in it: true for an
+    /// adapter with a [`project_dir`](Self::project_dir) of its own. It asks nothing of a file, so
+    /// it also answers for a session whose transcript is gone, or on another machine (#s1241).
+    fn folder_beside_transcript(&self) -> bool {
+        false
     }
 
     /// Whether a transcript can replace or delete earlier records. The live follower verifies
