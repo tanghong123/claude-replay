@@ -253,6 +253,7 @@
 #sessionList .navigator-options{overflow-y:auto;overscroll-behavior:contain}
 :where(#sessionList) .scope-option .scope-count{margin-left:auto;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--faint);min-width:2ch;text-align:right}
 :where(#sessionList) .scope-option .scope-count:empty{display:none}
+:where(#sessionList) .scope-option[data-scope]{grid-template-columns:18px minmax(0,1fr) auto minmax(15px,auto)}
 :where(#sessionList).session-list{--kw:#6d4fa1;--str:#8f5a22;--fn:#28567e;--com:#a69e8e}
 :where(#sessionList).session-list[data-theme="dark"]{--kw:#b79ae8;--str:#d8a86a;--fn:#a5cdf0;--com:#6e675c}
 :where(#sessionList) .iconbtn.session-filter.on{background:var(--primary-soft);color:var(--primary);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 55%,transparent)}

@@ -991,6 +991,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #101: per-scope hit counts in the scope rows, and the whole-words row. */
 .scope-option .scope-count{margin-left:auto;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--faint);min-width:2ch;text-align:right}
 .scope-option .scope-count:empty{display:none}
+/* #s1263: a transcript scope row holds four things once its count shows: the tick, the label, the count and the letter a
+   query can begin with. The demo gives it three columns, so the letter fell onto a line of its own. */
+.scope-option[data-scope]{grid-template-columns:18px minmax(0,1fr) auto minmax(15px,auto)}
+.scope-option[data-scope] .scope-key{grid-column:4}
 .scope-option.scope-whole{margin-top:4px;border-top:1px solid var(--line);padding-top:6px}
 /* #103: the process header's turn is the unit's own ordinal — the demo's CSS counter counts
    mounted user turns, which in a virtual window is whatever happens to be on screen. */

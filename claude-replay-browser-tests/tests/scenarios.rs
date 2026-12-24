@@ -13375,6 +13375,91 @@ fn app_shell_scope_counts_prefix_and_gating() {
     scenario_scope_counts_prefix_and_gating(&page.tab, Surface::AppShell, &fx);
 }
 
+/// #s1263 (the iPhone walk of v1.708.0's landing): with a query typed, a scope row's letter (`u:`) fell under its tick
+/// box, on a line of its own: the row is a grid of three columns and the hit count is a fourth thing in it. With the
+/// counts shown and without, and with a tool picked, whose letter is the longer `o(…):`, each scope row is one line:
+/// the tick, the label, the count, the letter, in that order, none over another and all inside the row.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_scope_row_with_its_count_is_one_line() {
+    let _serial = serial();
+    let fx = scope_fixture("scenario-scope-row-app");
+    let read = "(function(){ return [].slice.call(document.querySelectorAll('#scopeRow .scope-option')).map(function (r) { \
+        var b = r.getBoundingClientRect(), wrong = [], last = null, mid = b.top + b.height / 2; \
+        var parts = ['.scope-check', '.scope-check+span', '.scope-count', '.scope-key'].map(function (s) { return r.querySelector(s); }); \
+        var shown = parts.filter(function (e) { return e.getClientRects().length; }); \
+        shown.forEach(function (e) { var g = document.createRange(); g.selectNodeContents(e); var p = e.textContent ? g.getBoundingClientRect() : e.getBoundingClientRect(); \
+          if (Math.abs(p.top + p.height / 2 - mid) > 4) wrong.push(e.className + ' off the line by ' + Math.round(p.top + p.height / 2 - mid)); \
+          if (p.left < b.left - 1 || p.right > b.right + 1) wrong.push(e.className + ' outside the row'); \
+          if (last !== null && p.left < last - 1) wrong.push(e.className + ' over what comes before it'); \
+          last = p.right; }); \
+        return { row: r.dataset.scope, drawn: shown.length, count: parts[2].textContent, letter: parts[3].textContent, wrong: wrong }; }); })()";
+    let mut wrong = Vec::new();
+    for (view, size, insets, port) in [
+        ("a wide window", None, None, 9603),
+        ("upright", Some((390, 844)), None, 9604),
+        ("sideways", Some((844, 390)), Some((0, 47, 21, 47)), 9605),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        let at = harness::probe(tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+        tab.click_point(headless_chrome::browser::tab::point::Point {
+            x: at[0].as_f64().unwrap(),
+            y: at[1].as_f64().unwrap(),
+        })
+        .expect("a click on the search box");
+        settle();
+        for (state, act, count, letter) in [
+            ("no query", "", "", "o:"),
+            (
+                "a query",
+                "var i = document.getElementById('transcriptSearchInput'); i.value = 'needle'; i.dispatchEvent(new Event('input', { bubbles: true }));",
+                "2",
+                "o:",
+            ),
+            (
+                "a query and a tool",
+                "document.querySelector('[data-tool-filter]').click();",
+                "2",
+                "o(…):",
+            ),
+        ] {
+            eval(tab, &format!("(function(){{ {act} return 1; }})()"));
+            settle();
+            settle();
+            eval(tab, "(function(){ if (!document.getElementById('navigatorOptions').classList.contains('open')) document.getElementById('filterTranscriptBtn').click(); return 1; })()");
+            settle();
+            let rows = harness::probe(tab, read);
+            eprintln!("s1263 {view}, {state}: {rows}");
+            let rows = rows.as_array().cloned().unwrap_or_default();
+            if rows.len() != 4
+                || rows[3]["count"] != count
+                || rows[3]["letter"] != letter
+                || rows
+                    .iter()
+                    .any(|r| r["drawn"] != if count.is_empty() { 3 } else { 4 })
+            {
+                wrong.push(format!(
+                    "{view}, {state}: not the four rows it is about: {rows:?}"
+                ));
+            }
+            for r in rows
+                .iter()
+                .filter(|r| r["wrong"].as_array().is_none_or(|w| !w.is_empty()))
+            {
+                wrong.push(format!("{view}, {state}: {} {}", r["row"], r["wrong"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Twelve turns, then a prompt with the word once and a Bash output with it twice.
 fn scope_fixture(name: &str) -> Fixture {
     let base = base(name);

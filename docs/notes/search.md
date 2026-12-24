@@ -151,7 +151,9 @@ class (`uo(B): x` is your turns or Bash calls), so nothing can contradict — #3
 label and filter intersection are gone. Common tools have RESERVED letters (`shared/search.js`
 `RESERVED_TOOLS`: B Bash, R Read, W Write, E Update, A Agent, S Skill, Q AskUserQuestion, F WebFetch)
 never given to another tool; the rest are per session. The filter popover's tools are checkboxes
-nested under its Tools row (the list moved up at load; the Tool types heading hidden). A step brings
+nested under its Tools row (the list moved up at load; the Tool types heading hidden). A scope row is
+one line of four things, the tick, the label, the hit count and the letter, so its grid has four
+columns (#s1263, `app_shell_a_scope_row_with_its_count_is_one_line`). A step brings
 the match into view on BOTH axes (#354): outputs do not wrap on a phone, so a hit far along a line
 sat past its block's right edge while the vertical landing was exact (the owner's export: every
 step inside one 175,539 px agent process, at the right offset) — `landOnCurrentMark` now scrolls

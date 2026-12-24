@@ -1767,6 +1767,8 @@
 }
 :where(#sessionView) .scope-option .scope-count{margin-left:auto;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--faint);min-width:2ch;text-align:right}
 :where(#sessionView) .scope-option .scope-count:empty{display:none}
+:where(#sessionView) .scope-option[data-scope]{grid-template-columns:18px minmax(0,1fr) auto minmax(15px,auto)}
+:where(#sessionView) .scope-option[data-scope] .scope-key{grid-column:4}
 :where(#sessionView) .scope-option.scope-whole{margin-top:4px;border-top:1px solid var(--line);padding-top:6px}
 :where(#sessionView) .process-surface-label[data-turn-label]:after{content:"Turn " attr(data-turn-label)}
 :where(#sessionView) .turn .spot-link,:where(#sessionView) .turn .raw-toggle,:where(#sessionView) .turn .turn-time,:where(#sessionView) .turn .prompt-expand,:where(#sessionView) .turn .command-chevron,:where(#sessionView) .turn .command-chip,:where(#sessionView) .renderer-head,:where(#sessionView) .process-surface-headbar,:where(#sessionView) .cap-more-btn,:where(#sessionView) .codebar,:where(#sessionView) .image-run-head{user-select:none}
