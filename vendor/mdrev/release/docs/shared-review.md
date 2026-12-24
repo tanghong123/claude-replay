@@ -718,7 +718,8 @@ naming that same repository):
   repository in that browser. Turning on shares no note (A1).
 - A team's default, on the team service (#s3485; the same choice C): a
   team's leader ticks *Turn on shared review in repositories the team adds*
-  in Settings → Team, and each repository the team adds after that is turned
+  in the team's Team library, under the team in Settings → Teams (#s4953), and
+  each repository the team adds after that is turned
   on once, as the leader, with the switch alone — never a branch, a merge
   request or anyone's own code token. What the team listed when it was
   ticked, a switch someone set off, and a store already named are left as
@@ -1323,7 +1324,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.100",
+  "mdrev": "1.1.101",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1536,6 +1537,12 @@ Hong's rulings, 2026-10-08:
     it up by at most thirty seconds. The push's result says who was told and
     what failed; the event log records each recipient's email and why they
     were told, never any text.
+  - MUST, on a host that knows who may read the repository: leave out someone
+    who can't, and someone it can't confirm, and name them in the push's
+    result, the two apart (#s6485; personal-service.md, "Notifications" 4;
+    contract.md, `review notify`). Someone it knows nothing of gets H4's short
+    message (#s6486). mdrev on a laptop knows nobody's access and tells
+    everyone above.
   - MUST NOT: notify from an agent (agents do not push, D1), or for a record
     that is not in the store.
 - **H3. A mention is an email:** `@dana@example.com` in a note or a reply,
@@ -1577,6 +1584,10 @@ Hong's rulings, 2026-10-08:
     team service's Settings, Notifications). A reader the host knows reads
     Simplified Chinese gets the message in Chinese; anyone else in English
     (notify-words.ts).
+  - MUST: someone the host knows nothing of (H2) gets a short message in place
+    of any of these: who wrote, in which repository, and whom to ask for access.
+    No word of the note, no document path, no link, and no reason line. It is
+    in the reader's language where the host knows it, else in both (#s6486).
 - **H5. Channels belong to the organisation.** The project's `.mdrev.json`
   names the channels its team uses, and where it names none, each machine
   may name its own once, for every project there (`mdrev --channels`,
@@ -1748,7 +1759,8 @@ where `why` is `subscribed`, `mentioned`, `replied` or `confirm` (a code: the on
 message sent to an email the tool did not vouch for, since the code is the
 proof). `path`, `commit` and `link` may be left out: a code has none, nor has
 the one message the old channels get when a project's switch turns to telling
-nobody, which says only that it moved (#s2945). It exits 0 with nothing on stdout or
+nobody, which says only that it moved (#s2945), nor H4's short message
+(#s6486). It exits 0 with nothing on stdout or
 `{"failed": [{"to": "…", "error": "…"}]}`; any other exit fails them all,
 with stderr's first line as the reason, cut at 200 characters. It sends as
 the person it runs for — their own mailbox, their own chat account — never
