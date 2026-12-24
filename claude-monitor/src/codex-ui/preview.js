@@ -51,7 +51,8 @@ function layoutTop(element) {
   for (let at = element; at; at = at.offsetParent) top += at.offsetTop;
   return top;
 }
-/** #s627: the review sheet ends above an on-screen keyboard while a field inside it has the focus.
+/** #s627: what the review sheet holds ends above an on-screen keyboard while a field inside it has the
+ *  focus, and so does what the preview pane holds (#s1255): a note started low in either.
  *  iOS covers the foot of what is drawn with its keyboard and never shortens a fixed layer for it,
  *  and it lifts a focused field by scrolling the page, which the sheet (fixed over the whole app, its
  *  document scrolling inside it) does not answer. So a note box mdrev opens beside a line low on the
@@ -63,8 +64,10 @@ function layoutTop(element) {
  *  keyboard up iOS 26 reports it equal to the page's own offset (338 with the sheet drawn at the
  *  screen's top, measured on the iPhone 17 Pro Simulator), and on a phone the ride moves the app (or
  *  a host's box) back over that offset, so what is visible starts at the top as drawn. The sheet's
- *  foot is raised to the visible part's foot, measured from the top of the box it is placed in (the
- *  window, the view in a host's pane, or what the ride's transform makes its box), and the scroller
+ *  content is raised to the visible part's foot by its own padding, measured from the top of the box it
+ *  is placed in (the window, the view in a host's pane, or what the ride's transform makes its box). The
+ *  sheet itself stays where it is, so its own background is under Safari's bar over the keyboard: a
+ *  sheet that ended at the bar showed the text of what lies behind it there (#s1255). The scroller
  *  holding the field brings into view the field with what belongs to it:
  *  its largest ancestor under the scroller that fits in what stays visible (mdrev's note card: the
  *  quote, the field, the share box and Save), or the field's top where nothing does. Without a field
@@ -73,16 +76,15 @@ function layoutTop(element) {
  *  alone. A sheet that would keep under 120px (an iPhone held sideways in Safari,
  *  its bars and the keyboard leaving about 16px) is not fitted: its head alone would not fit there.
  *  A pinch zoom is not a keyboard: while the scale is off 1 the sheet is as its rules draw it, as the
- *  ride leaves the pan to the reader. Raised, the sheet drops its foot's safe-area padding, which
- *  only the screen's edge needs. */
-function fitSheetAboveKeyboard(sheet, field, viewport, applied, typing) {
-  // The sheet as its rules draw it, from the box drawn now plus what was applied, so the sheet never
-  // grows back for a measure (a scroller grown for a moment would clamp the reader's place), and its
-  // inset from its containing block's top as the rules set it. Its height and insets alone, never its
-  // place on the screen, which iOS's scroll and the ride move.
+ *  ride leaves the pan to the reader. */
+function fitAboveKeyboard(sheet, field, viewport, applied, typing) {
+  // Nobody types and nothing is raised: nothing to measure. The pane is asked at every pan of the page.
+  if (!typing && !applied.foot) { applied.typing = false; return ""; }
+  // The sheet as its rules draw it, which its padding doesn't change, and its inset from its containing
+  // block's top as the rules set it (its `top`, and its margin: the pane is a column with one on a wide
+  // iPad). Its height and inset alone, never its place on the screen, which iOS's scroll and the ride move.
   const box = sheet.getBoundingClientRect(), style = getComputedStyle(sheet);
-  const drawn = box.height + applied.bottom;
-  const ruledTop = parseFloat(style.top) || 0, ruledBottom = (parseFloat(style.bottom) || 0) - applied.bottom;
+  const drawn = box.height, inset = (parseFloat(style.top) || 0) + (parseFloat(style.marginTop) || 0);
   // The top of the box the sheet is placed in, below the visible part's top (#s627's reviews). The
   // browser is asked, not told: the sheet's own top less what its rules put between it and that box
   // is the box's top, whatever made the box (the view containing its layers in a host's pane, the
@@ -108,25 +110,22 @@ function fitSheetAboveKeyboard(sheet, field, viewport, applied, typing) {
   applied.typing = typing;
   const held = typed && !!holder?.classList.contains("pl-phone")
     && typeof matchMedia === "function" && matchMedia("(pointer:coarse)").matches;
-  const placedAt = box.top - ruledTop - (parseFloat(style.marginTop) || 0);
+  const placedAt = box.top - inset;
   const blockTop = placedAt + (held ? applied.rest + laidAt - applied.laidAt - holderTop : 0);
   const covered = viewport ? (viewRoot.styleRoot()?.clientHeight || 0) - viewport.height : 0;
   let want = 0;
   if (field && covered > 0.5 && Math.abs((viewport.scale || 1) - 1) < 0.01) {
     // The sheet's foot at the visible part's foot: the block's top, the sheet's own top inset and its
     // height, less the visible height.
-    want = Math.max(0, Math.round(blockTop + ruledTop + drawn - viewport.height));
+    want = Math.max(0, Math.round(blockTop + inset + drawn - viewport.height));
     if (drawn - want < 120) want = 0;
   }
-  if (want !== applied.bottom) {
-    if (want > 0) {
-      sheet.style.bottom = `${ruledBottom + want}px`;
-      sheet.style.setProperty("padding-bottom", "0px");
-    } else {
-      sheet.style.removeProperty("bottom");
-      sheet.style.removeProperty("padding-bottom");
-    }
-    applied.bottom = want;
+  if (want !== applied.foot) {
+    // The body under the head reaches out over the sheet's safe-area padding (production.css, #s533), so
+    // that much is kept in the padding, or the body's foot would stand that far under the keyboard.
+    if (want > 0) sheet.style.setProperty("padding-bottom", `calc(${want}px + var(--pane-safe-bottom, 0px))`);
+    else sheet.style.removeProperty("padding-bottom");
+    applied.foot = want;
   }
   return want ? String(Math.round(drawn - want)) : "";
 }
@@ -153,6 +152,81 @@ function revealInSheet(sheet, field) {
   const rect = group.getBoundingClientRect();
   if (rect.bottom > bandBottom - margin) scroller.scrollTop += Math.min(rect.bottom - bandBottom + margin, rect.top - bandTop - margin);
   else if (rect.top < bandTop + margin) scroller.scrollTop -= bandTop + margin - rect.top;
+}
+/** Keeps what a layer holds above an on-screen keyboard while a field inside it has the focus (#s627, the
+ *  review sheet; #s1255, the preview pane), and brings the field (mdrev's note card) into view: again when
+ *  the field changes, or what it is keyed on (`fitted`: the height it was fitted to, else the layer's own
+ *  height) changes, never for a pan of the same band and never while a pinch has the page zoomed. `applies`
+ *  says whether the layer is to be kept so now; where it no longer is, the next fit gives back what was
+ *  raised. Returns what ends it, the layer left as its rules draw it. */
+function keepAboveKeyboard(sheet, applies) {
+  const viewport = window.visualViewport;
+  let fitted = "", fittedField = null;
+  // `rest` and `laidAt`: the view's top as it rested and its place in the layout then, and whether
+  // the last fit found the reader typing (`fitAboveKeyboard`).
+  const applied = { foot: 0, rest: 0, laidAt: 0, typing: false };
+  const fit = () => {
+    let at = viewRoot.active();
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    // As the ride reads it (`typesInto`): a frame inside takes the keyboard too. Where the layer isn't kept
+    // any more (the pane, once a trackpad has made the pointer fine) it is as if nobody typed, so what was
+    // raised comes down: left on, the document would stand cut short until it went.
+    const typing = applies() && !!at && (takesKeyboard(at) || at.localName === "iframe");
+    const field = typing && sheet.contains(at) ? at : null;
+    const height = fitAboveKeyboard(sheet, field, viewport, applied, typing);
+    // A pinch is the reader's: nothing is brought into view while the page is zoomed. The key is
+    // cleared, so the return to a scale of 1 brings the field into view once: meanwhile the sheet was
+    // as its rules draw it, taller than the fit (`fitAboveKeyboard`), and the scroller may have
+    // clamped the reader's place to that, which the fit back leaves under the keyboard.
+    if (viewport && Math.abs((viewport.scale || 1) - 1) >= 0.01) { fitted = ""; fittedField = null; return; }
+    // A host may shorten the page itself for the keyboard: the iOS app's web view is made shorter,
+    // and no keyboard covers the page to fit the sheet above (measured on the iPad Simulator, iPadOS
+    // 26.5: the page 1344px tall, then 941, the note's field focused before it shrank at 1247px under
+    // the sheet's new foot, and iOS scrolls no scroller inside a fixed layer to it). So with nothing
+    // fitted, the reveal is keyed on the sheet's own height as laid out now: the field is brought into
+    // view as it takes the focus (nothing moves for one already in view) and again whenever the sheet
+    // is laid out at another height. Never the page's height as an event reports it: the app's web
+    // view says its new height before its fixed layers are laid out at it (the walk read the page at
+    // 941 while mdrev's scroll pane still ended at 1278, mid-animation), and the reveal measured then
+    // stopped short; the observer below hears the sheet's box itself.
+    const band = height || (field ? `page ${Math.round(sheet.getBoundingClientRect().height)}` : "");
+    if (field && band && (band !== fitted || field !== fittedField)) revealInSheet(sheet, field);
+    fitted = band; fittedField = field;
+  };
+  const fitSoon = () => queueMicrotask(fit);
+  let frame = 0;
+  const fitNextFrame = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); }); };
+  // The sheet laid out at another size (the app's web view shortened for the keyboard, a window
+  // resized, the fit itself) fits again in the next frame: outside the observer's report, since a fit
+  // changes the box it watches, and after the layout the report came from.
+  const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitNextFrame);
+  // Focus going from one field of the sheet to another: the focusin that follows refits, and the
+  // sheet does not grow back in between. Focus leaving the fields waits for the next frame, as the
+  // session view's ride does: a tap on Save takes the focus at its mousedown, and its mouseup and
+  // click come in the same run. Grown back between them, a sheet scrolled to its document's end
+  // clamped its scroller, the note's card moved from under the finger, and Save got no click (#s1253).
+  // iOS leaves the focus nowhere then; Chrome on Android gives it to Save, so a focus that comes to
+  // no field waits as well.
+  const fitAfterLeaving = event => {
+    const to = event.relatedTarget;
+    if (to && sheet.contains(to) && takesKeyboard(to)) return;
+    fitNextFrame();
+  };
+  const fitAfterArriving = event => { if (takesKeyboard(event.target)) fitSoon(); else fitNextFrame(); };
+  viewport?.addEventListener("resize", fit);
+  viewport?.addEventListener("scroll", fit);
+  sheet.addEventListener("focusin", fitAfterArriving);
+  sheet.addEventListener("focusout", fitAfterLeaving);
+  sized?.observe(sheet);
+  return () => {
+    viewport?.removeEventListener("resize", fit);
+    viewport?.removeEventListener("scroll", fit);
+    sized?.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    sheet.removeEventListener("focusin", fitAfterArriving);
+    sheet.removeEventListener("focusout", fitAfterLeaving);
+    if (applied.foot) sheet.style.removeProperty("padding-bottom");
+  };
 }
 
 export class Preview {
@@ -598,6 +672,9 @@ export class Preview {
       if (this.markdownToken !== token) { handle?.unmount(); return; }
       if (!handle) throw new Error("no mdrev");
       this.markdown = handle;
+      // Only where a keyboard comes up on the screen: with a mouse, a click in a note's field partly out
+      // of view would scroll the text between its press and its release.
+      this.letGo = keepAboveKeyboard(byId("preview"), () => this.markdown === handle && matchMedia("(pointer:coarse)").matches);
       // #335: not on a phone — the new tab is a page with no way back to the monitor.
       this.newTab.hidden = this.actions.phone();
       this.newTab.setAttribute("aria-label", `Open this ${isMarkdownName(item.name) ? "document" : "file"} in a new tab`);
@@ -622,6 +699,7 @@ export class Preview {
     });
   }
   teardownMarkdown() {
+    this.letGo?.(); this.letGo = null;
     this.markdown?.unmount(); this.markdown = null;
     this.newTab.hidden = true; this.image = null; this.reviewBtn.hidden = true; this.printBtn.hidden = true;
     this.markdownItem = null; this.markdownToken = null;
@@ -659,66 +737,11 @@ export class Preview {
     const closeBtn = sheet.querySelector("[data-review-close]");
     const state = { sheet, handle: null, close: null };
     this.reviewSheet = state;
-    // #s627: the sheet keeps above an on-screen keyboard while a field inside it has the focus, and
-    // brings the field (mdrev's note card) into view: again when the field changes, or what it is
-    // keyed on (`fitted`: the height the sheet was fitted to, else the sheet's own height) changes,
-    // never for a pan of the same band and never while a pinch has the page zoomed.
-    const viewport = window.visualViewport;
-    let fitted = "", fittedField = null;
-    // `rest` and `laidAt`: the view's top as it rested and its place in the layout then, and whether
-    // the last fit found the reader typing (`fitSheetAboveKeyboard`).
-    const applied = { bottom: 0, rest: 0, laidAt: 0, typing: false };
-    const fit = () => {
-      if (this.reviewSheet !== state) return;
-      let at = viewRoot.active();
-      while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
-      // As the ride reads it (`typesInto`): a frame inside takes the keyboard too.
-      const typing = !!at && (takesKeyboard(at) || at.localName === "iframe");
-      const field = typing && sheet.contains(at) ? at : null;
-      const height = fitSheetAboveKeyboard(sheet, field, viewport, applied, typing);
-      // A pinch is the reader's: nothing is brought into view while the page is zoomed. The key is
-      // cleared, so the return to a scale of 1 brings the field into view once: meanwhile the sheet was
-      // as its rules draw it, taller than the fit (`fitSheetAboveKeyboard`), and the scroller may have
-      // clamped the reader's place to that, which the fit back leaves under the keyboard.
-      if (viewport && Math.abs((viewport.scale || 1) - 1) >= 0.01) { fitted = ""; fittedField = null; return; }
-      // A host may shorten the page itself for the keyboard: the iOS app's web view is made shorter,
-      // and no keyboard covers the page to fit the sheet above (measured on the iPad Simulator, iPadOS
-      // 26.5: the page 1344px tall, then 941, the note's field focused before it shrank at 1247px under
-      // the sheet's new foot, and iOS scrolls no scroller inside a fixed layer to it). So with nothing
-      // fitted, the reveal is keyed on the sheet's own height as laid out now: the field is brought into
-      // view as it takes the focus (nothing moves for one already in view) and again whenever the sheet
-      // is laid out at another height. Never the page's height as an event reports it: the app's web
-      // view says its new height before its fixed layers are laid out at it (the walk read the page at
-      // 941 while mdrev's scroll pane still ended at 1278, mid-animation), and the reveal measured then
-      // stopped short; the observer below hears the sheet's box itself.
-      const band = height || (field ? `page ${Math.round(sheet.getBoundingClientRect().height)}` : "");
-      if (field && band && (band !== fitted || field !== fittedField)) revealInSheet(sheet, field);
-      fitted = band; fittedField = field;
-    };
-    const fitSoon = () => queueMicrotask(fit);
-    // The sheet laid out at another size (the app's web view shortened for the keyboard, a window
-    // resized, the fit itself) fits again in the next frame: outside the observer's report, since a fit
-    // changes the box it watches, and after the layout the report came from.
-    let frame = 0;
-    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); });
-    });
-    // Focus going from one field of the sheet to another: the focusin that follows refits, and the
-    // sheet does not grow back in between.
-    const fitAfterLeaving = event => {
-      const to = event.relatedTarget;
-      if (to && sheet.contains(to) && takesKeyboard(to)) return;
-      fitSoon();
-    };
+    const letGo = keepAboveKeyboard(sheet, () => this.reviewSheet === state);
     const close = () => {
       if (this.reviewSheet !== state) return;
       this.reviewSheet = null;
-      viewport?.removeEventListener("resize", fit);
-      viewport?.removeEventListener("scroll", fit);
-      sized?.disconnect();
-      if (frame) cancelAnimationFrame(frame);
-      sheet.removeEventListener("focusin", fitSoon);
-      sheet.removeEventListener("focusout", fitAfterLeaving);
+      letGo();
       removeEventListener("keydown", onKey, true);
       removeEventListener("focusin", onFocus, true);
       // Read before mdrev goes: its unmount takes the focused control with it, leaving the body.
@@ -748,11 +771,6 @@ export class Preview {
     state.close = close;
     addEventListener("keydown", onKey, true);
     addEventListener("focusin", onFocus, true);
-    viewport?.addEventListener("resize", fit);
-    viewport?.addEventListener("scroll", fit);
-    sheet.addEventListener("focusin", fitSoon);
-    sheet.addEventListener("focusout", fitAfterLeaving);
-    sized?.observe(sheet);
     closeBtn.onclick = close;
     closeBtn.focus({ preventScroll: true });
     mountMarkdown(sheet.querySelector(".review-sheet-body"), item, { review: true }).then(handle => {

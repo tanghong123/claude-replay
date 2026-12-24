@@ -36455,6 +36455,94 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #s1244 (the iPhone walk of its landing): at a session's end, typing a search moved the whole text 18px down until the
+/// next step to a hit. The search marks the words of a run's badges too ("2 failed · 1 decli[ne]d"), and as they were
+/// marked the page was a badge line shorter for a moment: the offset was clamped onto that end, and the page was back at
+/// its height at once. Chrome shows no such layout, so the case stands it in: a mark put into a run's badges draws that
+/// heading 18px shorter for one layout. The marks leave the page where it was, at the end and following it, and the next
+/// turn finds it there. The app shell's alone: the shift was met there, in its own marking of the hits (`markSearch`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_that_marks_a_runs_badges_at_the_end_keeps_the_page_there() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-search-badges-app");
+    let page = open_phone(Surface::AppShell, &fx, 9537, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    until_engine_quiet(tab);
+    eval(
+        tab,
+        "(function(){ var s = document.querySelector('.transcript'), own = CharacterData.prototype.replaceWith; window.__clamps = []; \
+           CharacterData.prototype.replaceWith = function () { \
+             var badges = this.parentElement && this.parentElement.closest('.renderer-change'); own.apply(this, arguments); \
+             if (!badges || !s.contains(badges)) return; \
+             var head = badges.closest('.renderer-head'), was = s.scrollTop; \
+             head.style.marginBottom = '-18px'; void s.scrollHeight; var low = s.scrollTop; head.style.marginBottom = ''; void s.scrollHeight; \
+             window.__clamps.push([Math.round(was), Math.round(low), Math.round(s.scrollTop)]); }; return 1; })()",
+    );
+    let read = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(tab, "(function(){ var s = document.querySelector('.transcript'); return JSON.stringify({ top: Math.round(s.scrollTop), all: s.scrollHeight, gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), clamps: window.__clamps, marked: document.querySelectorAll('.renderer-change mark.search-mark').length }); })()")
+                .as_str()
+                .unwrap_or("{}"),
+        )
+        .unwrap_or_default()
+    };
+    let before = read();
+    assert!(
+        before["gap"].as_i64().is_some_and(|g| g <= 2) && engine_following(tab),
+        "the premise: the reader at the end and the page following it: {before}"
+    );
+    assert!(
+        harness::search(tab, Surface::AppShell, "ne") > 0,
+        "the query has hits"
+    );
+    let after = read();
+    let clamps = after["clamps"].as_array().cloned().unwrap_or_default();
+    assert!(
+        after["marked"].as_i64().unwrap_or(0) > 0
+            && after["all"] == before["all"]
+            && clamps.iter().any(|c| {
+                c[0].as_i64().unwrap_or(0) - c[1].as_i64().unwrap_or(0) == 18 && c[2] == c[1]
+            }),
+        "the premise: the search marked a run's badge, the page was 18px shorter for one layout, which moved the \
+         offset, and is as tall as before: {after} (before: {before})"
+    );
+    assert!(
+        after["top"] == before["top"] && engine_following(tab),
+        "the marks leave the page where it was, following the end: {after} (before: {before})"
+    );
+    settle();
+    let rest = read();
+    assert!(
+        rest["top"] == before["top"] && engine_following(tab),
+        "and so it stays at rest: {rest} (before: {before})"
+    );
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("live question: and the west colony?", &now_minus(20)),
+            assistant_at("live answer: nothing nests there.", &now_minus(19))
+        ),
+    );
+    until(
+        tab,
+        "/nothing nests there/.test(document.querySelector('.transcript').textContent)",
+        "the live turn to be drawn",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').scrollHeight",
+    );
+    settle();
+    assert!(
+        at_tail(tab, Surface::AppShell) && engine_following(tab),
+        "the next turn lands with the page at its end: {}",
+        read()
+    );
+}
+
 /// Every flash goes, so a landing is told by its own; then the last control `selector` matches
 /// takes focus, and `key` is pressed on it.
 fn focus_and_press(tab: &headless_chrome::Tab, selector: &str, key: &str, what: &str) {

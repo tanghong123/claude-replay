@@ -1635,6 +1635,26 @@ class VirtualWindow {
     this.clampedFrom = from != null && Math.abs(from - top) > 1 ? { top: from, at: now } : null;
   }
 
+  /** The page wrote into the mounted window outside a transaction (a search's marks), with the offset
+   *  at `top` before it. Where the browser moved the offset up meanwhile, it is put back, and the write
+   *  is the engine's own (#s1244). On an iPhone, marking a run's badges at the end left the page a line
+   *  shorter for one layout: the offset was clamped onto that end, and the page was back at its height
+   *  at once. No height differs after it, so no observer hears of it, and the clamp's event reads as the
+   *  reader's. Nothing is written where nothing moved, where the page is really shorter (the clamp
+   *  stands), under a finger or a glide, or while a smooth write travels. */
+  keepOffset(top) {
+    if (this.transacting || this.dragging || this.gliding() || this.inFlight() || !this.laidOut()) return;
+    const now = this.frame.scrollTop();
+    if (!this.count || top - now <= 1 || this.furthestTop() - now <= 1) return;
+    // The offset now is the clamp's, no echo for `readTop` to take a write in place of: a letter typed
+    // within `ECHO_MS` of the last clamps the page onto the same offset again.
+    this.forgetWrites();
+    this.place(this.modelAt(top));
+    // iOS may report the clamp once more (#s1013).
+    this.clampedFrom = { top: now, at: performance.now() };
+    this.trace("unclamped", { from: Math.round(now), top: Math.round(this.wrote) });
+  }
+
   /** The engine's latest instant write while no scroll event has reported it, with the writes before
    *  it and a clamp's offset that go with it, for `keepUnheardWrite` (#s1081). Null for a write
    *  already heard, which no event is coming for (a smooth one's arrival included), and for a smooth
