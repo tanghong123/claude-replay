@@ -92,7 +92,7 @@ statuses; a repeat known by from-box, from-name and id together, never by `--to`
 first one's record; an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
 what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
 you change any of them, say so on agent mail's own task, aries#s1645. Two have changed since: an id is
-forgotten 30 days after its last record (#s1203, above), and where a repeat said `unknown` and the message is
+forgotten 30 days after its last record (#s1203, above; the 30 days are such a rule too), and where a repeat said `unknown` and the message is
 in the transcript, it now says `delivered: already, at <time>` (#s1215, below).
 
 **A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the

@@ -242,7 +242,7 @@ expandBtn.setAttribute("aria-label", "Expand every group");
 let treeWritten = null, railWritten = null, flyoutWritten = null;
 // #s1105: nor is the list drawn under a finger, the session view's rule for its outline panes and its
 // transcript (#s753, #s758). iOS WebKit withholds a tap's click when what is shown changes just after
-// the tap: on an iPad (iOS 27.2, de-replay's walk), 2 of 247 taps on the outline's overlay rows got no
+// the tap: on an iPad (iOS 27.2, a Simulator walk), 2 of 247 taps on the outline's overlay rows got no
 // click, and in exactly those 2 the index's refresh rewrote the tree 41 and 49ms after touchstart,
 // before touchend; none of the 245 that clicked had a write there. So from a touch's press until its
 // click, or 400ms after the last finger lifts or is cancelled without one (5 s for a press that never

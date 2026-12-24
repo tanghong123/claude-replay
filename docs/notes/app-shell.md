@@ -183,7 +183,7 @@ native app's) is offered only once the owner rules on it.
 It runs from `cargo test` (via `tests/ui_contract.rs`, which SKIPS when node is missing) and as
 its own mandatory CI step.
 
-**A file of the page names neither the owner nor a machine of theirs**, in a comment either: write
+**A file of the page names neither the owner nor a machine or an agent of theirs**, in a comment either: write
 "the owner". The kit ships these files as they are written, and the Mac app's public build is searched
 for people's and machines' names before it goes out (agent-monitor-app #s388), so one such comment
 stops it. `no_file_of_the_page_names_the_owner_or_a_machine` (`ui.rs`) holds it; the words stay as

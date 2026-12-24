@@ -6,7 +6,6 @@ license.workspace = true
 repository.workspace = true
 default-run = "agent-replay"
 description = "Interactive, read-only viewer for Claude Code session transcripts (like `claude --resume`, but you can't type)."
-homepage = "https://github.com/tanghong123/claude-replay"
 readme = "README.md"
 keywords = ["claude", "tui", "ratatui", "transcript", "viewer"]
 categories = ["command-line-utilities"]

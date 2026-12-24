@@ -1228,7 +1228,7 @@ let heldRecords = null;
 // #s758: under a finger (`navHeld`, below) a records change and a piece of the head wait too, and
 // go in once the tap's click has been handled, or once the hold ends without one. A remount of the
 // transcript's window under the touch costs the tap its click on iOS, as a change to the panes does
-// (#s753): measured on iOS 27.0 (hd-replay, a live session filling by turn, a task moved every 0.5 s
+// (#s753): measured on iOS 27.0 (a live session filling by turn, a task moved every 0.5 s
 // to 1 s), all 12 lost taps of 100 on the dock had the window remounted between touchstart and
 // touchend, and at most 2 of the 88 that clicked had one there. A run of presses holds them no
 // longer than `TOUCH_HOLD_MAX` from the first one held: then what waits goes in on its own timer,
@@ -2172,7 +2172,7 @@ function indexedTurn(t) {
 }
 /* #s753: the outline panes are never written under a finger. iOS WebKit withholds a tap's click when
  * what is shown changes just after the tap's synthetic mousemove: it takes the tap for a hover that
- * revealed something. Measured on iOS 27.0 (hd-replay, the AM walk iPhone, a touch synthesized at the
+ * revealed something. Measured on iOS 27.0 (the Simulator's iPhone, a touch synthesized at the
  * screen point): with the Turns sheet open over a session read by turn, whose head replaced a shown
  * row about every 39ms, the Turns glyph's tap got its touchend and two mousemoves and then no click,
  * every time. So from a touch's press until its click, or 400ms after the last finger lifts or is

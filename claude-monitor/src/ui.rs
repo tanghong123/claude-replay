@@ -1422,13 +1422,35 @@ mod tests {
             .any(|header| header == "Cache-Control: no-store"));
     }
 
-    /// The page's files name neither the owner nor one of the owner's Macs. They are shipped as they
-    /// are written, comments and all, in every copy of agent-monitor's kit, and a public build of an
-    /// app that carries it is searched for people's and machines' names (agent-monitor-app #s388). A
-    /// comment says "the owner". `production.css` is a source: the stylesheets made from it, read
-    /// here, hold none of its comments.
+    /// The page's files name neither the owner, nor one of the owner's Macs or agents. They are shipped
+    /// as they are written, comments and all: in every copy of agent-monitor's kit, which is read whole
+    /// here but for the licence, and in every page `agent-replay` writes. A public build of an app that
+    /// carries the kit is searched for people's and machines' names (agent-monitor-app #s388). A comment
+    /// says "the owner". `production.css` is a source: the stylesheets made from it, read here, hold none
+    /// of its comments.
     #[test]
     fn no_file_of_the_page_names_the_owner_or_a_machine() {
+        fn names(file: &str, text: &str, named: &mut Vec<String>) {
+            for (at, line) in text.to_lowercase().lines().enumerate() {
+                let owner = line
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| matches!(word, "hong" | "hongtang"));
+                let machine = ["aries-black", "denali", "diablo", "maunakea"]
+                    .iter()
+                    .any(|name| line.contains(name));
+                let agent = line
+                    .split(|c: char| !c.is_alphanumeric() && c != '-')
+                    .any(|word| {
+                        matches!(
+                            word,
+                            "ab-replay" | "de-replay" | "di-replay" | "hd-replay" | "mk-replay"
+                        )
+                    });
+                if owner || machine || agent {
+                    named.push(format!("{file}:{}", at + 1));
+                }
+            }
+        }
         fn read(dir: &std::path::Path, seen: &mut usize, named: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
@@ -1436,39 +1458,37 @@ mod tests {
                     read(&path, seen, named);
                     continue;
                 }
-                let text_file = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| matches!(e, "js" | "mjs" | "css" | "html"));
+                let text_file = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    matches!(e, "js" | "mjs" | "css" | "html" | "svg" | "webmanifest")
+                });
                 if !text_file || path.ends_with("production.css") {
                     continue;
                 }
                 *seen += 1;
-                let text = std::fs::read_to_string(&path).unwrap().to_lowercase();
-                for (at, line) in text.lines().enumerate() {
-                    let owner = line
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|word| word == "hong");
-                    let machine = ["aries-black", "denali", "diablo", "maunakea"]
-                        .iter()
-                        .any(|name| line.contains(name));
-                    if owner || machine {
-                        named.push(format!("{}:{}", path.display(), at + 1));
-                    }
-                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                names(&path.display().to_string(), &text, named);
             }
         }
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let shared = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../claude-replay-html/src/html/shared");
+        let offline =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-replay-html/src/html");
         let (mut seen, mut named) = (0, Vec::new());
-        for dir in [src.join("codex-ui"), src.join("codex-workspace"), shared] {
+        for dir in [src.join("codex-ui"), src.join("codex-workspace"), offline] {
             read(&dir, &mut seen, &mut named);
         }
         assert!(seen > 60, "only {seen} files read: did they move?");
+        let kit = crate::kit::files().expect("the kit is laid out");
+        assert!(kit.len() > 60, "only {} files in the kit", kit.len());
+        for (file, bytes) in kit.iter().filter(|(file, _)| file != "LICENSE") {
+            names(
+                &format!("the kit's {file}"),
+                &String::from_utf8_lossy(bytes),
+                &mut named,
+            );
+        }
         assert!(
             named.is_empty(),
-            "say \"the owner\" or \"a machine\": {named:?}"
+            "say \"the owner\", \"a machine\" or \"an agent\": {named:?}"
         );
     }
 
