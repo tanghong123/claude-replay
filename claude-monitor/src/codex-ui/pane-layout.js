@@ -100,6 +100,9 @@ export function classesFor(view) {
   return on;
 }
 
+/** Whether the view on `element` was last decided the phone reader, for a host that styles its own page by it (#s1245). */
+export const saysPhone = element => element.classList.contains("pl-phone");
+
 /** Decide now and again whenever the view's box, the screen's pointer, the window's size or what the
  *  view says of itself changes: the classes on `element`, `pl-phone` with them, and the lengths its
  *  rules read (`--pl-b`, `--pl-w`, `--pl-h`, `--pane-x`, `--pane-r`, `--pane-y`, `--pane-b`, `--pl-vh`,

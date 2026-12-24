@@ -398,7 +398,7 @@ let droppedAttention = "";
     assert.ok(kinds.drawer >= 20 && kinds.phone >= 6 && kinds.listed >= 3 && kinds.dropped >= 4, `the app's rules the order decides: ${JSON.stringify(kinds)}`);
     for (const { kind, sel } of derived.report.appArranged) {
       if (kind === "dropped") continue;
-      assert.ok(sel.includes(kind === "drawer" ? ".app-drawer" : kind === "listed" ? ":not(.app-drawer)" : "#sessionView.pl-phone"), `${kind}: ${sel}`);
+      assert.ok(sel.includes(kind === "drawer" ? ".app-drawer" : kind === "listed" ? ":not(.app-drawer)" : ":root.view-phone"), `${kind}: ${sel}`);
       if (/\.(?:drawer-handle|drawer-scrim|sidebar-mini|side-head|tree-row)(?![\w-])/.test(sel)) assert.equal(kind, "drawer", `the list's parts are the drawer's: ${sel}`);
       if (/\.toast(?![\w-])|#taskPopover/.test(sel)) assert.equal(kind, "phone", `the view's parts are the phone reader's: ${sel}`);
     }
@@ -408,7 +408,8 @@ let droppedAttention = "";
     assert.throws(() => styles.appGate(".mystery-part", "phone"), /DRAWER_PART or PHONE_VIEW_PART/, "a rule under the phone's query that neither table names stops the build");
     assert.equal(styles.appGate(".drawer-handle", "phone").written, ":where(#app.app-drawer) .drawer-handle", "the drawer's gate weighs nothing");
     assert.equal(styles.appGate("#app>.sidebar", "phone").written, "#app:where(.app-drawer)>.sidebar", "…on the app's element too");
-    assert.equal(styles.appGate(".toast", "phone").written, ":where(:root:has(#sessionView.pl-phone)) .toast", "and the phone reader's");
+    assert.equal(styles.appGate(".toast", "phone").written, ":where(:root.view-phone) .toast", "and the phone reader's");
+    assert.match(appSource, /classList\.toggle\("view-phone", saysPhone\(viewRoot\.element\(\)\)\)/, "which the app copies from the view's own class (#s1245)");
     assert.match(appSource, /^addEventListener\("resize", \(\) => arrangeList\(\)\);$/m, "the app arranges its list as the window changes");
     assert.match(appSource, /^  new ResizeObserver\(\(\) => \{\n    const width = page\.html\(\)\.clientWidth;\n    if \(width === rootWidth\) return;\n    rootWidth = width;\n    arrangeList\(\);\n  \}\)\.observe\(page\.html\(\)\);$/m, "…and as the root's width changes with no resize to say so, as Safari's page zoom does (#s593)");
     assert.match(appSource, /paneLayout: \(name, on\) => \{ app\.classList\.toggle\(name, on\); if \(name === "preview-off"\) arrangeList\(\{ remeasure: false \}\); \},/, "as the pane opens or shuts, before the view decides");
@@ -6106,12 +6107,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(slow(spelt.map(selector => selector + "{x:y}").join("")), spelt, "in each of the brackets it was measured in");
   assert.deepEqual(slow([".a:has(.b)>.c>:is(.d,.e)", ".a:has(.b)>.c>:is(span,b).d", ":is(.a:has(.b)>.c>.d,span)", ".a>:is(span:has(.b),b)", "@supports selector(:has(a))"].map(selector => selector + "{x:y}").join("")), [], "and not the ones that were fast, nor an at-rule");
   assert.deepEqual(slow(productionCss), [], "production.css, as it is written, has none of this shape");
-  // The generator puts a `:has()` of its own before a phone's rule for the whole page. Four of those end in a bare tag:
-  // #s1245 is to mend them, and then this list is empty. No other rule the page is served has the shape.
-  const phone = ":where(:root:has(#sessionView.pl-phone))";
+  // The generator writes conditions of its own: a `:has()` before a phone's rule for every button of the page was one
+  // (#s1245). So the three sheets made from it are read as they are served. Two others are not: shared-Codex mode's
+  // (monitor.css, #s1250), which has the shape, and mdrev's, a release of its own.
   const served = name => slow(readFileSync(new URL(`../../claude-monitor/src/codex-ui/${name}`, import.meta.url), "utf8"));
-  assert.deepEqual(served("app-shell.css").map(selector => selector.trim()), [`${phone} input:not([type=checkbox]):not([type=radio]):not([type=range])`, `${phone} textarea`, `${phone} select`, `${phone} :is(#sessionView,#app) button`], "the four known ones, and no new one");
-  for (const name of ["session-view.css", "session-list.css"]) assert.deepEqual(served(name), [], `${name} has none`);
+  for (const name of ["app-shell.css", "session-view.css", "session-list.css"]) assert.deepEqual(served(name), [], `${name} has none`);
   console.log("#s1239 send head and slow rule cases passed");
 }
 

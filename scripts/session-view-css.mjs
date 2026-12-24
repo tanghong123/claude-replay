@@ -688,7 +688,9 @@ export function arrangedGate(sel, alternatives, body = "") {
  *    keep the view wider than 760px beside the rail, and a phone held sideways.
  *  - **The phone reader.** A rule for the view's parts the app's file styles (the outline's sheets,
  *    the task card, the toast above the dock, the inputs a phone's keyboard would zoom into) stands
- *    where the view is the phone reader, `#sessionView.pl-phone`.
+ *    where the view is the phone reader (`#sessionView.pl-phone`), which the app says on the page's root
+ *    (`view-phone`, app-mount.js): asked by a `:has()`, a rule that ends in a bare `button` or `input` made
+ *    any text change restyle every one of them on the page (#s1245).
  *  - The desktop's complement, `(min-width:761px) and …`, stands where the list is not the drawer, and
  *    the demo's rail-off rules at `(max-width:700px)`, which hid the rail, go: the order keeps the
  *    rail wherever it puts it.
@@ -710,7 +712,7 @@ export const APP_KEPT_QUERIES = Object.freeze(["@media(max-width:1180px)", "@med
 const DRAWER_PART = /(?:\.sidebar|\.side-head|\.side-list-head|#machinesHead|#machinesBtn|\.tree-row|\.tree|\.drawer-scrim|\.drawer-handle|\.sidebar-mini|\.sidebar-resizer|#sidebarCollapse|\.section-view-scrim|\.section-view-menu|\.session-filter-options)(?![\w-])/;
 const APP_GRID = /^(?:\.app|#app)(?:\.preview-off)?$/;
 const PHONE_VIEW_PART = /(?:\.navigator-options|\.toast)(?![\w-])|^(?:input|textarea|select)(?![\w-])|\s(?:button)$/;
-export const APP_ARRANGED = Object.freeze({ drawer: "#app.app-drawer", listed: "#app:not(.app-drawer)", phone: "#sessionView.pl-phone" });
+export const APP_ARRANGED = Object.freeze({ drawer: "#app.app-drawer", listed: "#app:not(.app-drawer)", phone: ":root.view-phone" });
 export function appGate(sel, mode, body = "") {
   if (mode === "dropped") return { kind: "dropped" };
   const parts = compounds(sel);
@@ -723,11 +725,11 @@ export function appGate(sel, mode, body = "") {
   else if (PHONE_VIEW_PART.test(sel)) kind = "phone";
   else throw new Error(`app-shell.css: \`${sel}\` stands under the phone's window query; say in DRAWER_PART or PHONE_VIEW_PART whether the drawer or the phone reader decides it`);
   const cond = APP_ARRANGED[kind];
-  const onApp = kind === "drawer" ? ".app-drawer" : kind === "listed" ? ":not(.app-drawer)" : ":has(#sessionView.pl-phone)";
+  const onApp = kind === "drawer" ? ".app-drawer" : ":not(.app-drawer)";
   let written;
-  if (/^(?::root|html)(?![\w-])/.test(first)) written = joinCompounds([{ ...parts[0], text: `${first}:where(:has(${cond}))` }, ...parts.slice(1)]);
-  else if (/^(?:#app|\.app)(?![\w-])/.test(first)) written = joinCompounds([{ ...parts[0], text: `${first}:where(${onApp})` }, ...parts.slice(1)]);
-  else written = `:where(${kind === "phone" ? `:root:has(${cond})` : cond}) ${sel}`;
+  if (/^(?::root|html)(?![\w-])/.test(first)) written = joinCompounds([{ ...parts[0], text: `${first}:where(${kind === "phone" ? ".view-phone" : `:has(${cond})`})` }, ...parts.slice(1)]);
+  else if (kind !== "phone" && /^(?:#app|\.app)(?![\w-])/.test(first)) written = joinCompounds([{ ...parts[0], text: `${first}:where(${onApp})` }, ...parts.slice(1)]);
+  else written = `:where(${cond}) ${sel}`;
   if (compare(specificity(sel), specificity(written))) throw new Error(`app-shell.css: \`${written}\` weighs ${specificity(written)} where \`${sel}\` weighed ${specificity(sel)}`);
   return { kind, written };
 }
