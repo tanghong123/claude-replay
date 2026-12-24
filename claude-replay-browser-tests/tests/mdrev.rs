@@ -439,6 +439,58 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
     );
 }
 
+/// #s1251: what the viewer asks the host for as it opens a document, and is refused with a 404. The
+/// viewer falls back from a route the host lacks, so a pin that asks for a new one shows it as an
+/// error in the console and nowhere else: 1.1.101 did, with `edit-offer`. Held text and a file each
+/// ask for `recents` alone in vain, which this host refuses on purpose (a side pane has no file
+/// rail). A route that joins it here is to be served, or refused on purpose and listed.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_viewer_asks_for_no_route_the_host_lacks() {
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-routes");
+    let m = Monitor::spawn(Kind::V1, 9529, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    // Each route asked so far with its answer, once each. The page's own record of its requests
+    // holds 250 by default, fewer than the app and the bundle load, so it is made larger.
+    const ASKED: &str = "[...new Set(performance.getEntriesByType('resource').map(e => [new URL(e.name).pathname.split(/\\/api\\/mdrev[^/]*\\//)[1], e.responseStatus]).filter(r => r[0]).map(r => r.join(' ')))].sort().join(', ')";
+    for (what, title) in [("held text", "Field notes"), ("a file", "The guide")] {
+        eval(
+            &tab,
+            "performance.setResourceTimingBufferSize(5000); performance.clearResourceTimings(); window.__asked = ''; 'ok'",
+        );
+        if what == "a file" {
+            open_guide(&tab, &repo);
+        } else {
+            open_notes(&tab);
+        }
+        // Open, and two seconds without a route it had not asked for yet.
+        let settled = format!(
+            "(function () {{ const now = {ASKED}, h = document.querySelector('#previewBody .mdrev-host h1'); \
+               if (now !== window.__asked) {{ window.__asked = now; window.__askedAt = performance.now(); }} \
+               return !!h && h.textContent.trim() === {title:?} && /(^|, )recents /.test(now) \
+                 && performance.now() - window.__askedAt > 2000; }})()"
+        );
+        until(
+            &tab,
+            &settled,
+            "the viewer to open the document and ask for what it wants",
+            Duration::from_secs(45),
+            ASKED,
+        );
+        let asked = eval(&tab, ASKED);
+        let asked = asked.as_str().unwrap();
+        eprintln!("#s1251: {what}: {asked}");
+        let refused: Vec<&str> = asked
+            .split(", ")
+            .filter_map(|r| r.strip_suffix(" 404"))
+            .collect();
+        assert_eq!(refused, ["recents"], "{what}: {asked}");
+    }
+}
+
 /// #s876: every read of the viewer's text, in the order it was ASKED: the document and revision it
 /// names, the `If-None-Match` it sent, and its answer (status, `ETag`, body length), with the times
 /// asked and answered, the mount it came from, and the three frames below the read in mdrev's

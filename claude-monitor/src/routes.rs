@@ -763,6 +763,18 @@ mod tests {
             !reads.admits("GET", "api/mdrev/stat", ""),
             "no root is a file's, refused"
         );
+        for (query, admitted) in [
+            ("root=%2Frepo&path=a.md&cap=x", false),
+            ("root=held&path=h%2Fa.md&cap=x", true),
+        ] {
+            for route in ["api/mdrev/stat", "api/mdrev/edit-offer"] {
+                assert_eq!(
+                    reads.admits("GET", route, query),
+                    admitted,
+                    "{route}?{query}"
+                );
+            }
+        }
         assert!(
             reads.admits("POST", "api/mdrev/hold", ""),
             "held text is not a file"

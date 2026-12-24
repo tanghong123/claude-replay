@@ -17,7 +17,7 @@ release's `mdrev-embed-<version>.tar.gz`, checked against the digest the release
 suite and a commit of its own. mdrev's source repository is private: only its public release may
 enter this repository. The bundle, its licence notices included (#s1251), is served from memory at `/mdrev/<version>/` (immutable, since the prefix
 names the version) and the page learns the version from `data-mdrev`. A new pin may ask for a route the monitor lacks,
-which shows as a 404 in the console at each open and nowhere else: read the new contract's optional routes when it moves. A page outlives its monitor
+which shows as a 404 in the console at each open and nowhere else; `the_viewer_asks_for_no_route_the_host_lacks` names it. A page outlives its monitor
 (#s352, Hong saw a Markdown file as raw text): after an upgrade that moved the pin, a page loaded
 before it asks for a bundle the monitor answers 404, so the loader reads the version the monitor
 serves now off `/markdown` (the detached page, under 2 KiB), loads that bundle, and the pane says once that a reload
