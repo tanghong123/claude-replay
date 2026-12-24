@@ -721,7 +721,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// the client recorded beside its notice (Claude Code 2.1.356): in place of a sub-agent's
 /// `TaskNotice` or a line between turns, and where a main session's mid-turn pickup folded to
 /// nothing, as it did for a notice that ended a Yield's wait. A v152 fold holds none of them.
-pub const FOLD_VERSION: u16 = 153;
+///
+/// v154: #s1248 — such a command whose non-zero exit the client calls no failure ("completed (exit
+/// code 1: No matches found)", 2.1.356) is a row that reads Completed, with its output under that
+/// phrase. A v153 fold holds the notice's line alone, so it is folded again.
+pub const FOLD_VERSION: u16 = 154;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

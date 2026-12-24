@@ -1217,10 +1217,12 @@ pub struct TaskDelivery {
     /// command's end is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// How it ended (Failed for any exit code but 0), its exit code and how long it ran.
+    /// How it ended, its exit code and how long it ran: Failed for any code but 0, unless the
+    /// client calls that exit no failure (#s1248), whose phrase then opens the `output`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<ToolExecution>,
-    /// What it printed, without its terminal styling. `None` when it printed nothing.
+    /// What it printed, without its terminal styling, under the client's phrase for its exit where
+    /// there is one. `None` when there is neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     /// The client kept only the end of a long output; its own line saying so is not in `output`.

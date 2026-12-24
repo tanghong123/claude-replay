@@ -2613,8 +2613,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // denali over 3 days, about 1,370 of them: `{taskId, status, statusMessage, createdAt,
             // lastUpdatedAt, result: {content, isError}, roundLayout}`. `taskId` is the command's
             // (its `backgroundTaskId`, 6 of 6 checked). `status` is "completed" whatever the
-            // outcome, `statusMessage` "Exited with code N. Full output: <path>", `isError` exactly
-            // whether N is not 0, `content` one text block or none, `roundLayout` 2. The text is the
+            // outcome, `statusMessage` "Exited with code N. Full output: <path>", `isError` whether N
+            // is not 0, `content` one text block or none, `roundLayout` 2. #s1248: but `isError` is
+            // false on a non-zero N the client calls no failure, and the notice then says why:
+            // "completed (exit code 1: No matches found)", 2 of the 376 with a non-zero N on denali
+            // (2.1.356), both mid-turn; the other 374 are true and their notices give no phrase. Only
+            // the two together are known (`Delivery::is_of`). The text is the
             // output file's (1,285 of 1,318 equal, less its last line); a long one keeps its last
             // 12,000 or so characters behind a line saying so (32). Each task comes once, in one of
             // two carriers: this key, between turns, on about one in ten, and
@@ -11787,6 +11791,8 @@ fn yield_named(v: &Value) -> bool {
 struct Delivery<'a> {
     task: &'a str,
     exit_code: i32,
+    /// Whether the client calls it a failure (`isError`).
+    failed: bool,
     ran: Option<ToolDuration>,
     /// The file holding the whole output.
     path: &'a str,
@@ -11828,17 +11834,16 @@ impl<'a> Delivery<'a> {
             }
             _ => return None,
         };
-        (whole
-            && !path.is_empty()
-            && result["isError"] == (exit_code != 0)
-            && word("taskId").is_some_and(|id| !id.is_empty()))
-        .then_some(Delivery {
-            task: word("taskId")?,
-            exit_code,
-            ran: call_duration(Some(time("createdAt")?), Some(time("lastUpdatedAt")?)),
-            path,
-            text,
-        })
+        (whole && !path.is_empty() && word("taskId").is_some_and(|id| !id.is_empty())).then_some(
+            Delivery {
+                task: word("taskId")?,
+                exit_code,
+                failed: result["isError"].as_bool()?,
+                ran: call_duration(Some(time("createdAt")?), Some(time("lastUpdatedAt")?)),
+                path,
+                text,
+            },
+        )
     }
 
     /// The one beside a pickup's notices, where that record carries one as measured.
@@ -11846,9 +11851,15 @@ impl<'a> Delivery<'a> {
         Self::read(delivery_beside(v, user_record)?)
     }
 
-    /// Is `el` this command's notice? The two name the task the same way.
+    /// Is `el` this command's notice? The two name the task the same way, and agree on whether it
+    /// failed: any exit but 0 is a failure, unless the notice gives the client's phrase for that
+    /// exit (#s1248), which is the one thing that tells an exit it calls no failure from a flag
+    /// that means something nobody has looked at.
     fn is_of(&self, el: &str) -> bool {
-        !is_agent_notification(el) && tag_inner(el, "task-id").map(str::trim) == Some(self.task)
+        let named = tag_inner(el, "task-id").map(str::trim) == Some(self.task);
+        let excused =
+            || command_ended(el).is_some_and(|e| e.code == self.exit_code && e.phrase.is_some());
+        named && !is_agent_notification(el) && self.failed == (self.exit_code != 0 && !excused())
     }
 
     /// The end of a long output, which is what the client keeps of one, less the line of its own
@@ -11869,23 +11880,29 @@ impl<'a> Delivery<'a> {
     /// its own words and offers the file as a link.
     fn row(&self, el: &str, line: String, mid_turn: bool) -> Box<TaskDelivery> {
         let kept = self.kept_end();
-        let output = strip_ansi(kept.unwrap_or(self.text));
+        let printed = strip_ansi(kept.unwrap_or(self.text));
         // Where the notice gives another code than the delivery, neither is stated.
         let said = command_ended(el);
-        let agreed = said
-            .as_ref()
-            .is_none_or(|(_, code)| *code == self.exit_code);
+        let agreed = said.as_ref().is_none_or(|e| e.code == self.exit_code);
+        // #s1248: why a non-zero exit is not a failure opens the output, as on a foreground call's
+        // card (#s126, `interpreted_exit`): the head alone would show an exit 1 with no reason.
+        let phrase = said.as_ref().filter(|_| agreed).and_then(|e| {
+            let phrase = e.phrase.as_ref()?;
+            Some(format!("[exit {}: {phrase}]", e.code))
+        });
+        let printed = (!printed.trim().is_empty()).then(|| printed.into_owned());
+        let output: Vec<String> = phrase.into_iter().chain(printed).collect();
         Box::new(TaskDelivery {
             // A notice with more to say than its summary (an event) keeps its own line whole.
             description: said
                 .filter(|_| agreed && tag_inner(el, "event").is_none())
-                .map(|(description, _)| description),
+                .map(|e| e.description),
             line,
             execution: agreed.then_some(ToolExecution {
-                status: Some(if self.exit_code == 0 {
-                    ToolStatus::Completed
-                } else {
+                status: Some(if self.failed {
                     ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
                 }),
                 exit_code: Some(self.exit_code),
                 duration: self.ran,
@@ -11894,7 +11911,7 @@ impl<'a> Delivery<'a> {
                 stop_timing_unknown: false,
                 wait: None,
             }),
-            output: (!output.trim().is_empty()).then(|| output.into_owned()),
+            output: (!output.is_empty()).then(|| output.join("\n\n")),
             cut: kept.is_some(),
             full_output: kept.is_some().then(|| self.path.to_string()),
             mid_turn,
@@ -11912,26 +11929,52 @@ fn delivery_beside(v: &Value, user_record: bool) -> Option<&Value> {
     }
 }
 
-/// The description and the exit code a notice's summary gives of a background command's end, in
-/// the two wordings measured: `Background command "…" completed (exit code N)` and `Background
-/// command "…" failed with exit code N`. The description is put on one line and unescaped
-/// ([`decode_entities`]), since a command given none is described by its own text. `None` for any
-/// other wording.
-fn command_ended(el: &str) -> Option<(String, i32)> {
+/// What a notice's summary says of a background command's end.
+struct CommandEnd {
+    description: String,
+    code: i32,
+    /// The client's words for a non-zero exit it calls no failure (#s1248): "No matches found".
+    phrase: Option<String>,
+}
+
+/// What a notice's summary says of a background command's end, in the three wordings measured:
+/// `Background command "…" completed (exit code N)`, the same with `N: <phrase>` for an exit other
+/// than 0 (#s1248), and `Background command "…" failed with exit code N`. The description and the
+/// phrase are put on one line and unescaped ([`decode_entities`]), since a command given no
+/// description is described by its own text. Any phrase is taken, as a foreground call's is
+/// ([`interpreted_exit`]): the reader sees it. `None` for any other wording.
+fn command_ended(el: &str) -> Option<CommandEnd> {
     let said = tag_inner(el, "summary")?
         .trim()
         .strip_prefix("Background command \"")?;
-    let (description, code) = said
+    let one_line = |s: &str| {
+        let s = decode_entities(s);
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let (description, code, phrase) = match said
         .strip_suffix(')')
         .and_then(|s| s.rsplit_once("\" completed (exit code "))
-        .or_else(|| said.rsplit_once("\" failed with exit code "))?;
-    let description = decode_entities(description);
-    let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some((description, code.parse().ok()?)).filter(|(d, _)| !d.is_empty())
+    {
+        Some((description, how)) => match how.split_once(": ") {
+            Some((code, phrase)) => (description, code, Some(one_line(phrase))),
+            None => (description, how, None),
+        },
+        None => {
+            let (description, code) = said.rsplit_once("\" failed with exit code ")?;
+            (description, code, None)
+        }
+    };
+    let ended = CommandEnd {
+        description: one_line(description),
+        code: code.parse().ok()?,
+        phrase,
+    };
+    let explained = |phrase: &String| ended.code != 0 && !phrase.is_empty();
+    (!ended.description.is_empty() && ended.phrase.as_ref().is_none_or(explained)).then_some(ended)
 }
 
 /// Whether a record's `taskDelivery` is one this adapter reads: as measured, on a pickup of tasks'
-/// notices (`text`), beside the notice of the same command.
+/// notices (`text`), beside the notice of the same command, which agrees on whether it failed.
 fn delivery_reads(v: &Value, user_record: bool, text: &str) -> bool {
     is_task_pickup(v, user_record)
         && Delivery::beside(v, user_record)
@@ -11953,7 +11996,7 @@ fn delivery_drift(v: &Value, user_record: bool, text: &str) -> Option<&'static s
     let worded = notification_elements(text)
         .into_iter()
         .filter(|el| d.is_of(el))
-        .all(|el| command_ended(el).is_some_and(|(_, code)| code == d.exit_code));
+        .all(|el| command_ended(el).is_some_and(|e| e.code == d.exit_code));
     if !worded {
         Some("background_command_summary")
     } else if d.text.starts_with(LEFT_OUT) && d.kept_end().is_none() {
@@ -15612,6 +15655,131 @@ mod tests {
             assert_eq!(
                 row(&ended("b1", "count", 0), 4),
                 "end line Background command \"count\" completed (exit code 0), printed \"41\""
+            );
+        }
+
+        /// The notice and the delivery of a command whose exit the client calls no failure (#s1248).
+        fn excused(task: &str, code: i32, phrase: &str, text: &str) -> (String, Value) {
+            let mut given = delivery(task, code, text);
+            given["result"]["isError"] = false.into();
+            let how = format!("completed (exit code {code}: {phrase})");
+            let what = format!("Background command \"look for {task}\" {how}");
+            (told(task, &what), given)
+        }
+
+        /// #s1248: a search that finds nothing exits 1 and has not failed, which the client says in
+        /// two places: `isError` false, and its phrase for the exit in the notice. The row is
+        /// Completed with that exit, and the phrase opens what is folded under it, as on a
+        /// foreground call's card (#s126). In both carriers, in a main session and a sub-agent's,
+        /// whose lines in `--json` stay the notices' own.
+        #[test]
+        fn a_background_search_that_found_nothing_is_completed() {
+            let none = "No matches found";
+            let (el, given) = excused("b1", 1, none, "0 nests");
+            let (late, late_given) = excused("b2", 1, none, "");
+            let mut records = vec![asked("go", 0)];
+            records.extend(read("toolu_r1", 1));
+            records.push(pickup(&el, Some(given), None, 3));
+            records.push(said("Nothing there.", 4));
+            records.push(between(&late, Some(late_given), 5));
+            let row = "end look for b1, Completed 1 in 90s, printed \"[exit 1: No matches found]\\n\\n0 nests\"";
+            let last = "end look for b2, Completed 1 in 90s, printed \"[exit 1: No matches found]\", between turns";
+            let line = |k: &str| {
+                let how = "completed (exit code 1: No matches found)";
+                Value::from(format!("Background command \"look for {k}\" {how}"))
+            };
+            assert_eq!(
+                shape(&records, false),
+                [
+                    "UserText go".to_string(),
+                    format!("[Read | {row}]"),
+                    "AssistantText Nothing there.".to_string(),
+                    format!("{last}, stated {}", line("b2")),
+                ]
+            );
+            let side = shape(&records, true).join("\n");
+            for (row, k) in [(row, "b1"), (last, "b2")] {
+                let want = format!("{row}, stated {}", line(k));
+                assert!(side.contains(&want), "{want}\nin\n{side}");
+            }
+        }
+
+        /// The phrase is the client's, whatever it is: unescaped, on one line, above the end of an
+        /// output it cut. Beside a code of its own it also stands on an exit above 1.
+        #[test]
+        fn a_phrase_for_an_exit_is_drawn_as_the_client_words_it() {
+            let row = |code: i32, phrase: &str, text: &str| {
+                let (el, given) = excused("b1", code, phrase, text);
+                row_of(&el, Some(given), None)
+            };
+            assert_eq!(
+                row(2, "Files differ:\n a &lt; b (2)", "41"),
+                "end look for b1, Completed 2 in 90s, printed \"[exit 2: Files differ: a < b (2)]\\n\\n41\""
+            );
+            assert_eq!(
+                row(1, "No matches found", &format!("{LEFT_OUT}{FILE}]\nnest 41")),
+                format!("end look for b1, Completed 1 in 90s, printed \"[exit 1: No matches found]\\n\\nnest 41\", cut, whole in {FILE:?}")
+            );
+        }
+
+        /// The flag and the phrase are read only together. Either without the other, or beside
+        /// another exit, is a delivery nobody has looked at: the row is the notice's own line, and
+        /// the sweep reports it on both carriers.
+        #[test]
+        fn a_flag_and_a_phrase_that_disagree_are_news() {
+            let notice = |how: &str| told("b1", &format!("Background command \"look\" {how}"));
+            let given = |code: i32, failed: bool| {
+                let mut d = delivery("b1", code, "41");
+                d["result"]["isError"] = failed.into();
+                d
+            };
+            for (how, code, failed) in [
+                ("completed (exit code 1)", 1, false),
+                ("failed with exit code 1", 1, false),
+                ("failed with exit code 1: No matches found", 1, false),
+                ("completed (exit code 1: )", 1, false),
+                ("completed (exit code 1: No matches found)", 1, true),
+                ("completed (exit code 2: No matches found)", 1, false),
+                ("completed (exit code 0)", 0, true),
+            ] {
+                let (el, d) = (notice(how), given(code, failed));
+                let why = format!("{how}, isError {failed} on {code}");
+                let line = format!("Background command \"look\" {}", how.trim_end());
+                assert_eq!(
+                    row_of(&el, Some(d.clone()), None),
+                    format!("end line {line}"),
+                    "{why}"
+                );
+                let late = between(&el, Some(d.clone()), 5);
+                assert_eq!(
+                    unknown_record_keys(&late, "user", &[]),
+                    [TASK_DELIVERY],
+                    "{why}"
+                );
+                let mid = pickup(&el, Some(d), None, 5);
+                assert_eq!(
+                    delivery_drift(&mid, false, &el),
+                    Some("task_delivery"),
+                    "{why}"
+                );
+            }
+            // One whose delivery is read, beside a notice with another code or a phrase for exit 0.
+            for (how, code, failed) in [
+                ("completed (exit code 2: No matches found)", 1, true),
+                ("completed (exit code 0: No matches found)", 0, false),
+            ] {
+                let el = notice(how);
+                let mid = pickup(&el, Some(given(code, failed)), None, 5);
+                let found = delivery_drift(&mid, false, &el);
+                assert_eq!(found, Some("background_command_summary"), "{how}");
+            }
+            let (el, d) = excused("b1", 1, "No matches found", "");
+            let late = between(&el, Some(d.clone()), 5);
+            assert!(unknown_record_keys(&late, "user", &[]).is_empty());
+            assert_eq!(delivery_drift(&late, true, &el), None);
+            assert_eq!(
+                delivery_drift(&pickup(&el, Some(d), None, 5), false, &el),
+                None
             );
         }
 

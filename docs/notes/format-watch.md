@@ -248,8 +248,15 @@ beside the notice, as `taskDelivery`: about nine in ten inside a mid-turn pickup
 the `user` record that brings the notice between turns. Each task comes once. Measured on denali,
 2026-12-23, about 1,370 of them over 3 days; the census comment on `TASK_DELIVERY` has the shape.
 Two of its fields mislead: `status` is "completed" whatever the outcome, so the outcome is read from
-the exit code in `statusMessage`, which `isError` always agreed with; and a long text is its last
+the exit code in `statusMessage` and from `isError`; and a long text is its last
 12,000 or so characters, behind a line of the client's that says so.
+
+**An exit the client calls no failure is Completed** (#s1248): a search that finds nothing exits 1,
+`isError` is then false, and the notice says why, `completed (exit code 1: No matches found)`. The row
+reads `exit 1` without the failure look, and the phrase opens its output, as on a foreground call's
+card (#s126). The flag and the phrase went together in 2 of 2 such ends and 374 of 374 others with a
+non-zero exit (denali, 2026-12-23), so they are read only together (`Delivery::is_of`): either without
+the other, or beside another exit code, is reported as a delivery not as measured.
 
 What a page makes of it is one row where the notice came (`Block::TaskDelivery`, made by
 `pickup_told`), and nothing on the command's own card. It says "Background command", the
@@ -270,8 +277,9 @@ What `--unknown` reports:
   the notice of the same command;
 - `text.envelope task_delivery`: the same inside an attachment, whose keys the sweep does not walk;
 - `text.envelope background_command_summary`: one read beside a notice worded otherwise than
-  `Background command "…" completed (exit code N)` or `… failed with exit code N`, or giving another
-  exit code. The row is then the notice's own line, with the output still under it;
+  `Background command "…" completed (exit code N)`, the same with `N: <phrase>`, or `… failed with exit
+  code N`, or giving another exit code. The row is then the notice's own line, with the output still
+  under it;
 - `text.envelope task_delivery_cut`: an output that opens as a cut one does and names another file
   than `statusMessage` does. Nobody has compared the two paths on real records, so this row says so
   if they ever differ; until then such a line stays in the output, as something the command printed;
