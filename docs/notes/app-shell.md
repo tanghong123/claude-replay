@@ -151,6 +151,10 @@ that shape, and `a_text_change_beside_a_large_page_restyles_only_what_it_touched
 `*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title`,
 `app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` and, for a send with Open all (#s1252),
 `app_shell_a_send_of_several_files_gives_its_full_target_a_row` in `scenarios.rs`.
+Rows nest, so a rule about one row's own head is written with `>`: the demo's rule that hides a Thinking row's word
+("reasoning") was a descendant one, and hid how every row inside it had ended (#s1262). A call makes its run an
+Activity one, so what a Thinking run holds is the ends of background commands and tasks' notices
+(`app_shell_a_row_in_a_thinking_run_says_how_it_ended`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
