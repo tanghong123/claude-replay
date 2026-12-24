@@ -1051,7 +1051,7 @@
 :where(#sessionView) .renderer-turn[data-kind="agent"] .renderer-chevron:before{color:var(--faint)}
 :where(#sessionView) .renderer-turn[data-kind="task"] .renderer[data-state="queued"] .renderer-title{color:var(--process-queue)}
 :where(#sessionView) .renderer-turn[data-kind="task"] .renderer[data-state="running"] .renderer-title{color:color-mix(in srgb,var(--blue) 78%,var(--ink))}
-:where(#sessionView) .renderer[data-state="reasoning"] .renderer-state,:where(#sessionView) .renderer[data-state="event"] .renderer-state{visibility:hidden}
+:where(#sessionView) .renderer[data-state="reasoning"]>.renderer-head>.renderer-state,:where(#sessionView) .renderer[data-state="event"]>.renderer-head>.renderer-state{visibility:hidden}
 :where(#sessionView) .renderer-body{margin:1px 0 7px 8px;padding:1px 0 5px 12px;border-left:1px solid var(--process-rail);color:var(--sub);font:12px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 :where(#sessionView) .renderer.closed .renderer-body{display:none}
 :where(#sessionView) .renderer-output{padding:0}

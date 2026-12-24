@@ -36455,6 +36455,236 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #s1262: a turn with both kinds of run, each holding rows that say how a call or a command ended. A thought that no
+/// call followed is a Thinking run once a background command's end joins it (`block_kind`): here one that failed and
+/// one that ended well. After a line of the agent's, an Activity run holds the same two ends and four Bash calls: one
+/// that failed, one a hook stopped, one the person declined and one that ended well.
+fn both_runs_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let end = |task: &str, code: i32, ago: u64| {
+        let how = if code == 0 {
+            "completed (exit code 0)"
+        } else {
+            "failed with exit code 3"
+        };
+        let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(ago),
+            "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                "prompt": format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"Count plot {task}\" {how}</summary>\n</task-notification>"),
+                "taskDelivery": {"taskId": task, "status": "completed",
+                    "statusMessage": format!("Exited with code {code}. Full output: /w/{task}.output"),
+                    "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
+                    "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
+        format!("{end}\n")
+    };
+    let refused = |id: &str, kind: &str, text: &str, ago: u64| {
+        let mut v = serde_json::json!({"type": "user", "timestamp": now_minus(ago), "toolDenialKind": kind,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": text}]}});
+        if kind == "user-rejected" {
+            v["toolDenialBeforeRun"] = true.into();
+        }
+        format!("{v}\n")
+    };
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the nests again.", &now_minus(200));
+    t += &thinking_at("The south plots are still being counted.", &now_minus(198));
+    t += &end("s1", 3, 190);
+    t += &end("s2", 0, 188);
+    t += &assistant_at("One count failed, so I look at its log.", &now_minus(180));
+    t += &harness::bash_call_at("cat south.log", "r-fail", &now_minus(170));
+    t += &harness::error_result_at(
+        "r-fail",
+        "Exit code 1\\ncat: south.log: No such file or directory",
+        &now_minus(168),
+    );
+    t += &harness::bash_call_at("rm south.lock", "r-hook", &now_minus(166));
+    t += &refused(
+        "r-hook",
+        "permission-rule",
+        "PreToolUse:Bash hook error: [guard] the plots need a person",
+        165,
+    );
+    t += &harness::bash_call_at("rm north.lock", "r-decl", &now_minus(164));
+    t += &refused(
+        "r-decl",
+        "user-rejected",
+        "The user doesn't want to proceed with this tool use.",
+        163,
+    );
+    t += &harness::bash_call_at("ls plots", "r-ok", &now_minus(162));
+    t += &tool_result_text("r-ok", "north\\nsouth", &now_minus(160));
+    t += &end("n1", 3, 158);
+    t += &end("n2", 0, 156);
+    t += &assistant_at("The south count needs you.", &now_minus(150));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1262 (the iPhone walk of v1.704.0): a failed row inside a run drawn as Thinking showed only its red name, with an
+/// empty space where an Activity run's says "2 lines · failed · 2s". The rule that hides the Thinking row's own word
+/// hid the state of every row nested in it. In a wide window and on a phone held sideways, every row of either run says
+/// how it ended; upright, where a view draws a stopped call's word alone, that word shows in both; and the word
+/// "reasoning" shows nowhere. No call makes a Thinking run by itself, so the Activity run is also read with its heading
+/// written as a Thinking one's: its rows say then what they said before. `visibility` keeps an element's box, so what
+/// shows is read as the page's visible text, never as a width.
+/// `CR_RUN_STATE_SCREENSHOTS=<dir>` saves each run as a PNG in both themes, for a person to look at.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_row_in_a_thinking_run_says_how_it_ended() {
+    let _serial = serial();
+    let fx = both_runs_fixture("run-row-states-app");
+    // The last two runs that hold rows. `as` writes the Activity run's heading as a Thinking one's, and back.
+    let runs = "var both = [].slice.call(document.querySelectorAll('.renderer:is([data-renderer-kind=activity],[data-renderer-kind=thinking])')).filter(function (r) { \
+            return r.querySelector(':scope>.renderer-body>.renderer-children .renderer'); }).slice(-2), \
+        thinks = both[0], acts = both[1], own = function (r, s) { return r.querySelector(':scope>.renderer-head>' + s); }, \
+        was = window.__was || (window.__was = acts && [own(acts, '.renderer-title').textContent, own(acts, '.renderer-state').innerHTML, acts.dataset.state, acts.dataset.rendererKind]), \
+        as = function (h) { own(acts, '.renderer-title').textContent = h[0]; own(acts, '.renderer-state').innerHTML = h[1]; acts.dataset.state = h[2]; acts.dataset.rendererKind = h[3]; }, \
+        thinking = ['Thinking', 'reasoning', 'reasoning', 'thinking'];";
+    let read = format!(
+        "(function(){{ {runs} if (!thinks || !acts) return {{ missing: [!thinks, !acts] }}; \
+           var shown = function (e) {{ return e.getClientRects().length && e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility === 'visible' ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }}; \
+           var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+           var look = function (run) {{ var o = own(run, '.renderer-state'); return {{ state: run.dataset.state, open: !run.classList.contains('closed'), word: o.textContent, shown: shown(o), \
+             rows: [].slice.call(run.querySelectorAll(':scope>.renderer-body>.renderer-children .renderer')).map(function (r) {{ \
+               var s = own(r, '.renderer-state'), p = s.getBoundingClientRect(), n = words(own(r, '.renderer-title')), h = own(r, '.renderer-title').parentElement, b = h.getBoundingClientRect(); \
+               return {{ row: own(r, '.renderer-title').textContent + ' ' + own(r, '.renderer-target').textContent, state: r.dataset.stateWord || r.dataset.state, shown: shown(s), \
+                         clear: !shown(s) || p.left >= n.right - 1 && p.right <= b.right + 1 && p.top >= b.top - 1 && p.bottom <= b.bottom + 1 }}; }}) }}; }}; \
+           var seen = {{ thinks: look(thinks), acts: look(acts) }}; as(thinking); seen.dressed = look(acts); as(was); return seen; }})()"
+    );
+    let mut wrong = Vec::new();
+    for (view, size, insets, port) in [
+        ("a wide window", None, None, 9600),
+        ("upright", Some((390, 844)), None, 9601),
+        ("sideways", Some((844, 390)), Some((0, 47, 21, 47)), 9602),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "mountall=1", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        // One at a time, each looked up afresh: clicked together, the Thinking run stayed shut on the phone held sideways.
+        for _ in 0..8 {
+            let left = eval(tab, &format!("(function(){{ {runs} \
+                var shut = document.querySelectorAll('.process-surface.closed [data-process-toggle]'); if (shut.length) {{ shut[shut.length - 1].click(); return 1; }} \
+                var run = both.filter(function (r) {{ return r.classList.contains('closed'); }}).pop(); if (run) own(run, '.renderer-title').parentElement.click(); return run ? 1 : 0; }})()"));
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        let seen = harness::probe(tab, &read);
+        eprintln!("s1262 {view}: {seen}");
+        run_state_screenshots(tab, view, runs);
+        // What was seen is printed above, once a view.
+        let mut check = |says: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{view}: not {says}"));
+            }
+        };
+        let list = |run: &str, key: &str| -> Vec<String> {
+            seen[run]["rows"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r[key].as_str().unwrap_or("?").to_string())
+                .collect()
+        };
+        check(
+            "a real Thinking run with a failed and a finished row, and an Activity run with six, both open",
+            seen["thinks"]["state"] == "reasoning"
+                && seen["thinks"]["open"] == true
+                && seen["acts"]["open"] == true
+                && seen["thinks"]["word"] == "reasoning"
+                && list("thinks", "state") == ["failed", "completed"]
+                && list("acts", "state")
+                    == [
+                        "failed",
+                        "blocked",
+                        "declined",
+                        "completed",
+                        "failed",
+                        "completed",
+                    ],
+        );
+        check(
+            "a Thinking row's own word is never in sight",
+            seen["thinks"]["shown"] == "" && seen["dressed"]["shown"] == "",
+        );
+        check(
+            "the rows of an Activity run say the same once its heading is a Thinking one's",
+            list("dressed", "shown") == list("acts", "shown"),
+        );
+        check(
+            "the rows of the Thinking run say what the same rows of the Activity run do",
+            list("thinks", "shown") == list("acts", "shown")[4..],
+        );
+        if view == "upright" {
+            check(
+                "a stopped call's word alone",
+                list("dressed", "shown") == ["", "blocked", "declined", "", "", ""],
+            );
+        } else {
+            let says = list("dressed", "shown");
+            check(
+                "every row says how it ended, a failure in its own word",
+                says.iter().all(|s| !s.is_empty())
+                    && ["failed", "blocked", "declined"]
+                        .iter()
+                        .zip(&says)
+                        .all(|(word, s)| s.contains(word))
+                    && says[4].contains("failed"),
+            );
+        }
+        check(
+            "each state inside its row, clear of the name",
+            ["thinks", "acts", "dressed"].iter().all(|run| {
+                seen[run]["rows"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().all(|r| r["clear"] == true))
+            }),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The two runs of [`both_runs_fixture`], and the Activity one with a Thinking heading, as PNGs in both themes.
+fn run_state_screenshots(tab: &headless_chrome::Tab, view: &str, runs: &str) {
+    use headless_chrome::protocol::cdp::Page;
+    let Some(dir) = std::env::var_os("CR_RUN_STATE_SCREENSHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for theme in ["light", "dark"] {
+        eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
+        for (name, heading, run) in [
+            ("thinking", "was", "thinks"),
+            ("activity", "was", "acts"),
+            ("activity-as-thinking", "thinking", "acts"),
+        ] {
+            eval(tab, &format!("(function(){{ {runs} as({heading}); {run}.scrollIntoView({{ block: 'center' }}); return 1; }})()"));
+            settle();
+            let png = tab
+                .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+                .unwrap();
+            let file = format!("{}-{name}-{theme}.png", view.replace(' ', "-"));
+            std::fs::write(dir.join(file), png).unwrap();
+        }
+        eval(
+            tab,
+            &format!("(function(){{ {runs} as(was); return 1; }})()"),
+        );
+    }
+}
+
 /// #s1244 (the iPhone walk of its landing): at a session's end, typing a search moved the whole text 18px down until the
 /// next step to a hit. The search marks the words of a run's badges too ("2 failed · 1 decli[ne]d"), and as they were
 /// marked the page was a badge line shorter for a moment: the offset was clamped onto that end, and the page was back at
