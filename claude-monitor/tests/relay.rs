@@ -149,12 +149,39 @@ impl World {
         // `pane read` (#s880: after the relay's scan, before its last look), once `ps` says so,
         // waiting at most 4 s: the binary gives each herdr step 5 s (`HERDR_STEP`), so a longer
         // wait under load would read as a herdr that never answered.
+        // A relay is killed where a file says so (#s1215): `die.enter` as its Enter arrives,
+        // `die.proof` once the Enter landed and the transcript has `append.jsonl`. `race.jsonl`
+        // is another relay's record, and its message, put there as this one takes its look.
+        // `@NOW@` in a line to append is the time it is appended.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
             &stub.join("herdr"),
             &format!(
-                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') if [ -f '{d}/stop.pid' ]; then p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP \"$p\"; i=0; until ps -o stat= -p \"$p\" | grep -q T || [ $i -ge 80 ]; do sleep 0.05; i=$((i+1)); done; fi; cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
+                r#"#!/bin/sh
+stamp() {{ sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$1"; }}
+die() {{ kill -9 $(cat '{d}/relay.pid'); exit 0; }}
+echo "$*" >> '{d}/calls.log'
+case "$1 $2" in
+  'agent get')
+    if [ -f '{d}/race.jsonl' ]; then
+      stamp '{d}/race.jsonl' >> '{d}/state/relayed.jsonl'
+      stamp '{d}/append.jsonl' >> '{t}'
+      rm -f '{d}/race.jsonl'
+    fi
+    cat '{d}/agent.json' ;;
+  'pane read')
+    if [ -f '{d}/stop.pid' ]; then
+      p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP "$p"; i=0
+      until ps -o stat= -p "$p" | grep -q T || [ $i -ge 80 ]; do sleep 0.05; i=$((i+1)); done
+    fi
+    cat '{d}/screen.txt' ;;
+  'pane send-keys')
+    if [ -f '{d}/die.enter' ]; then die; fi
+    if [ -f '{d}/append.jsonl' ]; then stamp '{d}/append.jsonl' >> '{t}'; fi
+    if [ -f '{d}/die.proof' ]; then die; fi ;;
+esac
+"#,
                 d = dir.display(),
                 t = transcript.display(),
             ),
@@ -167,6 +194,7 @@ impl World {
         let socket = dir.join("herdr.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let (sent, shown) = (dir.join("sent.jsonl"), dir.join("screen.txt"));
+        let (die, relay) = (dir.join("die.text"), dir.join("relay.pid"));
         std::thread::spawn(move || {
             use std::io::{BufRead, Write};
             for stream in listener.incoming() {
@@ -177,6 +205,12 @@ impl World {
                     .is_err()
                     || line.is_empty()
                 {
+                    continue;
+                }
+                // #s1215: the relay dies as its first byte arrives, and the pane takes none.
+                if die.exists() {
+                    let pid = std::fs::read_to_string(&relay).unwrap();
+                    let _ = Command::new("kill").args(["-KILL", &pid]).status();
                     continue;
                 }
                 let mut log = std::fs::OpenOptions::new()
@@ -376,6 +410,11 @@ impl World {
     }
 
     fn relay_to(&self, to: &str, id: &str, body: &str, herdr: bool) -> (String, String, i32) {
+        Self::answer(self.start(to, id, body, herdr))
+    }
+
+    /// The relay, started, its pid in `relay.pid` before it can read its body and go on.
+    fn start(&self, to: &str, id: &str, body: &str, herdr: bool) -> Child {
         let path = if herdr {
             format!(
                 "{}:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -424,11 +463,17 @@ impl World {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        std::fs::write(self.dir.join("relay.pid"), child.id().to_string()).unwrap();
         {
             use std::io::Write;
             let mut stdin = child.stdin.take().unwrap();
             stdin.write_all(body.as_bytes()).unwrap();
         }
+        child
+    }
+
+    /// What a relay said: its one line, its stderr, its exit status.
+    fn answer(child: Child) -> (String, String, i32) {
         let out = child.wait_with_output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -442,6 +487,122 @@ impl World {
             stderr,
             out.status.code().unwrap_or(-1),
         )
+    }
+
+    /// A relay killed at `point` (`text`, `enter` or `proof`, #s1215): it says nothing, and its
+    /// record stays at `typing`. Asked again, it is not killed.
+    fn killed(&self, id: &str, point: &str) {
+        use std::os::unix::process::ExitStatusExt;
+        let die = self.dir.join(format!("die.{point}"));
+        std::fs::write(&die, "").unwrap();
+        let out = self
+            .start(&self.name, id, "hello", true)
+            .wait_with_output()
+            .unwrap();
+        std::fs::remove_file(&die).unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(9), "killed at {point}: {stderr}");
+        assert!(out.stdout.is_empty(), "it said nothing");
+        assert_eq!(self.statuses(), ["typing"], "killed at {point}");
+    }
+
+    /// The envelope of message `id` from `from_name` on `from_box`, as the relay types it.
+    fn envelope(&self, id: &str, from_name: &str, from_box: &str) -> String {
+        format!(
+            "<relayed-session-message from-name=\"{from_name}\" from-box=\"{from_box}\" to=\"{}\" via=\"herdr\" id=\"{id}\" task=\"s819\" note=\"2026-12-03T10:00:00Z\" reply=\"aries-tell Aries\">\nhello\n</relayed-session-message>",
+            self.name
+        )
+    }
+
+    /// A record of this session, its time the one it is appended at.
+    fn line(&self, mut record: Value) -> String {
+        record["sessionId"] = json!(self.sid);
+        if record["timestamp"].is_null() {
+            record["timestamp"] = json!("@NOW@");
+        }
+        format!("{record}\n")
+    }
+
+    /// `content` as the person's typed prompt.
+    fn typed(&self, content: &str) -> String {
+        self.line(
+            json!({"type": "user", "uuid": "u2", "origin": {"kind": "human"},
+            "message": {"role": "user", "content": content}}),
+        )
+    }
+
+    /// `lines` written to the transcript now, as the client writes them.
+    fn appends(&self, lines: &str) {
+        let now = Command::new("date")
+            .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+            .output()
+            .unwrap();
+        let now = String::from_utf8(now.stdout).unwrap();
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&self.transcript)
+            .unwrap()
+            .write_all(lines.replace("@NOW@", now.trim()).as_bytes())
+            .unwrap();
+    }
+
+    /// The time the first record of the ledger gives its typing.
+    fn typed_at(&self) -> String {
+        self.ledger()[0]["at"].as_str().unwrap().to_string()
+    }
+
+    /// `id` asked again: `unknown`, in the words agent mail's design quotes, and on stderr one line
+    /// saying where the text may be; nothing typed, herdr not asked anything and nothing recorded.
+    fn stays_unknown(&self, id: &str, why: &str) {
+        let before = (self.sent().len(), self.calls(), self.ledger());
+        let (line, stderr, code) = self.relay(id, "hello", true);
+        assert_eq!(
+            (line, code),
+            (
+                format!(
+                    "unknown: typed before at {}, not seen to start",
+                    self.typed_at()
+                ),
+                4
+            ),
+            "{why}: {stderr}"
+        );
+        let hints: Vec<&str> = stderr.lines().filter(|l| l.contains("unsent")).collect();
+        assert_eq!(
+            hints,
+            ["agent-monitor relay: the text may still stand unsent in the session's input"],
+            "{why}"
+        );
+        assert_eq!(
+            (self.sent().len(), self.calls(), self.ledger()),
+            before,
+            "{why}: a repeat types nothing"
+        );
+    }
+
+    /// `id` asked again: `delivered`, as a repeat of a delivered id says it, nothing typed.
+    fn is_delivered(&self, id: &str, why: &str) {
+        let before = (self.sent().len(), self.calls());
+        let (line, stderr, code) = self.relay(id, "hello", true);
+        assert_eq!(
+            (line, code),
+            (format!("delivered: already, at {}", self.typed_at()), 0),
+            "{why}: {stderr}"
+        );
+        assert!(!stderr.contains("unsent"), "{why}: {stderr}");
+        assert_eq!(
+            (self.sent().len(), self.calls()),
+            before,
+            "{why}: a repeat types nothing"
+        );
+    }
+
+    fn statuses(&self) -> Vec<String> {
+        self.ledger()
+            .iter()
+            .map(|r| r["status"].as_str().unwrap().to_string())
+            .collect()
     }
 
     /// What reached the herdr server: each `pane.send_text`'s text.
@@ -709,13 +870,14 @@ fn a_relay_not_seen_in_the_transcript_is_unknown() {
         ),
         "{stderr}"
     );
-    let (again, _, code) = w.relay("u1", "hello", true);
-    assert!(
-        again.starts_with("unknown: typed before at ") && again.ends_with(", not seen to start"),
-        "{again}"
-    );
-    assert_eq!(code, 4);
+    assert!(!stderr.contains("unsent"), "a first run's words: {stderr}");
+    w.stays_unknown("u1", "asked again");
     assert_eq!(w.sent().len(), 1, "typed once");
+
+    // #s1215: the turn started after the proof's window had passed.
+    w.appends(&w.typed(&w.envelope("u1", "Aries", "hong-devserver")));
+    w.is_delivered("u1", "seen late");
+    assert_eq!(w.statuses(), ["typing", "unknown", "delivered"]);
 }
 
 /// A body past 2,000 characters is refused before anything is looked at.
@@ -731,4 +893,273 @@ fn a_relay_refuses_a_long_body() {
         )
     );
     assert!(w.calls().is_empty());
+}
+
+/// A paste as Claude Code records one of four lines or more.
+fn pasted(text: &str) -> String {
+    format!("\n\n<pasted_content id=\"608f\">\n{text}\n</pasted_content id=\"608f\">\n")
+}
+
+/// #s1215: killed after its Enter landed and before its second record, a relay asked again finds the
+/// message in the transcript: delivered, nothing typed, and kept, so the next repeat answers from
+/// the record with no transcript there to read.
+#[test]
+fn a_relay_killed_after_its_enter_is_delivered_when_asked_again() {
+    let w = World::new("k");
+    let turn = w.typed(&pasted(&w.envelope("k1", "Aries", "hong-devserver")));
+    std::fs::write(w.dir.join("append.jsonl"), turn).unwrap();
+    w.killed("k1", "proof");
+    assert_eq!(w.sent().len(), 1, "the pane took the text");
+    w.is_delivered("k1", "found in the transcript");
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
+    let ledger = w.ledger();
+    let mut kept = ledger[1].clone();
+    kept["status"] = json!("typing");
+    kept["updated"] = ledger[0]["updated"].clone();
+    assert_eq!(kept, ledger[0], "the same record, settled");
+
+    std::fs::remove_file(&w.transcript).unwrap();
+    w.is_delivered("k1", "from the record");
+    assert_eq!(w.statuses(), ["typing", "delivered"], "settled once");
+    w.cache_untouched();
+}
+
+/// #s1215: killed before the pane took the text, or with the text in the input and no Enter, a
+/// relay asked again types nothing, says the text may stand in the input, and leaves it there.
+#[test]
+fn a_relay_killed_before_its_enter_stays_unknown_and_types_nothing() {
+    let w = World::new("t");
+    w.killed("t1", "text");
+    assert!(w.sent().is_empty(), "the pane took nothing");
+    w.stays_unknown("t1", "killed before the text");
+
+    let w = World::new("e");
+    w.killed("e1", "enter");
+    assert_eq!(w.sent().len(), 1, "the pane took the text");
+    let draft = std::fs::read_to_string(w.dir.join("screen.txt")).unwrap();
+    assert!(draft.contains("[Pasted text"), "it stands in the input");
+    w.stays_unknown("e1", "killed before the Enter");
+    assert_eq!(
+        std::fs::read_to_string(w.dir.join("screen.txt")).unwrap(),
+        draft,
+        "nothing clears it"
+    );
+}
+
+/// #s1215: only the envelope itself, as a prompt of the session's, from this sender, since the
+/// typing, is the message. Each line here is one thing short of it, and the last is it.
+#[test]
+fn a_message_only_mentioned_or_another_senders_is_not_delivered() {
+    let w = World::new("m");
+    w.killed("m1", "enter");
+    let ours = w.envelope("m1", "Aries", "hong-devserver");
+    let mut early: Value = serde_json::from_str(&w.typed(&ours)).unwrap();
+    early["timestamp"] = json!("2026-12-03T10:01:00.000Z");
+    let mut undated = early.clone();
+    undated.as_object_mut().unwrap().remove("timestamp");
+    let mut helper: Value = serde_json::from_str(&w.typed(&ours)).unwrap();
+    helper["isSidechain"] = json!(true);
+    for (why, line) in [
+        (
+            "an agent's text",
+            w.line(
+                json!({"type": "assistant", "uuid": "a2", "message": {"role": "assistant",
+                "content": [{"type": "text", "text": ours}]}}),
+            ),
+        ),
+        (
+            "a tool result",
+            w.line(
+                json!({"type": "user", "uuid": "u3", "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": ours}]}}),
+            ),
+        ),
+        ("a prompt that quotes it", w.typed(&format!("see {ours}"))),
+        ("the id alone", w.typed("what became of id=\"m1\" ?")),
+        (
+            "the same id from another box",
+            w.typed(&w.envelope("m1", "Aries", "denali")),
+        ),
+        (
+            "the same id from another name",
+            w.typed(&w.envelope("m1", "hd-steward", "hong-devserver")),
+        ),
+        (
+            "another id that starts the same",
+            w.typed(&w.envelope("m12", "Aries", "hong-devserver")),
+        ),
+        (
+            "this sender's next message, which names it",
+            w.typed(
+                &w.envelope("m2", "Aries", "hong-devserver")
+                    .replace("hello", "did you get id=\"m1\" ?"),
+            ),
+        ),
+        ("a sub-agent's prompt", format!("{helper}\n")),
+        ("the id typed long before", format!("{early}\n")),
+        ("a turn with no time", format!("{undated}\n")),
+        ("a line cut short", {
+            let whole = w.typed(&ours);
+            whole[..whole.len() - 4].to_string()
+        }),
+    ] {
+        w.appends(&line);
+        w.stays_unknown("m1", why);
+    }
+    w.appends(&format!("\n{}", w.typed(&ours)));
+    w.is_delivered("m1", "the message itself");
+}
+
+/// #s1215: the message in another session's transcript is not this session's turn, however exact.
+#[test]
+fn a_message_in_another_sessions_transcript_is_not_delivered() {
+    let w = World::new("o");
+    w.killed("o1", "enter");
+    let own = std::fs::read_to_string(&w.transcript).unwrap();
+    w.appends(&w.typed(&w.envelope("o1", "Aries", "hong-devserver")));
+    let with_it = std::fs::read_to_string(&w.transcript).unwrap();
+    let sid = format!("5e1a7940{}", &w.sid[8..]);
+    let theirs = w.transcript.with_file_name(format!("{sid}.jsonl"));
+    std::fs::write(&theirs, with_it.replace(&w.sid, &sid)).unwrap();
+    std::fs::write(&w.transcript, own).unwrap();
+    w.stays_unknown("o1", "in another session's transcript");
+    std::fs::write(&w.transcript, with_it).unwrap();
+    w.is_delivered("o1", "in its own");
+}
+
+/// #s1215: a message in the client's queue has not arrived, as the person may take it back or the
+/// session end first: unknown, and nothing kept. Once the agent picks it up it has.
+#[test]
+fn a_message_still_queued_is_unknown_until_it_is_picked_up() {
+    let w = World::new("q");
+    w.killed("q1", "enter");
+    let ours = pasted(&w.envelope("q1", "Aries", "hong-devserver"));
+    let queue =
+        |op: &str| w.line(json!({"type": "queue-operation", "operation": op, "content": ours}));
+    w.appends(&queue("enqueue"));
+    w.stays_unknown("q1", "queued");
+    w.appends(&queue("remove"));
+    w.stays_unknown("q1", "out of the queue, and no pickup");
+    w.appends(
+        &w.line(json!({"type": "attachment", "uuid": "p1", "attachment":
+        {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
+        "prompt": ours}})),
+    );
+    w.is_delivered("q1", "picked up");
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
+}
+
+/// #s1215: a transcript that is gone, or can't be read, proves nothing: unknown, as before.
+#[test]
+fn a_transcript_that_cannot_be_read_leaves_the_relay_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("r");
+    let turn = w.typed(&w.envelope("r1", "Aries", "hong-devserver"));
+    std::fs::write(w.dir.join("append.jsonl"), turn).unwrap();
+    w.killed("r1", "proof");
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(&w.transcript, mode(0o000)).unwrap();
+    // Root reads it all the same: that half is then the missing file's alone.
+    if std::fs::File::open(&w.transcript).is_err() {
+        w.stays_unknown("r1", "unreadable");
+    }
+    std::fs::set_permissions(&w.transcript, mode(0o600)).unwrap();
+    let away = w.dir.join("away.jsonl");
+    std::fs::rename(&w.transcript, &away).unwrap();
+    w.stays_unknown("r1", "gone");
+    std::fs::rename(&away, &w.transcript).unwrap();
+    w.is_delivered("r1", "back again");
+}
+
+/// #s1215: a relay held with its text in the input is `failed` for good, whatever the transcript
+/// shows: someone may have pressed the Enter since, but no relay did.
+#[test]
+fn a_failed_relay_stays_failed_whatever_the_transcript_shows() {
+    let w = World::new("h");
+    w.killed("h1", "enter");
+    let mut held = w.ledger()[0].clone();
+    held["status"] = json!("failed");
+    std::fs::write(w.dir.join("state/relayed.jsonl"), format!("{held}\n")).unwrap();
+    w.appends(&w.typed(&w.envelope("h1", "Aries", "hong-devserver")));
+    let (line, _, code) = w.relay("h1", "hello", true);
+    assert_eq!(
+        (line, code),
+        (
+            format!(
+                "failed: typed before at {} and left in the input, not sent",
+                w.typed_at()
+            ),
+            1
+        )
+    );
+    assert_eq!(w.statuses(), ["failed"]);
+}
+
+/// #s1215: repeats at once each answer delivered, and one of them keeps it.
+#[test]
+fn two_repeats_at_once_settle_a_killed_relay_once() {
+    let w = World::new("b");
+    let turn = w.typed(&w.envelope("b1", "Aries", "hong-devserver"));
+    std::fs::write(w.dir.join("append.jsonl"), turn).unwrap();
+    w.killed("b1", "proof");
+    let repeats: Vec<Child> = (0..4)
+        .map(|_| w.start(&w.name, "b1", "hello", true))
+        .collect();
+    for repeat in repeats {
+        let (line, stderr, code) = World::answer(repeat);
+        assert_eq!(
+            (line, code),
+            (format!("delivered: already, at {}", w.typed_at()), 0),
+            "{stderr}"
+        );
+    }
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
+    assert_eq!(w.sent().len(), 1);
+}
+
+/// #s1215: a repeat that finds the message while the first relay still reads for its proof keeps
+/// `delivered`, and the first, which never sees it (the transcript was written again, shorter),
+/// lets that stand and says delivered too.
+#[test]
+fn a_relay_that_ends_after_its_repeat_lets_the_delivered_stand() {
+    let w = World::new("w");
+    w.appends(&w.line(json!({"type": "assistant", "uuid": "a2", "message":
+        {"role": "assistant", "content": [{"type": "text", "text": "x".repeat(4096)}]}})));
+    let first = w.start(&w.name, "w1", "hello", true);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !w.calls().contains("pane send-keys") {
+        assert!(Instant::now() < deadline, "the first never pressed Enter");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(&w.transcript, "").unwrap();
+    w.appends(&w.typed(&w.envelope("w1", "Aries", "hong-devserver")));
+    let (line, stderr, code) = w.relay("w1", "hello", true);
+    let already = format!("delivered: already, at {}", w.typed_at());
+    assert_eq!((line, code), (already, 0), "{stderr}");
+    assert_eq!(w.statuses(), ["typing", "delivered"], "the first goes on");
+    let (line, stderr, code) = World::answer(first);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    assert_eq!(w.statuses(), ["typing", "delivered"], "it stands");
+    assert_eq!(w.sent().len(), 1);
+}
+
+/// #s1215: a relay past its first look at the ledger that finds the id's record only as it is about
+/// to type (another relay of the id typed and was killed meanwhile) is a repeat too: it types
+/// nothing and looks in the transcript.
+#[test]
+fn a_relay_that_meets_a_killed_ones_record_as_it_types_is_a_repeat() {
+    let w = World::new("c");
+    let turn = w.typed(&w.envelope("c1", "Aries", "hong-devserver"));
+    std::fs::write(w.dir.join("append.jsonl"), turn).unwrap();
+    let theirs = json!({"fromBox": "hong-devserver", "fromName": "Aries", "id": "c1",
+        "sid": w.sid, "at": "@NOW@", "status": "typing", "updated": "@NOW@"});
+    std::fs::write(w.dir.join("race.jsonl"), format!("{theirs}\n")).unwrap();
+    let (line, stderr, code) = w.relay("c1", "hello", true);
+    assert_eq!(
+        (line, code),
+        (format!("delivered: already, at {}", w.typed_at()), 0),
+        "{stderr}"
+    );
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
 }

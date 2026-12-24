@@ -41,7 +41,8 @@ draft showed, so no Enter) is `failed: typed and left in the input, not sent`; a
 transcript decides between `delivered` and `unknown` (`after_typing`). Each relay is kept in
 `<state dir>/relayed.jsonl` under a lock, keyed by from-box, from-name and id, written before the
 first byte (the hook `before_first_byte`, on a herdr server already connected to) and then with
-what it came to, so a repeat types nothing and answers from the record. The ledger fails closed: a
+what it came to, so a repeat types nothing and answers from the record, or, where that leaves it
+open, from the transcript (**A repeat of a relay that was killed**, below). The ledger fails closed: a
 file that cannot be read or is not UTF-8, or a line that does not parse but names the id, answers
 `failed` and types nothing; a last line cut short gets its newline before the next record. An id is
 forgotten 30 days after its last record (#s1203, `Ledger::trim`), and the same id is then typed as a
@@ -90,5 +91,58 @@ not built yet), and keeps copies of these rules: the answers' first words and re
 statuses; a repeat known by from-box, from-name and id together, never by `--to`, and answered from the
 first one's record; an id's 64 characters and which ones it may hold (`id_ok`); what `clean_body` drops and
 what `escape_tags` writes; and the 2,000 characters, counted after the first and before the second. Before
-you change any of them, say so on agent mail's own task, aries#s1645. How long an id keeps its answer is
-one more: 30 days after its last record (#s1203), so propose any change to that there first.
+you change any of them, say so on agent mail's own task, aries#s1645. Two have changed since: an id is
+forgotten 30 days after its last record (#s1203, above), and where a repeat said `unknown` and the message is
+in the transcript, it now says `delivered: already, at <time>` (#s1215, below).
+
+**A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the
+first, `typing`, and the message may be with the agent, unsent in its input, or nowhere. A repeat of an
+id whose record says `typing` or `unknown` looks for the message in the transcript the record's `sid`
+names, and only in that one (a session that went on under a new id is not followed). It types nothing.
+- **Found:** it keeps a `delivered` record (the last one again, with its new status) and answers
+  `delivered: already, at <time>`, exit 0, as any repeat of a delivered id. The next one answers from
+  that record.
+- **Not found**, or the transcript is gone or can't be read: `unknown: typed before at <time>, not seen
+  to start`, exit 4, as before this rule. Stderr adds one line, `agent-monitor relay: the text may still
+  stand unsent in the session's input`. Nothing clears such text: while it stands there, the next message
+  to the session waits on it (`waiting: the session's input holds an unsent draft`) until someone sends
+  or clears it.
+- **A `failed` record stays `failed`,** whatever the transcript shows.
+
+Found means the message itself, not a mention of it (`arrived_in`):
+- The line is one the fold makes the sender's turn: a typed prompt or a queued one's pickup that is
+  wholly the envelope, plain or in the client's paste wrapper (`claude_relay::message_in_record`, the
+  reader of `messages-from-others.md`). An agent's text, a tool's output, a sub-agent's prompt and a
+  prompt with words around the envelope are not.
+- Its id, `from-box` and `from-name` are the key's.
+- Its time is the record's `at` or later, to the second: one from before the typing is not this relay's.
+  No offset is kept: the time holds for a transcript written again since, and for a record from before
+  this rule.
+- A message still in the client's queue has not arrived: the person may take it back, or the session end
+  first. It answers `unknown` until its pickup or its turn is there.
+
+It reads at most the last 256 MB, a line at a time, and parses only the lines that hold the id. A last
+line cut short is not read, so a repeat a moment later may find it. The ledger's lock is not held while it
+reads. It is taken again to write, and the last record read again under it: of two repeats at once one
+writes, and a relay that settled its own record meanwhile keeps its answer. The first run looks too before
+its last record (`Ledger::finish`): a `delivered` that a repeat kept during its proof stands, and it answers
+`delivered`. A relay that meets the id's
+record only at its first byte (another one typed it while this one waited) answers the same way. The
+first run's own proof is looser: any appended line that holds ` id="…"` is enough for it, a queued
+message's too.
+
+The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the relay at the point named:
+`a_relay_killed_after_its_enter_is_delivered_when_asked_again`,
+`a_relay_killed_before_its_enter_stays_unknown_and_types_nothing`,
+`a_message_only_mentioned_or_another_senders_is_not_delivered`,
+`a_message_in_another_sessions_transcript_is_not_delivered`,
+`a_message_still_queued_is_unknown_until_it_is_picked_up`,
+`a_transcript_that_cannot_be_read_leaves_the_relay_unknown`,
+`a_failed_relay_stays_failed_whatever_the_transcript_shows`,
+`two_repeats_at_once_settle_a_killed_relay_once`,
+`a_relay_that_ends_after_its_repeat_lets_the_delivered_stand`,
+`a_relay_that_meets_a_killed_ones_record_as_it_types_is_a_repeat`; and beside the code,
+`a_repeat_looks_only_for_an_open_record_and_holds_no_lock_as_it_does`,
+`a_relays_last_record_lets_a_delivered_one_stand`,
+`a_message_is_looked_for_in_the_look_back_and_since_the_typing` and
+`a_transcript_line_records_a_relays_message_only_as_a_prompt`.

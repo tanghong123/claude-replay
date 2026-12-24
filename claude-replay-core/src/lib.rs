@@ -32,7 +32,7 @@ pub use adapter::{
     PreprocessedLine, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
 };
 pub use claude_replay_agents::{
-    claude_discover, claude_inbox, claude_notice, codex_discover, qoderwork_discover,
+    claude_discover, claude_inbox, claude_notice, claude_relay, codex_discover, qoderwork_discover,
 };
 pub use claude_replay_engine::{
     coverage, diff, engine, fold, follow, metrics, model, seam, source, state, summary, unknown,
