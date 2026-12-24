@@ -8,9 +8,12 @@ and at any element added, while some `:has()` rules are in the page: mdrev's eig
 (mdviewer #s3149), and ours, `….header-searchbox:has(…) input::placeholder`, together with the
 app's `:root:has(…)` rules, while other `:has()` rules short of their subject cost nothing. Which
 ones do it is measured: `a_text_change_beside_a_large_page_restyles_only_what_it_touched`
-holds the page's own stylesheets to it (ours is a sibling selector now), and has the last word. One shape was slow both
-times it stood here, a `:has()` before a last part that names no class, id or attribute (`.head:has(.badge)>.badges>span`, #s1239), and
-`ui_contract.mjs` refuses that one by reading the selectors, however it is spelt (#s1243). And a poll that changes
+holds the page's own stylesheets to it (ours is a sibling selector now), and has the last word. One shape was slow each
+time it was measured: a `:has()` before a last part that names no class, id or attribute of its own
+(`.head:has(.badge)>.badges>span`, #s1239; `span:is(.add,.del)` too). `ui_contract.mjs` reads the selectors of
+`production.css` and of the sheets made from it, and refuses that shape in the spellings that were measured (#s1243).
+Four rules in `app-shell.css` have it still, before a bare `button`, `input`, `textarea` and `select`: the case plants
+only spans, so it does not see them, and the contract lists them until #s1245 mends them. And a poll that changes
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,

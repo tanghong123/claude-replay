@@ -22772,9 +22772,12 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
             }
         }
         // #s1242: a name of 18, 21 and 24 characters beside a failure, its target in full, in every view: the target has
-        // a row of its own under the name, and the name and the failure's word stay in sight. The row is the first
-        // failed call's, given each name and a long target, and the pill of the command that ended or of the stopped call.
-        let shown = harness::probe(tab, &format!("(function(){{ \
+        // a row of its own under the name, and the name and the failure's word stay in sight. Four badges go under the
+        // target, inside the row, and move neither the name nor the pill. The row is the first failed call's, given each
+        // name and a long target, and the pill of the command that ended or of the stopped call.
+        let shown = harness::probe(
+            tab,
+            &format!("(function(){{ \
                var named = function (t, state) {{ return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) {{ \
                  return r.querySelector('.renderer-title').textContent === t && (!state || r.dataset.state === state); }})[0]; }}; \
                var e = named('mcp__garden__count_a'), at = function (sel) {{ return e.querySelector('.renderer-head>' + sel); }}, seen = [], \
@@ -22787,9 +22790,17 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                  at('.renderer-title').textContent = name; at('.renderer-state').innerHTML = pill[1]; e.dataset.stateWord = pill[0]; \
                  var r = {measure}.filter(function (r) {{ return !r.folded; }})[0], n = box(at('.renderer-title')), t = box(at('.renderer-target')); \
                  seen.push({{ name: name, word: pill[0], head: r.head, cut: r.cut, title: r.title, pill: r.pill, \
-                             under: t.top >= n.bottom - 1, wide: Math.round(t.width), tall: Math.round(t.height / 20) }}); }}); }}); \
+                             under: t.top >= n.bottom - 1, wide: Math.round(t.width), tall: Math.round(t.height / 20) }}); \
+                 var ch = document.createElement('span'); ch.className = 'renderer-change'; \
+                 ch.innerHTML = '<span class=\"add\">+1204</span><span class=\"del\">−387</span><span class=\"hiddenfail\">reported failed tests</span><span class=\"sandbox\">outside the sandbox</span>'; \
+                 at('.renderer-state').before(ch); \
+                 var q = {measure}.filter(function (r) {{ return !r.folded; }})[0], under = box(at('.renderer-target')).bottom, end = e.querySelector('.renderer-head').getBoundingClientRect().right; \
+                 seen[seen.length - 1].badged = JSON.stringify(q.pill) === JSON.stringify(r.pill) && q.title === r.title && \
+                   [].slice.call(ch.children).every(function (b) {{ var x = b.getBoundingClientRect(); return x.top >= under - 1 && x.right <= end; }}); \
+                 ch.remove(); }}); }}); \
                ['.renderer-title', '.renderer-target', '.renderer-state'].forEach(function (sel, i) {{ at(sel).innerHTML = was[i]; }}); \
-               e.dataset.stateWord = word; delete e.dataset.target; return seen; }})()"));
+               e.dataset.stateWord = word; delete e.dataset.target; return seen; }})()"),
+        );
         eprintln!("s1242 {view}, in full: {shown}");
         let shown = shown.as_array().cloned().unwrap_or_default();
         if shown.len() != 6 {
@@ -22808,6 +22819,7 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 || row["cut"] != false
                 || n("title") <= 100
                 || row["under"] != true
+                || row["badged"] != true
                 || n("wide") * 2 <= n("head")
                 || !(1..=3).contains(&n("tall"))
             {
