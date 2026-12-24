@@ -150,6 +150,9 @@ above an on-screen keyboard while a field inside has the focus, and mdrev's note
 view (`keepAboveKeyboard`, #s627). The layer's padding raises its content and the layer stays where it
 is, or what lies behind it shows under Safari's bar over the keyboard
 (`a_phone_pane_keeps_a_note_above_the_keyboard`, `a_phone_review_sheet_keeps_a_note_above_the_keyboard`).
+The fit counts the layer's `top` and its margin: on an iPad the pane stands 10px in, by its `top` where it
+lies over the session and by its margin where it is a column
+(`an_ipad_pane_over_the_session_keeps_a_note_above_the_keyboard`, `an_ipad_pane_beside_…`).
 When the focus leaves its fields, or comes to something that is no field, the layer fits again in the
 next frame, never at once (#s1253): a tap on Save takes the focus at its mousedown, and a sheet grown
 back before the mouseup clamped a document scrolled to its end, moved the note's card from under the

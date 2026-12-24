@@ -81,10 +81,10 @@ function fitAboveKeyboard(sheet, field, viewport, applied, typing) {
   // Nobody types and nothing is raised: nothing to measure. The pane is asked at every pan of the page.
   if (!typing && !applied.foot) { applied.typing = false; return ""; }
   // The sheet as its rules draw it, which its padding doesn't change, and its inset from its containing
-  // block's top as the rules set it. Its height and inset alone, never its place on the screen, which
-  // iOS's scroll and the ride move.
+  // block's top as the rules set it (its `top`, and its margin: the pane is a column with one on a wide
+  // iPad). Its height and inset alone, never its place on the screen, which iOS's scroll and the ride move.
   const box = sheet.getBoundingClientRect(), style = getComputedStyle(sheet);
-  const drawn = box.height, ruledTop = parseFloat(style.top) || 0;
+  const drawn = box.height, inset = (parseFloat(style.top) || 0) + (parseFloat(style.marginTop) || 0);
   // The top of the box the sheet is placed in, below the visible part's top (#s627's reviews). The
   // browser is asked, not told: the sheet's own top less what its rules put between it and that box
   // is the box's top, whatever made the box (the view containing its layers in a host's pane, the
@@ -110,14 +110,14 @@ function fitAboveKeyboard(sheet, field, viewport, applied, typing) {
   applied.typing = typing;
   const held = typed && !!holder?.classList.contains("pl-phone")
     && typeof matchMedia === "function" && matchMedia("(pointer:coarse)").matches;
-  const placedAt = box.top - ruledTop - (parseFloat(style.marginTop) || 0);
+  const placedAt = box.top - inset;
   const blockTop = placedAt + (held ? applied.rest + laidAt - applied.laidAt - holderTop : 0);
   const covered = viewport ? (viewRoot.styleRoot()?.clientHeight || 0) - viewport.height : 0;
   let want = 0;
   if (field && covered > 0.5 && Math.abs((viewport.scale || 1) - 1) < 0.01) {
     // The sheet's foot at the visible part's foot: the block's top, the sheet's own top inset and its
     // height, less the visible height.
-    want = Math.max(0, Math.round(blockTop + ruledTop + drawn - viewport.height));
+    want = Math.max(0, Math.round(blockTop + inset + drawn - viewport.height));
     if (drawn - want < 120) want = 0;
   }
   if (want !== applied.foot) {

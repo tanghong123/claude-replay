@@ -3549,19 +3549,57 @@ fn one_tap_saves_a_note_at_the_documents_end(world: &str, port: u16, press: &str
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn a_phone_pane_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard("mdrev-pane-keyboard", 3302, (440, 956), "fixed", 0);
+}
+
+/// The same on an iPad held upright, where the pane lies over the session, 10px in from the window's edge.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn an_ipad_pane_over_the_session_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard(
+        "mdrev-pane-keyboard-ipad",
+        3305,
+        (1032, 1376),
+        "fixed",
+        10,
+    );
+}
+
+/// And on a wide iPad held sideways, where the pane is a column beside the session, with a margin.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn an_ipad_pane_beside_the_session_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard(
+        "mdrev-pane-keyboard-wide",
+        3306,
+        (1376, 1032),
+        "static",
+        10,
+    );
+}
+
+/// `placed` is how the pane's rules place it at `size`, and `edge` how far its foot stands from the
+/// window's: the case is about that layout or says so.
+fn a_pane_keeps_a_note_above_the_keyboard(
+    world: &str,
+    port: u16,
+    size: (u32, u32),
+    placed: &str,
+    edge: i64,
+) {
     let _serial = serial();
-    let (base, stores, repo, state) = shared_review_world("mdrev-pane-keyboard");
+    let (base, stores, repo, state) = shared_review_world(world);
     lengthen_guide(&repo);
     let m = Monitor::spawn_with(
         Kind::V1,
-        3302,
+        port,
         &base,
         Some(&stores),
         true,
         &[("MDREV_STATE_DIR", &state.display().to_string())],
     );
     let (_browser, tab) = chrome_tab();
-    harness::phone(&tab, 440, 956);
+    harness::phone(&tab, size.0, size.1);
     open_shell(&m, &tab);
     open_guide(&tab, &repo);
     until(
@@ -3570,6 +3608,15 @@ fn a_phone_pane_keeps_a_note_above_the_keyboard() {
         "the guide in the pane, drawn",
         Duration::from_secs(30),
         PANE,
+    );
+    assert_eq!(
+        eval(
+            &tab,
+            "getComputedStyle(document.querySelector('#preview')).position"
+        )
+        .as_str(),
+        Some(placed),
+        "how the pane is placed at {size:?}"
     );
     start_a_note_in(
         &tab,
@@ -3587,8 +3634,8 @@ fn a_phone_pane_keeps_a_note_above_the_keyboard() {
         before["sheet"][1].as_i64().unwrap(),
     );
     assert!(
-        before["save"][1].as_i64().unwrap_or(0) > inner - inner * 45 / 100 && foot == inner,
-        "the note's Save lies where the keyboard will be, the pane's document down to the window's foot: {before}"
+        before["save"][1].as_i64().unwrap_or(0) > inner - inner * 45 / 100 && inner - foot == edge,
+        "the note's Save lies where the keyboard will be, the pane's document down to {edge}px from the window's foot: {before}"
     );
     // The keyboard rises, as `a_note_stays_above_the_keyboard` raises it.
     eval(
