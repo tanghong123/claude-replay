@@ -144,7 +144,7 @@ command" and its pill left it 71px on a phone held sideways. A send of several f
 on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
 beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
 target, then the state down to a failure's word, never the button, which goes under them with the target in a
-row of 300px or less.
+row of 310px or less.
 `app_shell_a_send_of_several_files_gives_its_full_target_a_row` holds it. Beside the open pane there the session has half the
 screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
 A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".
