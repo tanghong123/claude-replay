@@ -13387,7 +13387,7 @@ fn app_shell_a_scope_row_with_its_count_is_one_line() {
     let read = "(function(){ return [].slice.call(document.querySelectorAll('#scopeRow .scope-option')).map(function (r) { \
         var b = r.getBoundingClientRect(), wrong = [], last = null, mid = b.top + b.height / 2; \
         var parts = ['.scope-check', '.scope-check+span', '.scope-count', '.scope-key'].map(function (s) { return r.querySelector(s); }); \
-        var shown = parts.filter(function (e) { return e.getClientRects().length; }); \
+        var shown = parts.filter(function (e) { return e.getClientRects().length && getComputedStyle(e).visibility === 'visible'; }); \
         shown.forEach(function (e) { var g = document.createRange(); g.selectNodeContents(e); var p = e.textContent ? g.getBoundingClientRect() : e.getBoundingClientRect(); \
           if (Math.abs(p.top + p.height / 2 - mid) > 4) wrong.push(e.className + ' off the line by ' + Math.round(p.top + p.height / 2 - mid)); \
           if (p.left < b.left - 1 || p.right > b.right + 1) wrong.push(e.className + ' outside the row'); \
