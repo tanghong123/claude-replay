@@ -439,39 +439,65 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
     );
 }
 
-/// #s1251: what the viewer asks the host for as it opens a document, and is refused with a 404. The
+/// #s1251: what is asked of the host's mdrev routes as the pane opens a document, and refused. The
 /// viewer falls back from a route the host lacks, so a pin that asks for a new one shows it as an
-/// error in the console and nowhere else: 1.1.101 did, with `edit-offer`. Held text and a file each
-/// ask for `recents` alone in vain, which this host refuses on purpose (a side pane has no file
-/// rail). A route that joins it here is to be served, or refused on purpose and listed.
+/// error in the console and nowhere else: 1.1.101 did, with `edit-offer`. Each fetch is taken as it
+/// is made, since the page's own record of its requests leaves out one whose answer is never
+/// read; and any error counts, since a route we lack is a 404 only when the request names a
+/// document (it is a 400 with no `root`, a 403 with no `path`). `REFUSED` lists what is refused on
+/// purpose (`contract` says why, route by route). A route that joins it here is to be served, or
+/// refused on purpose and listed. A route asked later, only in a
+/// tab of its own, or by an `EventSource` isn't seen.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn the_viewer_asks_for_no_route_the_host_lacks() {
+    const REFUSED: [&str; 5] = [
+        "log 501",
+        "open 404", // the app's own, of held text: whether its path is a file here
+        "pages/agent/seen 404",
+        "recents 404",
+        "review 404", // the app's own, of a file: whether shared review is set up here
+    ];
+    const WATCH: &str = r#"(function () {
+      const f = window.fetch; window.__asked = [];
+      window.fetch = function (u, init) {
+        const route = new URL(u && u.url || u, location.href).pathname.split(/\/api\/mdrev[^/]*\//)[1];
+        const r = f.apply(this, arguments);
+        if (route) {
+          const a = { route: route, status: 'unanswered' };
+          window.__asked.push(a);
+          r.then(x => { a.status = x.status; }, () => { a.status = 'failed'; });
+        }
+        return r;
+      };
+      return 'ok';
+    })()"#;
+    // Each route with its answer, once each.
+    const ASKED: &str =
+        "[...new Set(window.__asked.map(a => a.route + ' ' + a.status))].sort().join(', ')";
     let _serial = serial();
     drop(mdrev_cli());
     let (base, stores, repo) = fixture("mdrev-routes");
     let m = Monitor::spawn(Kind::V1, 9529, &base, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     open_shell(&m, &tab);
-    // Each route asked so far with its answer, once each. The page's own record of its requests
-    // holds 250 by default, fewer than the app and the bundle load, so it is made larger.
-    const ASKED: &str = "[...new Set(performance.getEntriesByType('resource').map(e => [new URL(e.name).pathname.split(/\\/api\\/mdrev[^/]*\\//)[1], e.responseStatus]).filter(r => r[0]).map(r => r.join(' ')))].sort().join(', ')";
+    eval(&tab, WATCH);
     for (what, title) in [("held text", "Field notes"), ("a file", "The guide")] {
         eval(
             &tab,
-            "performance.setResourceTimingBufferSize(5000); performance.clearResourceTimings(); window.__asked = ''; 'ok'",
+            "window.__asked.length = 0; window.__seen = ''; window.__seenAt = performance.now(); 'ok'",
         );
         if what == "a file" {
             open_guide(&tab, &repo);
         } else {
             open_notes(&tab);
         }
-        // Open, and two seconds without a route it had not asked for yet.
+        // Open, every request answered, and two seconds without a route not asked for before.
         let settled = format!(
             "(function () {{ const now = {ASKED}, h = document.querySelector('#previewBody .mdrev-host h1'); \
-               if (now !== window.__asked) {{ window.__asked = now; window.__askedAt = performance.now(); }} \
-               return !!h && h.textContent.trim() === {title:?} && /(^|, )recents /.test(now) \
-                 && performance.now() - window.__askedAt > 2000; }})()"
+               if (now !== window.__seen) {{ window.__seen = now; window.__seenAt = performance.now(); }} \
+               return !!h && h.textContent.trim() === {title:?} && /(^|, )text 200/.test(now) \
+                 && !/unanswered/.test(now) && performance.now() - window.__seenAt > 2000; }})()"
         );
         until(
             &tab,
@@ -483,11 +509,14 @@ fn the_viewer_asks_for_no_route_the_host_lacks() {
         let asked = eval(&tab, ASKED);
         let asked = asked.as_str().unwrap();
         eprintln!("#s1251: {what}: {asked}");
-        let refused: Vec<&str> = asked
+        let lacked: Vec<&str> = asked
             .split(", ")
-            .filter_map(|r| r.strip_suffix(" 404"))
+            .filter(|r| {
+                let status = r.rsplit(' ').next().unwrap();
+                status.parse::<u16>().map_or(true, |n| n >= 400) && !REFUSED.contains(r)
+            })
             .collect();
-        assert_eq!(refused, ["recents"], "{what}: {asked}");
+        assert!(lacked.is_empty(), "{what}: {lacked:?} of {asked}");
     }
 }
 
