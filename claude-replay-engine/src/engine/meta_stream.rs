@@ -1165,6 +1165,119 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
+// ── alignment ─────────────────────────────────────────────────────────────────────────────
+
+/// What a load recovered: the committed prefix it may keep, the meta folded to the same point,
+/// and the resume payload to restart from.
+#[derive(Clone, Debug)]
+pub struct Aligned {
+    /// How many committed blocks survive. The caller truncates its `BV` vector AND the store
+    /// backing to this (I6) — orphaned bytes past it are read as garbage by a range-serving
+    /// frontend.
+    pub committed: usize,
+    pub meta: MaterializedMeta,
+    pub resume: Resume,
+    /// How many records the fold consumed to get here, INCLUDING the resume record.
+    ///
+    /// The meta stream needs the same cut as the content stream (I6), and for the same reason:
+    /// a resumed writer re-folds from `replay_from` and writes records for those commits again,
+    /// so records past this point would be **counted twice** — once from the run that wrote
+    /// them, once from the run that redid them. Blocks are unaffected (the content stream is
+    /// cut), which is exactly why a block-only test cannot see it.
+    pub records: usize,
+}
+
+/// Align a meta stream against a loaded committed count (#96 §6.2, I1).
+///
+/// **A pure function of two inputs** — no filesystem, no `BV` decoding — which is what lets the
+/// crash cases be tested with hand-built vectors instead of by killing a writer at exactly the
+/// right instant.
+///
+/// The `BV` vector's length is the sole authority; no committed count is persisted separately.
+/// Records are folded in order and the last one whose resume payload the content stream
+/// corroborates wins. **There is no positional correspondence between the two streams** (I2):
+/// `finalize_completed` runs once per *line*, so a multi-turn line commits several blocks under
+/// one record and `resume.id` jumps — the link is the id, never an index.
+///
+/// Returns `None` when no record qualifies: an empty or header-only stream, a torn tail below
+/// the first resume point, or a content stream shorter than every recorded commit. The caller
+/// then rebuilds cold.
+pub fn align(records: &[MetaRecord], committed_len: usize) -> Result<Option<Aligned>, AlignError> {
+    let mut mm = MaterializedMeta::default();
+    let mut best: Option<Aligned> = None;
+    for (folded, r) in records.iter().enumerate() {
+        // Stop before folding a record whose commit the content stream cannot corroborate:
+        // beyond this point the meta stream describes blocks that are not there.
+        if let Some(res) = &r.resume {
+            if res.id > committed_len {
+                break;
+            }
+        }
+        // §6.6 validate-on-pass: a checkpoint is an absolute claim about the state at its
+        // record, so a reader that has folded its way here can check it instead of trusting
+        // it. A disagreement means the stream is corrupt or writer and reader have drifted —
+        // the false-accept class, which yields wrong output rather than a no-op, so the answer
+        // is to reject the whole cache. Skipped for the FIRST record: a compacted stream opens
+        // on a checkpoint with nothing before it to compare against.
+        if let Some(c) = &r.checkpoint {
+            if folded > 0 {
+                let mut probe = mm.clone();
+                probe.push_delta(r);
+                if probe != *c {
+                    return Err(AlignError::CheckpointMismatch);
+                }
+            }
+        }
+        mm.push(r);
+        if let Some(res) = &r.resume {
+            best = Some(Aligned {
+                committed: res.id,
+                meta: mm.clone(),
+                resume: res.clone(),
+                records: folded + 1,
+            });
+        }
+    }
+    Ok(best)
+}
+
+/// Why an otherwise-readable stream must be rejected outright.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignError {
+    /// A checkpoint disagreed with the state folded up to it (§6.6).
+    CheckpointMismatch,
+}
+
+/// How many bytes below an offset the [`window_at`] CRC covers. Small enough to hash on
+/// every admission, large enough that "the same offset in a different file" cannot collide by
+/// luck on real transcripts.
+pub const WINDOW_BYTES: u64 = 64 * 1024;
+
+/// CRC32 of the (up to) [`WINDOW_BYTES`] ending at `offset` — the identity check a resume runs
+/// before trusting bytes it is NOT going to re-read. A short file, or an offset below the window
+/// size, hashes what is there; the caller's length check is what catches a truncated source.
+///
+/// Engine-level because both resumable folds need it: the durable cache's meta stream (which
+/// re-exports it from `present`) and the metrics cursor (#14), which pairs it with an offset so
+/// a periodic collector can prove the prefix it is skipping is the prefix it already folded.
+pub fn window_at(src: &std::path::Path, offset: u64) -> std::io::Result<u32> {
+    use std::io::{Read, Seek, SeekFrom};
+    // The JSONL's bytes, a compressed rollout's decoded ones (#s383).
+    let mut f = crate::source::open(src)?;
+    let start = offset.saturating_sub(WINDOW_BYTES);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![0u8; (offset - start) as usize];
+    let mut filled = 0;
+    while filled < buf.len() {
+        match f.read(&mut buf[filled..])? {
+            0 => break,
+            n => filled += n,
+        }
+    }
+    buf.truncate(filled);
+    Ok(crc32(&buf))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1469,117 +1582,4 @@ mod tests {
         });
         assert_eq!(seeded, folded, "adopt, not add — turns must be 7, never 14");
     }
-}
-
-// ── alignment ─────────────────────────────────────────────────────────────────────────────
-
-/// What a load recovered: the committed prefix it may keep, the meta folded to the same point,
-/// and the resume payload to restart from.
-#[derive(Clone, Debug)]
-pub struct Aligned {
-    /// How many committed blocks survive. The caller truncates its `BV` vector AND the store
-    /// backing to this (I6) — orphaned bytes past it are read as garbage by a range-serving
-    /// frontend.
-    pub committed: usize,
-    pub meta: MaterializedMeta,
-    pub resume: Resume,
-    /// How many records the fold consumed to get here, INCLUDING the resume record.
-    ///
-    /// The meta stream needs the same cut as the content stream (I6), and for the same reason:
-    /// a resumed writer re-folds from `replay_from` and writes records for those commits again,
-    /// so records past this point would be **counted twice** — once from the run that wrote
-    /// them, once from the run that redid them. Blocks are unaffected (the content stream is
-    /// cut), which is exactly why a block-only test cannot see it.
-    pub records: usize,
-}
-
-/// Align a meta stream against a loaded committed count (#96 §6.2, I1).
-///
-/// **A pure function of two inputs** — no filesystem, no `BV` decoding — which is what lets the
-/// crash cases be tested with hand-built vectors instead of by killing a writer at exactly the
-/// right instant.
-///
-/// The `BV` vector's length is the sole authority; no committed count is persisted separately.
-/// Records are folded in order and the last one whose resume payload the content stream
-/// corroborates wins. **There is no positional correspondence between the two streams** (I2):
-/// `finalize_completed` runs once per *line*, so a multi-turn line commits several blocks under
-/// one record and `resume.id` jumps — the link is the id, never an index.
-///
-/// Returns `None` when no record qualifies: an empty or header-only stream, a torn tail below
-/// the first resume point, or a content stream shorter than every recorded commit. The caller
-/// then rebuilds cold.
-pub fn align(records: &[MetaRecord], committed_len: usize) -> Result<Option<Aligned>, AlignError> {
-    let mut mm = MaterializedMeta::default();
-    let mut best: Option<Aligned> = None;
-    for (folded, r) in records.iter().enumerate() {
-        // Stop before folding a record whose commit the content stream cannot corroborate:
-        // beyond this point the meta stream describes blocks that are not there.
-        if let Some(res) = &r.resume {
-            if res.id > committed_len {
-                break;
-            }
-        }
-        // §6.6 validate-on-pass: a checkpoint is an absolute claim about the state at its
-        // record, so a reader that has folded its way here can check it instead of trusting
-        // it. A disagreement means the stream is corrupt or writer and reader have drifted —
-        // the false-accept class, which yields wrong output rather than a no-op, so the answer
-        // is to reject the whole cache. Skipped for the FIRST record: a compacted stream opens
-        // on a checkpoint with nothing before it to compare against.
-        if let Some(c) = &r.checkpoint {
-            if folded > 0 {
-                let mut probe = mm.clone();
-                probe.push_delta(r);
-                if probe != *c {
-                    return Err(AlignError::CheckpointMismatch);
-                }
-            }
-        }
-        mm.push(r);
-        if let Some(res) = &r.resume {
-            best = Some(Aligned {
-                committed: res.id,
-                meta: mm.clone(),
-                resume: res.clone(),
-                records: folded + 1,
-            });
-        }
-    }
-    Ok(best)
-}
-
-/// Why an otherwise-readable stream must be rejected outright.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AlignError {
-    /// A checkpoint disagreed with the state folded up to it (§6.6).
-    CheckpointMismatch,
-}
-
-/// How many bytes below an offset the [`window_at`] CRC covers. Small enough to hash on
-/// every admission, large enough that "the same offset in a different file" cannot collide by
-/// luck on real transcripts.
-pub const WINDOW_BYTES: u64 = 64 * 1024;
-
-/// CRC32 of the (up to) [`WINDOW_BYTES`] ending at `offset` — the identity check a resume runs
-/// before trusting bytes it is NOT going to re-read. A short file, or an offset below the window
-/// size, hashes what is there; the caller's length check is what catches a truncated source.
-///
-/// Engine-level because both resumable folds need it: the durable cache's meta stream (which
-/// re-exports it from `present`) and the metrics cursor (#14), which pairs it with an offset so
-/// a periodic collector can prove the prefix it is skipping is the prefix it already folded.
-pub fn window_at(src: &std::path::Path, offset: u64) -> std::io::Result<u32> {
-    use std::io::{Read, Seek, SeekFrom};
-    // The JSONL's bytes, a compressed rollout's decoded ones (#s383).
-    let mut f = crate::source::open(src)?;
-    let start = offset.saturating_sub(WINDOW_BYTES);
-    f.seek(SeekFrom::Start(start))?;
-    let mut buf = vec![0u8; (offset - start) as usize];
-    let mut filled = 0;
-    while filled < buf.len() {
-        match f.read(&mut buf[filled..])? {
-            0 => break,
-            n => filled += n,
-        }
-    }
-    buf.truncate(filled);
-    Ok(crc32(&buf))
 }
