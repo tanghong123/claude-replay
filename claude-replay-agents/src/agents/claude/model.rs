@@ -2675,6 +2675,25 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // interrupted when the client did, a RENDER question for the owner; (2) in a sub-agent
             // it is silent whatever the system's reason was, and only a TaskStop was measured.
             INTERRUPTED_BY_SYSTEM,
+            // #s1265 (client 2.1.345): two strings side by side after `turnPosition`, on a prompt
+            // the person sent from the Claude desktop app (`entrypoint` "claude-desktop",
+            // `promptSource` "sdk", `turnOrigin` "human"). Measured 2026-12-24 on one machine: 1
+            // record (example 86aeb698), the only user record of its only transcript from the
+            // desktop app; no transcript of the terminal client there has either key, up to 2.1.358,
+            // nor has any on a second. `clientPlatform` is "desktop_app", which `entrypoint` already
+            // says; `turnAttributionKey` is the record's own `uuid`, not its `promptId`. As read in
+            // the 2.1.355 desktop bundle, not measured: the first is what the sending client calls
+            // itself, added by the server that takes the message in, with ios, android and
+            // web_claude_ai as its other examples. Known only in that shape
+            // (`client_platform_as_measured`, `turn_attribution_as_measured`). Unread. REVISIT: (1)
+            // `clientPlatform` with any other word, such as a prompt sent from a phone into a
+            // session on this machine, which `entrypoint` does not say: whether a prompt should say
+            // which app it came from is then a RENDER question for the owner, with counts and
+            // client version; (2) `turnAttributionKey` other than the record's own `uuid`: the
+            // client would count the record into another record's turn, which bears on what #362
+            // measured for `promptId`; (3) either key on a tool result or on another record type.
+            CLIENT_PLATFORM,
+            TURN_ATTRIBUTION_KEY,
             "sourceToolUseID",
             // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
             // body (`isMeta`, `turnCompanion` true, text opening "Base directory for this skill:"),
@@ -3475,6 +3494,8 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
+        CLIENT_PLATFORM => client_platform_as_measured(x, record),
+        TURN_ATTRIBUTION_KEY => turn_attribution_as_measured(x, record),
         ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
         PLUGIN_ROW => plugin_row_as_measured(x, record),
         TASK_DELIVERY => record
@@ -3609,6 +3630,31 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
             text,
             Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
         )
+}
+
+/// Which app a prompt was sent from, in the sending client's own word (#s1265).
+const CLIENT_PLATFORM: &str = "clientPlatform";
+
+/// The record whose turn the client counts a prompt into (#s1265).
+const TURN_ATTRIBUTION_KEY: &str = "turnAttributionKey";
+
+/// Whether a record is a prompt the person sent: `turnOrigin` "human", which no tool result has.
+fn sent_by_the_person(record: &Value) -> bool {
+    record.get("turnOrigin").and_then(Value::as_str) == Some("human")
+}
+
+/// Whether a `clientPlatform` is as measured (#s1265, Claude Code 2.1.345): "desktop_app" on a
+/// prompt the person sent, where `entrypoint` says the same.
+fn client_platform_as_measured(x: &Value, record: &Value) -> bool {
+    x.as_str() == Some("desktop_app")
+        && record.get("entrypoint").and_then(Value::as_str) == Some("claude-desktop")
+        && sent_by_the_person(record)
+}
+
+/// Whether a `turnAttributionKey` is as measured (#s1265, Claude Code 2.1.345): the `uuid` of the
+/// record it is on, a prompt the person sent.
+fn turn_attribution_as_measured(x: &Value, record: &Value) -> bool {
+    x.is_string() && record.get("uuid") == Some(x) && sent_by_the_person(record)
 }
 
 /// What the client told the model when it refused a call (#s1185).
@@ -25623,13 +25669,16 @@ mod tests {
         // `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's) and
         // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text), and
         // `a_task_delivery_is_known_only_as_measured` and
-        // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's).
+        // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's), and
+        // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
             TOOL_RESULT_FOR_CLAUDE,
             TOOL_REFUSAL,
             INTERRUPTED_BY_SYSTEM,
+            CLIENT_PLATFORM,
+            TURN_ATTRIBUTION_KEY,
             ADVISOR_WARNING_DATE,
             PLUGIN_ROW,
             TASK_DELIVERY,
@@ -26344,6 +26393,103 @@ mod tests {
             ["interruptedBySystem"],
             "a record that does not say whose transcript it is in"
         );
+    }
+
+    /// #s1265: `clientPlatform` and `turnAttributionKey` are known as client 2.1.345 was met writing
+    /// them, on a prompt sent from the desktop app, where each repeats what the record already says.
+    /// Each reports, and alone, once it says something else: a prompt sent from a phone or the web,
+    /// or one counted into another record's turn.
+    #[test]
+    fn a_desktop_prompts_two_keys_are_known_only_as_measured() {
+        let prompt = || {
+            serde_json::json!({"type": "user", "uuid": "u-1", "promptId": "p-1",
+                "entrypoint": "claude-desktop", "promptSource": "sdk", "turnOrigin": "human",
+                "origin": {"kind": "human"}, "clientPlatform": "desktop_app",
+                "turnAttributionKey": "u-1", "message": {"role": "user", "content": "Count the eggs."}})
+        };
+        assert_eq!(
+            unknown_record_keys(&prompt(), "user", &[]),
+            Vec::<&str>::new(),
+            "as measured"
+        );
+        let both = ["clientPlatform", "turnAttributionKey"];
+        for (key, value, reported, why) in [
+            (
+                "clientPlatform",
+                "ios".into(),
+                &both[..1],
+                "sent from a phone",
+            ),
+            (
+                "clientPlatform",
+                "web_claude_ai".into(),
+                &both[..1],
+                "sent from the web",
+            ),
+            ("clientPlatform", Value::Null, &both[..1], "no word"),
+            ("clientPlatform", true.into(), &both[..1], "not a string"),
+            (
+                "entrypoint",
+                "cli".into(),
+                &both[..1],
+                "in a terminal session",
+            ),
+            ("entrypoint", Value::Null, &both[..1], "no entrypoint"),
+            (
+                "turnAttributionKey",
+                "u-2".into(),
+                &both[1..],
+                "another record's turn",
+            ),
+            (
+                "turnAttributionKey",
+                "p-1".into(),
+                &both[1..],
+                "its prompt's id",
+            ),
+            ("turnAttributionKey", 1.into(), &both[1..], "not a string"),
+            ("uuid", Value::Null, &both[1..], "a record with no uuid"),
+            (
+                "turnOrigin",
+                "peer".into(),
+                &both[..],
+                "not the person's prompt",
+            ),
+        ] {
+            let mut record = prompt();
+            record[key] = value;
+            assert_eq!(unknown_record_keys(&record, "user", &[]), reported, "{why}");
+        }
+        // two keys that repeat each other without a string, and the pair on a tool result
+        let mut record = prompt();
+        record["uuid"] = Value::Null;
+        record["turnAttributionKey"] = Value::Null;
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both[1..],
+            "both null"
+        );
+        let mut record = prompt();
+        record.as_object_mut().unwrap().remove("uuid");
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both[1..],
+            "no uuid at all"
+        );
+        let mut record = prompt();
+        record.as_object_mut().unwrap().remove("turnOrigin");
+        record["toolUseResult"] = serde_json::json!({});
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both,
+            "on a tool result"
+        );
+        for ty in ["assistant", "attachment", "system"] {
+            let record = serde_json::json!({"type": ty, "uuid": "u-1", "entrypoint": "claude-desktop",
+                "turnOrigin": "human", "clientPlatform": "desktop_app", "turnAttributionKey": "u-1"});
+            let seen = unknown_record_keys(&record, ty, &[]);
+            assert!(both.iter().all(|k| seen.contains(k)), "{ty}: {seen:?}");
+        }
     }
 
     /// #s1196: `advisorWarningDate` is known on client 2.1.355's `advisor_deprecated` warning while

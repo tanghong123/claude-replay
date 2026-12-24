@@ -147,6 +147,9 @@ its comment in the code gives:
   of the client's two interrupt lines and nothing else (`system_interrupt_as_measured`). In a main
   session it reports: the page would say the person interrupted, and whether it should is the
   owner's question;
+- the record keys `clientPlatform` and `turnAttributionKey` (#s1265) only on a prompt the person sent
+  (`turnOrigin` "human"): the first as "desktop_app" beside `entrypoint` "claude-desktop", the second
+  as the record's own `uuid`. A prompt sent from a phone or the web reports;
 - the record key `advisorWarningDate` (#s1196) only as a `YYYY-MM-DD` on the `advisor_deprecated`
   warning, while the warning's own text names that month and day (`advisor_date_as_measured`);
 - a `note` part of length 0 in a framed Agent result's `toolResultParts` (#s1196), only where the
