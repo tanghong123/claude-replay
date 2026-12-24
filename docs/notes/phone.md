@@ -137,8 +137,8 @@ characters, 222px past the edge) takes lines in its head: past 24 characters its
 18 to 24 characters beside a failure's word (`data-title="mid"`, #s1236): it gives way on a phone upright,
 and beside the open pane on one held sideways, so that the word stays whole. A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
-1400px window, one letter per line. So does that of a name of 18 to 24 characters beside a failure's word (#s1242), and
-a background command's description (#s1228): "Background
+1400px window, one letter per line. So does that of a name of 18 to 24 characters, whether the call failed (#s1242) or not
+(#s1246), and a background command's description (#s1228): "Background
 command" and its pill left it 71px on a phone held sideways. Beside the open pane there the session has half the
 screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
 A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".

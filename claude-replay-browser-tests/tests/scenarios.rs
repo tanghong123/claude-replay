@@ -21998,7 +21998,8 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
     (transcript.max(transcript_sideways(tab).0), own)
 }
 
-/// A session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
+/// A session that ends on three calls with a target of the same length, one by an MCP tool with a long name (#s1191)
+/// and one by a tool whose name has 24 characters (#s1246).
 /// The calls come last so that they are in the page wherever the view's fonts put things: further up, a page that keeps
 /// only what is near the view can hold neither them nor the group to open.
 fn long_tool_fixture(name: &str) -> Fixture {
@@ -22007,7 +22008,11 @@ fn long_tool_fixture(name: &str) -> Fixture {
     let mut t = long_session(20, Shape::default());
     t += &user_at("question: look at the nests", &now_minus(60));
     let target = "/w/petrel/".repeat(9);
-    for (id, name, at) in [("tu-long", LONG_TOOL, 58), ("tu-short", "NotebookEdit", 56)] {
+    for (id, name, at) in [
+        ("tu-long", LONG_TOOL, 58),
+        ("tu-mid", "mcp__garden__count_nests", 56),
+        ("tu-short", "NotebookEdit", 54),
+    ] {
         t += &harness::named_tool_at(id, name, &target, &now_minus(at));
         t += &harness::tool_result_at(id, &now_minus(at - 1));
     }
@@ -22199,26 +22204,44 @@ fn app_shell_a_table_s_words_stay_whole() {
 /// long MCP name leaves nothing on a phone and 5px in a wide window, so the target drew one letter per line in a head
 /// 1,730px tall. Held on both: the target has a row of its own under the name, most of the head's width, and reads as
 /// lines; a call with a short name keeps its target beside it.
+/// #s1246: so has the target of a call that ended well by a tool whose name has 18 to 24 characters, which stood in a
+/// strip between the name and the state; and beside the open pane on a phone held sideways too, where a long state is
+/// cut in what the name leaves it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
     let _serial = serial();
     let fx = long_tool_fixture("long-tool-target-app");
     // A wide window holds the short name's target whole on one line, so only a phone has it in full to compare.
-    let (long, short) = (
+    let (long, mid, short) = (
         ("performance_analyze_insight", true),
+        ("mcp__garden__count_nests", true),
         ("NotebookEdit", false),
     );
-    for (view, phone, tools) in [
-        ("a phone", true, vec![long, short]),
-        ("a wide window", false, vec![long]),
+    for (view, tools) in [
+        ("a phone", vec![long, mid, short]),
+        ("a phone held sideways, the pane open", vec![long, mid]),
+        ("a wide window", vec![long, mid]),
     ] {
-        let page = if phone {
-            open_phone(Surface::AppShell, &fx, 3913, "")
-        } else {
-            open(Surface::AppShell, &fx, 3914)
+        let page = match view {
+            "a phone" => open_phone(Surface::AppShell, &fx, 3913, ""),
+            "a wide window" => open(Surface::AppShell, &fx, 3914),
+            _ => open_page_as(Surface::AppShell, &fx, 9527, "", Some((667, 375)), false),
         };
         let tab = &page.tab;
+        if view.ends_with("the pane open") {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
         jump_to_end(tab, Surface::AppShell);
         await_tail(tab, Surface::AppShell, "the view to land at the tail");
         settle();
@@ -22255,7 +22278,11 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
                     "(function(){{ var h = {head}, at = function (s) {{ var r = document.createRange(); r.selectNodeContents(h.querySelector(s)); return r.getBoundingClientRect(); }}; \
                        var n = at('.renderer-title'), t = at('.renderer-target'), b = h.getBoundingClientRect(); \
                        return {{ under: t.top >= n.bottom - 1, lines: Math.round(t.height / 20), width: Math.round(t.width), head: Math.round(b.width), tall: Math.round(b.height), \
-                                 past: Math.round(Math.max(n.right, t.right) - b.right) }}; }})()"
+                                 past: Math.round(Math.max(n.right, t.right) - b.right), \
+                                 state: (function () {{ var s = h.querySelector('.renderer-state'), was = s.innerHTML; s.textContent = 'completed · 12m 3s'; \
+                                   var p = s.getClientRects().length ? s.getBoundingClientRect() : null, q = at('.renderer-title'); \
+                                   var ok = !p || p.left >= q.right - 1 && p.right <= b.right && p.top < q.bottom && getComputedStyle(s).overflowX !== 'visible'; \
+                                   s.innerHTML = was; return ok; }})() }}; }})()"
                 ),
             );
             let n = |k: &str| seen[k].as_i64().unwrap_or(-1);
@@ -22266,6 +22293,10 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
             assert!(
                 n("past") <= 0,
                 "{view}: {tool}'s head holds its words: {seen}"
+            );
+            assert!(
+                tool != mid.0 || seen["state"] == true,
+                "{view}: a long state stands beside {tool}, cut in what the name leaves it: {seen}"
             );
             if own_row {
                 assert!(

@@ -1495,7 +1495,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer[data-title="long"][data-target="full"]>.renderer-head>:is(.renderer-change,.renderer-open-all){grid-row:auto;grid-column:2}
 [data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-state,
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3}
-/* #s1238, #s1242: and so does a title of 18 to 24 characters beside a failure's word (`data-title="mid"`), at every width.
+/* #s1238, #s1242, #s1246: and so does a title of 18 to 24 characters (`data-title="mid"`), at every width.
    Between the two the target had 0px beside the open pane on a phone held sideways, and with the pane shut, on a phone
    upright or in a window's narrow column a strip down to one letter wide, 80 lines tall. The title takes its whole
    text first and the state what is left, never less than its word. */
@@ -1507,6 +1507,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    failure's words in a wide row, and the state's took the last letter of the name in the narrowest. */
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-change{justify-self:stretch;contain:inline-size;flex-wrap:wrap;row-gap:2px}
 :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3;justify-self:end}
+/* #s1246: a call that did not fail has no word to keep, so its state is cut in what the title leaves it. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head{grid-template-columns:11px minmax(110px,max-content) minmax(0,1fr)}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head>.renderer-state{max-width:100%}
 /* #s827: a head whose hidden-failure mark sits beside another badge (the sandbox's, a change's
    counts) wraps its badges where a row cannot hold them, one above the other, its badge column no
    narrower than its widest badge: in one row "reported failed tests" (143px) and "outside the
