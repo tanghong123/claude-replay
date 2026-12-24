@@ -22306,6 +22306,14 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
                 "createdAt": now_minus(270), "lastUpdatedAt": now_minus(180),
                 "result": {"content": [{"type": "text", "text": "nest 7: two eggs gone"}], "isError": true}, "roundLayout": 2}}});
     t += &format!("{end}\n");
+    // #s1242: and a call that a rule stopped, whose name is 24 characters.
+    let name = "mcp__garden__count_nests";
+    let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(178), "message": {"id": "msg-mid", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "mid", "name": name, "input": {"command": format!("count --every {what}")}}]}});
+    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(177), "toolDenialKind": "permission-rule",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "mid", "is_error": true,
+            "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+    t += &format!("{asked}\n{refused}\n");
     t += &assistant_at("Looked.", &now_minus(170));
     let path = stores.claude_session(SID, &t);
     let fx = Fixture {
@@ -22334,8 +22342,15 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
         }
         // A wide window holds the short name's target whole on one line, so it is never shown in full there.
         let tools: &[(&str, bool)] = match size {
-            Some((390, _)) => &[("Background command", true), ("NotebookEdit", false)],
-            _ => &[("Background command", true)],
+            Some((390, _)) => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+                ("NotebookEdit", false),
+            ],
+            _ => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+            ],
         };
         for &(tool, own_row) in tools {
             let head = format!(
@@ -22389,14 +22404,19 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
                     (1..=4).contains(&n("lines")) && n("width") * 2 > n("head"),
                 );
                 let upright = matches!(size, Some((390, _)));
+                let refused = tool != "Background command";
+                let says: &[&str] = match (refused, upright) {
+                    (true, _) => &["blocked"],
+                    _ => &["exit 3", "1m 30s"],
+                };
                 check(
                     "the pill is whole, beside the name and over nothing",
-                    if upright {
+                    if upright && !refused {
                         seen["pill"].is_null()
                     } else {
                         seen["pill"]["says"]
                             .as_str()
-                            .is_some_and(|s| s.contains("exit 3") && s.contains("1m 30s"))
+                            .is_some_and(|s| says.iter().all(|w| s.contains(w)))
                             && seen["pill"]["cut"] == false
                             && seen["pill"]["inside"] == true
                             && seen["pill"]["clear"] == true
@@ -22418,6 +22438,8 @@ fn app_shell_a_background_commands_whole_description_has_a_row() {
 /// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower. What
 /// makes the room there takes none from a target that has some, nor any in a view that draws a failed call no pill, and
 /// a title beside its target in full, which has a row of its own, is broken between its words alone.
+/// #s1242 (the iPhone walk of v1.704.0): that target has its own row in every view, not only beside the pane. Between a
+/// name of 18 to 24 characters and a failure's pill it stood in a strip, at worst one letter a line.
 /// #s1238: a call that waited for a person has a note beside its pill, "waited 12s", and there the pill kept its whole
 /// width, past the row's end. Beside the open pane such a row is drawn as one that didn't wait.
 #[test]
@@ -22747,6 +22769,61 @@ fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
                 {
                     wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or off the name's line, or its target squeezed: {full}"));
                 }
+            }
+        }
+        // #s1242: a name of 18, 21 and 24 characters beside a failure, its target in full, in every view: the target has
+        // a row of its own under the name, and the name and the failure's word stay in sight. Four badges go under the
+        // target, inside the row, and move neither the name nor the pill. The row is the first failed call's, given each
+        // name and a long target, and the pill of the command that ended or of the stopped call.
+        let shown = harness::probe(
+            tab,
+            &format!("(function(){{ \
+               var named = function (t, state) {{ return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) {{ \
+                 return r.querySelector('.renderer-title').textContent === t && (!state || r.dataset.state === state); }})[0]; }}; \
+               var e = named('mcp__garden__count_a'), at = function (sel) {{ return e.querySelector('.renderer-head>' + sel); }}, seen = [], \
+                   pills = [['failed', named('Background command', 'failed')], ['blocked', named('mcp__garden__count_nests')]].map(function (p) {{ \
+                     return [p[0], p[1].querySelector('.renderer-state').innerHTML]; }}), \
+                   was = ['.renderer-title', '.renderer-target', '.renderer-state'].map(function (sel) {{ return at(sel).innerHTML; }}), word = e.dataset.stateWord; \
+               var box = function (x) {{ var r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }}; \
+               e.dataset.target = 'full'; at('.renderer-target').textContent = 'Count the nests of every plot in the south garden'; \
+               ['mcp__garden__count', 'mcp__garden__count_ab', 'mcp__garden__count_nests'].forEach(function (name) {{ pills.forEach(function (pill) {{ \
+                 at('.renderer-title').textContent = name; at('.renderer-state').innerHTML = pill[1]; e.dataset.stateWord = pill[0]; \
+                 var r = {measure}.filter(function (r) {{ return !r.folded; }})[0], n = box(at('.renderer-title')), t = box(at('.renderer-target')); \
+                 seen.push({{ name: name, word: pill[0], head: r.head, cut: r.cut, title: r.title, pill: r.pill, \
+                             under: t.top >= n.bottom - 1, wide: Math.round(t.width), tall: Math.round(t.height / 20) }}); \
+                 var ch = document.createElement('span'); ch.className = 'renderer-change'; \
+                 ch.innerHTML = '<span class=\"add\">+1204</span><span class=\"del\">−387</span><span class=\"hiddenfail\">reported failed tests</span><span class=\"sandbox\">outside the sandbox</span>'; \
+                 at('.renderer-state').before(ch); \
+                 var q = {measure}.filter(function (r) {{ return !r.folded; }})[0], under = box(at('.renderer-target')).bottom, end = e.querySelector('.renderer-head').getBoundingClientRect().right; \
+                 seen[seen.length - 1].badged = JSON.stringify(q.pill) === JSON.stringify(r.pill) && q.title === r.title && \
+                   [].slice.call(ch.children).every(function (b) {{ var x = b.getBoundingClientRect(); return x.top >= under - 1 && x.right <= end; }}); \
+                 ch.remove(); }}); }}); \
+               ['.renderer-title', '.renderer-target', '.renderer-state'].forEach(function (sel, i) {{ at(sel).innerHTML = was[i]; }}); \
+               e.dataset.stateWord = word; delete e.dataset.target; return seen; }})()"),
+        );
+        eprintln!("s1242 {view}, in full: {shown}");
+        let shown = shown.as_array().cloned().unwrap_or_default();
+        if shown.len() != 6 {
+            wrong.push(format!("{view}: not three names with two pills: {shown:?}"));
+        }
+        for row in &shown {
+            let (p, n) = (&row["pill"], |k: &str| row[k].as_i64().unwrap_or(-1));
+            let pill = if whole.is_none() && row["word"] == "failed" {
+                p.is_null()
+            } else {
+                p["word"] == true
+                    && p["over"].as_i64().is_some_and(|o| o <= 0)
+                    && p["past"].as_i64().is_some_and(|o| o <= 0)
+            };
+            if !pill
+                || row["cut"] != false
+                || n("title") <= 100
+                || row["under"] != true
+                || row["badged"] != true
+                || n("wide") * 2 <= n("head")
+                || !(1..=3).contains(&n("tall"))
+            {
+                wrong.push(format!("{view}: with its target in full, a name of 18 to 24 characters beside a failure has it in a strip, or its name or its word is out of sight: {row}"));
             }
         }
         // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
@@ -35958,6 +36035,114 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     let page = open_page_as(Surface::AppShell, &fx, 3462, "", Some((390, 844)), false);
     watch_for_settle(&page.tab);
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
+}
+
+/// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
+/// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, and at
+/// four beside the open pane on one held sideways, for an Activity run and a Thinking one (whose state is a word that is
+/// never drawn), with the run's target cut and in full, and with each set of badges a run can have: every badge ends
+/// before the arrows and holds its own words, or ends them in an ellipsis; none is over another, the title or the
+/// target; and none breaks between its words while the row has room for it whole, or while a cut target still has
+/// some to give. The badges, and the Thinking run's words, are put into a real run's heading.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-run-badges-app");
+    let page = open_phone(Surface::AppShell, &fx, 9526, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    let run = "[].slice.call(document.querySelectorAll('.renderer')).filter(function (r) { \
+        return r.querySelector(':scope>.renderer-children-toggle') && r.querySelector(':scope>.renderer-head>.renderer-change>.failcount'); }).pop()";
+    let mut wrong = Vec::new();
+    for (width, height) in [
+        (390, 844),
+        (375, 812),
+        (360, 780),
+        (320, 693),
+        (844, 390),
+        (740, 360),
+        (667, 375),
+        (640, 360),
+    ] {
+        harness::phone(tab, width, height);
+        if width > height {
+            eval(
+                tab,
+                "(function(){ if (document.querySelector('#sessionView').classList.contains('preview-off')) document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        settle();
+        let mut last = serde_json::Value::Null;
+        for _ in 0..6 {
+            last = eval(tab, &format!("(function(){{ var r = {run}; if (!r) return 'missing'; if (!r.classList.contains('closed')) return 'open'; r.querySelector(':scope>.renderer-head').click(); return 'clicked'; }})()"));
+            if last == serde_json::json!("open") {
+                break;
+            }
+            settle();
+        }
+        assert_eq!(
+            last,
+            serde_json::json!("open"),
+            "{width}px: a click opens the run"
+        );
+        let seen = harness::probe(tab, &format!("(function(){{ \
+               var r = {run}, head = r.querySelector(':scope>.renderer-head'), at = function (s) {{ return head.querySelector(':scope>' + s); }}, \
+                   box = at('.renderer-change'), was = box.innerHTML, had = r.dataset.target, seen = [], \
+                   title = at('.renderer-title'), state = at('.renderer-state'), first = [title.textContent, state.innerHTML, r.dataset.state, r.dataset.rendererKind]; \
+               var as = function (words, inner, st, kind) {{ title.textContent = words; state.innerHTML = inner; r.dataset.state = st; r.dataset.rendererKind = kind; }}; \
+               var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+               var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, \
+                   two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
+                   counts = b('add', '+1204') + b('del', '−387'), out = b('sandbox', 'outside the sandbox'), hid = b('hiddenfail', 'reported failed tests'); \
+               [first, ['Thinking', 'reasoning', 'reasoning', 'thinking']].forEach(function (run, thinks) {{ as.apply(null, run); \
+               [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid, hid + out].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
+                 box.innerHTML = html; if (full) r.dataset.target = 'full'; else delete r.dataset.target; \
+                 var arrows = r.querySelector(':scope>.renderer-children-toggle').getBoundingClientRect(), badges = [].slice.call(box.children), \
+                     css = getComputedStyle(head), gaps = at('.renderer-state').getClientRects().length ? 3 : 2, \
+                     room = head.getBoundingClientRect().right - parseFloat(css.paddingRight) - words(at('.renderer-title')).right - gaps * parseFloat(css.columnGap), \
+                     give = full ? 0 : at('.renderer-target').getBoundingClientRect().width, \
+                     parts = [words(at('.renderer-title')), at('.renderer-target').getBoundingClientRect()].concat(badges.map(function (e) {{ return e.getBoundingClientRect(); }})) \
+                       .filter(function (p) {{ return p.width > 0; }}), over = 0; \
+                 parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
+                   if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
+                 seen.push({{ thinks: thinks, set: set, full: full, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                   past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
+                   out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
+                   broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; if (give > 1) return true; \
+                     e.style.cssText = 'position:absolute;white-space:nowrap'; var whole = e.getBoundingClientRect().width; e.style.cssText = ''; \
+                     return whole + 1 <= room; }}).length, room: Math.round(room), \
+                   tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); }}); \
+               as.apply(null, first); box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
+        eprintln!("s1244 {width}px: {seen}");
+        let seen = seen.as_array().cloned().unwrap_or_default();
+        if seen.len() != 36 {
+            wrong.push(format!(
+                "{width}px: not nine sets, cut and in full, on both runs: {seen:?}"
+            ));
+        }
+        for row in &seen {
+            let n = |k: &str| row[k].as_i64().unwrap_or(99);
+            if n("arrows") < 20
+                || n("arrows") == 99
+                || n("past") > 0
+                || n("out") > 0
+                || n("over") > 0
+                || n("broke") > 0
+            {
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, or broken though it fits: {row}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Every flash goes, so a landing is told by its own; then the last control `selector` matches

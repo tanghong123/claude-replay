@@ -137,7 +137,8 @@ characters, 222px past the edge) takes lines in its head: past 24 characters its
 18 to 24 characters beside a failure's word (`data-title="mid"`, #s1236): it gives way on a phone upright,
 and beside the open pane on one held sideways, so that the word stays whole. A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
-1400px window, one letter per line. So does a background command's description (#s1228): "Background
+1400px window, one letter per line. So does that of a name of 18 to 24 characters beside a failure's word (#s1242), and
+a background command's description (#s1228): "Background
 command" and its pill left it 71px on a phone held sideways. Beside the open pane there the session has half the
 screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
 A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".
@@ -145,6 +146,15 @@ A failure keeps its word there, and the chips around it are dropped whole: "1 li
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
+
+A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
+badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
+count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
+breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
+narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges
+with no count of failed calls ahead of them keep #s1239's layout, which ends one in an ellipsis; a count, and the
+badges beside it, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a row it
+holds no room.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
