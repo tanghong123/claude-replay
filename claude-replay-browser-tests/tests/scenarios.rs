@@ -22470,7 +22470,8 @@ const FULL_TARGET_LAB: &str = r#"(function () {
 /// themselves and in a run, are drawn by the page's own modules at the view's width and at every width a row can have.
 /// A target in full is at least 110px wide or on one line, the name and the state are in sight, and nothing is over
 /// anything. The target is under its name only where the row can't hold the two, the state and 110px: in a wide window
-/// it is beside every name. A row with a change's counts keeps its own layout.
+/// it is beside every name. A row with a badge keeps its own layout, a strip in a narrow row (#s1268): here a change's
+/// counts stand for all of them, and only the state's width and the target's place are asked of it.
 /// `CR_FULL_TARGET_SCREENSHOTS=<dir>` saves the two calls as PNGs in both themes, for a person to look at.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
