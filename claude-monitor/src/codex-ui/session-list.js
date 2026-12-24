@@ -19,7 +19,7 @@ export function needsYou(rows = [], seen = () => false) {
   return { count, text: `${count} needs you`, label: `${count} ${count === 1 ? "session needs" : "sessions need"} you` };
 }
 
-/** #s1018 (Hong, on #s1016: "first options 1 and 2 are needed"): what lights a head is a wait on the
+/** #s1018 (the owner, on #s1016: "first options 1 and 2 are needed"): what lights a head is a wait on the
  *  person, a permission, a question or a plan's approval, or a turn that ended with a question. A
  *  failure, a stall or an exit mid-work keeps its red on its own row and lights no head; the Blocked
  *  filter still lists it. */
@@ -42,7 +42,7 @@ export function waitBegan(row) {
 /** #s1018: whether the person has seen the row's wait, so it lights no head (its row keeps its dot):
  *  the list's reader opened it since the wait began (`read`, the list's read mark for it, in the
  *  same seconds), or herdr reads its pane as seen (`herdrSeen`: the turn's end looked at in herdr;
- *  Hong: "it would be great if we could auto-clear the flag without me having to open the session.
+ *  the owner: "it would be great if we could auto-clear the flag without me having to open the session.
  *  I think herdr already does this"). A new wait begins later than either, and lights it again. */
 export function waitSeen(row, read = 0) {
   const at = Number(read) || 0;
@@ -65,7 +65,7 @@ export function arrangedRows(nodes = []) {
  * group's own key does not already name it, so two machines' desktop agents or same-named groups are
  * two projects, folded and opened apart, and their families are formed apart; then the machines'
  * agents as one. Each agent's projects are in the server's calm order across the machines (#s615,
- * Hong: "the sessions are not sorted by the last active time"; they were every project of the first
+ * the owner: "the sessions are not sorted by the last active time"; they were every project of the first
  * machine, then the second's): the machines' lists, each already in its server's order, merged by
  * [`calmOrder`], so a project busy a minute ago on one machine comes before one idle for a week on
  * another, and each machine's own projects keep their order (Group by machine shows each one's
@@ -148,10 +148,10 @@ function byFirstProject(agents, now) {
 }
 
 /**
- * The name a row and a head show for a machine (#s561, Hong: "show the host the agent is running
- * on (limit to the first dot component maybe)"): a host name's first label (`aries-black.tail…ts.net`
- * shows `aries-black`). Only a label shaped like a host name is cut: one with no dot, an address
- * written in numbers, and a name a person wrote (`Hong's Mac v1.2`) are shown whole. `labels`, the
+ * The name a row and a head show for a machine (#s561, the owner: "show the host the agent is running
+ * on (limit to the first dot component maybe)"): a host name's first label (`studio-mac.tail…ts.net`
+ * shows `studio-mac`). Only a label shaped like a host name is cut: one with no dot, an address
+ * written in numbers, and a name a person wrote (`Ada's Mac v1.2`) are shown whole. `labels`, the
  * list's other machines' labels, keeps two machines apart: where another would read the same once
  * cut (`mac.tail1.ts.net` beside `mac.tail2.ts.net`), the whole label is shown.
  */
@@ -226,7 +226,7 @@ export function machineSections(agents = [], machines = [], now = Date.now() / 1
 }
 
 /**
- * One head per project across machines (#s738, Hong on the iOS app: "selected group by agents and
+ * One head per project across machines (#s738, the owner on the iOS app: "selected group by agents and
  * projects, but we did not combine agents working on the same project"): the tree `visibleTree` drew
  * from `groupAcrossMachines`, each agent's projects of one folder on several machines folded into one,
  * for the list NOT grouped by machine. A project folds with another of its agent where both are

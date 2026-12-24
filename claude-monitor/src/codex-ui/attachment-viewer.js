@@ -18,7 +18,7 @@ const IN_MEMORY_MAX = Number(new URLSearchParams(typeof location === "object" ? 
 // iOS's own share glyph, a box open at the top with an arrow rising out of it.
 const SHARE_GLYPH = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M8.5 10H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1.5"/></svg>';
 
-/** What a control that hands the reader a file's bytes shows (#s730, Hong on a real iPhone: "the
+/** What a control that hands the reader a file's bytes shows (#s730, the owner on a real iPhone: "the
  *  download works but the button shows like a down arrow which is not ideal"): where its tap opens
  *  the share sheet (`shareHere`, the test the tap itself makes), the share glyph and the word Share;
  *  elsewhere ↓ and Download. `size`, where the control knows it, keeps ↓ for a file too large to

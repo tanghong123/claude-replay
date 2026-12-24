@@ -284,10 +284,10 @@ export class Preview {
     this.expandBtn = Object.assign(document.createElement("button"), { type: "button", className: "iconbtn preview-expand" });
     this.expandBtn.onclick = () => this.setFull(!viewRoot.element()?.classList.contains("preview-full"));
     this.setFull(false);
-    // #s663, Hong's choice on #s670: held sideways the pane is a column about 450 points wide, and its
+    // #s663, the owner's choice on #s670: held sideways the pane is a column about 450 points wide, and its
     // head held the steps, the strip, the file's actions, full screen and close, each a finger's 44
     // points (#s649), which left the strip 138 points and cut every file's name. There the file's
-    // actions and full screen fold into one More menu; upright too since #s735 (Hong's choice on #s736,
+    // actions and full screen fold into one More menu; upright too since #s735 (the owner's choice on #s736,
     // "Fold them into More upright too, as sideways": upright at 390 the strip was 125 points). So on a
     // phone production.css shows More and takes those controls out of the head; the steps, the strip
     // and close stay, and the current tab may take the whole strip. The menu lists, as it opens, the controls the head
@@ -680,7 +680,7 @@ export class Preview {
       this.newTab.setAttribute("aria-label", `Open this ${isMarkdownName(item.name) ? "document" : "file"} in a new tab`);
       // #s13: shared review is threads on a document's notes, and mdrev files no notes on code. A
       // phone's alone, unless the host offers the sheet at every width (#s596, `reviewSheet`).
-      // #s733, Hong on #s732: "Keep it, labelled Review with others, hidden where shared review is not
+      // #s733, the owner on #s732: "Keep it, labelled Review with others, hidden where shared review is not
       // set up": shown only once the server says its review prefix offers shared review.
       this.reviewBtn.hidden = true;
       if ((this.actions.phone() || this.actions.reviewSheet) && !handle.held && isMarkdownName(item.name)) {

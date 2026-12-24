@@ -39,7 +39,7 @@ const element = html => {
   return root;
 };
 
-// An image is one click from the right pane (#s223, Hong: "if both are images, why not giving them
+// An image is one click from the right pane (#s223, the owner: "if both are images, why not giving them
 // a similar experience?" — a delivered file's name already opened there). Its thumbnail is drawn
 // only from bytes the page already holds (`att_datauri`, as every image a tool result carried
 // is), so nothing is fetched to show it; one known only by a path shows its name until it is
@@ -59,7 +59,7 @@ export function imageThumbHtml(view, index = null) {
   return `<button type="button" class="image-thumb"${anchor} data-attachment="${escapeText(view.id || "")}" data-attachment-action="image" data-name="${escapeText(h.att_name || "")}" data-path="${escapeText(h.att_path || "")}" data-fsig="${escapeText(h.att_fsig || "")}" data-sig="${escapeText(h.att_sig || "")}" title="${escapeText(label)}" aria-label="${escapeText(label)}">${picture}</button>`;
 }
 
-/** Consecutive images in a turn (#s221, Hong: "group consecutive image blocks as a single block
+/** Consecutive images in a turn (#s221, the owner: "group consecutive image blocks as a single block
  *  with counts (sendfiles already do that)"): one event saying how many, a strip of thumbnails,
  *  and Open all (#s222), which puts every one in the right pane as a tab. */
 export function imageRunHtml(items) {
@@ -307,7 +307,7 @@ export function failJumpHtml(cls, ids, text, where, tag = "span", short = false)
 
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart
  *  from the rest of its chips, which go in `renderer-state-more`, so a narrow row that keeps the
- *  word (a call stopped before it ran, settled on #s622 under Hong's #s599 ruling) shows the word
+ *  word (a call stopped before it ran, settled on #s622 under the owner's #s599 ruling) shows the word
  *  alone, never "1 lines · blocked". The pill's text is what it always was.
  *  Where the pill has no room for them all, `renderer-state-fit` keeps the word and drops whole
  *  chips (#s1235): an ellipsis takes the end, and the word often stands there. */
@@ -459,7 +459,7 @@ export function renderUnit(unit, state) {
     html = `<div class="turn user command" data-kind="user" data-record-kind="command" data-record-id="${escapeText(unit.view?.id || "")}" data-block-index="${unit.from}" data-turn="${unit.turn}"><div class="user-prompt command-card"><button class="command-head" type="button" data-prompt-toggle="${escapeText(unit.key)}" aria-expanded="${expanded}" title="${expanded ? "Fold this command" : "Show this command's arguments and output"}"><span class="command-badge">/${escapeText(cmd.name)}</span><span class="command-preview">${escapeText(cmd.preview)}</span>${cmd.lines ? `<span class="command-chip">${escapeText(cmd.lines)}</span>` : ""}<span class="command-chevron" aria-hidden="true">${expanded ? "⌃" : "⌄"}</span></button>${expanded ? `<div class="prompt-copy-shell expanded">${resultBodyHtml(body, APP_RESULT)}</div>` : ""}${renderPromptAttachments(unit.attachments)}</div>${turnTime(unit)}${spot}${rawToggle}${promptNoticesHtml(unit.attachments)}</div>`;
   }
   else if (unit.type === "user" && unit.view.peer) {
-    // Another session's message (#s79, Hong's choice: a card from the left). It counts as a turn,
+    // Another session's message (#s79, the owner's choice: a card from the left). It counts as a turn,
     // but it is not the person's: no right-hand bubble, no "exactly as typed" raw toggle.
     const peer = unit.view.peer;
     // #s890: a message agent-monitor relay typed is the same card, saying it was relayed, from
@@ -561,7 +561,7 @@ function inboxDoHtml(unit, state) {
 /** #s296: Claude Code's notice to the MODEL that a file it had read changed on disk
  *  (`edited_text_file`, `att_kind: "edited"`), written on the first turn after the change. It
  *  lands right after a prompt, so the projection puts it with the prompt's attachments, and it was
- *  drawn as a card under the person's bubble — "edited CLAUDE.md", a file nobody attached (Hong).
+ *  drawn as a card under the person's bubble — "edited CLAUDE.md", a file nobody attached (the owner).
  *  It is a line of its own below the turn, from the left, the file's name still opening it. */
 export function isChangedNotice(view) {
   return (view?.attachment?.att_kind || "") === "edited";

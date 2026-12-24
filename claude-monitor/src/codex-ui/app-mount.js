@@ -88,9 +88,9 @@ let appMounted = false;
  *    (`reading`, `history`, `detach`) and the list's (`filter`, `hiding`, `arrangements`), each passed
  *    on to the part that declares it; true or false only.
  *  - `onMachines`: the function a Machines row calls, in the sidebar's nav after Search, and a glyph
- *    on the rail after the filter (Hong on #s553: "A Machines row in the sidebar (native app only)"):
+ *    on the rail after the filter (the owner on #s553: "A Machines row in the sidebar (native app only)"):
  *    the native app's way into its pairing and machines screens. Neither is drawn without it.
- *  - `reviewSheet`: passed on to the view (Hong on #s555): `true` offers the pane's Review and its
+ *  - `reviewSheet`: passed on to the view (the owner on #s555): `true` offers the pane's Review and its
  *    sheet at every width, where a phone reader alone is offered them otherwise.
  *  - `frame`: passed on to the view (its doc comment says it): the native app's frame for an
  *    agent's HTML page, on a scheme of its own. */
@@ -245,7 +245,7 @@ listHandle = mountSessionList(page.byId("sessionList"), {
   layer: kind => (kind === "flyout" ? page.body() : app),
   place: placeListPart,
 });
-// #s705 (Hong, on the drawer upright: "machines and theme should go to the top row (alongside the
+// #s705 (the owner, on the drawer upright: "machines and theme should go to the top row (alongside the
 // Agent Monitor text). The filter glyph moves to right above the session list."): the drawer's row over
 // the list, which holds the list's strip of controls and hangs its filter's sheet while the drawer's
 // head is one row (`placeDrawerHead`). Shown only then.
@@ -262,7 +262,7 @@ if (listSheet) new MutationObserver(fitListSheet).observe(listSheet, { attribute
 addEventListener("resize", fitListSheet);
 if (options.onMachines) drawMachines(options.onMachines);
 
-/** The native app's way into its own screens (#s596, Hong on #s553: "A Machines row in the sidebar
+/** The native app's way into its own screens (#s596, the owner on #s553: "A Machines row in the sidebar
  *  (native app only)"): a Machines row in the nav after Search, which shows where the nav does but in
  *  the drawer (a wide phone's column, the list at a width); a glyph in the drawer's one-row head before
  *  the theme (#s705), shown there alone; and a glyph on the rail, which hides the nav, after the list's
@@ -536,7 +536,7 @@ const shortScreen = matchMedia("(max-height:500px)");
 // A wide phone held sideways, whose list is a column under `app-drawer` (#s37) with a head of its own.
 const wideScreen = matchMedia(WIDE_PHONE_QUERY);
 
-// #s701 (Hong, of a phone's list held sideways: "too much space taken by write, search, machines, I'd like
+// #s701 (the owner, of a phone's list held sideways: "too much space taken by write, search, machines, I'd like
 // to implement fast return for those (also apply to portrait mode)"; then "Yes, quick return"): in the
 // drawer and a wide phone's column (`app-drawer`) the nav's rows, Write mode, Search and Machines where it
 // is a row, give way as the session list scrolls down and come back on the first scroll up, and at its
@@ -873,7 +873,7 @@ var mobileShell;
   });
   setDrawer(!app.classList.contains("mobile-detail"));
 
-  // #s703 (Hong: "I'd put them to the right bottom, similar to the portrait mode"): the column holds
+  // #s703 (the owner: "I'd put them to the right bottom, similar to the portrait mode"): the column holds
   // the sessions alone, and Turns, Tasks and Agents open from the dock as upright (session-view.js).
   // Across the wide layout the handle speaks of the column or of the drawer.
   WIDE.addEventListener("change", labelHandle);
@@ -961,7 +961,7 @@ writeTip.setAttribute("role", "tooltip");
 page.byId("writeBtn").append(writeTip);
 const writeReasonText = need => { const el = document.createElement("div"); el.innerHTML = need.line; return el.textContent; };
 /** Whether the help for `need` is the one for a reader at the monitor's machine, who pairs from the
- *  page (`here`). Never over several machines (#s816, Hong on #s815): that is the native app, which
+ *  page (`here`). Never over several machines (#s816, the owner on #s815): that is the native app, which
  *  holds each machine's pairing itself and whose relay refuses `/pair`, so a machine it says is
  *  local (This Mac) gets the terminal's words, with no Pair this browser. */
 const pairsHere = need => !merged && !!need?.here && !!handleOf(viewMachine)?.local;

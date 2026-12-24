@@ -105,7 +105,7 @@ function stateLabel(th) {
  * The owner's cycle, from folded: one click opens the OUTPUT, the next opens the COMMAND
  * (output stays), and the next folds it all back to the one line. #129 had a fourth step that
  * folded the command back with the output still open, so the way out took two clicks; the
- * owner dropped it (#s698, Hong: "one-line message -> expand output -> expand command line ->
+ * owner dropped it (#s698: "one-line message -> expand output -> expand command line ->
  * collapse command line -> collapse output. I'd like to skip the third step").
  *
  * A head with nothing clipped keeps the plain two-state toggle: an extra click to close a fold

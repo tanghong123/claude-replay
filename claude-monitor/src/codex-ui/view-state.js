@@ -87,7 +87,7 @@ export const createViewState = ({ phone = false } = {}) => ({
   // and pending by default, which is exactly what the one box used to mean.
   taskGroupsShown: new Set(json("am-prod-task-groups", ["in_progress", "pending"])),
   // …and whether it shows only the tasks a person asked for, hiding the ones that follow another
-  // up (#s606, Hong: "there is no filter for top level tasks"): taskq's marks, `top_level` and
+  // up (#s606, the owner: "there is no filter for top level tasks"): taskq's marks, `top_level` and
   // `follows_up`. Off by default; a task with neither mark (filed before taskq had them) is shown.
   taskTopLevel: json("am-prod-task-top-level", false) === true,
   searchScopes: new Set(["u", "a", "t", "o", "b", "r", "e"]), searchWhole: false, toolFilters: new Set(),
