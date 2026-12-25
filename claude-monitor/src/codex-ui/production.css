@@ -1509,13 +1509,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3}
 /* #s1270: the sandbox's badge kept #s381's place there, over the state's column, and widened it: with a change's counts it
    left a name of 27 characters 41px on a phone upright, and in the narrowest row one letter a line. A failure's state said
-   in full left it as little. So in a row too narrow for 110px of name beside the widest of either, a call's badges go
-   under the target from the name's own start, and the name keeps 110px: the state is cut in what is left, never less than
-   a failure's word. A row without a badge, and a wider one, stay as they were. */
+   in full left it as little, with a badge or without (#s1273): 20px in a row of 240px, and none beside "exit 3". So in a
+   row too narrow for 110px of name beside the widest of either, the name keeps 110px and the state is cut in what is
+   left, never less than a failure's word (`--state-col`, #s1235); and a call's badges go under the target from the name's
+   own start. A wider row stays as it was. */
 .renderer[data-title="long"][data-target="full"]{container:long-row/inline-size}
 @container long-row (max-width:420px){
-  #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head:has(>.renderer-change>:not(.wait)){grid-template-columns:11px minmax(110px,1fr) minmax(0,max-content)}
-  #sessionView .renderer[data-title="long"][data-target="full"][data-state-word]>.renderer-head:has(>.renderer-change>:not(.wait)){grid-template-columns:11px minmax(110px,1fr) minmax(min-content,max-content)}
+  #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,1fr) var(--state-col,minmax(0,max-content))}
   #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head:has(>.renderer-change>:not(.wait))>.renderer-change{grid-column:2/-1}
 }
 /* #s1238, #s1242, #s1246: and so does a title of 18 to 24 characters (`data-title="mid"`), at every width.

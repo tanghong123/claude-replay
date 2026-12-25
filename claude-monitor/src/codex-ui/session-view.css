@@ -1968,8 +1968,7 @@
 :where(#sessionView) [data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-state,:where(#sessionView) .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3}
 :where(#sessionView) .renderer[data-title="long"][data-target="full"]{container:long-row/inline-size}
 @container long-row (max-width:420px){
-#sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head:has(>.renderer-change>:not(.wait)){grid-template-columns:11px minmax(110px,1fr) minmax(0,max-content)}
-#sessionView .renderer[data-title="long"][data-target="full"][data-state-word]>.renderer-head:has(>.renderer-change>:not(.wait)){grid-template-columns:11px minmax(110px,1fr) minmax(min-content,max-content)}
+#sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,1fr) var(--state-col,minmax(0,max-content))}
 #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head:has(>.renderer-change>:not(.wait))>.renderer-change{grid-column:2/-1}
 }
 :where(#sessionView) :not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,max-content) minmax(min-content,1fr)}

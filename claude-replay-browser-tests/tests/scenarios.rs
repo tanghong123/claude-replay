@@ -22400,7 +22400,7 @@ const COUNT_NESTS: &str = "count --every nest in the south garden's plots and co
 /// row whose target is in full; `real` finds this case's own row by its tool's name, the one outside the sandbox when the name says so;
 /// `plant` draws, with the page's own modules, a row of every name and state, waited or not, with and without badges,
 /// by itself and in a run, beside the view's own group; `sweep` gives them all one width after another. Of `LONG` names
-/// only the rows with badges are drawn.
+/// those of up to 24 characters are drawn only with badges.
 const FULL_TARGET_LAB: &str = r#"(function (TOOLS, LONG) {
   var view = document.getElementById('sessionView'), narrow = view.classList.contains('pl-max-w-620');
   var words = function (e) { var r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
@@ -22414,7 +22414,7 @@ const FULL_TARGET_LAB: &str = r#"(function (TOOLS, LONG) {
     var word = row.dataset.stateWord || '', refused = word === 'blocked' || word === 'declined', faults = [], letters = title.textContent.length, column = title.getBoundingClientRect().width;
     var fault = function (says, bad) { if (bad) faults.push(says); };
     // A row past 420px keeps a name of over 24 characters beside its badges, as it was before #s1270.
-    var roomy = letters > 24 && box.width > 420;
+    var roomy = letters > 24 && box.width > 420 && badges.length > 0;
     var under = target.top >= name.bottom - 1, lines = Math.round(words(q('.renderer-target')).height / 20);
     fault('the target is a strip', target.width < 110 && lines > 1);
     var most = narrow ? (refused ? 65 : 0) : q('.renderer-state>.renderer-state-fit') ? 229 : 108;
@@ -22460,9 +22460,8 @@ const FULL_TARGET_LAB: &str = r#"(function (TOOLS, LONG) {
         all.push({ t: 'block', id: id, kind: 'tool', tool: tool, fold: true, open: 0, body: [{ p: 'text', text: 'ok' }],
           head: { name: tool, target: target, files: files, chips: ends[i].slice(1).map(function (x) { return { c: ends[i][0], x: x }; }).concat(marks, waited ? [{ c: 'wait', x: 'waited 12s' }] : []) } }); };
       TOOLS.forEach(function (tool) { ends.forEach(function (end, i) { sets.forEach(function (marks, k) { add(tool, i, (i + k) % 2 === 1, marks); }); }); });
-      if (LONG) return all;
-      ends.forEach(function (end, i) { add('SendUserFile', i, false, [], sent); });
-      TOOLS.forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) { add(tool, i, waited, []); }); }); });
+      if (!LONG) ends.forEach(function (end, i) { add('SendUserFile', i, false, [], sent); });
+      TOOLS.filter(function (tool) { return !LONG || tool.length > 24; }).forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) { add(tool, i, waited, []); }); }); });
       return all; };
     var records = calls('alone').concat([{ t: 'block', id: 'lab-run', kind: 'act', fold: true, open: 0, head: { target: 'Ran the counts' }, body: [{ p: 'blocks', items: calls('run') }] }]);
     var state = { processFolds: new Map([['lab', false]]), processExpanded: new Set(['lab']), processBulk: new Map(), processChosen: new Set(), folds: new Map([['lab-run', false]]), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(ids), noLinks: true };
@@ -22489,15 +22488,12 @@ struct FullTargets {
 }
 
 impl FullTargets {
-    /// The rows it draws: each name in six states with six sets of badges, and names that aren't long waited or not with
-    /// none, and six sends with Open all; each by itself and in a run.
+    /// The rows it draws: each name in six states with six sets of badges, and waited or not with none, but for long
+    /// names of up to 24 characters; and six sends with Open all where the names aren't long. Each by itself and in a run.
     fn rows(&self) -> usize {
-        let names = self.tools.len() * 6;
-        2 * if self.long {
-            names * 6
-        } else {
-            names * (2 + 6) + 6
-        }
+        let bare = |name: &&&str| !self.long || name.len() > 24;
+        let sends = if self.long { 0 } else { 6 };
+        2 * (self.tools.len() * 6 * 6 + self.tools.iter().filter(bare).count() * 6 * 2 + sends)
     }
 }
 
@@ -22545,12 +22541,14 @@ fn app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable() {
 /// badge "outside the sandbox" stood in the state's column and widened it: with a change's counts beside it a name of 27
 /// characters had 41px on a phone upright, and one letter a line in the narrowest row. Beside the open pane on a phone
 /// held sideways a failure's state said in full left it as little.
-/// Rows of names of 18, 24, 25, 27 and 40 characters, each with badges, are drawn and swept as in the case above: a name
-/// has a column of at least 110px or stands on one line, whatever its badges and its state, and its target, its badges
-/// and its failure's word are whole.
+/// #s1273: and with no badge at all: a failure's state left 27 characters 20px in a row of 240px, and none when it gave the
+/// exit code too.
+/// Rows of names of 18, 24, 25, 27 and 40 characters with badges, and of the last three without, are drawn and swept as in
+/// the case above: a name has a column of at least 110px or stands on one line, whatever its badges and its state, and
+/// its target, its badges and its failure's word are whole.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_name_of_18_to_40_characters_with_a_badge_keeps_its_name_and_full_target_readable() {
+fn app_shell_a_name_of_18_to_40_characters_keeps_its_name_and_full_target_readable() {
     full_targets_stay_readable(
         &FullTargets {
             base: "full-target-long-names-app",
@@ -22562,7 +22560,7 @@ fn app_shell_a_name_of_18_to_40_characters_with_a_badge_keeps_its_name_and_full_
                 "mcp__garden__count_nests_in_every_garden",
             ],
             pressed: [
-                "performance_analyze_insight outside",
+                "performance_analyze_insight",
                 "mcp__garden__count_nests outside",
                 "mcp__garden__count_plants outside",
                 "mcp__garden__count_nests_in_every_garden outside",
