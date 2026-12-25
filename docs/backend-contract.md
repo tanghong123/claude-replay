@@ -198,8 +198,8 @@ that restarts frozen sessions, say. It is the latest of these:
 - the last time an output file of one of its background commands grew. The server compares sizes from
   one read of the list to the next. The first time it sees a file, it takes the file's own time.
   Only files under the session's own id are seen. A forked session's commands can print under the
-  id of the session it was forked from (7 of 10 forks did, Claude Code 2.1.346), and then the
-  session's own records alone move the time.
+  id of the session it was forked from (7 of 10 forks did, Claude Code 2.1.346), and then only the
+  session's own records and its helpers' move the time.
 
 Two things don't count: a file time that moves with no byte written, and a child process that only
 lives. The time is in whole seconds and never later than the server's clock.
