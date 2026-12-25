@@ -8152,7 +8152,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.ok(asked.every(([, px], i) => !i || px < asked[i - 1][1]), "more kinds, more room");
   const words = readFileSync(new URL("../../claude-replay-html/src/html/shared/tool-head.js", import.meta.url), "utf8").match(/^const (?:FAILED|REFUSED)_WORDS = new Set\(\[[^\]]*\]\)/gm).flatMap(line => line.match(/"\w+"/g));
   assert.equal(words.length, asked[0][0], `as many kinds as there are words for a failure: a new word needs a width of its own (${words})`);
-  assert.match(css, /@container process-head \(max-width:337px\)\{\n  \.process-fail>\.fail-words\{display:none\}\n  \.process-fail>\.fail-sum\{display:inline\}\n/, "one kind too");
+  assert.match(css, /@container process-head \(max-width:337px\)\{\n  \.process-fail>\.fail-words\{display:none\}\n  \.process-fail>\.fail-sum\{display:inline\}\n  \.process-surface-summary:has\(>\.process-fail\)>\.process-surface-count\{display:none\}\n/, "one kind too, and with it the count of events goes");
 
   // Review of 207046b9. (1) A group's head sticks BELOW the turn bar where one is drawn: both stuck
   // at the top, the bar covered the head, and a reader who landed inside the group could not press

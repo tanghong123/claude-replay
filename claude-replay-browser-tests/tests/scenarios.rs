@@ -36893,7 +36893,8 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
 /// width, and it is the session's column that is narrow. At every column from 240px up, with the section folded and open,
 /// for tallies of one to five kinds of failure, short and long counts of events, and turns of two and three digits: one
 /// form shows, its text (a `Range`) whole inside its own box and the control's; the control is clear of the turn, the
-/// events and the arrows, which stay inside the card; and the words show wherever the head has room for them beside the
+/// events and the arrows, which stay inside the card; events too long for their box are cut there, not drawn on over the
+/// arrows; and the words show wherever the head has room for them beside the
 /// whole count of events, as they did before. The columns are swept in the page, in a view of 620px or less and in one
 /// past it, and then real phones are read, upright and sideways, the pane shut and open, in both themes. The tallies are
 /// drawn by the page's own `failJumpHtml`, put into the last section's head.
@@ -36954,6 +36955,7 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                  if (Math.min(t.top + t.height / 2 - c.top, c.bottom - t.top - t.height / 2) < 5) bad.push('text off the control\\'s line'); \
                  [['turn', label], ['events', events], ['arrows', last], ['chevron', sum.firstElementChild]].forEach(function (o) { var b = box(o[1]); \
                    if (b.width > 0 && Math.min(b.right, Math.max(c.right, t.right)) - Math.max(b.left, Math.min(c.left, t.left)) > 0.5) bad.push('over the ' + o[0]); }); \
+                 if (box(events).width > 0 && text(events).right > box(events).right + 0.5 && getComputedStyle(events).overflowX === 'visible') bad.push('the events run on past their box'); \
                  if (box(label).width < 30) bad.push('no turn'); \
                  if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
                  if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
