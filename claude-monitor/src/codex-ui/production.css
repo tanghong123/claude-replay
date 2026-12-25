@@ -1510,9 +1510,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1270: the sandbox's badge kept #s381's place there, over the state's column, and widened it: with a change's counts it
    left a name of 27 characters 41px on a phone upright, and in the narrowest row one letter a line. A failure's state said
    in full left it as little, with a badge or without (#s1273): 20px in a row of 240px, and none beside "exit 3". So in a
-   row too narrow for 110px of name beside the widest of either, the name keeps 110px and the state is cut in what is
-   left, never less than a failure's word (`--state-col`, #s1235); and a call's badges go under the target from the name's
-   own start. A wider row stays as it was. */
+   row of 420px or less the name keeps 110px and the state is cut in what is left, never less than a failure's word
+   (`--state-col`, #s1235); and a call's badges go under the target from the name's own start. A wider row stays as it
+   was: the longest state ("1,200 lines · cancelled · exit 137 · 12m 30s", 291px) still leaves a name less than 110px
+   there, up to about 470px. */
 .renderer[data-title="long"][data-target="full"]{container:long-row/inline-size}
 @container long-row (max-width:420px){
   #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,1fr) var(--state-col,minmax(0,max-content))}

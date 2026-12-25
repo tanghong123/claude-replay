@@ -154,8 +154,8 @@ stood in the state's column and widened it, so beside a change's counts 27 chara
 badge it keeps as much there (#s1273): a failure's state in full left 27 characters 20px or none in a row of 240px. The state
 is then cut in what the name leaves, down to a failure's word; a wider row is as it was.
 Beside a name of 18 to 24 characters with a badge, a state with no such word keeps 40px.
-`app_shell_a_name_of_18_to_40_characters_keeps_its_name_and_full_target_readable` holds it. A send of several files does the same, with Open all
-on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
+`app_shell_a_name_of_18_to_40_characters_keeps_its_name_and_full_target_readable` holds it. A send of several files
+has its full target on a row of its own under the name too, at every width, with Open all on the row after it (#s1252): between the name, the button and the state it was a strip one letter wide
 beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
 target, then the state down to a failure's word, never the button, which goes under them with the target in a
 row of 310px or less.
@@ -180,7 +180,8 @@ The head of an Agent process does the same for its count of failed calls (#s1267
 or as a ✕ and the number where the head is too narrow for them. A view of 620px or less always has the short form. In a
 wider one the head's own width chooses (the container `process-head`), by how many kinds of failure the words name
 (`data-kinds`), so beside the open pane on a small phone held sideways it is as on one held upright: the ✕ and the number, with
-the count of events hidden. On a larger one (844px and up) the head there still has room for one kind in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
+the count of events hidden. Where the head is wider than 337px, as on a larger phone held sideways, one kind of failure
+still has room in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
 a head of 250px or less says "Turn 04" without "Agent process". A new word for a failure (`tool-head.js`) means
 measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
 
