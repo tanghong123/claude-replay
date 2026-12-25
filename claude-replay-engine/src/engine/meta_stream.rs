@@ -725,7 +725,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v154: #s1248 — such a command whose non-zero exit the client calls no failure ("completed (exit
 /// code 1: No matches found)", 2.1.356) is a row that reads Completed, with its output under that
 /// phrase. A v153 fold holds the notice's line alone, so it is folded again.
-pub const FOLD_VERSION: u16 = 154;
+///
+/// v155: #s1274 — an Antigravity command's result is read by the `exit_code` key agy 1.6.4 writes
+/// on it, before its header sentence. A v154 fold holds Unknown with no exit code for one whose
+/// header it did not recognise, so it is folded again.
+pub const FOLD_VERSION: u16 = 155;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

@@ -28,6 +28,7 @@ const STEP_KEYS: &[&str] = &[
     "status",
     "content",
     "error",
+    "exit_code",
     "thinking",
     "tool_calls",
     "model",
@@ -73,6 +74,7 @@ fn note_shape(value: &Value) {
         ("output_tokens", |v: &Value| v.is_u64()),
         ("cache_read_tokens", |v: &Value| v.is_u64()),
         ("cache_write_tokens", |v: &Value| v.is_u64()),
+        ("exit_code", |v: &Value| exit_code_of(v).is_some()),
     ] {
         if value.get(key).is_some_and(|field| !is_expected(field)) {
             note(
@@ -168,6 +170,21 @@ pub(crate) fn decode_line(line: &str, out: &mut Vec<Message>) {
     }
 }
 
+/// The exit code as agy 1.6.4 writes it beside the result text: a whole number, signed. What the
+/// fold cannot read here is what `note_shape` reports, since both ask this.
+fn exit_code_of(value: &Value) -> Option<i32> {
+    value.as_i64().and_then(|code| i32::try_from(code).ok())
+}
+
+/// The exit code a `run_command` result carries as a key of its own (#s1274). It is read on a
+/// `DONE` step only: what the key holds on a running, canceled or failed step was never seen, so
+/// such a step reads as it did before the key.
+fn recorded_exit_code(step: &Value) -> Option<i32> {
+    (step["status"] == "DONE")
+        .then(|| step.get("exit_code").and_then(exit_code_of))
+        .flatten()
+}
+
 fn parse_command_exit_code(text: &str) -> Option<i32> {
     // Antigravity formats `run_command` results with optional timestamp header lines and an
     // optional two-line truncation notice wrapper followed directly by `Command exited with
@@ -214,7 +231,8 @@ fn parse_subagent_id(text: &str) -> Option<String> {
 
 /// Whether a linked `GENERIC` tool result succeeded (`Some(false)`), failed (`Some(true)`), or
 /// has no decided outcome (`None`, such as `RUNNING`, user-`CANCELED`, or a `DONE` `run_command`
-/// whose header carries no `Command exited with code N.` line).
+/// with neither an `exit_code` key nor a `Command exited with code N.` header line). The key goes
+/// first: the header is a sentence the client may reword, and all that clients to 1.5.27 write.
 fn result_is_error(value: &Value, text: Option<&str>, is_command: bool) -> Option<bool> {
     match value["status"].as_str() {
         Some("ERROR" | "INVALID") => Some(true),
@@ -223,7 +241,9 @@ fn result_is_error(value: &Value, text: Option<&str>, is_command: bool) -> Optio
                 return Some(true);
             }
             if is_command {
-                return text.and_then(parse_command_exit_code).map(|code| code != 0);
+                return recorded_exit_code(value)
+                    .or_else(|| text.and_then(parse_command_exit_code))
+                    .map(|code| code != 0);
             }
             Some(false)
         }
@@ -248,7 +268,7 @@ fn child_named(children: &[(String, String)], to: &str) -> Option<String> {
 /// What a planner step's call is, as far as linking its result needs to know.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Call {
-    /// `run_command`, whose result header carries the exit code.
+    /// `run_command`, whose result carries the exit code, as a key or in its header.
     Command,
     /// `invoke_subagent`, with the `Role` its args name: the child it launches reports back
     /// later, and its done line names it by that role.
@@ -508,12 +528,19 @@ impl LinePreprocessor for ResultLinker {
                         if let Some(id) = &resumed {
                             self.ended.retain(|e| e != id);
                         }
-                        let tur = match resumed {
-                            Some(id) => serde_json::json!({
+                        let exit_code = (call == Call::Command)
+                            .then(|| recorded_exit_code(&value))
+                            .flatten();
+                        let tur = match (resumed, exit_code) {
+                            (Some(id), _) => serde_json::json!({
                                 "status": value["status"],
                                 "resumedAgentId": id,
                             }),
-                            None => value["status"].clone(),
+                            (None, Some(code)) => serde_json::json!({
+                                "status": value["status"],
+                                "exit_code": code,
+                            }),
+                            (None, None) => value["status"].clone(),
                         };
                         return PreprocessedLine::Messages(vec![
                             Message::LineStart(ts),
@@ -623,8 +650,9 @@ fn build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
 }
 
 fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool>) {
-    // #s912: the linker hands a message that reached a launched child `{status,
-    // resumedAgentId}`, and every other result its step's status alone.
+    // The linker hands a message that reached a launched child `{status, resumedAgentId}`
+    // (#s912), a command whose step carries its exit code `{status, exit_code}` (#s1274), and
+    // every other result its step's status alone.
     let status = tur.get("status").unwrap_or(tur);
     let resumed = tur.get("resumedAgentId").and_then(Value::as_str);
     match block {
@@ -670,7 +698,7 @@ fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool
             *output = (!text.is_empty()).then(|| text.into());
             *resumes = resumed.map(String::from);
             let exit_code = (name == "Bash")
-                .then(|| parse_command_exit_code(text))
+                .then(|| recorded_exit_code(tur).or_else(|| parse_command_exit_code(text)))
                 .flatten();
             let status = match status.as_str() {
                 Some("DONE") if is_error == Some(true) => ToolStatus::Failed,
@@ -1244,6 +1272,98 @@ mod coverage_tests {
         assert_eq!(exec.status, Some(ToolStatus::Completed));
         assert_eq!(exec.exit_code, None);
         assert!(!exec.stop_timing_unknown, "a finished call was not stopped");
+    }
+
+    /// #s1274: agy 1.6.4 writes a command's exit code as a key of its result, and the key is read
+    /// before the header sentence, which clients to 1.5.27 write alone. Each result goes through the
+    /// linker and the join, as a transcript's does.
+    #[test]
+    fn a_command_result_is_read_by_its_exit_code_key_then_by_its_header() {
+        use ToolStatus::{Cancelled, Completed, Failed, Unknown};
+        const REWORDED: &str = "The command ended.\n\nCommand output:\nx";
+        let header = |code: i32| format!("Command exited with code {code}.\n\nCommand output:\nx");
+        let read = |tool: &str, fields: Value, content: &str| {
+            let planner = json!({
+                "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-12-25T10:00:00Z",
+                "tool_calls": [{"name": tool, "args": {"CommandLine": "x", "Path": "/x"}}]
+            });
+            let mut result = json!({
+                "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-12-25T10:00:01Z", "content": content
+            });
+            for (key, value) in fields.as_object().unwrap() {
+                result[key] = value.clone();
+            }
+            let mut linker = ResultLinker::default();
+            linker.process(&planner.to_string());
+            let PreprocessedLine::Messages(messages) = linker.process(&result.to_string()) else {
+                panic!("the result must link: {result}");
+            };
+            let mut call = build_tool("agy-1-0", tool, &planner["tool_calls"][0]["args"], "");
+            for message in &messages {
+                if let Message::ToolResult {
+                    text,
+                    tur,
+                    is_error,
+                    ..
+                } = message
+                {
+                    join_result(&mut call, text, tur, *is_error);
+                }
+            }
+            let Block::ToolUse { execution, .. } = call else {
+                panic!("expected ToolUse");
+            };
+            execution.map(|e| (e.status.expect("a status"), e.exit_code))
+        };
+        let ran = |fields: Value, content: &str| read("run_command", fields, content);
+
+        for code in [126, 0, -1] {
+            let status = if code == 0 { Completed } else { Failed };
+            let want = Some((status, Some(code)));
+            let key = json!({ "exit_code": code });
+            assert_eq!(ran(key.clone(), REWORDED), want, "the key alone");
+            assert_eq!(ran(key, &header(code)), want, "both, as 1.6.4 writes");
+            assert_eq!(ran(json!({}), &header(code)), want, "the header alone");
+        }
+        assert_eq!(
+            ran(json!({"exit_code": 7}), &header(0)),
+            Some((Failed, Some(7))),
+            "the key answers where the two differ"
+        );
+        assert_eq!(ran(json!({}), REWORDED), Some((Unknown, None)), "neither");
+
+        // A value that is no exit code is not read, and the header still is.
+        for odd in [json!("126"), json!(null), json!(1.5), json!(4294967296_i64)] {
+            let key = json!({ "exit_code": odd });
+            assert_eq!(ran(key.clone(), REWORDED), Some((Unknown, None)), "{key}");
+            assert_eq!(
+                ran(key.clone(), &header(3)),
+                Some((Failed, Some(3))),
+                "{key}"
+            );
+        }
+
+        // A recorded error decides over a zero exit, as it does over the header's.
+        assert_eq!(
+            ran(json!({"exit_code": 0, "error": "lost"}), REWORDED),
+            Some((Failed, Some(0)))
+        );
+        // The key was seen on DONE alone, so a step in another state reads as it did.
+        for (state, want) in [
+            ("ERROR", Some((Failed, None))),
+            ("CANCELED", Some((Cancelled, None))),
+            ("RUNNING", None),
+        ] {
+            let fields = json!({ "status": state, "exit_code": 0 });
+            assert_eq!(ran(fields, REWORDED), want, "{state}");
+        }
+        // Another tool never takes an exit code.
+        assert_eq!(
+            read("read_file", json!({"exit_code": 1}), &header(1)),
+            Some((Completed, None))
+        );
     }
 
     /// #s956: a CANCELED step does not say whether it was stopped before it ran or while it ran,

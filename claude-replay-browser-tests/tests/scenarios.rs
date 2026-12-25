@@ -45,8 +45,6 @@ fn fixture(name: &str, turns: u32) -> Fixture {
     Fixture { base, path, turns }
 }
 
-/// The id the monitor addresses the fixture by: its file stem, for a Claude session and a Codex
-/// rollout alike (the rail lists `rollout-<id>`, not the session_meta id).
 /// `&trace=viewport` when `SCENARIO_TRACE` is set — the same switch `trace_tail` already reads.
 /// An intermittent viewport case is diagnosed by running it in a loop with the engine's own trace
 /// on and dumping it AT the failing step, not by reasoning about it (#209; #192 built the trace
@@ -66,8 +64,13 @@ fn trace_lines(tab: &headless_chrome::Tab, n: usize) -> String {
     harness::eval(tab, &js).as_str().unwrap_or("").to_string()
 }
 
+/// The id the monitor addresses the fixture by: its file stem, for a Claude session and a Codex
+/// rollout alike (the rail lists `rollout-<id>`, not the session_meta id), and the conversation's
+/// folder for Antigravity, whose transcripts all have one file name.
 fn sid_of(fx: &Fixture) -> String {
-    fx.path.file_stem().unwrap().to_string_lossy().to_string()
+    claude_replay_core::discover::transcript_stem(&fx.path)
+        .expect("a fixture's path names its session")
+        .to_string()
 }
 
 /// A run whose journal NAMES its members (#241): two phases in launch order plus one agent that
@@ -14184,6 +14187,128 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     let fx = fixture_blocked("scenario-blocked-app");
     let page = open(Surface::AppShell, &fx, 9434);
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: an Antigravity command is read by its exit_code key (#s1274) ───────────────────
+
+/// An Antigravity conversation whose last turn runs two commands, their results as agy 1.6.4 writes
+/// them, the exit code a key of its own, but under a header sentence this build does not know: one
+/// failed with 126, one ended with 0.
+fn fixture_antigravity_exit_code(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let turns = 14;
+    let mut steps: Vec<serde_json::Value> = Vec::new();
+    let mut step = |turn: u32, kind: &str, fields: serde_json::Value| {
+        let n = steps.len();
+        let mut row = serde_json::json!({
+            "step_index": n,
+            "type": kind,
+            "source": if kind == "USER_INPUT" { "USER_EXPLICIT" } else { "MODEL" },
+            "status": "DONE",
+            "created_at": harness::at(&format!("{turn:02}:{:02}", n % 60)),
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        steps.push(row);
+    };
+    for turn in 1..turns {
+        step(
+            turn,
+            "USER_INPUT",
+            serde_json::json!({ "content": format!("question {turn}: how does the build go?") }),
+        );
+        let answer = format!("answer {turn}: the build goes on.\n\n").repeat(6);
+        step(
+            turn,
+            "PLANNER_RESPONSE",
+            serde_json::json!({ "content": answer }),
+        );
+    }
+    step(
+        turns,
+        "USER_INPUT",
+        serde_json::json!({ "content": "Run the two scripts." }),
+    );
+    step(
+        turns,
+        "PLANNER_RESPONSE",
+        serde_json::json!({ "content": "Running both.", "tool_calls": [
+            { "name": "run_command", "args": { "CommandLine": "./locked.sh" } },
+            { "name": "run_command", "args": { "CommandLine": "./open.sh" } },
+        ]}),
+    );
+    for (code, output) in [(126, "permission denied"), (0, "opened")] {
+        step(
+            turns,
+            "GENERIC",
+            serde_json::json!({
+                "content": format!("The command has ended.\n\nCommand output:\n{output}"),
+                "exit_code": code,
+            }),
+        );
+    }
+    step(
+        turns,
+        "PLANNER_RESPONSE",
+        serde_json::json!({ "content": "The first script may not run." }),
+    );
+    let jsonl: String = steps.iter().map(|row| format!("{row}\n")).collect();
+    let path = stores.antigravity_session(SID, &jsonl);
+    Fixture { base, path, turns }
+}
+
+/// #s1274: an Antigravity command that failed reads failed, with its exit code, on both pages, by
+/// the key its result carries and whatever its header sentence says. Read by the sentence alone it
+/// said "finished", with no exit code and no failure presentation.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn both_pages_read_an_antigravity_command_by_its_exit_code_key() {
+    let _serial = serial();
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 9483)] {
+        let fx = fixture_antigravity_exit_code(match surface {
+            Surface::Classic => "agy-exit-code-classic",
+            _ => "agy-exit-code-app",
+        });
+        let page = open(surface, &fx, port);
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        settle();
+        if surface == Surface::AppShell {
+            eval(
+                tab,
+                "document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(b => b.click())",
+            );
+            settle();
+        }
+        let heads = probe(
+            tab,
+            match surface {
+                Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); var c = [...h.querySelectorAll('.chip')].pop(); return { target: (h.querySelector('.tool-target,.tool-path') || {}).textContent || '', failed: !!c && c.classList.contains('fail'), says: (c || {}).textContent || '' }; })",
+                Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ target: (r.querySelector('.renderer-target') || {}).textContent || '', failed: r.dataset.state === 'failed', says: (r.querySelector('.renderer-state') || {}).textContent || '' }))",
+            },
+        );
+        let heads = heads.as_array().cloned().unwrap_or_default();
+        for (target, failed, exit) in [
+            ("./locked.sh", true, "exit 126"),
+            ("./open.sh", false, "exit 0"),
+        ] {
+            let head = heads
+                .iter()
+                .find(|h| h["target"] == target)
+                .unwrap_or_else(|| panic!("{surface:?}: no {target} head among {heads:?}"));
+            assert_eq!(
+                head["failed"], failed,
+                "{surface:?}: failure presentation is the exit code's: {head:?}"
+            );
+            assert!(
+                head["says"].as_str().unwrap_or("").ends_with(exit),
+                "{surface:?}: the head names the exit code: {head:?}"
+            );
+        }
+    }
 }
 
 // ── scenario: a call the person stopped while it ran says cancelled (#s949) ───────────────────

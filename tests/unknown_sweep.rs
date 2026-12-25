@@ -1074,6 +1074,50 @@ fn antigravity_reports_projection_drift_from_its_isolated_store() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// #s1274: agy 1.6.4 writes a command's exit code as a key of its result, which the adapter reads. A
+/// whole number is no news, whatever its sign; a value the adapter cannot read is still reported.
+#[test]
+fn an_antigravity_exit_code_is_known_only_as_a_whole_number() {
+    let root = scratch("antigravity-exit-code");
+    let logs = root
+        .join("antigravity/brain")
+        .join(SID)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let swept = |codes: &[&str]| -> Vec<serde_json::Value> {
+        let calls = vec![r#"{"name":"run_command","args":{"CommandLine":"x"}}"#; codes.len()];
+        let mut lines = format!(
+            r#"{{"step_index":0,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-25T10:00:00Z","tool_calls":[{}]}}"#,
+            calls.join(",")
+        );
+        for (i, code) in codes.iter().enumerate() {
+            lines += &format!(
+                "\n{{\"step_index\":{},\"type\":\"GENERIC\",\"source\":\"MODEL\",\"status\":\"DONE\",\"created_at\":\"2026-12-25T10:00:01Z\",\"content\":\"x\",\"exit_code\":{code}}}",
+                i + 1
+            );
+        }
+        std::fs::write(logs.join("transcript.jsonl"), lines + "\n").unwrap();
+        let (out, err, ok) = run(&root, &root, &["--unknown", "--agent", "agy", "--json"]);
+        assert!(ok, "{err}");
+        assert!(err.contains("scanning 1 transcript(s)"), "{err}");
+        rows(&out)
+            .into_iter()
+            .filter(|row| row["name"].as_str().unwrap_or("").contains("exit_code"))
+            .collect()
+    };
+    let known = swept(&["0", "126", "-1"]);
+    assert!(known.is_empty(), "a whole number is read: {known:?}");
+    let odd = swept(&[r#""126""#, "null", "1.5", "4294967296", "0"]);
+    assert_eq!(odd.len(), 1, "{odd:?}");
+    assert_eq!(odd[0]["name"], "GENERIC.exit_code (unexpected type)");
+    assert_eq!(odd[0]["where"], "record.key");
+    assert_eq!(
+        odd[0]["count"], 4,
+        "each value that cannot be read: {odd:?}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Where each token of a header starts and ends, counted in CHARS because that is the unit
 /// `{:<N$}` pads by (as `tests/field_coverage.rs` reads its own table). The header's cells carry
 /// no spaces, so these are its column boundaries; a ROW's name may carry spaces (`GENERIC outside

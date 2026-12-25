@@ -536,6 +536,15 @@ dropped and it is not reported, in any store the Claude decoder reads; Antigravi
 reports one. A record with any key and no type is reported as `(absent)`, and so is a line that is no
 object; that name goes on no known list. The case: `an_empty_object_is_no_record_type`.
 
+**An Antigravity command's exit code is read from the result's `exit_code` key** (#s1274), which agy
+1.6.4 brought (6 results in 3 conversations on diablo, 2026-12-25; 1.5.27 wrote none), and the header
+sentence, `Command exited with code N.`, is the fallback for a result without the key. The key was seen
+on `run_command` results that are `DONE`, always beside the header and agreeing with it, so it is read
+on those alone: a running, canceled or failed step, and another tool's result, reads as before. A value
+that is no whole number an exit code can hold is not read and is reported. The cases:
+`a_command_result_is_read_by_its_exit_code_key_then_by_its_header` and
+`an_antigravity_exit_code_is_known_only_as_a_whole_number`.
+
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with
 `--since 1d` every one modified in that window, and `--json` gives one object per row
