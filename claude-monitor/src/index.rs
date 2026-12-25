@@ -3187,6 +3187,9 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
         };
         let by_herdr = tracker.by_herdr(sid);
         let herdr_seen = tracker.herdr_seen(sid);
+        let moved = tracker
+            .background_moved(sid)
+            .map(crate::state::rfc3339_from_epoch);
         if let Some((verdict, since)) = tracker.current(sid) {
             row["agentState"] = serde_json::to_value(verdict.state).unwrap_or(Value::Null);
             row["stateReason"] = json!(verdict.reason.as_str());
@@ -3195,9 +3198,7 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
                 serde_json::to_value(verdict.confidence).unwrap_or(Value::Null);
             row["stateSince"] = json!(since);
             // #s1269: while it waits on its background work, when that last did something.
-            row["backgroundMovedAt"] = json!(tracker
-                .background_moved(sid)
-                .map(crate::state::rfc3339_from_epoch));
+            row["backgroundMovedAt"] = json!(moved);
             // #s238: herdr's own status decided it, or the monitor derived it.
             row["stateSource"] = json!(if by_herdr { "herdr" } else { "derived" });
             // #s1018: herdr reads the finished turn's pane as seen, or not yet; absent otherwise.
