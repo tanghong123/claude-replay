@@ -145,9 +145,10 @@ command" and its pill left it 71px on a phone held sideways. Under a name of up 
 call's own row is too narrow for the name, the state and 110px of target (#s1264): a container query with one width for
 a failure's word with chips, one for any other state, and narrower ones for a view of 620px or less, which draws no
 state but "blocked" and "declined". Beside the open pane a name of 17 characters left it none, and "Bash" 70px or less.
-`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable` holds it at every width. A row with a badge
-(outside the sandbox, a hidden failure's words, a change's counts) is left out of it and still has its target as a
-strip in a narrow row: 0px in one of 240 to 260px under a failed Bash outside the sandbox (#s1268). A send of several files does the same, with Open all
+Badges (outside the sandbox, a hidden failure's words, a change's counts) go under the target there, from the name's own
+start, so a call with one follows the same widths (#s1268): left out of them, a failed Bash outside the sandbox had a target of
+0px in a row of 240 to 260px, 3,348px tall.
+`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable` holds both at every width. A send of several files does the same, with Open all
 on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
 beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
 target, then the state down to a failure's word, never the button, which goes under them with the target in a
