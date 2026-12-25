@@ -133,6 +133,50 @@ reason, so it writes one event and the row's `stateSince` starts again at the wa
 word reads such a row as "Running", still active. The monitor never reads its state files back; a
 program that parses them with an older `StateEvent` cannot read a line that carries the word.
 
+**A row says when such a wait last moved** (#s1269). A session that hangs inside its Yield went on
+reading `background-work`, and so did not look frozen to a program that restarts frozen sessions. Two
+things keep the wait said:
+- A child younger than the session's quiet and three minutes more (`CHILD_AGE_SLACK_SECS`), as a watch
+  armed just before the Yield is. The wait is then said for as long as that child lives, whatever it does.
+- A file time. `grew_lately` in `index.rs` calls a session with an open call growing for half an hour
+  after its file's time moves (`INFLIGHT_WINDOW`), and Claude Code moves its transcript's file time
+  about once an hour while it does nothing.
+
+When the wait is said, and for how long, is as it was. The row has a field beside it,
+`backgroundMovedAt`: when something was last written, by the session (a dated record), by a helper (a
+dated record) or by a background command (its output file grew). What counts is in
+`docs/backend-contract.md`; the looking is `claude-monitor/src/background.rs`. The row's other clocks
+don't say this. `activityTs` is the last dated record of the session's own transcript, so a moved file
+time leaves it alone, but it knows nothing of the helpers and the outputs, and falls back to the file
+time where there is no dated record. `stateSince` starts again whenever the wait is said anew, which
+with a moved file time is each time.
+
+- **Where the files are is the adapter's to say** (`TranscriptAdapter::background_work`, empty by
+  default). Claude Code's are the transcripts under the session's `subagents/`, each workflow run's
+  among them, and `<scratch>/<project>/<session>/tasks/<id>.output`. In 24 such folders (2026-12-24)
+  there were 5,429 entries, up to 703 in one. The 317 that were links all led to a helper's transcript,
+  so a link is left out: that transcript's records say more than its size.
+- **What a look costs.** Only a row that says `background-work` is looked at. A look lists the folders
+  and takes a `stat` of each file: about 1.7 ms for 500 output files, and 2.1 ms with 500 helpers'
+  transcripts beside them (a debug build on Linux; `what_a_look_costs` in `background.rs`). A
+  transcript's tail (32 KiB, or 256 KiB where that holds no date) is read only when its length changed
+  and its file was written after the time already known. A record is never later than its file's time,
+  so a folder of old helpers is never read.
+- **How long a healthy wait is silent.** Of 8,352 finished Yields in six days (2.1.356 to 2.1.358,
+  2026-12-24, by their records' times alone), 99 in 100 had a record in the session's own transcript
+  within 15 minutes, the longest silence was 28 minutes and the longest wait 31. A wait that hung has no
+  end, so it isn't among them. A reader's limit has to be longer than that.
+- **What it can't tell.** A background command that prints for ever keeps the time moving while the
+  session hangs.
+- **The memory** (sizes, and the lengths already read) is the monitor's own and is lost when it
+  restarts. The first look then takes each output file's time once.
+- **The cases.** Over `GET /api/sessions`, in `routes.rs`:
+  `a_session_that_hangs_in_its_wait_shows_no_move_when_its_file_time_does`,
+  `a_child_that_only_lives_shows_no_move`, `a_healthy_wait_moves_with_what_is_written` and
+  `a_session_not_in_the_wait_has_no_time`. In `background.rs`, with the clock passed in, a file that
+  goes, a folder that can't be read, a time in the future and a clock set back.
+  `a_session_s_background_work_is_its_own_outputs_and_helpers` in the adapter's `discover.rs`.
+
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened
 by itself, mostly for a background job's notice, when the agent had nothing to say ("No response
