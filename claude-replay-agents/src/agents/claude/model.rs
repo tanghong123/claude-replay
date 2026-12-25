@@ -6931,6 +6931,30 @@ pub fn subagent_file(session_path: &std::path::Path, agent_id: &str) -> Option<s
     child_file_in(&sadir, agent_id)
 }
 
+/// Every helper's transcript of the session at `session_path` (#s1269): its agents at any depth, in
+/// the one flat `subagents/` dir, then each workflow run's members. By name alone: no file is opened.
+pub(crate) fn helper_transcripts(session_path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Some(sadir) = subagents_dir(session_path) else {
+        return Vec::new();
+    };
+    let runs = std::fs::read_dir(sadir.join("workflows"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path());
+    std::iter::once(sadir)
+        .chain(runs)
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_str()
+                .is_some_and(|n| n.starts_with("agent-") && n.ends_with(".jsonl"))
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
 /// `agent_id`'s transcript under the first of `sadirs` holding it.
 fn child_file(sadirs: &[std::path::PathBuf], agent_id: &str) -> Option<std::path::PathBuf> {
     sadirs.iter().find_map(|d| child_file_in(d, agent_id))

@@ -27,9 +27,9 @@ pub mod taskq_journal; // the taskq journals, read for the records a transcript 
 pub mod transcript; // the canonical `Transcript` source handle (parse/follow/attachment)
 
 pub use adapter::{
-    adapter, adapters, expand_spawn_rosters, metrics_fold, Continuation, CursorReject, FoldStart,
-    LinePreprocessor, MetricsAccumulator, MetricsCursor, MetricsEvent, MetricsFold,
-    PreprocessedLine, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
+    adapter, adapters, expand_spawn_rosters, metrics_fold, BackgroundWork, Continuation,
+    CursorReject, FoldStart, LinePreprocessor, MetricsAccumulator, MetricsCursor, MetricsEvent,
+    MetricsFold, PreprocessedLine, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
 };
 pub use claude_replay_agents::{
     claude_discover, claude_inbox, claude_notice, claude_relay, codex_discover, qoderwork_discover,
