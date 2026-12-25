@@ -148,8 +148,8 @@ dated record) or by a background command (its output file grew). What counts is 
 `docs/backend-contract.md`; the looking is `claude-monitor/src/background.rs`. The row's other clocks
 don't say this. `activityTs` is the last dated record of the session's own transcript, so a moved file
 time leaves it alone, but it knows nothing of the helpers and the outputs, and falls back to the file
-time where there is no dated record. `stateSince` starts again whenever the wait is said anew, which
-with a moved file time is each time.
+time where there is no dated record. `stateSince` starts again whenever the wait is said anew,
+which a session that hangs does each time its file time moves after more than half an hour.
 
 - **Where the files are is the adapter's to say** (`TranscriptAdapter::background_work`, empty by
   default). Claude Code's are the transcripts under the session's `subagents/`, each workflow run's

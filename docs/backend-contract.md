@@ -159,7 +159,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
 | `stateConfidence` | `"observed"` or `"inferred"` | |
 | `stateSince` | RFC 3339 string or null | |
-| `backgroundMovedAt` | RFC 3339 string or null | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
+| `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
 | `activityTs` | number, epoch seconds | the last activity |
 | `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
 | `startTs` | number, optional | the first event |
@@ -202,12 +202,14 @@ lives. The time is in whole seconds and never later than the server's clock.
 
 - **The reader sets its own limit.** The server never says that a wait hangs. Of 8,352 finished waits
   measured (Claude Code 2.1.356 to 2.1.358), the longest stretch with no record in the session's own
-  transcript was 28 minutes.
+  transcript was 28 minutes. A healthy wait on a command that prints nothing looks like one that hangs
+  until the session's next record, so a limit has to be well past that.
 - **It moves for any background command that prints.** A server or a watch that prints for ever keeps
   it moving, also when the session itself hangs.
 - **It differs from the row's other times.** `activityTs` knows the session's own transcript alone.
   `stateSince` is when the reason was last given, and starts again each time the wait is said anew.
 - **It is null for an agent whose waits the server can't tell.** Today only Claude Code's are told.
+  The monitor sends the field on every row; a server that doesn't know it leaves it out.
 
 ### `GET /api/scan`
 
