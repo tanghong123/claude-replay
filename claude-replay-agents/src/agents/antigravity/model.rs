@@ -36,6 +36,11 @@ const STEP_KEYS: &[&str] = &[
     "cache_read_tokens",
     "cache_write_tokens",
     "media",
+    // Not read (#s1275). agy 1.6.4 writes it on every PLANNER_RESPONSE in transcript_full.jsonl:
+    // an opaque id of the API response the step came from, distinct on every step measured. The
+    // page has nothing to say with it, and the cost does not need it: `MetricsAcc::usage_id`
+    // already names each usage by its step index, unique in a conversation.
+    "response_id",
 ];
 
 fn note_shape(value: &Value) {
@@ -1442,6 +1447,41 @@ mod coverage_tests {
         assert_eq!(failed.result.as_deref(), Some("spawn quota exceeded"));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use claude_replay_engine::seam::{unknown_shapes, unknown_watch_keys};
+    use serde_json::json;
+
+    /// #s1275: the `response_id` agy 1.6.4 writes on a model step is known, so the sweep says
+    /// nothing about it, and a key the list does not hold on the same step is still reported.
+    /// Removing it from `STEP_KEYS` turns this red. The report is process-global and an agy row
+    /// carries no example to filter by, so the made-up key is named for this case alone and the
+    /// case reads only the names it could have caused.
+    #[test]
+    fn a_response_id_on_a_model_step_is_known() {
+        unknown_watch_keys(true);
+        note_shape(&json!({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+            "created_at": "2026-12-25T01:00:00Z", "model": "gemini-3.1-pro-high",
+            "input_tokens": 7, "output_tokens": 3,
+            "response_id": "r0aB1cD2eF3gH4iJ5kL6mN7",
+            "aKeyBesideResponseIdS1275": 1,
+        }));
+        let mine: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.agent == "antigravity" && s.at == UnknownAt::RecordKey)
+            .map(|s| s.name)
+            .filter(|name| name.contains("response_id") || name.contains("S1275"))
+            .collect();
+        assert_eq!(
+            mine,
+            vec!["PLANNER_RESPONSE.aKeyBesideResponseIdS1275".to_string()],
+            "response_id is known on a model step; the made-up key beside it is reported"
+        );
     }
 }
 
