@@ -170,6 +170,14 @@ with no count of failed calls ahead of them keep #s1239's layout, which ends one
 badges beside it, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a row it
 holds no room.
 
+The head of an Agent process does the same for its count of failed calls (#s1267): in words ("2 failed · 1 declined"),
+or as a ✕ and the number where the head is too narrow for them. A view of 620px or less always has the short form. In a
+wider one the head's own width chooses (the container `process-head`), by how many kinds of failure the words name
+(`data-kinds`), so beside the open pane on a phone held sideways it is as on one held upright: the ✕ and the number, with
+the count of events hidden. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
+a head of 250px or less says "Turn 04" without "Agent process". A new word for a failure (`tool-head.js`) means
+measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
+
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.
 Two kinds of cell still break inside a word, and have a floor (`data-cell`, `cellKind` in `components.js`):

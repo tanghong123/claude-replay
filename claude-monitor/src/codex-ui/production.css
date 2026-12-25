@@ -1644,13 +1644,32 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
 }
-.process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}
+.process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) max-content minmax(0,max-content) 25px}
+.process-surface-summary:has(>.process-fail)>.process-surface-count{overflow:hidden;text-overflow:ellipsis}
 .process-fail>.fail-sum{display:none}
 @media(max-width:620px){.process-fail>.fail-words{display:none}.process-fail>.fail-sum{display:inline}}
-.process-fail{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
-/* The words are cut with an ellipsis, not the control: a control that clips clips its own 44px
-   on a phone (its `::after`), and a finger off its centre met nothing. */
-.process-fail>.fail-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* #s1267: on a phone held sideways beside the open pane the head is as narrow as an upright phone's, in a window that is
+   not, and the count was squeezed to an empty oval under the section's own. So the head's own width chooses the form
+   too, and neither is ever cut. A tally of more kinds needs more room: each width is the least that holds the
+   shortest tally of that many kinds (`data-kinds`) beside a short count of events, which gives way to a longer one. A
+   head too narrow for "1 failed" hides the events, as an upright phone does, and the narrowest says its turn alone. */
+.process-surface-headbar:has(>.process-surface-summary>.process-fail){container:process-head/inline-size}
+@container process-head (max-width:662px){.process-fail[data-kinds="5"]>.fail-words{display:none}.process-fail[data-kinds="5"]>.fail-sum{display:inline}}
+@container process-head (max-width:574px){.process-fail[data-kinds="4"]>.fail-words{display:none}.process-fail[data-kinds="4"]>.fail-sum{display:inline}}
+@container process-head (max-width:492px){.process-fail[data-kinds="3"]>.fail-words{display:none}.process-fail[data-kinds="3"]>.fail-sum{display:inline}}
+@container process-head (max-width:410px){.process-fail[data-kinds="2"]>.fail-words{display:none}.process-fail[data-kinds="2"]>.fail-sum{display:inline}}
+@container process-head (max-width:337px){
+  .process-fail>.fail-words{display:none}
+  .process-fail>.fail-sum{display:inline}
+  .process-surface-summary:has(>.process-fail)>.process-surface-count{display:none}
+}
+@container process-head (max-width:250px){
+  .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
+  .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
+}
+.process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
+/* The control clips nothing: it would clip its own 44px on a phone (its `::after`), and a finger off
+   its centre met nothing. */
 .process-fail:focus-visible,.renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){.process-fail:hover,.renderer-change>.failcount:hover,#sessionView .outline-fail:hover{background:color-mix(in srgb,var(--red) 18%,var(--bg))}}
 #sessionView .outline-fail{display:inline-flex;align-items:center;gap:3px;justify-self:end;padding:0 6px;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10px/18px var(--mono);white-space:nowrap;cursor:pointer}

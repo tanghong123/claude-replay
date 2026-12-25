@@ -36888,6 +36888,199 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #s1267: on a phone held sideways beside the open pane the head of an Agent process drew its count of failed calls as a
+/// red oval with no word in it, over the first letter of the section's own count: the short form was chosen by the view's
+/// width, and it is the session's column that is narrow. At every column from 240px up, with the section folded and open,
+/// for tallies of one to five kinds of failure, short and long counts of events, and turns of two and three digits: one
+/// form shows, its text (a `Range`) whole inside its own box and the control's; the control is clear of the turn, the
+/// events and the arrows, which stay inside the card; and the words show wherever the head has room for them beside the
+/// whole count of events, as they did before. The columns are swept in the page, in a view of 620px or less and in one
+/// past it, and then real phones are read, upright and sideways, the pane shut and open, in both themes. The tallies are
+/// drawn by the page's own `failJumpHtml`, put into the last section's head.
+/// `CR_FAIL_COUNT_SCREENSHOTS=<dir>` saves 667 by 375 beside the open pane in both themes, for a person to look at.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-head-fail-count-app");
+    let page = open_phone(Surface::AppShell, &fx, 9632, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    eval(
+        tab,
+        "import('/monitor-ui/components.js').then(function (m) { window.__failJump = m.failJumpHtml; }); 1",
+    );
+    until(
+        tab,
+        "!!window.__failJump",
+        "the page's own markup of a count",
+        Duration::from_secs(10),
+        "typeof window.__failJump",
+    );
+    // `look(widths)` reads the head as it is, or with each tally at each of those widths of the transcript, given as the
+    // column's less its margins (`null`: as laid out), and answers what is wrong, the counts, and one line per tally of
+    // where the words take over.
+    eval(
+        tab,
+        "window.__headLook = function (columns, margins) { \
+           var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), sum = s.querySelector('.process-surface-summary'), \
+               at = function (c) { return sum.querySelector(':scope>.' + c); }, inner = s.closest('.transcript-inner'), \
+               phone = document.getElementById('sessionView').classList.contains('pl-max-w-620'), \
+               text = function (e) { var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }, \
+               box = function (e) { return e.getBoundingClientRect(); }, shown = function (e) { return e.getClientRects().length > 0; }, \
+               was = { fail: at('process-fail').outerHTML, events: at('process-surface-count').textContent, turn: at('process-surface-label').dataset.turnLabel, style: inner.style.cssText, closed: s.classList.contains('closed') }, \
+               tallies = ['1 failed', '12 failed', '10 cancelled', '1 failed · 1 declined', '2 failed · 1 declined', '10 declined · 10 cancelled', '1 failed · 2 blocked · 1 declined', \
+                 '10 failed · 12 blocked · 10 declined', '3 failed · 1 cancelled · 1 blocked · 1 declined', '12 failed · 1 cancelled · 1 blocked · 1 declined · 1 killed'], \
+               seen = { read: 0, wrong: 0, first: [], from: {}, least: null }; \
+           tallies.forEach(function (tally, which) { \
+             var n = tally.split(' · ').reduce(function (all, one) { return all + parseInt(one, 10); }, 0), ids = []; while (ids.length < n) ids.push('b' + ids.length); \
+             [[n + ' events', '04'], [n + 40 + ' events · 12 updates · 3 earlier still loading', '123']].forEach(function (side, long) { \
+               at('process-fail').outerHTML = window.__failJump('process-fail', ids, tally, 'this section', 'button', true); \
+               at('process-surface-count').textContent = side[0]; at('process-surface-label').dataset.turnLabel = side[1]; \
+               var chip = at('process-fail'), words = chip.querySelector('.fail-words'), short = chip.querySelector('.fail-sum'), events = at('process-surface-count'); \
+               chip.style.cssText = 'position:absolute'; words.style.display = 'inline'; short.style.display = 'none'; events.style.cssText = 'display:block;position:absolute'; \
+               var pill = box(chip).width, count = text(events).width; \
+               chip.style.cssText = words.style.cssText = short.style.cssText = events.style.cssText = ''; \
+               columns.forEach(function (column) { [true, false].forEach(function (closed) { \
+                 if (column) inner.style.cssText = 'width:' + (column - margins) + 'px;max-width:none'; \
+                 s.classList.toggle('closed', closed); \
+                 var card = box(s), head = box(sum), label = at('process-surface-label'), last = sum.lastElementChild, c = box(chip), form = [words, short].filter(shown), bad = [], \
+                     css = getComputedStyle(sum), t = form.length ? text(form[0]) : c, f = form.length ? box(form[0]) : c; \
+                 if (form.length !== 1) bad.push('forms ' + form.length); \
+                 if (form.length && form[0].textContent !== (form[0] === words ? tally : '✕' + n)) bad.push('says ' + form[0].textContent); \
+                 if (t.width < 8 || t.left < f.left - 0.5 || t.right > f.right + 0.5) bad.push('text cut by ' + Math.round(t.right - f.right)); \
+                 if (t.left < c.left + 4 || t.right > c.right - 4) bad.push('text past the control by ' + Math.round(t.right - c.right)); \
+                 if (Math.min(t.top + t.height / 2 - c.top, c.bottom - t.top - t.height / 2) < 5) bad.push('text off the control\\'s line'); \
+                 [['turn', label], ['events', events], ['arrows', last], ['chevron', sum.firstElementChild]].forEach(function (o) { var b = box(o[1]); \
+                   if (b.width > 0 && Math.min(b.right, Math.max(c.right, t.right)) - Math.max(b.left, Math.min(c.left, t.left)) > 0.5) bad.push('over the ' + o[0]); }); \
+                 if (box(label).width < 30) bad.push('no turn'); \
+                 if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
+                 if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
+                 var room = head.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.gridTemplateColumns) - box(label).width - 25 - 5 * parseFloat(css.columnGap); \
+                 if (!phone && box(label).width > 100 && room >= pill + count + 0.5 && form[0] !== words) bad.push('the short form with room for the words'); \
+                 seen.read++; \
+                 if (form[0] === words && !long && !closed && !(tally in seen.from)) seen.from[tally] = [column, Math.round(head.width), Math.round(room - pill)]; \
+                 if (!seen.least || t.width < seen.least) seen.least = Math.round(t.width * 10) / 10; \
+                 if (bad.length) { seen.wrong++; if (seen.first.length < 6 || which !== seen.last) seen.first.push([tally, side[0], closed ? 'folded' : 'open', 'column ' + column, 'head ' + Math.round(head.width), \
+                   'label ' + Math.round(box(label).width), 'control ' + Math.round(c.width), 'events ' + Math.round(box(events).width), bad.join(', ')].join(' | ')); seen.last = which; } \
+               }); }); inner.style.cssText = was.style; }); }); \
+           at('process-fail').outerHTML = was.fail; at('process-surface-count').textContent = was.events; at('process-surface-label').dataset.turnLabel = was.turn; s.classList.toggle('closed', was.closed); \
+           return seen; }; 1",
+    );
+    let mut wrong = Vec::new();
+    let mut check = |at: &str, seen: &serde_json::Value, least: i64| {
+        eprintln!("s1267 {at}: {seen}");
+        if seen["read"].as_i64().unwrap_or(0) < least || seen["wrong"] != 0 {
+            wrong.push(format!(
+                "{at}: {} of {} heads: {}",
+                seen["wrong"], seen["read"], seen["first"]
+            ));
+        }
+    };
+    let beside_the_pane = |open: bool| {
+        eval(
+            tab,
+            &format!("(function(){{ if (document.querySelector('#sessionView').classList.contains('preview-off') === {open}) document.querySelector('#previewBtn').click(); return 1; }})()"),
+        );
+        let share = if open { 2 } else { 1 };
+        harness::until(
+            tab,
+            &format!("Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / {share}) <= 2"),
+            "the session at its width beside the pane, or alone",
+            Duration::from_secs(5),
+            "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+        );
+        settle();
+    };
+    settle();
+    check(
+        "columns of 240 to 620px, upright",
+        &harness::probe(tab, "window.__headLook([].concat.apply([], Array.from({ length: 191 }, function (_, i) { return 240 + 2 * i; })), 48)"),
+        7640,
+    );
+    harness::phone(tab, 844, 390);
+    settle();
+    check(
+        "columns of 240 to 880px, sideways",
+        &harness::probe(tab, "window.__headLook([].concat.apply([], Array.from({ length: 321 }, function (_, i) { return 240 + 2 * i; })), 26)"),
+        12840,
+    );
+    for (width, height) in [
+        (320, 693),
+        (360, 780),
+        (375, 812),
+        (390, 844),
+        (640, 360),
+        (667, 375),
+        (740, 360),
+        (844, 390),
+        (896, 414),
+    ] {
+        harness::phone(tab, width, height);
+        settle();
+        for open in [false, true] {
+            if width < height && open {
+                continue;
+            }
+            if width > height {
+                beside_the_pane(open);
+            }
+            for theme in ["light", "dark"] {
+                eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
+                settle();
+                let column = eval(tab, "Math.round(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width)");
+                let beside = if open { ", the pane open" } else { "" };
+                check(
+                    &format!("{width} by {height}{beside}, {theme}, a column of {column}px"),
+                    &harness::probe(tab, "window.__headLook([null], 0)"),
+                    40,
+                );
+                if (width, open) == (667, true) {
+                    head_count_screenshots(tab, theme);
+                }
+            }
+        }
+        if width > height {
+            beside_the_pane(false);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The last section's head at the top of a phone's screen, with the session's own tally and with one failure.
+fn head_count_screenshots(tab: &headless_chrome::Tab, theme: &str) {
+    use headless_chrome::protocol::cdp::Page;
+    let Some(dir) = std::env::var_os("CR_FAIL_COUNT_SCREENSHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = "var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), c = s.querySelector('.process-fail');";
+    eval(
+        tab,
+        &format!("(function(){{ {head} s.scrollIntoView({{ block: 'center' }}); return 1; }})()"),
+    );
+    settle();
+    for (name, dress) in [
+        ("2-failed-1-declined", ""),
+        (
+            "1-failed",
+            "window.__was = c.outerHTML; c.outerHTML = window.__failJump('process-fail', ['b1'], '1 failed', 'this section', 'button', true);",
+        ),
+    ] {
+        eval(tab, &format!("(function(){{ {head} {dress} return 1; }})()"));
+        let png = tab
+            .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+            .unwrap();
+        std::fs::write(dir.join(format!("667x375-pane-{name}-{theme}.png")), png).unwrap();
+    }
+    eval(
+        tab,
+        &format!("(function(){{ {head} c.outerHTML = window.__was; return 1; }})()"),
+    );
+}
+
 /// #s1262: a turn with both kinds of run, each holding rows that say how a call or a command ended. A thought that no
 /// call followed is a Thinking run once a background command's end joins it (`block_kind`): here one that failed and
 /// one that ended well. After a line of the agent's, an Activity run holds the same two ends and four Bash calls: one

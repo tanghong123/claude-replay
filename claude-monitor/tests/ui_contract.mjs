@@ -8124,6 +8124,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   finally { globalThis.document = saved; }
   assert.match(html, /<section class="process-surface process-failed closed"/, "a folded section");
   assert.match(html, /<span class="process-surface-preview">[^<]*<\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count">/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
+  const counted = html;
   const quiet = { ...unit, views: [{ index: 5, view: clean }] };
   globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
   try { html = renderUnit(quiet, state).html; }
@@ -8138,8 +8139,20 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
-  assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) minmax\(0,max-content\) auto 25px\}/, "the section's count has a column of its own, which gives way before the head's last control");
+  assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) max-content minmax\(0,max-content\) 25px\}/, "the section's count of failed calls has a column of its own, whole; the count of events gives way (#s1267)");
   assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
+
+  // #s1267: beside the open pane on a phone held sideways the head is narrow in a window that is not, so the head's own
+  // width chooses the form too, by how many kinds the words name; the narrowest head hides its count of events with them.
+  assert.match(counted, /<button class="process-fail"[^>]* data-kinds="2"><span class="fail-words">3 failed · 1 declined<\/span>/, "the count says how many kinds it names");
+  assert.doesNotMatch(badge, /data-kinds/, "a run's count has one form, so it says none");
+  assert.match(css, /\.process-surface-headbar:has\(>\.process-surface-summary>\.process-fail\)\{container:process-head\/inline-size\}/, "the head is what is asked for its width");
+  const asked = [...css.matchAll(/@container process-head \(max-width:(\d+)px\)\{\.process-fail\[data-kinds="(\d)"\]>\.fail-words\{display:none\}\.process-fail\[data-kinds="\2"\]>\.fail-sum\{display:inline\}\}/g)].map(m => [Number(m[2]), Number(m[1])]);
+  assert.deepEqual(asked.map(([kinds]) => kinds), [5, 4, 3, 2], "one width for each number of kinds past the first");
+  assert.ok(asked.every(([, px], i) => !i || px < asked[i - 1][1]), "more kinds, more room");
+  const words = readFileSync(new URL("../../claude-replay-html/src/html/shared/tool-head.js", import.meta.url), "utf8").match(/^const (?:FAILED|REFUSED)_WORDS = new Set\(\[[^\]]*\]\)/gm).flatMap(line => line.match(/"\w+"/g));
+  assert.equal(words.length, asked[0][0], `as many kinds as there are words for a failure: a new word needs a width of its own (${words})`);
+  assert.match(css, /@container process-head \(max-width:337px\)\{\n  \.process-fail>\.fail-words\{display:none\}\n  \.process-fail>\.fail-sum\{display:inline\}\n/, "one kind too");
 
   // Review of 207046b9. (1) A group's head sticks BELOW the turn bar where one is drawn: both stuck
   // at the top, the bar covered the head, and a reader who landed inside the group could not press
@@ -8160,11 +8173,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(groupLandingAt("12px", "0px"), 52, "on a phone the head sticks at the top, as before");
   assert.match(view, /if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ stuckTop\(head\) \+ head\.getBoundingClientRect\(\)\.height\);/, "a search's landing keeps a match below the head where it sticks");
   assert.match(view, /function updateStickyHeaders\(\) \{ const top = transcript\.getBoundingClientRect\(\)\.top \+ stuckTop\(/, "a group is stuck once it crosses the head's own line");
-  // (2) The count's 44px on a phone is its `::after`, which the control itself must not clip: the
-  // words carry the ellipsis.
+  // (2) The count's 44px on a phone is its `::after`, which the control itself must not clip.
   const failRule = css.match(/\n\.process-fail\{[^}]*\}/)?.[0] || "";
   assert.ok(failRule && !/overflow:hidden|text-overflow/.test(failRule), `the section's count clips nothing: ${failRule}`);
-  assert.match(css, /\.process-fail>\.fail-words\{min-width:0;overflow:hidden;text-overflow:ellipsis\}/, "its words are cut, with an ellipsis");
+  assert.doesNotMatch(css, /\.fail-words\{[^}]*(overflow|ellipsis)/, "nor are its words cut: a head too narrow for them shows the ✕ and the number (#s1267)");
   // (3) A press that cannot land spends no step: the cursor moves after the landing, and the Turns
   // pane counts no turn still on its way, where `jumpToRecord` refuses to land.
   const landing = view.slice(view.indexOf("function landOnFailure(ids) {"), view.indexOf("/** The ids from `record` down to the record"));
