@@ -148,7 +148,12 @@ state but "blocked" and "declined". Beside the open pane a name of 17 characters
 Badges (outside the sandbox, a hidden failure's words, a change's counts) go under the target there, from the name's own
 start, so a call with one follows the same widths (#s1268): left out of them, a failed Bash outside the sandbox had a target of
 0px in a row of 240 to 260px, 3,348px tall.
-`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable` holds both at every width. A send of several files does the same, with Open all
+`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable` holds both at every width. A name past 24
+characters has its badges there too in a row of 420px or less, and keeps 110px or one line (#s1270): the sandbox's badge
+stood in the state's column and widened it, so beside a change's counts 27 characters had 41px on a phone upright. The state
+is then cut in what the name leaves, down to a failure's word; a row without a badge, and a wider one, are as they were.
+Beside a name of 18 to 24 characters with a badge, a state with no such word keeps 40px.
+`app_shell_a_name_of_18_to_40_characters_with_a_badge_keeps_its_name_and_full_target_readable` holds it. A send of several files does the same, with Open all
 on the row after the target (#s1252): between the name, the button and the state it was a strip one letter wide
 beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
 target, then the state down to a failure's word, never the button, which goes under them with the target in a
