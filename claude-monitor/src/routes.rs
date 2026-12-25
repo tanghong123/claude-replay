@@ -397,7 +397,11 @@ mod tests {
         make_backend_with(tag, serves, |idx| idx)
     }
 
-    fn make_backend_with(tag: &str, serves: Serves, idx: fn(Index) -> Index) -> Arc<Backend> {
+    fn make_backend_with(
+        tag: &str,
+        serves: Serves,
+        idx: impl FnOnce(Index) -> Index,
+    ) -> Arc<Backend> {
         let root = std::env::temp_dir().join(format!("cm-routes-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -968,5 +972,311 @@ mod tests {
             asked += 1;
         }
         assert!(asked > 15, "asked only {asked}");
+    }
+
+    /// #s1269: a live Claude Code session that waits in its Yield for a background command, over a
+    /// store and a scratch of its own, read through `GET /api/sessions`. Its agent is a real process
+    /// of the test's, with a child or without one, since the wait's end turns on that.
+    #[cfg(unix)]
+    struct Waiting {
+        root: PathBuf,
+        transcript: PathBuf,
+        text: String,
+        backend: Arc<Backend>,
+        agent: std::process::Child,
+        scratch_was: Option<std::ffi::OsString>,
+        _env: crate::index::StateEnv,
+    }
+
+    #[cfg(unix)]
+    const WAITING: &str = "5e1f2a3b-1111-4222-8333-444455556666";
+
+    #[cfg(unix)]
+    impl Waiting {
+        /// The session's last record and its file time are both `last`, in epoch seconds.
+        fn new(tag: &str, last: u64, child: bool) -> Self {
+            use std::io::BufRead;
+            use std::os::unix::fs::PermissionsExt;
+            let root =
+                std::env::temp_dir().join(format!("cm-waiting-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let _env = crate::index::StateEnv::set(root.join("state"));
+            let scratch_was = std::env::var_os("CLAUDE_SCRATCH_ROOT");
+            std::env::set_var("CLAUDE_SCRATCH_ROOT", root.join("tmp"));
+            for private in ["tmp", "tmp/-w-terns"] {
+                std::fs::create_dir_all(root.join(private)).unwrap();
+                std::fs::set_permissions(
+                    root.join(private),
+                    std::fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
+            let mut agent = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(if child {
+                    "sleep 30 >/dev/null & echo up; wait"
+                } else {
+                    "echo up; exec sleep 30 >/dev/null"
+                })
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut up = String::new();
+            std::io::BufReader::new(agent.stdout.take().unwrap())
+                .read_line(&mut up)
+                .unwrap();
+            assert_eq!(up, "up\n");
+            let store = root.join("store");
+            let transcript = store.join("-w-terns").join(format!("{WAITING}.jsonl"));
+            let ps = format!("{} claude --resume {WAITING}\n", agent.id());
+            let backend = make_backend_with(&format!("waiting-{tag}"), Serves::ALL, |idx| {
+                idx.with_stores(vec![(claude_replay_core::Agent::CLAUDE, store)])
+                    .with_processes(&ps)
+            });
+            let mut waiting = Self {
+                root,
+                transcript,
+                text: String::new(),
+                backend,
+                agent,
+                scratch_was,
+                _env,
+            };
+            waiting.says(
+                last - 5,
+                r#"{"type":"user","cwd":"/w/terns","message":{"role":"user","content":"count the terns"}"#,
+            );
+            waiting.yields(last, "toolu_y1");
+            waiting
+        }
+
+        /// One more record in the session's transcript, dated and written at `at`.
+        fn says(&mut self, at: u64, record: &str) {
+            let ts = crate::state::rfc3339_from_epoch(at);
+            self.text += &format!("{record},\"timestamp\":\"{ts}\"}}\n");
+            write_at(&self.transcript, &self.text, at);
+        }
+
+        fn yields(&mut self, at: u64, id: &str) {
+            self.says(at, &format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"{id}","name":"Yield","input":{{}}}}]}}"#
+            ));
+        }
+
+        fn reported(&mut self, at: u64, id: &str) {
+            self.says(at, &format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"still running"}}]}}"#
+            ));
+        }
+
+        fn helper(&self, name: &str) -> PathBuf {
+            self.transcript
+                .with_extension("")
+                .join("subagents")
+                .join(name)
+        }
+
+        fn output(&self) -> PathBuf {
+            self.root
+                .join("tmp/-w-terns")
+                .join(WAITING)
+                .join("tasks/b1.output")
+        }
+
+        /// The session's row, from a list read anew.
+        fn read(&self) -> serde_json::Value {
+            let front = Frontend {
+                version: "0.0.0-test",
+                paired: Default::default(),
+            };
+            self.backend.idx.native_sessions_changed();
+            let list = dispatch(&self.backend, &front, &get("api/sessions", ""));
+            let list: serde_json::Value = serde_json::from_str(&body(&list)).unwrap();
+            list["groups"][0]["rows"][0].clone()
+        }
+
+        /// The row's reason and its `backgroundMovedAt` once the state has settled, which takes two
+        /// reads. A row without the field says so.
+        fn settled(&self) -> (String, serde_json::Value) {
+            self.read();
+            let row = self.read();
+            assert_eq!(row["id"], WAITING, "{row}");
+            (
+                row["stateReason"].as_str().unwrap().to_string(),
+                row.get("backgroundMovedAt")
+                    .cloned()
+                    .unwrap_or_else(|| "no such field".into()),
+            )
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            let _ = self.agent.kill();
+            let _ = self.agent.wait();
+            match &self.scratch_was {
+                Some(was) => std::env::set_var("CLAUDE_SCRATCH_ROOT", was),
+                None => std::env::remove_var("CLAUDE_SCRATCH_ROOT"),
+            }
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[cfg(unix)]
+    fn write_at(path: &Path, text: &str, at: u64) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        touch_at(path, at);
+    }
+
+    #[cfg(unix)]
+    fn touch_at(path: &Path, at: u64) {
+        std::fs::File::options()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn epoch() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    #[cfg(unix)]
+    fn waits_since(at: u64) -> (String, serde_json::Value) {
+        (
+            "background-work".into(),
+            crate::state::rfc3339_from_epoch(at).into(),
+        )
+    }
+
+    /// #s1269: a session that hangs inside its Yield while its transcript's file time is moved with no
+    /// byte written. Each move makes it read `background-work` again, and `backgroundMovedAt` stays at
+    /// its last record, also after a while in which the wait was not said.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_that_hangs_in_its_wait_shows_no_move_when_its_file_time_does() {
+        let now = epoch();
+        let last = now - 3 * 3600;
+        let s = Waiting::new("hangs", last, false);
+        touch_at(&s.transcript, now - 90);
+        assert_eq!(s.settled(), waits_since(last), "the first move");
+        touch_at(&s.transcript, now - 40 * 60);
+        assert_eq!(
+            s.settled(),
+            ("stalled".into(), serde_json::Value::Null),
+            "quiet for three hours, its file time old, no child"
+        );
+        for ago in [60, 30, 0] {
+            touch_at(&s.transcript, now - ago);
+            assert_eq!(s.settled(), waits_since(last), "moved {ago} s ago");
+        }
+    }
+
+    /// #s1269: a child younger than the session's quiet, as a watch armed just before the Yield is,
+    /// keeps the wait said for as long as it lives. It does nothing, so nothing moves.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_only_lives_shows_no_move() {
+        let last = epoch() - 2 * 3600;
+        let s = Waiting::new("child", last, true);
+        assert_eq!(s.settled(), waits_since(last));
+        assert_eq!(s.settled(), waits_since(last), "read again");
+    }
+
+    /// #s1269: a healthy wait of hours moves with each thing its background work writes, and with each
+    /// record of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_healthy_wait_moves_with_what_is_written() {
+        let now = epoch();
+        let ago = |minutes: u64| now - minutes * 60;
+        let mut s = Waiting::new("healthy", ago(240), true);
+        assert_eq!(s.settled(), waits_since(ago(240)));
+        write_at(&s.output(), "one tern\n", ago(200));
+        assert_eq!(s.settled(), waits_since(ago(200)), "a command's output");
+        for (name, at) in [
+            ("agent-a1.jsonl", ago(160)),
+            ("workflows/wf_1/agent-b1.jsonl", ago(120)),
+        ] {
+            let ts = crate::state::rfc3339_from_epoch(at);
+            let record = format!(
+                r#"{{"type":"user","message":{{"role":"user","content":"gulls"}},"timestamp":"{ts}"}}"#
+            );
+            write_at(&s.helper(name), &(record + "\n"), at);
+            assert_eq!(s.settled(), waits_since(at), "a helper's record: {name}");
+        }
+        // The client looks in on the command: the wait ends, and the agent waits again.
+        s.reported(ago(80) - 2, "toolu_y1");
+        s.yields(ago(80), "toolu_y2");
+        assert_eq!(s.settled(), waits_since(ago(80)), "a record of its own");
+        // The output grows now, between two reads.
+        let before = epoch();
+        std::fs::write(s.output(), "one tern\ntwo terns\n").unwrap();
+        let (reason, moved) = s.settled();
+        assert_eq!(reason, "background-work");
+        let moved = moved.as_str().expect("a time").to_string();
+        let range =
+            crate::state::rfc3339_from_epoch(before)..=crate::state::rfc3339_from_epoch(epoch());
+        assert!(range.contains(&moved), "{moved} in {range:?}");
+    }
+
+    /// #s1269: every row has the field, and it is null unless the session waits on its background
+    /// work: before the first verdict, once it works again, and once its turn has ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_not_in_the_wait_has_no_time() {
+        let null = serde_json::Value::Null;
+        let last = epoch() - 600;
+        let ends = |s: &mut Waiting| {
+            s.reported(last + 60, "toolu_y1");
+            s.says(
+                last + 61,
+                r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"Forty terns."}]}"#,
+            );
+        };
+        let mut s = Waiting::new("not", last, false);
+        let first = s.read();
+        assert_eq!(first["stateDetail"], "state derivation is stabilizing");
+        assert_eq!(first.get("backgroundMovedAt"), Some(&null), "{first}");
+        assert_eq!(s.settled(), waits_since(last));
+        // The wait's end is new content, which reads as work for a minute.
+        ends(&mut s);
+        assert_eq!(s.settled(), ("thinking".into(), null.clone()));
+        drop(s);
+
+        let mut s = Waiting::new("ended", last, false);
+        ends(&mut s);
+        assert_eq!(s.settled(), ("done".into(), null));
+    }
+
+    /// #s1269: a new kind of work takes two reads to show, and until then the row gives the old
+    /// reason. The time goes with the reason the row gives, not with the one about to replace it.
+    #[cfg(unix)]
+    #[test]
+    fn a_rows_time_goes_with_the_reason_it_gives() {
+        let read = |s: &Waiting| {
+            let row = s.read();
+            (
+                row["stateReason"].as_str().unwrap().to_string(),
+                row["backgroundMovedAt"].clone(),
+            )
+        };
+        let works = ("thinking".to_string(), serde_json::Value::Null);
+        let last = epoch() - 600;
+        let mut s = Waiting::new("turns", last, false);
+        assert_eq!(s.settled(), waits_since(last));
+        s.reported(last + 60, "toolu_y1");
+        assert_eq!(read(&s), waits_since(last + 60), "the wait, once more");
+        assert_eq!(read(&s), works, "at work");
+        s.yields(last + 120, "toolu_y2");
+        assert_eq!(read(&s), works, "at work, once more");
+        assert_eq!(read(&s), waits_since(last + 120), "the next wait");
     }
 }

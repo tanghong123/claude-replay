@@ -25,6 +25,7 @@
 //! herdr is read in the background (`HerdrReader`), so a slow or hung herdr never holds the
 //! scan, and an answer older than the transcript's last write is not used.
 
+use crate::background::BackgroundWatch;
 use claude_replay_core::adapter;
 use claude_replay_core::liveness::inflight_tools_in_tail;
 use claude_replay_core::state::{
@@ -90,6 +91,9 @@ pub(crate) struct StateTracker {
     staged: HashMap<String, Staged>,
     /// herdr's word on its panes' agents (#s238).
     herdr: HerdrReader,
+    /// #s1269: for each session that has waited on its background work, what that work wrote. Kept
+    /// when the wait is said no more, so a wait said again goes on from what is known.
+    background: HashMap<String, BackgroundWatch>,
 }
 
 struct ContentFacts {
@@ -120,6 +124,9 @@ struct Staged {
     /// (the person has looked at it since it finished) against `done` (not yet). `None` for a
     /// session herdr did not decide, or one still working or waiting.
     herdr_seen: Option<bool>,
+    /// #s1269: while the published reason is `background-work`, when the session or that work last
+    /// did something, in epoch seconds, as this tick saw it.
+    background_moved: Option<u64>,
 }
 
 impl StateTracker {
@@ -150,6 +157,12 @@ impl StateTracker {
         self.staged.get(sid).and_then(|s| s.herdr_seen)
     }
 
+    /// When `sid` or its background work last did something, in epoch seconds (#s1269): the row's
+    /// `backgroundMovedAt`. `None` unless its published reason is `background-work`.
+    pub(crate) fn background_moved(&self, sid: &str) -> Option<u64> {
+        self.staged.get(sid).and_then(|s| s.background_moved)
+    }
+
     /// A published verdict, for a test of what a row says about it.
     #[cfg(test)]
     pub(crate) fn publish(&mut self, sid: &str, verdict: Verdict, by_herdr: bool) {
@@ -160,6 +173,7 @@ impl StateTracker {
                 candidate: None,
                 by_herdr,
                 herdr_seen: None,
+                background_moved: None,
             },
         );
     }
@@ -178,7 +192,8 @@ impl StateTracker {
     pub(crate) fn tick(&mut self, cache_root: &Path, facts: &[RowFacts]) {
         let dir = cache_root.join("state");
         let _ = std::fs::create_dir_all(&dir);
-        let now_ts = rfc3339_now();
+        let now = epoch_now();
+        let now_ts = rfc3339_from_epoch(now);
 
         // The children probe is one `ps` for the whole tick, and only when some session
         // actually needs rule 5's answer (pending non-interactive tool, not growing).
@@ -316,6 +331,7 @@ impl StateTracker {
                 candidate: None,
                 by_herdr: false,
                 herdr_seen: None,
+                background_moved: None,
             });
             let key = (verdict.state, verdict.reason);
             let differs = staged
@@ -413,6 +429,21 @@ impl StateTracker {
             if !guess {
                 staged.candidate = Some(key);
             }
+            // #s1269: only a row that says it waits on its background work is looked at.
+            let waits = staged
+                .published
+                .as_ref()
+                .is_some_and(|(p, _)| p.reason == StateReason::BackgroundWork);
+            staged.background_moved = waits
+                .then(|| {
+                    self.background.entry(f.sid.clone()).or_default().look(
+                        f.agent,
+                        &f.path,
+                        &adapter(f.agent).background_work(&f.path),
+                        now,
+                    )
+                })
+                .flatten();
 
             if let Some((p, since)) = &staged.published {
                 snapshot.push(serde_json::json!({
@@ -434,6 +465,7 @@ impl StateTracker {
         let live: std::collections::HashSet<&str> = facts.iter().map(|f| f.sid.as_str()).collect();
         self.staged.retain(|sid, _| live.contains(sid.as_str()));
         self.content.retain(|sid, _| live.contains(sid.as_str()));
+        self.background.retain(|sid, _| live.contains(sid.as_str()));
 
         append_events(&dir.join("events.jsonl"), &events);
         write_current(&dir.join("current.json"), &now_ts, &snapshot);
@@ -734,11 +766,14 @@ fn first_line_snippet(t: &str) -> String {
 }
 
 pub(crate) fn rfc3339_now() -> String {
-    let secs = SystemTime::now()
+    rfc3339_from_epoch(epoch_now())
+}
+
+fn epoch_now() -> u64 {
+    SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
-    rfc3339_from_epoch(secs)
+        .unwrap_or(0)
 }
 
 /// Epoch seconds → `YYYY-MM-DDTHH:MM:SSZ`, no dependencies (civil-from-days,

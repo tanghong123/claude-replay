@@ -288,6 +288,17 @@ pub struct SpawnRoster {
     pub members: Vec<crate::model::SubAgent>,
 }
 
+/// The files a session's background work writes to (#s1269): paths alone, whatever is in them. What
+/// [`TranscriptAdapter::background_work`] answers, for a reader that asks whether a session waiting
+/// on that work ([`TranscriptAdapter::tool_waits_on_background`]) still moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackgroundWork {
+    /// Its helpers' transcripts, whose dated records say when each last did something.
+    pub transcripts: Vec<std::path::PathBuf>,
+    /// What its background commands print into. Undated, so only their growth says something.
+    pub outputs: Vec<std::path::PathBuf>,
+}
+
 /// Insert each roster's members after the block that launched it.
 ///
 /// The launching block stays: a workflow call is a real tool call and reads as one. Its members
@@ -434,6 +445,12 @@ pub trait TranscriptAdapter: Sync {
     /// with a live process. Default: nothing, no I/O.
     fn client_wait(&self, _path: &Path) -> Option<crate::state::ClientWait> {
         None
+    }
+    /// The files the background work of the session at `path` writes to (#s1269) — see
+    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, so it
+    /// lists folders and opens no file. Default: nothing, no I/O.
+    fn background_work(&self, _path: &Path) -> BackgroundWork {
+        BackgroundWork::default()
     }
     /// The session the conversation at `path` was moved to, when the transcript ENDS by saying
     /// so (#s294) — see [`Continuation`]. A conversation record after the move means the old

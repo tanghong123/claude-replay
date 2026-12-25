@@ -4,6 +4,7 @@
 //! view, #s98); the split still keeps ONE implementation of "may this prompt be injected into that
 //! pane".
 
+mod background;
 #[cfg(feature = "codex-native")]
 pub use claude_monitor_codex as codex_gateway;
 #[cfg(feature = "codex-native")]

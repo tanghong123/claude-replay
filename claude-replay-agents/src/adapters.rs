@@ -238,6 +238,10 @@ impl TranscriptAdapter for ClaudeAdapter {
     fn client_wait(&self, path: &Path) -> Option<claude_replay_engine::seam::ClientWait> {
         agents::claude::discover::client_wait(path)
     }
+    // What a session waiting in Claude Code's Yield waits for (#s1269).
+    fn background_work(&self, path: &Path) -> claude_replay_engine::seam::BackgroundWork {
+        agents::claude::discover::background_work(path)
+    }
     // Claude Code 2.1.312 moves an interactive session into a background job (#s294).
     fn continued_in(&self, path: &Path) -> Option<claude_replay_engine::seam::Continuation> {
         agents::claude::discover::continued_in(path)
