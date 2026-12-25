@@ -192,10 +192,14 @@ moves the version.
 reading `background-work`, as a healthy one does. `backgroundMovedAt` tells them apart, for a program
 that restarts frozen sessions, say. It is the latest of these:
 
-- the last dated record in the session's own transcript;
+- the last dated record in the session's own transcript. The client's housekeeping records and a
+  compaction of an idle session aren't counted, as in `activityTs`;
 - the last dated record in the transcript of one of its helpers, a workflow's members among them;
 - the last time an output file of one of its background commands grew. The server compares sizes from
   one read of the list to the next. The first time it sees a file, it takes the file's own time.
+  Only files under the session's own id are seen. A forked session's commands can print under the
+  id of the session it was forked from (7 of 10 forks did, Claude Code 2.1.346), and then the
+  session's own records alone move the time.
 
 Two things don't count: a file time that moves with no byte written, and a child process that only
 lives. The time is in whole seconds and never later than the server's clock.

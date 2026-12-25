@@ -139,8 +139,8 @@ things keep the wait said:
 - A child younger than the session's quiet and three minutes more (`CHILD_AGE_SLACK_SECS`), as a watch
   armed just before the Yield is. The wait is then said for as long as that child lives, whatever it does.
 - A file time. `grew_lately` in `index.rs` calls a session with an open call growing for half an hour
-  after its file's time moves (`INFLIGHT_WINDOW`), and Claude Code moves its transcript's file time
-  about once an hour while it does nothing.
+  after its file's time moves (`INFLIGHT_WINDOW`), and a hung session's file time was reported to move
+  about once an hour with nothing written (the task's report; not measured again here).
 
 When the wait is said, and for how long, is as it was. The row has a field beside it,
 `backgroundMovedAt`: when something was last written, by the session (a dated record), by a helper (a
@@ -167,14 +167,18 @@ which a session that hangs does each time its file time moves after more than ha
   within 15 minutes, the longest silence was 28 minutes and the longest wait 31. A wait that hung has no
   end, so it isn't among them. A reader's limit has to be longer than that.
 - **What it can't tell.** A background command that prints for ever keeps the time moving while the
-  session hangs.
+  session hangs. And a forked session's commands can print under the id of the session it was forked
+  from, where they aren't looked for: 7 of 10 forks on one Mac did (client 2.1.346, 2026-12-24), for up
+  to 18 hours after the fork. Its own records still move the time, so the limit above holds for it too.
+  That folder isn't read for the fork, since the other session's commands would then move its time.
 - **The memory** (sizes, and the lengths already read) is the monitor's own and is lost when it
   restarts. The first look then takes each output file's time once.
 - **The cases.** Over `GET /api/sessions`, in `routes.rs`:
   `a_session_that_hangs_in_its_wait_shows_no_move_when_its_file_time_does`,
-  `a_child_that_only_lives_shows_no_move`, `a_healthy_wait_moves_with_what_is_written` and
-  `a_session_not_in_the_wait_has_no_time`. In `background.rs`, with the clock passed in, a file that
-  goes, a folder that can't be read, a time in the future and a clock set back.
+  `a_child_that_only_lives_shows_no_move`, `a_healthy_wait_moves_with_what_is_written`,
+  `a_session_not_in_the_wait_has_no_time` and `a_rows_time_goes_with_the_reason_it_gives`. In
+  `background.rs`, with the clock passed in, a file that goes, one cut short that grows again, a
+  folder that can't be read, a time in the future and a clock set back.
   `a_session_s_background_work_is_its_own_outputs_and_helpers` in the adapter's `discover.rs`.
 
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a

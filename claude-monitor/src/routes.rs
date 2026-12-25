@@ -1255,4 +1255,28 @@ mod tests {
         ends(&mut s);
         assert_eq!(s.settled(), ("done".into(), null));
     }
+
+    /// #s1269: a new kind of work takes two reads to show, and until then the row gives the old
+    /// reason. The time goes with the reason the row gives, not with the one about to replace it.
+    #[cfg(unix)]
+    #[test]
+    fn a_rows_time_goes_with_the_reason_it_gives() {
+        let read = |s: &Waiting| {
+            let row = s.read();
+            (
+                row["stateReason"].as_str().unwrap().to_string(),
+                row["backgroundMovedAt"].clone(),
+            )
+        };
+        let works = ("thinking".to_string(), serde_json::Value::Null);
+        let last = epoch() - 600;
+        let mut s = Waiting::new("turns", last, false);
+        assert_eq!(s.settled(), waits_since(last));
+        s.reported(last + 60, "toolu_y1");
+        assert_eq!(read(&s), waits_since(last + 60), "the wait, once more");
+        assert_eq!(read(&s), works, "at work");
+        s.yields(last + 120, "toolu_y2");
+        assert_eq!(read(&s), works, "at work, once more");
+        assert_eq!(read(&s), waits_since(last + 120), "the next wait");
+    }
 }

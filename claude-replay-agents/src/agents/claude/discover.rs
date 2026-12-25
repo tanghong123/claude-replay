@@ -97,6 +97,11 @@ pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
 /// helper's transcript. A link is therefore left out: that transcript is listed itself, and its dated
 /// records say more than its size. The project's folder counts only as [`scratch_dirs`] counts it,
 /// when nobody but the transcript's owner could have made it.
+///
+/// A forked session's commands can print under the id of the session it was forked from: 7 of 10
+/// forks did (client 2.1.346, 2026-12-24), for up to 18 hours, and then under their own. Those
+/// outputs aren't listed. That folder is the other session's too, and what the other one's commands
+/// print would then pass for this one's.
 pub(crate) fn background_work(transcript: &Path) -> BackgroundWork {
     #[cfg(unix)]
     let outputs = {

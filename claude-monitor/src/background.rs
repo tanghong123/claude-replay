@@ -278,9 +278,18 @@ mod tests {
             Some(NOON + 5),
             "cut short is not grown"
         );
+        s.put("b.output", "one\ntwo\n", NOON + HOUR + 60);
+        assert_eq!(
+            look(&mut w, &own, &work, NOON + HOUR + 70),
+            Some(NOON + HOUR + 60),
+            "what it gains after the cut counts, though it was longer once"
+        );
         std::fs::remove_file(&output).unwrap();
         std::fs::remove_file(&own).unwrap();
-        assert_eq!(look(&mut w, &own, &work, NOON + 2 * HOUR), Some(NOON + 5));
+        assert_eq!(
+            look(&mut w, &own, &work, NOON + 2 * HOUR),
+            Some(NOON + HOUR + 60)
+        );
     }
 
     /// Never later than now. A time in the future counts as now, once, and does not run along with the
