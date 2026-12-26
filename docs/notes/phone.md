@@ -172,6 +172,15 @@ decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's ba
 of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
 `phone_approval_controls` (`native_mode.rs`) holds the command, the title and the decisions in sight with nothing scrolled.
 
+Folded, a failed call beside the open pane shows the start of its target too (#s1272): its state took its whole width
+first, so a name of 17 characters with "2 lines · failed" left the target 4px on an iPhone 17 Pro. The state now gives
+way down to its word until the target has 64px, about eight letters. Where a row can't hold that (an iPhone SE's, or a nested
+one), the target has what the name and the word leave, then nothing. A name of 18 characters or more keeps its chips in
+the target's place (#s1236), and a row with a badge its own order (#s1239). It is written as growth from the word
+(`flex:1000000 1 min-content` with `max-width:fit-content`), since a shrinking state could be held at its word only by
+leaving the row; Safari reads `max-content` there as the word's own width, which headless WebKit showed and Chrome didn't.
+`app_shell_a_folded_failed_call_shows_the_start_of_its_target` compares every row with how the grid alone draws it.
+
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge

@@ -1607,6 +1607,18 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
   #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{min-width:min-content}
 }
+/* #s1272: a folded row says what its call acted on, not only that it failed. There a failed call's state took its whole
+   width first, and beside a name of 17 characters "2 lines · failed" left the target 4px. Now the state starts at its
+   word and the target at 64px, about eight letters. Room past that is the state's until its chips are back, then the
+   target's; where there is less, the target gives way first, then the word, so nothing leaves the row. A row that gave
+   its target 64px is drawn as the grid drew it. So are a name of 18 characters or more, whose chips have the target's
+   place (#s1236), and a row with a badge or Open all. `fit-content`, as
+   Safari reads `max-content` beside that basis as the word's own width, and the chips never come back. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty)){display:flex}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty))>.renderer-target{flex:1 1000000 64px}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty))>.renderer-state{flex:1000000 1 min-content;max-width:fit-content}
+}
 /* #s1252: so is a send's row with Open all, which ended past itself there. The button stays whole, and in a row of
    310px or less, which can't hold it beside the name and the longest word of a failure ("cancelled"), it goes
    under them, after the target. */
