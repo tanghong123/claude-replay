@@ -20963,6 +20963,119 @@ fn the_app_shell_says_a_session_waits_on_its_background_work() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+const QUIET_OPEN: &str = "eeeeeeee-0000-4000-8000-000000001286"; // idle · quiet, open
+const QUIET_BESIDE: &str = "eeeeeeee-0000-4000-8000-000000001287"; // idle · quiet, not read
+
+/// #s1286 (Hong's choice on #s1283): a session that may be working, stopped or stuck, and nobody can
+/// tell, says when it last wrote: in its row's hover and, with it open, in the chip and the chip's hover.
+/// The words go on with the clock while the server's answer stays as it was. The row has no mark, where
+/// the same row marks a new result once its turn ended, and no Blocked counts it. The list
+/// is the monitor's own with the reason put in by the case: the server's half needs a desktop app that
+/// has run for longer than the session is quiet (`a_desktop_app_s_rows_follow_their_files_while_the_app_runs`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_says_when_a_quiet_session_last_wrote() {
+    let _serial = serial();
+    let base = base("appshell-quiet");
+    let stores = Stores::new(&base);
+    for sid in [QUIET_OPEN, QUIET_BESIDE] {
+        stores.claude_session(
+            sid,
+            &format!(
+                "{}{}",
+                harness::user_at("count the terns", &harness::rfc3339_secs_ago(730)),
+                harness::assistant_at("Forty terns.", &harness::rfc3339_secs_ago(725))
+            ),
+        );
+    }
+    let monitor = Monitor::spawn(Kind::V1, 3946, &base, Some(&stores), false);
+    let (_browser, tab) = harness::chrome_tab();
+    let open = || {
+        tab.navigate_to(&format!(
+            "http://127.0.0.1:{}/?ui=app&session={QUIET_OPEN}",
+            monitor.port
+        ))
+        .unwrap();
+        tab.wait_until_navigated().unwrap();
+    };
+    let read = format!(
+        "(function () {{ var row = function (sid) {{ return document.querySelector('.tree-row.session[data-session=\"' + sid + '\"]'); }}, \
+           hover = function (r) {{ return r ? r.title : ''; }}, mark = function (r) {{ var m = r && r.querySelector('.session-state'); return m ? m.getAttribute('aria-label') : null; }}, \
+           count = function (b) {{ var c = document.querySelector('#sessionFilter [data-bucket-count=\"' + b + '\"]'); return c ? Number(c.textContent) : -1; }}, \
+           open = row('{QUIET_OPEN}'), beside = row('{QUIET_BESIDE}'), chip = document.getElementById('statusChip'); \
+         return {{ hover: hover(open), beside: hover(beside), marks: [mark(open), mark(beside)], chip: chip ? chip.textContent : '', chipHover: chip ? chip.title : '', \
+           blocked: count('blocked'), recent: count('recent') }}; }})()"
+    );
+    let shows = |want: serde_json::Value, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        let mut seen = serde_json::Value::Null;
+        while Instant::now() < deadline {
+            seen = eval(&tab, &read, false);
+            if seen == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        assert_eq!(seen, want, "{what}");
+    };
+    // The control: over, each says Done, and the one nobody opened has a new result.
+    open();
+    shows(
+        serde_json::json!({
+            "hover": "Done", "beside": "Done", "marks": [null, "New result"],
+            "chip": "Done", "chipHover": "Done", "blocked": 0, "recent": 2,
+        }),
+        "a session that is over",
+    );
+    let listed = eval(
+        &tab,
+        "fetch('/api/sessions').then(function (r) { return r.json(); })",
+        true,
+    );
+    let mut list = listed.clone();
+    let mut changed = 0;
+    for group in list["groups"].as_array_mut().unwrap() {
+        for row in group["rows"].as_array_mut().unwrap() {
+            row["stateReason"] = "quiet".into();
+            row["lastRecordAt"] = harness::rfc3339_secs_ago(725).into();
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 2, "both sessions are listed: {listed}");
+    harness::answer_in_browser(
+        &tab,
+        vec![harness::Answer {
+            pattern: "*/api/sessions*".into(),
+            path: "/api/sessions".into(),
+            content_type: "application/json".into(),
+            body: list.to_string(),
+        }],
+    );
+    open();
+    let says = |words: &str| {
+        serde_json::json!({
+            "hover": words, "beside": words, "marks": [null, null],
+            "chip": words, "chipHover": words, "blocked": 0, "recent": 2,
+        })
+    };
+    shows(says("Last updated 12 min ago"), "a session gone quiet");
+    // The page's clock goes on, and the next poll of the same answer says so.
+    for (minutes, words) in [
+        (1, "Last updated 13 min ago"),
+        (60, "Last updated 1 hour ago"),
+    ] {
+        eval(
+            &tab,
+            &format!("(function (now) {{ Date.now = function () {{ return now() + {minutes} * 60000; }}; return true; }})(Date.now)"),
+            false,
+        );
+        shows(says(words), "the words go on with the clock");
+    }
+    drop(monitor);
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #s1229 (the iPhone walk before v1.701.0): on an upright phone a session's state was a dot of one of a few colours,
 /// its words nowhere: a view of 560px or less draws no chip, a finger has no hover, and Info didn't say it. Now Info's
 /// card says it where the bar doesn't, and only there. Held at six sizes, each with Info open: the words are drawn

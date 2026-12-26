@@ -115,8 +115,9 @@ Decision procedure (first match wins):
      → wait    · context: question | permission | plan-approval (a permission prompt in plan mode)
 2c. (can't be known) quiet for STALL_AFTER (10 min) with a call open, a prompt queued or the turn
     not ended
-     → idle    · context: rule 1's words   (never `stalled`; with a call open that is `exited-mid-work`,
-              which is in the BLOCKED group too)
+     → idle    · context: quiet, no detail   (#s1286, the owner's choice on #s1283: it may be working,
+              stopped or stuck, and nobody can tell. The row says when it last wrote: "Last updated
+              12 min ago". Never `stalled` or `exited-mid-work`, which ask for a person)
 3. S4 shows a queued user prompt (QueueEvent unconsumed in tail)
      → busy    · context: queued-prompt   (the user already answered; progress resumes)
 4. S1 grew within GROWING_HOLD (60s, the existing hysteresis)
@@ -289,7 +290,7 @@ in exactly one bucket, keyed by the reason it displays:
 |---|---|---|
 | **active** | busy: `thinking`, `tool`, `background-work`, `starting`, `queued-prompt` | None. |
 | **blocked** (= needs attention) | a `wait` state — `permission`, `question`, `plan-approval` — or an idle reason that cut the agent's work short: `ended-question`, `error`, `failed`, `stalled`, `exited-mid-work` | Act: answer, grant, approve, read the failure. |
-| **idle** | `done` (the turn ended with an answer), `exited` (no process) | Nothing owed. |
+| **idle** | `done` (the turn ended with an answer), `exited` (no process), `quiet` (an unfinished turn that stopped writing, and nobody can tell whether it runs) | Nothing owed. |
 
 **`failed` vs `error` (#249).** Two failures that mean different things, so they are two
 reasons and two words. `error` is a turn that ran a TOOL that failed and then ended anyway —

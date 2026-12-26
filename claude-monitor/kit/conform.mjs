@@ -146,6 +146,7 @@ const ROW = {
   stateConfidence: oneOf("observed", "inferred"),
   stateSince: "rfc3339|null",
   "backgroundMovedAt?": "rfc3339|null",
+  "lastRecordAt?": "rfc3339|null",
   activityTs: "number",
   activity: "string",
   "startTs?": "number",

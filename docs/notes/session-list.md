@@ -332,8 +332,8 @@ through its work. The app's own process, when a session's folder happens to matc
 counts as no match, but for a session that doesn't say whose it is, which reads on as it did.
 For such a session `derive_state` has three rules of its own: the person's stop ends the turn
 (`turn_stopped`; a live session reads it as a new word), a quiet call is never guessed to wait for a
-permission, and ten quiet minutes end an open call or an unfinished turn in rule 1's words, never as stalled
-(with a call open that is `exited-mid-work`, which asks for a person as stalled does). Quiet is measured by
+permission, and after ten quiet minutes an open call or an unfinished turn is `quiet` (#s1286, below), never
+stalled or `exited-mid-work`, which ask for a person. Quiet is measured by
 records' own dates, the sub-agents' included (`StateTracker::unmatched`, reading them as a background wait's
 are read, #s1269): with a sub-agent at work the session's own transcript was still for 13 and 19 minutes. An
 open question is still read after an hour, where any other session with no process is not read at all. What
@@ -346,6 +346,17 @@ QoderWork and Qwenwork are not switched on: their stores hold such ids too (one 
 `msg_…` and 8 `fc_…`, and no other), and a session of theirs at work that is matched to no process would say
 Exited abnormally. A Qoder API error ends its turn whatever its `stop_reason` says, for the CLI's sessions
 too: clients 1.1.86 and 1.1.87 write null there, and the turn read as starting.
+
+**What such a session says once it is quiet** (#s1286, Hong's choice on #s1283: "Say "Last updated 12 min
+ago", as idle"). It may be working, stopped or stuck, and nobody can tell, so it has a reason of its own,
+`quiet`, and its row says when it last wrote. The words count from `lastRecordAt`, the last dated record of
+the transcript or a sub-agent's (the read of #s1269, `StateTracker::last_record`), never from a file time.
+The page works out the minutes at each poll, so no event is written as they pass; a row with no such time
+says "a while ago". It holds past the hour after which any other session with no process is `exited` and
+not read, as long as the app that may run it does: Done is the word he chose against. The row has no mark:
+the green "New result" would promise one. Its `state` is `growing` with a call open for the same ten
+minutes, where any other session's is for thirty, so a group doesn't count it at work.
+(`the_app_shell_says_when_a_quiet_session_last_wrote` holds the page's half in Chrome.)
 
 **A desktop app started again does not take its old sessions up** (#s1282), as far as the list knows: a
 session whose last dated record is older than the app's first process (`Proc::started`) is gone by rule 1,

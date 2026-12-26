@@ -155,11 +155,12 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `agent` | string, open set | `claude`, `codex`, `qoderwork`, `qoder`, `qwenwork`, … |
 | `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows; `finished` also when no process could be matched to it |
 | `agentState` | `"busy"`, `"wait"` or `"idle"` | what the agent is doing |
-| `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, and `idle` |
+| `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, `quiet` (no process can be matched to the session, its turn isn't finished, and nothing was written for ten minutes: it may be working, stopped or stuck, below), and `idle` |
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
 | `stateConfidence` | `"observed"` or `"inferred"` | |
 | `stateSince` | RFC 3339 string or null | |
 | `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
+| `lastRecordAt` | RFC 3339 string or null, optional | while `stateReason` is `quiet`, the date of the last record the session or one of its sub-agents wrote; null for any other reason, and when nothing says. The page counts "Last updated 12 min ago" from it |
 | `activityTs` | number, epoch seconds | the last activity |
 | `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
 | `startTs` | number, optional | the first event |
@@ -196,9 +197,10 @@ or the app's own when the session's folder happens to match it, which says nothi
 - it is `wait` while a question or a plan it put to the person is open, however long ago;
 - it is `busy` while a call is open or the turn has not ended, until ten minutes after the last dated
   record of its transcript or its sub-agents'. It is never `permission`;
-- it is `idle` after that, with the reason of a session with no process: `exited`, or `exited-mid-work`
-  with a call open. A turn the person stopped is `exited` at once, and a turn that ended has its own
-  reason (`done`, `ended-question`, `failed`, …) for an hour.
+- it is `idle` after that, with the reason `quiet` and the date in `lastRecordAt` (#s1286), for as long as
+  the app runs: it may be working, stopped or stuck, and nothing says which, so nobody is asked to act. A
+  turn the person stopped is `exited` at once, and a turn that ended has its own reason (`done`,
+  `ended-question`, `failed`, …) for an hour.
 
 `state` can be `finished` on such a row while `agentState` is `busy` or `wait`: read `agentState`. With the
 app closed, or started since the session's last record, the session has no process, and reads as any other.

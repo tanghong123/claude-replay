@@ -2812,16 +2812,23 @@ impl Index {
                             .is_none_or(|p| p.runs(app))
                 });
             let wrote_lately = row.grew_at.is_some_and(|t| t.elapsed() < GROW_LINGER);
+            let still = row.tree_mtime.and_then(|m| now.duration_since(m).ok());
             let grew_lately = wrote_lately
-                || (row
-                    .tree_mtime
-                    .and_then(|m| now.duration_since(m).ok())
-                    .is_some_and(|d| d < INFLIGHT_WINDOW)
+                || (still.is_some_and(|d| d < INFLIGHT_WINDOW)
                     && inflight_tool_in_tail(row.agent, &row.path)
-                    // #s1282: such a call says nothing where nobody can tell whose session it is.
-                    && !(app_runs
-                        && claude_replay_core::adapter(row.agent).written_by(&row.path)
-                            == claude_replay_core::SessionWriter::NotSaid));
+                    && (!app_runs || {
+                        use claude_replay_core::SessionWriter;
+                        match claude_replay_core::adapter(row.agent).written_by(&row.path) {
+                            // #s1282: such a call says nothing where nobody can tell whose session it is.
+                            SessionWriter::NotSaid => false,
+                            // #s1286: an app's session is `quiet` after ten minutes, so its row and its
+                            // group's count agree.
+                            SessionWriter::DesktopApp => still.is_some_and(|d| {
+                                d.as_secs() < claude_replay_core::state::STALL_AFTER_SECS
+                            }),
+                            SessionWriter::Cli => true,
+                        }
+                    }));
             let growing = !moved_away && grew_lately;
             let (state, conf) = if growing {
                 ("growing", "")
@@ -3236,6 +3243,9 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
         let moved = tracker
             .background_moved(sid)
             .map(crate::state::rfc3339_from_epoch);
+        let last_record = tracker
+            .last_record(sid)
+            .map(crate::state::rfc3339_from_epoch);
         if let Some((verdict, since)) = tracker.current(sid) {
             row["agentState"] = serde_json::to_value(verdict.state).unwrap_or(Value::Null);
             row["stateReason"] = json!(verdict.reason.as_str());
@@ -3245,6 +3255,8 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             row["stateSince"] = json!(since);
             // #s1269: while it waits on its background work, when that last did something.
             row["backgroundMovedAt"] = json!(moved);
+            // #s1286: while it is quiet and nobody can tell why, when it or a sub-agent last wrote.
+            row["lastRecordAt"] = json!(last_record);
             // #s238: herdr's own status decided it, or the monitor derived it.
             row["stateSource"] = json!(if by_herdr { "herdr" } else { "derived" });
             // #s1018: herdr reads the finished turn's pane as seen, or not yet; absent otherwise.
@@ -3290,6 +3302,7 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             row["stateConfidence"] = json!("inferred");
             row["stateSince"] = Value::Null;
             row["backgroundMovedAt"] = Value::Null;
+            row["lastRecordAt"] = Value::Null;
             row["stateSource"] = json!("derived");
         }
     }
@@ -10813,8 +10826,9 @@ n/Users/x/proj
     }
 
     /// #s1282, from the store and the process list to the rows: while the Qoder desktop app runs, a
-    /// session it wrote is working when a sub-agent alone writes, and over when only its file's time
-    /// moves; one the CLI wrote beside it is over with no `qodercli`. With the app closed all are.
+    /// session it wrote is working when a sub-agent alone writes, and quiet when only its file's time
+    /// moves (#s1286), with the time of its last record; one the CLI wrote beside it is over with no
+    /// `qodercli`. With the app closed all are.
     #[test]
     fn a_desktop_app_s_rows_follow_their_files_while_the_app_runs() {
         const APP: &str = "700 /Applications/Qoder.app/Contents/MacOS/Qoder\n";
@@ -10832,10 +10846,11 @@ n/Users/x/proj
                 format_args!(r#"{{"type":"user","cwd":"/w/terns","businessIdentity":{{"product":"{product}"}},"message":{{"role":"user","content":"count the terns"}},"timestamp":"{ts}"}}"#),
                 format_args!(r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"call_{sid}","name":"Agent","input":{{}}}}]}},"timestamp":"{ts}"}}"#),
             )).unwrap();
+            ts
         };
         // Each file's time is now, whatever its records say.
         session("helped", "app", 900);
-        session("touched", "app", 900);
+        let wrote = session("touched", "app", 900);
         session("cli", "cli", 30);
         let helpers = project.join("helped/subagents");
         std::fs::create_dir_all(&helpers).unwrap();
@@ -10853,14 +10868,20 @@ n/Users/x/proj
             idx.native_sessions_changed();
             let list: Value = serde_json::from_str(&idx.sessions_json(|_| {})).unwrap();
             ["helped", "touched", "cli"].map(|sid| {
-                registry_row(&list, sid)["stateReason"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
+                let row = registry_row(&list, sid);
+                let reason = row["stateReason"].as_str().unwrap().to_string();
+                let last = if reason == "quiet" {
+                    json!(wrote)
+                } else {
+                    Value::Null
+                };
+                assert_eq!(row["lastRecordAt"], last, "{tag}, {sid}");
+                assert_eq!(row["backgroundMovedAt"], Value::Null, "{tag}, {sid}");
+                reason
             })
         };
         const OVER: &str = "exited-mid-work";
-        assert_eq!(reasons("runs", APP), ["tool", OVER, OVER]);
+        assert_eq!(reasons("runs", APP), ["tool", "quiet", OVER]);
         assert_eq!(reasons("closed", ""), [OVER, OVER, OVER]);
         assert_eq!(
             reasons(
@@ -10933,6 +10954,65 @@ n/Users/x/proj
         (st.procs[0].started, st.procs[1].started) = (None, None);
         assert_eq!(may_run(&st), ["before", "in-the-app", "since"]);
         let _ = std::fs::remove_dir_all(scratch);
+    }
+
+    /// #s1286 (the review of !32536296 found it held by nothing): a row with a call open is `growing`
+    /// though nothing was written for over a minute. One the running app wrote is so for ten minutes, when
+    /// its row says `quiet`, so a group counts no such row at work; one the CLI wrote for thirty, as any
+    /// agent's; one that doesn't say whose it is never.
+    #[test]
+    fn an_open_call_keeps_a_row_growing_beside_the_running_app() {
+        let base = std::env::temp_dir().join(format!("cm-qoder-growing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _env = StateEnv::set(base.join("state"));
+        std::fs::create_dir_all(&base).unwrap();
+        let idx = Index::new(base.join("cache"), base.join("state"), Vec::new());
+        let mut st = State {
+            procs: parse_ps("700 /Applications/Qoder.app/Contents/MacOS/Qoder\n"),
+            ..State::default()
+        };
+        let now = SystemTime::now();
+        let writers = [("app", Some("app")), ("cli", Some("cli")), ("unsaid", None)];
+        for (sid, product) in writers {
+            for minutes in [2, 9, 11, 29, 31] {
+                let wrote = now - Duration::from_secs(minutes * 60);
+                let ts = iso_utc(wrote);
+                let identity = product.map_or(String::new(), |p| {
+                    format!(r#""businessIdentity":{{"product":"{p}"}},"#)
+                });
+                let path = base.join(format!("{sid}-{minutes}.jsonl"));
+                std::fs::write(&path, format!(
+                    "{}\n{}\n",
+                    format_args!(r#"{{"type":"user",{identity}"message":{{"role":"user","content":"count the terns"}},"timestamp":"{ts}"}}"#),
+                    format_args!(r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"call_1","name":"Bash","input":{{}}}}]}},"timestamp":"{ts}"}}"#),
+                )).unwrap();
+                let mut row = growth_row(&format!("/w/{sid}-{minutes}"), false);
+                row.agent = Agent::QODER;
+                row.path = path;
+                row.last_event = Some(
+                    wrote
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs(),
+                );
+                row.tree_mtime = Some(wrote);
+                st.rows.insert(format!("{sid}-{minutes}"), row);
+            }
+        }
+        let growing = |st: &State| {
+            let list = idx.assemble(st, &mut Vec::new());
+            writers.map(|(sid, _)| {
+                [2, 9, 11, 29, 31]
+                    .into_iter()
+                    .filter(|m| registry_row(&list, &format!("{sid}-{m}"))["state"] == "growing")
+                    .collect::<Vec<_>>()
+            })
+        };
+        let all = vec![2, 9, 11, 29];
+        assert_eq!(growing(&st), [vec![2, 9], all.clone(), vec![]]);
+        st.procs.clear();
+        assert_eq!(growing(&st), [all.clone(), all.clone(), all], "app closed");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// #s1282: beside the running app the sessions it isn't known to have written keep their reading: the

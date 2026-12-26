@@ -27,6 +27,7 @@ const REASON_LABELS = {
   error: "Tool failed",
   failed: "Turn failed",
   stalled: "Stalled",
+  quiet: "Last updated a while ago",
   "exited-mid-work": "Exited abnormally",
   thinking: "Thinking",
   tool: "Running a tool",
@@ -38,11 +39,23 @@ const REASON_LABELS = {
 /** The reasons the table knows — the contract test enumerates the engine's list against it. */
 const REASONS = Object.keys(REASON_LABELS);
 
-/** The verdict a row displays: `{ state, reason, label }`, legacy `state` folded in. */
-function displayState(row) {
+/** The verdict a row displays: `{ state, reason, label }`, legacy `state` folded in. `now` is epoch
+ *  seconds: a quiet row's words count from its last record, so they move with the clock (#s1286). */
+function displayState(row, now = Date.now() / 1000) {
   const state = row.agentState || (row.state === "growing" ? "busy" : "idle");
   const reason = row.stateReason || (row.state === "finished" ? "exited" : row.state);
-  return { state, reason, label: REASON_LABELS[reason] || STATE_LABELS[state] || reason };
+  const label = reason === "quiet" ? lastUpdated(row.lastRecordAt, now) : REASON_LABELS[reason];
+  return { state, reason, label: label || STATE_LABELS[state] || reason };
+}
+
+/** "Last updated 12 min ago" (#s1286, the owner's words on #s1283), then hours and days. A row with no
+ *  time, or one later than `now` (another machine's clock), says "a while ago". */
+function lastUpdated(at, now) {
+  const minutes = Math.floor((now - Date.parse(at || "") / 1000) / 60);
+  if (!(minutes >= 0)) return REASON_LABELS.quiet;
+  if (minutes < 60) return `Last updated ${minutes} min ago`;
+  const days = Math.floor(minutes / 1440), count = days || Math.floor(minutes / 60), unit = days ? "day" : "hour";
+  return `Last updated ${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
 /**
@@ -57,7 +70,7 @@ function displayState(row) {
  *             question dialog, plan approval), or an idle reason that cut the agent's own work
  *             short — a turn that ended with a question, a failure, a stall, an exit mid-work;
  *   idle    — finished with nothing owed: the turn ended with an answer (`done`), or the process
- *             is gone (`exited`).
+ *             is gone (`exited`); or gone quiet in a turn nobody can tell the end of (`quiet`).
  *
  * "Needs attention" IS the blocked bucket — `needsPerson` below is that test and nothing else.
  * A session whose turn simply ended is idle even though its agent now waits for the next
@@ -81,7 +94,8 @@ const REASON_BUCKETS = {
   fleet: "active",
   starting: "active",
   done: "idle",
-  exited: "idle"
+  exited: "idle",
+  quiet: "idle"
 };
 
 /** The bucket names, in the order a filter lists them. */
@@ -144,6 +158,8 @@ function denoteState(row, lastRead = 0) {
   // of reasons: a list of its own once left out `failed`, and a turn the API killed drew the
   // green "New result" mark, which reads as success (#s1024).
   if (needsPerson(row)) return { label: s.label, tone: "danger" };
+  // #s1286: its turn isn't finished, so there is no result to mark as new.
+  if (s.reason === "quiet") return null;
   if ((row.activityTs || 0) > Number(lastRead || 0)) return { label: "New result", tone: "unread" };
   return null;
 }

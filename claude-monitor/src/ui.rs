@@ -1633,6 +1633,7 @@ mod state_label_tests {
             Starting,
             Stalled,
             Fleet,
+            Quiet,
         ];
         let source = claude_replay_html::shared_source("state-labels").expect("registered");
         let table = |name: &str| {
@@ -1651,7 +1652,7 @@ mod state_label_tests {
             match reason {
                 Exited | ExitedMidWork | Question | PlanApproval | QueuedPrompt | Tool
                 | BackgroundWork | Thinking | Permission | EndedQuestion | Error | Failed
-                | Done | Starting | Stalled | Fleet => (),
+                | Done | Starting | Stalled | Fleet | Quiet => (),
             }
             let key = StateReason::as_str(reason);
             // Each looked for in its own table: the bucket table names every reason too, so a label
