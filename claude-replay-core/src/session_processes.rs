@@ -190,7 +190,8 @@ impl SessionProcesses {
     /// variable names the conversation's folder in its store, for a session, its sub-agent and that
     /// one's own. It runs a command in a sandbox of its own unless it is told otherwise, and there no
     /// `ps` can be run: so an Antigravity started from another agent's command gets `None` inside its
-    /// sandbox, and its own session outside it.
+    /// sandbox, and its own session outside it. So does a Claude Code or a Codex started from
+    /// Antigravity's command: `None` where it still runs in that sandbox.
     pub fn current_session() -> Option<(Agent, String)> {
         Self::current_session_with_root().map(own_id)
     }
@@ -617,10 +618,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const SID: &str = "11111111-2222-4333-8444-555555555555";
-    const OTHER: &str = "22222222-2222-4333-8444-555555555555";
-    const NEW: &str = "33333333-2222-4333-8444-555555555555";
-    const ROOT: &str = "44444444-2222-4333-8444-555555555555";
+    // Each holds letters: in digits alone an id in capitals is the same id, and a row about case checks
+    // nothing.
+    const SID: &str = "1111abcd-2222-4333-8444-555555555555";
+    const OTHER: &str = "2222abcd-2222-4333-8444-555555555555";
+    const NEW: &str = "3333abcd-2222-4333-8444-555555555555";
+    const ROOT: &str = "4444abcd-2222-4333-8444-555555555555";
     const START: &str = "Mon Dec  7 08:04:12 2026";
     /// [`START`] as the look reports it: its words joined by single spaces.
     const START_WORDS: &str = "Mon Dec 7 08:04:12 2026";
@@ -998,7 +1001,7 @@ mod tests {
             4242,
             SID,
             START,
-            &[("parkedJobId", "33333333")],
+            &[("parkedJobId", &NEW[..8])],
         );
         world.record_in(&world.home(), 4300, NEW, START, &[("kind", "bg")]);
         let found = world.look(&Probes::of(&[
@@ -1186,10 +1189,20 @@ mod tests {
         text
     }
 
-    /// `current_in` over these variables and this chain: its answer, and whether it ran the probe.
+    /// `current_in` over these variables and this chain, no path with a space being a file: its answer,
+    /// and whether it ran the probe.
     fn current_with_root(
         vars: &[(&str, &str)],
         table: Option<String>,
+    ) -> (Option<CurrentSession>, bool) {
+        current_where(vars, table, &|path| !path.contains(' '))
+    }
+
+    /// [`current_with_root`] with which paths are files.
+    fn current_where(
+        vars: &[(&str, &str)],
+        table: Option<String>,
+        is_file: &dyn Fn(&str) -> bool,
     ) -> (Option<CurrentSession>, bool) {
         let asked = std::cell::Cell::new(false);
         let run = |args: &[&str], env: &[(&str, &str)]| {
@@ -1203,7 +1216,7 @@ mod tests {
                 .find(|(n, _)| *n == name)
                 .map(|(_, v)| v.to_string())
         };
-        let answer = current_in(&var, &run, &|path| !path.contains(' '), ME);
+        let answer = current_in(&var, &run, is_file, ME);
         (answer, asked.get())
     }
 
@@ -1313,13 +1326,14 @@ mod tests {
                 root: root.map(str::to_string),
             })
         };
-        let upper = NEW.to_uppercase();
+        let (upper, upper_top) = (NEW.to_uppercase(), SID.to_uppercase());
         for (vars, want) in [
             // The session itself, then a sub-agent, whose own is the nearer one. A sub-agent's
             // sub-agent has the same two: its own, and the one at the top.
             (vec![(own, SID), (top, SID)], named(SID, Some(SID))),
             (vec![(own, NEW), (top, SID)], named(NEW, Some(SID))),
             (vec![(own, &upper), (top, SID)], named(NEW, Some(SID))),
+            (vec![(own, NEW), (top, &upper_top)], named(NEW, Some(SID))),
             // Where it doesn't say the top one, neither do we.
             (vec![(own, NEW)], named(NEW, None)),
             (vec![(own, NEW), (top, "")], named(NEW, None)),
@@ -1402,6 +1416,8 @@ mod tests {
             "/bin/zsh",
             "/Applications/antigravity/bin/server --agy",
             "/usr/bin/python3 /home/x/bin/antigravity",
+            // Its IDE, not measured.
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
         ] {
             let table = under("/bin/zsh -l", other);
             assert_eq!(
@@ -1410,6 +1426,48 @@ mod tests {
                 "{other}"
             );
         }
+        // Its program is known in a folder with a space in its name too.
+        let spaced = "/Volumes/My Disk/antigravity-cli/antigravity";
+        let table = under(claude.0, &format!("{spaced} -p review"));
+        let (answer, _) = current_where(&set, Some(table), &|path| path == spaced);
+        assert_eq!(
+            answer.map(own_id),
+            Some((Agent::ANTIGRAVITY, OTHER.to_string()))
+        );
+    }
+
+    /// #s1276: the public answers themselves, over a real environment: this test's binary run again with
+    /// Antigravity's variables alone, which asks no `ps`.
+    #[test]
+    fn the_public_answers_name_an_antigravity_sub_agent() {
+        if std::env::var_os("SAY_CURRENT_SESSION").is_some() {
+            let plain = SessionProcesses::current_session();
+            let with_root = SessionProcesses::current_session_with_root();
+            println!("said {plain:?} {with_root:?}");
+            return;
+        }
+        let name = "session_processes::tests::the_public_answers_name_an_antigravity_sub_agent";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("SAY_CURRENT_SESSION", "1")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env("ANTIGRAVITY_CONVERSATION_ID", NEW)
+            .env("ANTIGRAVITY_ROOT_CONVERSATION_ID", ROOT)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        let session = CurrentSession {
+            agent: Agent::ANTIGRAVITY,
+            session: NEW.to_string(),
+            root: Some(ROOT.to_string()),
+        };
+        let want = format!(
+            "said {:?} {:?}",
+            Some(own_id(session.clone())),
+            Some(session)
+        );
+        assert!(said.contains(&want), "{want}\n{said}");
     }
 
     /// An agent on the chain that set no variable passes on its starter's, whether one is set or

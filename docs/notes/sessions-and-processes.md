@@ -228,9 +228,10 @@ on macOS, for a session, its sub-agent and that one's own; not with the IDE.
 - **One variable set answers with no probe, and Antigravity needs that**: it runs a command in a
   sandbox of its own unless told otherwise, and `ps` can't be run there (it is setuid). So an
   Antigravity started from Claude Code's or Codex's command, which has their variable too, gets `None`
-  in its sandbox and its own session outside it. `sysctl` and `proc_pidpath` do read the chain in
-  there; nothing uses them, since a program in that sandbox can't write outside the project's folder
-  and the temporary ones either, so agent-metrics' hook could keep no record.
+  in its sandbox and its own session outside it. A Claude Code or a Codex started from Antigravity's
+  command gets `None` too where it still runs in that sandbox. `sysctl` and `proc_pidpath` do read
+  the chain in there; nothing uses them, since a program in that sandbox can't write outside the
+  project's folder and the temporary ones either, so agent-metrics' hook could keep no record.
 - **Its process is `antigravity`**: Homebrew's `agy` is a script that runs it in its place. The walk up
   the chain knows both names. The look does not: it can tie no Antigravity process to a session, so
   one is passed over, as neither a Codex nor an untied `claude`.
