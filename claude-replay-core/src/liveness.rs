@@ -266,7 +266,15 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
             // The tool's name rides the same record as its id; take the line's first
             // `name` field as the best-effort label for every use on the line.
             let name = field_values(line, "name").next().unwrap_or("").to_string();
-            for id in field_values(line, "id").filter(|v| v.starts_with("toolu")) {
+            let mut anthropic = field_values(line, "id")
+                .filter(|v| v.starts_with("toolu"))
+                .peekable();
+            if anthropic.peek().is_none() {
+                for (id, name) in calls_of_another_form(line) {
+                    note_use(&mut uses, id, &name);
+                }
+            }
+            for id in anthropic {
                 note_use(&mut uses, id.to_string(), &name);
             }
         }
@@ -296,6 +304,34 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
             id,
             name,
         })
+        .collect()
+}
+
+/// The calls of an answer in Claude's format whose ids are not Anthropic's `toolu_…` (#s1282): the
+/// id is the model provider's, and Qoder's store holds `call_…` and `fc_…` for all but 44 of 17,370
+/// calls (one machine, 2026-12-26), so by the prefix a Qoder session had no open call, question or
+/// plan. Parsed, so the message's own `id`, and a record that only quotes a call, are none.
+fn calls_of_another_form(line: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Vec::new();
+    };
+    if v.get("type").and_then(serde_json::Value::as_str) != Some("assistant") {
+        return Vec::new();
+    }
+    let text = |block: &serde_json::Value, key: &str| {
+        block
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    v.pointer("/message/content")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| text(block, "type") == "tool_use")
+        .map(|block| (text(block, "id"), text(block, "name")))
+        .filter(|(id, _)| !id.is_empty())
         .collect()
 }
 
@@ -334,6 +370,45 @@ mod tests {
 
     /// #194: the upgraded scan names what is pending — the S2 carrier the state
     /// derivation joins against `tool_is_interactive`.
+    #[test]
+    fn a_call_is_read_whatever_form_its_id_has() {
+        let path = fixture("other-ids");
+        let call = |id: &str, name: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"id":"msg_7","role":"assistant","content":[{{"type":"tool_use","id":"{id}","callId":"c9","name":"{name}","input":{{"name":"inner"}}}}],"stop_reason":"tool_use"}}}}"#
+            ) + "\n"
+        };
+        let result = |id: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"ok"}}]}}}}"#
+            ) + "\n"
+        };
+        // A record that isn't an answer, with a call quoted as a value in it.
+        let quoted = r#"{"type":"attachment","attachment":{"type":"tool_use","id":"call_quoted","name":"Bash"}}"#;
+        let open = |lines: String| {
+            write_tail(&path, &lines);
+            inflight_tools_in_tail(&path)
+                .into_iter()
+                .map(|t| (t.id, t.name))
+                .collect::<Vec<_>>()
+        };
+        let (bash, asks) = (
+            call("call_1_terns", "Bash"),
+            call("fc_2", "AskUserQuestion"),
+        );
+        let is = |id: &str, name: &str| (id.to_string(), name.to_string());
+        assert_eq!(
+            open(format!("{bash}{quoted}\n{asks}")),
+            [is("call_1_terns", "Bash"), is("fc_2", "AskUserQuestion")]
+        );
+        assert_eq!(
+            open(format!("{bash}{}{asks}", result("call_1_terns"))),
+            [is("fc_2", "AskUserQuestion")]
+        );
+        assert_eq!(open(format!("{asks}{}", result("fc_2"))), []);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn inflight_tools_carry_names_in_call_order() {
         let p = fixture("names");
