@@ -1268,6 +1268,24 @@ pub fn peer_record(from: &str, body: &str, ts: &str) -> String {
     )
 }
 
+/// An executable at `path`, `body` its text, for a test to run (#s1287). A `cp` child writes
+/// the file, never this process: on Linux a file that any process holds open for writing
+/// refuses to run, and a test that starts a child while another test writes hands that child
+/// a copy of the descriptor (#s241). `tests/written_scripts.rs` holds every test to it.
+pub fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, body).unwrap();
+    let copied = std::process::Command::new("cp")
+        .arg(&draft)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(copied.success(), "cp to {}", path.display());
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 // ── stores ──────────────────────────────────────────────────────────────────────────────────
 
 /// A hermetic world of agent stores under a case's scratch root. Every store env var the
@@ -1298,13 +1316,10 @@ impl Stores {
         // machine's real herdr. It answers from fixture files beside it — `herdr-sessions.json`
         // for `session list`, `herdr-snapshot.json` for `api snapshot` — and with nothing else.
         let standin = root.join("herdr-standin");
-        std::fs::write(
+        write_script(
             &standin,
             "#!/bin/sh\nhere=$(dirname \"$0\")\ncase \"$1 $2\" in\n  \"session list\") cat \"$here/herdr-sessions.json\" 2>/dev/null || echo '{\"sessions\":[]}' ;;\n  \"api snapshot\") cat \"$here/herdr-snapshot.json\" 2>/dev/null || echo '{}' ;;\n  *) echo '[]' ;;\nesac\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&standin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Stores { root }
     }
 

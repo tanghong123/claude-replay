@@ -33463,19 +33463,14 @@ fn a_resume_that_fails_as_it_starts_tells_the_page_why() {
     let (mode, argv) = (base.join("mode"), base.join("argv"));
     std::fs::write(&mode, "fail").unwrap();
     let fake = bin.join("claude");
-    std::fs::write(
+    harness::write_script(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{argv}'\nif [ \"$(cat '{mode}')\" = fail ]; then printf 'No conversation found with session ID: %s\\n' \"$2\" >&2; exit 1; fi\nsleep 4\n",
             argv = argv.display(),
             mode = mode.display()
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let path = format!(
         "{}:{}",
         bin.display(),

@@ -40,25 +40,39 @@ impl Drop for Reap {
     }
 }
 
+/// An executable at `path`, `body` its text, for a test to run (#s1287). A `cp` child writes
+/// the file, never this process: on Linux a file that any process holds open for writing
+/// refuses to run, and a test that starts a child while another test writes hands that child
+/// a copy of the descriptor (#s241). `tests/written_scripts.rs` holds every test to it.
+fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, body).unwrap();
+    let copied = std::process::Command::new("cp")
+        .arg(&draft)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(copied.success(), "cp to {}", path.display());
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// The programs a regression could make the monitor run on this machine: the file manager (a
 /// reveal), and an agent or a terminal it could type into (a send or a resume). Each is a stub
 /// first on the monitor's PATH that writes its name and arguments to `calls` and does nothing.
 const STUBBED: [&str; 6] = ["open", "xdg-open", "claude", "codex", "tmux", "herdr"];
 
 fn stubs(dir: &Path, calls: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
     for name in STUBBED {
-        let stub = dir.join(name);
-        std::fs::write(
-            &stub,
-            format!(
+        write_script(
+            &dir.join(name),
+            &format!(
                 "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexit 1\n",
                 calls.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
 }
 

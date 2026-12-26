@@ -475,19 +475,13 @@ mod tests {
         )
         .unwrap();
         let stand_in = base.join("taskq");
-        std::fs::write(
+        write_script(
             &stand_in,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in 'history --shared') cat '{}' ;; esac\n",
                 shared.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
 
         let call = |id: &str, ts: &str, cmd: &str| {
             serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": sid,
@@ -581,22 +575,16 @@ mod tests {
         )
         .unwrap();
         let stand_in = base.join("taskq");
-        std::fs::write(
+        write_script(
             &stand_in,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in 'history --shared') echo x >> '{}'; \
                  [ -f '{}' ] && exit 1; cat '{}' ;; esac\n",
                 count.display(),
                 fail.display(),
                 records.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let hour = Duration::from_secs(3600);
         let transcript = base.join(format!("{sid}.jsonl"));
         let read = |lost: usize, keep: Duration| {
@@ -646,20 +634,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// An executable at `path`, `body` its text, for a test to run (#s1287). A `cp` child writes
+    /// the file, never this process: on Linux a file that any process holds open for writing
+    /// refuses to run, and a test that starts a child while another test writes hands that child
+    /// a copy of the descriptor (#s241). `tests/written_scripts.rs` holds every test to it.
+    fn write_script(path: &Path, body: &str) {
+        let draft = path.with_extension("draft");
+        std::fs::write(&draft, body).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg(&draft)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(copied.success(), "cp to {}", path.display());
+        std::fs::remove_file(&draft).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     /// A stand-in `taskq` at `base/taskq`: `body` runs for a `--shared` history, and any other
     /// call prints nothing.
     fn stand_in(base: &Path, body: &str) -> PathBuf {
         let path = base.join("taskq");
-        std::fs::write(
+        write_script(
             &path,
-            format!("#!/bin/sh\ncase \"$1 $2\" in 'history --shared') {body} ;; esac\n"),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+            &format!("#!/bin/sh\ncase \"$1 $2\" in 'history --shared') {body} ;; esac\n"),
+        );
         path
     }
 
@@ -1216,22 +1219,16 @@ mod tests {
         )
         .unwrap();
         let taskq = base.join("taskq");
-        std::fs::write(
+        write_script(
             &taskq,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; cat '{}' ;; \
                  'history --shared') cat '{}' ;; esac\n",
                 count.display(),
                 listing.display(),
                 history.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let reads = || {
             std::fs::read_to_string(&count)
                 .unwrap_or_default()
@@ -1364,22 +1361,16 @@ mod tests {
         )
         .unwrap();
         let taskq = base.join("taskq");
-        std::fs::write(
+        write_script(
             &taskq,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; \
                  [ -f '{}' ] && {{ echo 'not a listing'; exit 1; }}; cat '{}' ;; esac\n",
                 count.display(),
                 fail.display(),
                 listing.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let reads = || {
             std::fs::read_to_string(&count)
                 .unwrap_or_default()
@@ -1495,19 +1486,13 @@ mod tests {
         )
         .unwrap();
         let taskq = base.join("taskq");
-        std::fs::write(
+        write_script(
             &taskq,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') cat '{}' ;; esac\n",
                 listing.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let l = Lines {
             sid: &sid,
             cwd: &repo,
