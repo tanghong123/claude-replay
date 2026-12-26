@@ -155,7 +155,7 @@ Rules the old system's failures dictate:
   check bound every hang: a tool that runs for an hour stays busy (its child is alive —
   correct, the old `waiting_stale` false-positive); a tool whose process DIED goes idle
   with `exited mid-work`. Where neither check can be made (#s1282), rule 2c's ten quiet minutes
-  bound it, so there a tool that runs for an hour without writing a line reads as over.
+  bound it, so there a tool that runs for an hour without writing a line reads as `quiet` (#s1286).
 - **Quiet ≠ done** (#82): rule 4's growth window never demotes past rules 5's pending
   accounting — a silent `cargo build` is busy via its live child even when the tree is
   untouched for ten minutes.
