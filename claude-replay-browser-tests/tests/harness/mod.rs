@@ -1641,6 +1641,21 @@ impl Stores {
         path
     }
 
+    /// An Antigravity conversation `id`, a UUID, under `antigravity/brain/<id>/` (the store
+    /// `ANTIGRAVITY_CLI_HOME` points at). Every transcript there has one file name, so the folder is
+    /// what names the session.
+    pub fn antigravity_session(&self, id: &str, jsonl: &str) -> PathBuf {
+        let logs = self
+            .root
+            .join("antigravity/brain")
+            .join(id)
+            .join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript_full.jsonl");
+        std::fs::write(&path, jsonl).unwrap();
+        path
+    }
+
     /// A sub-agent transcript of `parent_sid`: `<slug>/<sid>/subagents/agent-<agent>.jsonl`.
     /// Lineage is the PATH alone (the adapter reads no file to know the parent).
     pub fn claude_child(&self, parent_sid: &str, agent: &str, jsonl: &str) -> PathBuf {
