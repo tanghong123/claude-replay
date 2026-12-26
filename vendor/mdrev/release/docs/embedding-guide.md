@@ -6,10 +6,11 @@ mdrev renders a Markdown document as a **redline** between two revisions — ins
 
 You will serve some static files, add one script to a page, implement six small JSON routes — a handful more if you want the rail, the switcher and the tree — and call one command-line program from the routes that write notes. Nothing of mdrev listens on your machine. The design behind these choices, and its measurements, is in [embedding.md](embedding.md); the exact route specification is [contract.md](contract.md). This guide walks the work in order.
 
+
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.101/
+mdrev-embed-1.1.104/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -180,14 +181,14 @@ $(brew --prefix mdrev)/bin/mdrev-v2
 
 `brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current. The commands run on the node the application carries (Node 24, built for the Mac's CPU), never on Homebrew's or one from `PATH`.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.101`, with three tarballs: `mdrev-1.1.101-macos-arm64.tar.gz` and `mdrev-1.1.101-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.101.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.104`, with three tarballs: `mdrev-1.1.104-macos-arm64.tar.gz` and `mdrev-1.1.104-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.104.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.101/mdrev-embed-1.1.101.tar.gz
-tar xzf mdrev-embed-1.1.101.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.101
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.104/mdrev-embed-1.1.104.tar.gz
+tar xzf mdrev-embed-1.1.104.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.104
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.101/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.104/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -196,8 +197,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.101/mdrev-cli` —
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.101.tar.gz
-cd mdrev-embed-1.1.101
+tar xzf mdrev-embed-1.1.104.tar.gz
+cd mdrev-embed-1.1.104
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…
@@ -336,6 +337,7 @@ The options, all of them:
 | `hash` | a heading fragment to reveal once the initial document renders; accepts a leading `#` and percent-encoded headings | none |
 | `onOpenOther(root, path, cap)` | the reader picked a document from somewhere else — a recents row, a tree leaf, a link out of this collection. `root` is your own opaque name for the collection, handed back exactly as `/recents` or `/tree` gave it, and `cap` is the capability that row carried, if you minted one. Answer it with `mounted.open(path, undefined, {cap})` when the collection is the one already mounted and `mounted.open(path, undefined, {root, cap})` when it is not — **pass the `cap` either way**: a capability is minted for a (collection, path) pair, so the one that opens a sibling is not the one the mount was given, and a move inside a collection that drops it leaves the viewer asking with the wrong capability or none — **not** by navigating the page: a reload costs the reader everything the viewer was holding, the file tree's open branches included. Left out, the viewer has nowhere to send the click | — |
 | `onOpenPage(page)` | go to a page **you** named: a branch from your optional `/branches`, or a note drawn on another branch from `/notes-elsewhere` (contract.md). The viewer hands back `page` exactly as you gave it and never navigates itself. Left out, the Branch section and those notes are not offered | — |
+| `onSignIn()` | take the reader to sign in again, and back to this page: called when they press **Sign in** on the card that says their sign-in has ended, so the document cannot be edited (contract.md, `edit-offer`). Left out, that card offers to reload the page instead | — |
 | `fileRail` | show the rail beside the document — the files a range touched, and your `/tree` of everything else. Needs `/changed`, and `/tree` or `/documents`, or it has nothing to list. It gives way to the document: where your mount cannot keep a 600px reading column beside it (and beside a pinned outline), the rail is not drawn, and it returns as the reader left it when the mount is wide enough | `false` |
 | `toolbar` | for a **plain reader** — a host serving `/text` and `/asset` and no more: `'none'` shows no toolbar at all (the keys still work), `'collapsible'` opens one on demand, `'always'` is today's. Honoured only while neither history nor notes is in play: the moment your host offers `/revisions` in a checkout or `/annotations`, the toolbar is present and its controls are not yours to hide — the range picker is what review *is*, the notes control what annotation *is* | `'always'` |
 | `controls` | which of a plain reader's controls are on the toolbar: `{outline, display, wrap, column, print, fullscreen, source}`, each `true`/`false`, absent meaning on. A hidden control is gone, not greyed. `source` brings its neighbour along: the Copy original button, which copies the whole Markdown at the version on screen, shows and hides with it. Same rule as `toolbar`: a plain reader only | all on |
@@ -421,7 +423,7 @@ reads that edge as 0. And drop your own padding on the edges you hand over, or
 the viewer steps in twice. On paper the edges are 0.
 
 **The note bar on a touch screen.** With a mouse, the bar that offers a note
-on selected words (✎ # ⧉) stands beside them. On a touch screen — a tablet's
+on selected words (a pen, their source, a quote) stands beside them. On a touch screen — a tablet's
 as well as a phone's, wherever `(pointer: coarse)` holds — the system opens
 its own menu there (Copy, Look Up, Translate) and takes the tap, so while words
 are selected the bar stands at one spot in the lower right instead: on the row
@@ -443,7 +445,7 @@ isolates the mount for the duration so your application does not come out on
 the paper with the document. Pass `onPrint` and none of that happens: you print,
 and you decide what belongs on the sheet.
 
-**Keyboard.** The viewer's shortcuts (`a` annotate, `n`/`p` next and previous change, `j`/`k` next and previous open note, `[` `]` widen a redline's range, `Escape`) act only while the reader is engaged with the mount — a click or focus inside it — so they do not collide with yours. Some browser keys are taken too. While the reader is engaged with the mount, ⌘A / Ctrl+A is taken from your page and selects the document alone, not your page around it. Outside the mount and in any text field the key stays the browser's; while the viewer's own modal (its key list, an enlarged picture) is open, it selects nothing. ⌘F / Ctrl+F, while the reader is engaged with the mount, opens the viewer's own find instead of the browser's, which cannot see text the viewer has folded away; pressed again it brings the cursor back to that box, and pressed in the box's field it closes it. Outside the mount it stays the browser's, and so does Ctrl+F in a text field on a Mac, where it moves the cursor, and ⌘F / Ctrl+F in the field that names a new branch, which keeps every key but `Escape` to itself; while the viewer's own modal is open, it does nothing. And the zoom keys: while the reader is engaged with the mount, ⌘= / ⌘+, ⌘− and ⌘0 (or Ctrl with the same keys) size the document's text a step larger, a step smaller or back to its default, instead of zooming your page, in a note being written and in the find box as well; outside the mount they stay the browser's, and so do they in the field that names a new branch, which keeps every key but `Escape` to itself. The viewer's own modal also quiets the letter shortcuts: while the key list, an enlarged picture or the notice that a document is no longer available is open, `n`, `j`, `[` and the rest do nothing, so a letter pressed then does not move the document behind it. `Escape`, which closes it, still acts, and the other ⌘ / Ctrl keys are not held back by this. And in the source view, a copy of the selection ⌘A made writes the document's newer text as a file, without the line numbers, change markers or removed lines the pane draws; the copy listener is on your page's `document`, but it acts only on that selection, so every other copy on your page is the browser's.
+**Keyboard.** The viewer's shortcuts (`a` annotate, `n`/`p` next and previous change, `j`/`k` next and previous note, `[` `]` widen a redline's range, `Escape`) act only while the reader is engaged with the mount — a click or focus inside it — so they do not collide with yours. Some browser keys are taken too. While the reader is engaged with the mount, ⌘A / Ctrl+A is taken from your page and selects the document alone, not your page around it. Outside the mount and in any text field the key stays the browser's; while the viewer's own modal (its key list, an enlarged picture) is open, it selects nothing. ⌘F / Ctrl+F, while the reader is engaged with the mount, opens the viewer's own find instead of the browser's, which cannot see text the viewer has folded away; pressed again it brings the cursor back to that box, and pressed in the box's field it closes it. Outside the mount it stays the browser's, and so does Ctrl+F in a text field on a Mac, where it moves the cursor, and ⌘F / Ctrl+F in the field that names a new branch, which keeps every key but `Escape` to itself; while the viewer's own modal is open, it does nothing. And the zoom keys: while the reader is engaged with the mount, ⌘= / ⌘+, ⌘− and ⌘0 (or Ctrl with the same keys) size the document's text a step larger, a step smaller or back to its default, instead of zooming your page, in a note being written and in the find box as well; outside the mount they stay the browser's, and so do they in the field that names a new branch, which keeps every key but `Escape` to itself. The viewer's own modal also quiets the letter shortcuts: while the key list, an enlarged picture or the notice that a document is no longer available is open, `n`, `j`, `[` and the rest do nothing, so a letter pressed then does not move the document behind it. `Escape`, which closes it, still acts, and the other ⌘ / Ctrl keys are not held back by this. And in the source view, a copy of the selection ⌘A made writes the document's newer text as a file, without the line numbers, change markers or removed lines the pane draws; the copy listener is on your page's `document`, but it acts only on that selection, so every other copy on your page is the browser's.
 
 **Pinch.** Over a diagram or an image the viewer takes the pinch gesture and sizes THAT PICTURE, rather than letting the browser zoom your whole page to inspect one flowchart. It is taken nowhere else: a pinch over the prose, your header or anything outside a picture is left alone, so pinching there zooms your page as it always does. The zoom keys are another matter; see Keyboard. (A pinch reaches a page as a `wheel` event with `ctrlKey`, which is also what ctrl+wheel sends from a mouse; both do the same thing here.)
 
@@ -459,6 +461,7 @@ and you decide what belongs on the sheet.
   --mdrev-ins-bg: …; --mdrev-ins-fg: …;   /* inserted text */
   --mdrev-del-bg: …; --mdrev-del-fg: …;   /* deleted text */
   --mdrev-mod-bg: …; --mdrev-mod-fg: …;   /* a changed block's bar */
+  --mdrev-mark-bg: …; --mdrev-mark-ink: …; /* words the author highlighted, ==like this==: ground, letters */
   --mdrev-shadow: …;
 }
 ```

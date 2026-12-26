@@ -308,7 +308,7 @@ The revisions that touched the document, **newest first**, as a JSON array:
 [{"rev": "e74f9c7…", "date": "2026-09-02T10:32:34-07:00", "author": "Hong Tang", "subject": "mdrev-bundle: a build script…", "path": "docs/embedding.md", "body": "dist-release/mdrev-bundle-<version>.tar.gz — …"}]
 ```
 
-`rev` is an opaque string to the viewer but **must be the git commit id** when the host wants its notes shared with the mdrev application, because a note records the revision it was taken on. `date` is ISO 8601. `body`, the full commit message, is optional and shows in the blame detail. An empty array means the document has no history; the viewer is then a reader with notes.
+`rev` is an opaque string to the viewer but **must be the git commit id** when the host wants its notes shared with the mdrev application, because a note records the revision it was taken on. `date` is ISO 8601 as a browser reads it: `2026-12-26T09:00:00Z`, or with the offset written `+08:00`. `body`, the full commit message, is optional and shows in the blame detail. An empty array means the document has no history; the viewer is then a reader with notes.
 
 `path` is the name the document had at that revision. A host that follows renames (docs/renames.md) lists the revisions of the *document* — under every name it has had — and its `/text` reads a revision under the name listed for it; `mdrev-cli revisions --path P` answers exactly this, and `mdrev-cli text --path P --rev R` reads a revision the same way. A host that lists the history of the *name* omits `path`, and its readers lose the history and the notes across a rename.
 
@@ -332,7 +332,7 @@ repository had just been committed drew a redline with nothing in it.)
 
 ### `GET {prefix}/asset?path=`
 
-A file the document refers to — an image, mostly — with its media type. The same root and the same refusal to leave it as `/text`. Send it with `X-Content-Type-Options: nosniff`, and every type but video and audio with `Content-Security-Policy: sandbox`: an SVG or HTML file opened in a tab of its own then runs no script as your origin, while an `<img>` draws it as before, and Chrome's PDF viewer still opens a PDF. Video and audio go without the sandbox, because the browser's player fetches the file again from a sandboxed tab as another site, and a `SameSite=Strict` session cookie does not go with it ([the developer guide, §8](embedding-guide.md#8-security)).
+A file the document refers to — an image, mostly — with its media type. The same root and the same refusal to leave it as `/text`. Send it with `X-Content-Type-Options: nosniff`, and every type but video and audio with `Content-Security-Policy: sandbox`: an SVG or HTML file opened in a tab of its own then runs no script as your origin, while an `<img>` draws it as before, and Chrome's PDF viewer still opens a PDF. A file you redirect to on another origin needs neither header, since nothing in it can run as yours. Video and audio go without the sandbox, because the browser's player fetches the file again from a sandboxed tab as another site, and a `SameSite=Strict` session cookie does not go with it ([the developer guide, §8](embedding-guide.md#8-security)).
 
 ### `GET {prefix}/annotations?path=`
 
@@ -556,7 +556,9 @@ The page asks `branches` again each time the revision picker or that dialog
 opens, so a branch made since the page opened is listed.
 `POST branch` with `{name}` makes a review branch from the newest revision of the branch on screen:
 `201 {branch, from, page}`, or `403 {error, git}` when the reader may not, with
-the git command that would. `{name, jobOnly: true}`, which Pair with agent sends,
+the git command that would. `page` opens at once, unless the host could not yet read
+the branch it made: the page then opens once it has. A host that can tell that the
+name is taken may answer `409 {error}`. `{name, jobOnly: true}`, which Pair with agent sends,
 asks the host to make it only through its own job, never the reader's token: a
 host with no job answers `403 {error, git}`. `GET notes-elsewhere` answers `{notes: [{id, body,
 status, effective: {branch, mark?}, page}]}`, the notes this page does not
@@ -615,6 +617,28 @@ viewer asks `stat` instead, as it always did: for the time it asks `stat` alone 
 then on. A host may leave it out; its readers whose blocker refuses `stat` then see
 no time beside the name, and Edit stays greyed where the host edits. mdrev's team
 service answers both from one handler (packages/service/src/host.ts).
+
+A host that edits and will not let this reader edit this document may say why, in one
+optional field of the same answer:
+
+```json
+{"mtimeMs": null, "noEdit": {"why": "no-write", "code": "https://code.example/team/handbook/blob/main/guides/setup.md"}}
+```
+
+`why` is one word per reason; the viewer has the sentence for each, in the reader's
+language, and shows Edit greyed, with a card that says it and offers a next step. The words
+it knows are `no-branch`, `not-a-file`, `too-large`, `file-format`, `no-email`, `no-write`,
+`service-no-write`, `rule`, `unreadable` and `write-unknown` (docs/service-editing.md §4.2
+says what each means); any other word reads as "cannot be edited right now". `unreadable` and
+`write-unknown` are for what may pass by itself: the viewer asks again, as it does after no
+answer. With `too-large`, an optional `limit` is the most the host edits, in bytes: the card names
+it, and without it says only that the document can be read here, so a host that sends none has
+nothing to change. Two addresses may go with a reason: `code`, the document's page on the code
+server, and `latest`, `{"branch", "page"}`, the same document on the branch everyone reads, as
+`/branches` names a page. A host that leaves `noEdit` out, or answers 404, gets what it always got: no
+Edit, and nothing said. Give no reason about anything the reader may not read: refuse that
+as every other route here does. A 403 at `edit-offer` is taken as this page no longer being
+allowed to ask, and the card offers to reload it.
 
 ### `POST {prefix}/forget` — optional
 
@@ -721,7 +745,7 @@ taken, `400` for one that is not a batch of page lines.
 
 ### `GET {prefix}/events?path=` — optional
 
-Live reload. Either a `text/event-stream` that sends an event named `change` when the document changes, or **204**, which tells the viewer to poll `/text` every few seconds while its tab is visible. Answer 204 unless you already have push. A stream is a promise that changes arrive — the viewer does not poll while it holds one — so a signal that can fail silently needs a backstop: `mdrev-v2`'s file watcher is backed by a look at the file every two seconds while a page is following it.
+Live reload. Either a `text/event-stream` that sends an event named `change` when the document changes, or **204**, which tells the viewer to poll `/text` every few seconds while its tab is visible. Answer 204 unless you already have push. Send the stream's headers at once: until they come the viewer neither hears of a change nor asks for one. A stream is a promise that changes arrive — the viewer does not poll while it holds one — so a signal that can fail silently needs a backstop: `mdrev-v2`'s file watcher is backed by a look at the file every two seconds while a page is following it.
 
 ### `GET {prefix}/review?path=` · `GET …/review/pair` · `POST …/review/pair/request` · `…/review/fetch` · `…/review/push` · `…/review/pair` · `…/review/read` · `…/review/subscribe` · `…/review/confirm` · `…/review/unsubscribe` · `GET …/review/subscribers` · `GET …/review/people` · `…/review/lookup` · `POST …/annotations/{id}/hide` — optional
 
@@ -795,6 +819,7 @@ One JSON object per note, the same on the wire and in the sidecar:
 - `whole: true` — a note on the whole document, from the conversation in the page's corner (#s1319): its anchor is the one empty anchor (`exact` `""`, offsets 0), it is placed beside no words and never orphaned. `session`, only on such a note, is the page's short id for one conversation (letters, digits, `-` and `_`, at most 64), which groups its notes. Both are optional, and a note without them reads as it always did.
 - `status` — `open`, `resolved`, `wontfix`. `resolvedBy.note` is what the closer said; `resolvedBy.commit` is the commit that answered it, which is where the reasoning lives.
 - An agent's words say so: a reply an agent wrote carries `agent: {name, host}` — which agent, on which computer — and so does a close (`resolvedBy.agent`); the viewer draws them as the agent's, "claude on aries-black, for Hong", never as the person's. A reopen with something to say is a reply with `event: "reopened"`. A reopen also moves the close it undoes into `replies`, so a later close never replaces it: a reply with `event: "resolved"` or `"wontfix"`, at the time of that close, its words in `body`, the commit it named in `commit`, and its `agent` and `device`; `resolvedBy` is only ever the close that stands (#s5811). A note reopened by an older mdrev still holds its close in `resolvedBy`, and closing it again moves that close into `replies` as `resolved`.
+- Words given with a reopen of a note that is open already are a plain reply, with no `event`; sent again, they are there once (#s6869).
 - Optional, and kept by every mdrev that rewrites a record it did not write: `ref`, the branch the note was filed on; `personal: true` on a note filed on a computer joined to a team's service, which syncs it with that service for its owner alone; `device`, the computer that filed it when that was not a signed-in browser — on a note, a reply, a close (`resolvedBy.device`) and an edit, stamped by the host that knows which computer sent it, never taken from the sender's word. A record keeps any field it does not know, whichever mdrev rewrites it.
 - `draft` on a reply: an agent's answer to a shared thread, written in service mode on the note that asked, for its person to share — `{id: "dft-…", kind: "reply" | "resolve" | "reopen" | "thread", re, commit, shared?}`: what it would be, the record it answers (none for a new thread at the note), the commit at HEAD when it was written, and, once shared, the record it became.
 - `saveId` — the page's name for the Save that filed the note (#s209), or the Send that wrote a reply (#s212), kept on a local or personal note or reply and, for a shared thread, only in the machine's outbox entry, never in the store. `retried: true` is in the answer to a create or a reply, never in the record: the Save had filed the note, or the Send written the reply, already, and nothing new was written — a note's changed words are applied as an edit, and a reply's changed words are another reply (#s212).
@@ -803,7 +828,7 @@ One JSON object per note, the same on the wire and in the sidecar:
 
 ## The sidecar, and whether it travels
 
-`<checkout>/.mdrev/annotations/<path-to-doc>.md.jsonl`, one record per line: append on create, rewrite on change. mdrev writes a self-ignoring `.mdrev/.gitignore` beside it because a local review is private; a host whose notes are meant to be shared with the mdrev application on other machines **deletes that marker and commits the sidecars** — that is the switch, and the marker says so. Two writers of one file at the same moment are the host's per-file lock; two clones are git's ordinary merge of a line-per-record file.
+`<checkout>/.mdrev/annotations/<path-to-doc>.md.jsonl`, one record per line: append on create, rewrite on change. mdrev writes a self-ignoring `.mdrev/.gitignore` beside it because a local review is private; a host whose notes are meant to be shared with the mdrev application on other machines **deletes that marker and commits the sidecars** — that is the switch, and the marker says so. Two changes to one document's notes at the same moment take turns: every mdrev-cli command that changes notes holds `<sidecar>.lock` beside the file from its read to its write, for milliseconds, so a host that writes through mdrev-cli needs no lock of its own; one it has does no harm. What the lock says is mdrev's own and may change. A host leaves it alone, and one that commits the sidecars keeps `*.lock` out of its commits. A program that writes the sidecar itself, or an mdrev from before this, is kept apart from nobody. Two clones are git's ordinary merge of a line-per-record file.
 
 **A rename, and which hosts follow it.** The sidecar sits at the name the document had when its notes were filed, and `git mv` leaves it there. A host that answers `GET {prefix}/annotations` by running `mdrev-cli notes list` follows for free: the CLI walks every record forward through the checkout's rename history and answers with the notes of the *document*, whatever it was called when each was filed (`docs/renames.md`). A host that reads the sidecar by path does not, and its readers lose their notes on a rename until it follows the history itself. mdrev's own two hosts follow. Not a conform check: the runner cannot rename a document in a host's checkout to find out.
 
