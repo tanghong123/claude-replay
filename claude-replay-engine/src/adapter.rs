@@ -288,6 +288,17 @@ pub struct SpawnRoster {
     pub members: Vec<crate::model::SubAgent>,
 }
 
+/// The files a session's background work writes to (#s1269): paths alone, whatever is in them. What
+/// [`TranscriptAdapter::background_work`] answers, for a reader that asks whether a session waiting
+/// on that work ([`TranscriptAdapter::tool_waits_on_background`]) still moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackgroundWork {
+    /// Its helpers' transcripts, whose dated records say when each last did something.
+    pub transcripts: Vec<std::path::PathBuf>,
+    /// What its background commands print into. Undated, so only their growth says something.
+    pub outputs: Vec<std::path::PathBuf>,
+}
+
 /// Insert each roster's members after the block that launched it.
 ///
 /// The launching block stays: a workflow call is a real tool call and reads as one. Its members
@@ -378,9 +389,17 @@ pub trait TranscriptAdapter: Sync {
     /// agent never needs a carve-out in Claude's sniff to be detected correctly.
     fn sniff(&self, head: &Value) -> SniffClaim;
 
-    /// Project directory from store metadata held outside the transcript.
+    /// Project directory from store metadata held outside the transcript. An adapter that has one
+    /// says so in [`folder_beside_transcript`](Self::folder_beside_transcript) too.
     fn project_dir(&self, _path: &Path) -> Option<PathBuf> {
         None
+    }
+
+    /// Whether this agent keeps a session's folder beside the transcript, never in it: true for an
+    /// adapter with a [`project_dir`](Self::project_dir) of its own. It asks nothing of a file, so
+    /// it also answers for a session whose transcript is gone, or on another machine (#s1241).
+    fn folder_beside_transcript(&self) -> bool {
+        false
     }
 
     /// Whether a transcript can replace or delete earlier records. The live follower verifies
@@ -426,6 +445,12 @@ pub trait TranscriptAdapter: Sync {
     /// with a live process. Default: nothing, no I/O.
     fn client_wait(&self, _path: &Path) -> Option<crate::state::ClientWait> {
         None
+    }
+    /// The files the background work of the session at `path` writes to (#s1269) — see
+    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, so it
+    /// lists folders and opens no file. Default: nothing, no I/O.
+    fn background_work(&self, _path: &Path) -> BackgroundWork {
+        BackgroundWork::default()
     }
     /// The session the conversation at `path` was moved to, when the transcript ENDS by saying
     /// so (#s294) — see [`Continuation`]. A conversation record after the move means the old
@@ -559,6 +584,12 @@ pub trait TranscriptAdapter: Sync {
     /// opt in as they gain equivalents.
     fn tool_is_interactive(&self, _name: &str) -> bool {
         false
+    }
+    /// The question a call of this tool puts to the person (#s1231): its first question's text, so a
+    /// row that waits on an answer can say to what. `None` for a call that asks none, and for an
+    /// agent whose question call hasn't been read: the row then says only that it waits.
+    fn tool_question(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
     }
     /// Whether a tool of this `name` only waits for the session's OWN background work to
     /// report (#s1222): Claude Code's `Yield`. Nobody has to act on such a call, and it starts

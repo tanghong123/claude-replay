@@ -48,7 +48,8 @@ the outline (290px), each shown where it fits beside the parts before it, the re
 session and the pane by the share the pane's drag sets (`am-demo-pane-share`, equal until dragged).
 `pane-layout.js` decides it: `arrangeView` for the view from its own box (its rules read the `pl-*`
 classes it sets), `arrangeApp` for the app's list from the window (`#app.app-drawer`, the rail, or
-the list at a width; the app's phone rules read `app-drawer` and the view's `pl-phone`); the app lays
+the list at a width; the app's phone rules read `app-drawer` and `view-phone`,
+the view's `pl-phone` said again on the page's root, #s1245); the app lays
 its list out again at every change of the root's width, also one no `resize` announces (#s593:
 Safari's page zoom on an iPad fires none), and reads a short screen from the phone query's own
 `max-height:500px`, never `innerHeight`, which the iOS app's web view reported 60 to 90 ms late as the
@@ -135,8 +136,26 @@ from about 560px up, even at 1000px (the coordinator's call on #s1107's review: 
 head's height are right, so it stays). A narrow view
 (620px or less) hides it with the pill and the time it qualifies. The classic page does the same
 with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
-0px with the sandbox mark alone, and the note no longer shows beside it. Cases:
-`*_gives_a_command_room_before_a_wait_note` in `scenarios.rs`.
+0px with the sandbox mark alone, and the note no longer shows beside it. A phone held sideways beside
+the open pane hides it too (#s1238), as a head with a badge column gives the pill its whole width, and
+beside a name of 17 characters or more the pill ended past the row. Where the note is hidden the row is
+laid out as one that did not wait. A row that shows its target in full keeps the note, on the badges'
+own line, and there the pill gives way as in a row without a badge. A call with another badge had its
+state past the row there too, with any name (#s1239: "outside the sandbox" is 130px). Such a head is a
+flex row there, whose parts give way in turn, by shares far apart: the command, down to nothing; the
+state, down to its failure's word; then the badge, which ends in an ellipsis. A long badge beside a
+change's counts goes under them where the command would be cut. A row with room for all of them is drawn
+as the grid drew it. A send with Open all has no column for the note at any width: it is drawn as one
+that did not wait, and the state's hover says it. A rule here that has a `:has()` ends in a class, never
+in a bare `span`: any text that changed then restyled every span of the page (`ui_contract.mjs` looks for
+that shape, and `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it). Cases:
+`*_gives_a_command_room_before_a_wait_note`, `app_shell_a_folded_rows_pill_covers_none_of_its_title`,
+`app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane` and, for a send with Open all (#s1252),
+`app_shell_a_send_of_several_files_gives_its_full_target_a_row` in `scenarios.rs`.
+Rows nest, so a rule about one row's own head is written with `>`: the demo's rule that hides a Thinking row's word
+("reasoning") was a descendant one, and hid how every row inside it had ended (#s1262). A call makes its run an
+Activity one, so what a Thinking run holds is the ends of background commands and tasks' notices
+(`app_shell_a_row_in_a_thinking_run_says_how_it_ended`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
@@ -168,3 +187,9 @@ native app's) is offered only once the owner rules on it.
 `claude-monitor/tests/ui_contract.mjs` holds the frontend contract that only JS can answer.
 It runs from `cargo test` (via `tests/ui_contract.rs`, which SKIPS when node is missing) and as
 its own mandatory CI step.
+
+**A file of the page names neither the owner nor a machine or an agent of theirs**, in a comment either: write
+"the owner". The kit ships these files as they are written, and the Mac app's public build is searched
+for people's and machines' names before it goes out (agent-monitor-app #s388), so one such comment
+stops it. `no_file_of_the_page_names_the_owner_or_a_machine` (`ui.rs`) holds it; the words stay as
+they are everywhere else in the repository.

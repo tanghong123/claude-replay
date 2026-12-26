@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the working tree, dump the fixed set, diff against $SC_GATE_DIR/BASE.
-# Prints BYTE-IDENTICAL: PASS/FAIL.
+# Prints BYTE-IDENTICAL: PASS/FAIL, and exits 0 on PASS alone.
 #
 # HTML outputs embed the producing build's version (#55: the topbar brand + the meta
 # record's "version" field), which would churn every release — those two tight patterns
@@ -80,4 +80,9 @@ for d in "$GATE_DIR"/BASE/*.bundle; do
     cmp_norm "$d/$rel" "$OUT/$b/$rel" || { echo "DIFF bundle: $b/$rel"; FAIL=1; }
   done < <(cd "$d" && find . -type f | sort)
 done
-[ $FAIL -eq 0 ] && echo "BYTE-IDENTICAL: PASS" || echo "BYTE-IDENTICAL: FAIL"
+# The status says it too (#s1258): `a && gate.sh` must stop on a FAIL.
+if [ "$FAIL" -ne 0 ]; then
+  echo "BYTE-IDENTICAL: FAIL"
+  exit 1
+fi
+echo "BYTE-IDENTICAL: PASS"

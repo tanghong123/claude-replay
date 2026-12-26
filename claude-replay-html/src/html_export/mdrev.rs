@@ -442,8 +442,9 @@ fn bundle_file(rel: Option<&Release>, rest: &str) -> HttpResponse {
     r
 }
 
-/// What the bundle is made of (measured on 1.1.12: js, css, woff2, woff, ttf). The favicon's SVG
-/// is not among them: nothing inside a mount asks for it, and an SVG is a script host.
+/// What the bundle is made of (measured on 1.1.12: js, css, woff2, woff, ttf; and since 1.1.101 the
+/// licence notices, a txt its first line points at). The favicon's SVG is not among them: nothing
+/// inside a mount asks for it, and an SVG is a script host.
 fn bundle_type(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -453,6 +454,7 @@ fn bundle_type(ext: &str) -> Option<&'static str> {
         "ttf" => "font/ttf",
         "json" => "application/json",
         "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
         _ => return None,
     })
 }
@@ -601,7 +603,7 @@ fn held_route(req: &Request, route: &str, held: &Mutex<Held>) -> HttpResponse {
             None => HttpResponse::not_found("no longer held"),
         },
         ("GET", "revisions") | ("GET", "annotations") => HttpResponse::json("[]".to_string()),
-        ("GET", "stat") => HttpResponse::json(r#"{"mtimeMs":null}"#.to_string()),
+        ("GET", "stat" | "edit-offer") => HttpResponse::json(r#"{"mtimeMs":null}"#.to_string()),
         (_, r) if r.starts_with("annotations") => {
             HttpResponse::forbidden("a document from a transcript takes no notes")
         }
@@ -793,7 +795,7 @@ fn local_route(
         ("GET", "revisions") => revisions(rel, &d),
         ("GET", "asset") => asset(&d),
         ("GET", "snapshot") => snapshot(rel, &d, req, viewer),
-        ("GET", "stat") => stat(&d),
+        ("GET", "stat" | "edit-offer") => stat(&d),
         ("GET", "annotations") => notes_list(rel, &d, viewer),
         ("POST", "annotations") => notes_add(rel, &d, req, viewer),
         (_, r) if r.starts_with("annotations/") => {
@@ -1158,6 +1160,9 @@ fn list_records(
     }
 }
 
+/// `GET stat`, and `GET edit-offer`, which is the same answer under a name a content blocker lets
+/// through (#s1251). The viewer asks that one first since 1.1.101, and where it was not served each
+/// document opened logged a 404. Neither offers editing: the pane reads.
 fn stat(d: &Doc) -> HttpResponse {
     let ms = std::fs::metadata(&d.real)
         .and_then(|m| m.modified())
@@ -1817,6 +1822,7 @@ mod tests {
     /// A bundle as a binary carries one: both entries, a lazy chunk, and an SVG the route must
     /// refuse — sorted by path, as the kit's build writes it.
     static TEST_BUNDLE: &[(&str, &[u8])] = &[
+        ("THIRD-PARTY-NOTICES.txt", b"MIT"),
         ("chunks/c-1a2b.js", b"export {};"),
         ("favicon.svg", b"<svg/>"),
         ("mdrev.css", b".mdrev-host{}"),
@@ -2105,6 +2111,11 @@ esac
         assert_eq!(
             bundle_file(Some(&rel), "9.9.9/mdrev.css").content_type,
             "text/css; charset=utf-8"
+        );
+        let notices = bundle_file(Some(&rel), "9.9.9/THIRD-PARTY-NOTICES.txt");
+        assert_eq!(
+            (notices.code, notices.content_type),
+            ("200 OK", "text/plain; charset=utf-8")
         );
         for refused in [
             "9.9.8/mdrev.js",    // another version: a page from before the pin moved
@@ -2411,7 +2422,12 @@ esac
             "held text carries its tag too (#s832): {:?}",
             text.headers
         );
-        for (route, want) in [("revisions", "[]"), ("annotations", "[]")] {
+        for (route, want) in [
+            ("revisions", "[]"),
+            ("annotations", "[]"),
+            ("stat", r#"{"mtimeMs":null}"#),
+            ("edit-offer", r#"{"mtimeMs":null}"#),
+        ] {
             assert_eq!(
                 call(&f, &held, route, &req("GET", &q, b"", false)).body,
                 want.as_bytes()
@@ -3047,6 +3063,26 @@ esac
             calls(&f).contains(&format!("--root {}", f.repo.display())),
             "every call names the collection, as mdrev-v2 does"
         );
+
+        // #s1251: the time, under both of its names, behind the same guards.
+        let badly_stamped = format!("{}&cap={}", &q[..q.find("&cap=").unwrap()], "0".repeat(64));
+        for route in ["stat", "edit-offer"] {
+            let r = call(&f, &held, route, &req("GET", &q, b"", true));
+            let v: Value = serde_json::from_slice(&r.body).unwrap();
+            assert_eq!(r.code, "200 OK", "{route}");
+            assert!(v["mtimeMs"].is_u64(), "{route}: {v}");
+            assert_eq!(v.as_object().unwrap().len(), 1, "{route} offers no editing");
+            let codes = [
+                call(&f, &held, route, &req("GET", &q, b"", false)).code,
+                call(&f, &held, route, &req("GET", &badly_stamped, b"", true)).code,
+                call(&f, &held, route, &req("POST", &q, b"{}", true)).code,
+            ];
+            assert_eq!(
+                codes,
+                ["401 Unauthorized", "403 Forbidden", "404 Not Found"],
+                "{route}"
+            );
+        }
 
         // The guards, each on its own.
         assert_eq!(

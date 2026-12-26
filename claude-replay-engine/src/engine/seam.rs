@@ -36,7 +36,8 @@ pub use crate::adapter::adopt_spawn_ids;
 /// by Claude's walk, must be folded by the family's own decoder).
 pub use crate::adapter::TranscriptAdapter;
 pub use crate::adapter::{
-    Continuation, LinePreprocessor, PreprocessedLine, SpawnLink, SpawnRoster, StatusLineHook,
+    BackgroundWork, Continuation, LinePreprocessor, PreprocessedLine, SpawnLink, SpawnRoster,
+    StatusLineHook,
 };
 pub use crate::discover::{
     ancestors_below, cache_home, home_dir, Candidate, CardMemo, CardOutcome, SessionCard,

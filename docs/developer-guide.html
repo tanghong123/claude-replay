@@ -364,9 +364,12 @@ println!(<span class="c">"{} blocks · {} turns · {}"</span>,
 }</pre>
     <p>(<code>SessionKey</code> also carries <code>hidden_by</code>, so a dashboard and the
       session monitor can honor the same user hide-list;
-      <code>discover::repo_root</code>/<code>project_path</code> are the shared repo-root walk
-      when you need the path facts individually; <code>subagent_source(s)</code> resolves a
-      spawn's child transcript when you hold ids rather than sweeping.)</p>
+      <code>discover::repo_root_for</code>/<code>project_path_for</code> are the shared
+      repo-root walk when you need the path facts individually, by agent, since not every
+      agent's transcript names its folder; <code>folder_beside_transcript</code> says which
+      agents those are, by agent alone, when you have no transcript to look at;
+      <code>subagent_source(s)</code> resolves a spawn's child transcript when you hold ids
+      rather than sweeping.)</p>
     <p><b>A cross-repo progress collector that cannot link Rust</b> — the same two halves as
       CLI JSON (the shell-out vocabulary). Discovery windows by mtime <em>before</em> any
       transcript is opened; content is the structured block stream:</p>

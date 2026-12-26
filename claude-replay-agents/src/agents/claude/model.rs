@@ -2613,8 +2613,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // denali over 3 days, about 1,370 of them: `{taskId, status, statusMessage, createdAt,
             // lastUpdatedAt, result: {content, isError}, roundLayout}`. `taskId` is the command's
             // (its `backgroundTaskId`, 6 of 6 checked). `status` is "completed" whatever the
-            // outcome, `statusMessage` "Exited with code N. Full output: <path>", `isError` exactly
-            // whether N is not 0, `content` one text block or none, `roundLayout` 2. The text is the
+            // outcome, `statusMessage` "Exited with code N. Full output: <path>", `isError` whether N
+            // is not 0, `content` one text block or none, `roundLayout` 2. #s1248: but `isError` is
+            // false on a non-zero N the client calls no failure, and the notice then says why:
+            // "completed (exit code 1: No matches found)", 2 of the 376 with a non-zero N on denali
+            // (2.1.356), both mid-turn; the other 374 are true and their notices give no phrase. Only
+            // the two together are known (`Delivery::is_of`). The text is the
             // output file's (1,285 of 1,318 equal, less its last line); a long one keeps its last
             // 12,000 or so characters behind a line saying so (32). Each task comes once, in one of
             // two carriers: this key, between turns, on about one in ten, and
@@ -2671,6 +2675,25 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // interrupted when the client did, a RENDER question for the owner; (2) in a sub-agent
             // it is silent whatever the system's reason was, and only a TaskStop was measured.
             INTERRUPTED_BY_SYSTEM,
+            // #s1265 (client 2.1.345): two strings side by side after `turnPosition`, on a prompt
+            // the person sent from the Claude desktop app (`entrypoint` "claude-desktop",
+            // `promptSource` "sdk", `turnOrigin` "human"). Measured 2026-12-24 on one machine: 1
+            // record (example 86aeb698), the only user record of its only transcript from the
+            // desktop app; no transcript of the terminal client there has either key, up to 2.1.358,
+            // nor has any on a second. `clientPlatform` is "desktop_app", which `entrypoint` already
+            // says; `turnAttributionKey` is the record's own `uuid`, not its `promptId`. As read in
+            // the 2.1.355 desktop bundle, not measured: the first is what the sending client calls
+            // itself, added by the server that takes the message in, with ios, android and
+            // web_claude_ai as its other examples. Known only in that shape
+            // (`client_platform_as_measured`, `turn_attribution_as_measured`). Unread. REVISIT: (1)
+            // `clientPlatform` with any other word, such as a prompt sent from a phone into a
+            // session on this machine, which `entrypoint` does not say: whether a prompt should say
+            // which app it came from is then a RENDER question for the owner, with counts and
+            // client version; (2) `turnAttributionKey` other than the record's own `uuid`: the
+            // client would count the record into another record's turn, which bears on what #362
+            // measured for `promptId`; (3) either key on a tool result or on another record type.
+            CLIENT_PLATFORM,
+            TURN_ATTRIBUTION_KEY,
             "sourceToolUseID",
             // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
             // body (`isMeta`, `turnCompanion` true, text opening "Base directory for this skill:"),
@@ -3471,6 +3494,8 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
+        CLIENT_PLATFORM => client_platform_as_measured(x, record),
+        TURN_ATTRIBUTION_KEY => turn_attribution_as_measured(x, record),
         ADVISOR_WARNING_DATE => advisor_date_as_measured(x, record),
         PLUGIN_ROW => plugin_row_as_measured(x, record),
         TASK_DELIVERY => record
@@ -3605,6 +3630,31 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
             text,
             Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
         )
+}
+
+/// Which app a prompt was sent from, in the sending client's own word (#s1265).
+const CLIENT_PLATFORM: &str = "clientPlatform";
+
+/// The record whose turn the client counts a prompt into (#s1265).
+const TURN_ATTRIBUTION_KEY: &str = "turnAttributionKey";
+
+/// Whether a record is a prompt the person sent: `turnOrigin` "human", which no tool result has.
+fn sent_by_the_person(record: &Value) -> bool {
+    record.get("turnOrigin").and_then(Value::as_str) == Some("human")
+}
+
+/// Whether a `clientPlatform` is as measured (#s1265, Claude Code 2.1.345): "desktop_app" on a
+/// prompt the person sent, where `entrypoint` says the same.
+fn client_platform_as_measured(x: &Value, record: &Value) -> bool {
+    x.as_str() == Some("desktop_app")
+        && record.get("entrypoint").and_then(Value::as_str) == Some("claude-desktop")
+        && sent_by_the_person(record)
+}
+
+/// Whether a `turnAttributionKey` is as measured (#s1265, Claude Code 2.1.345): the `uuid` of the
+/// record it is on, a prompt the person sent.
+fn turn_attribution_as_measured(x: &Value, record: &Value) -> bool {
+    x.is_string() && record.get("uuid") == Some(x) && sent_by_the_person(record)
 }
 
 /// What the client told the model when it refused a call (#s1185).
@@ -6372,6 +6422,16 @@ pub(crate) fn tool_is_interactive(name: &str) -> bool {
     matches!(name, "AskUserQuestion" | "ExitPlanMode")
 }
 
+/// The first question an `AskUserQuestion` puts to the reader (#s1231), as [`asked_from_input`]
+/// reads them.
+pub(crate) fn tool_question(name: &str, input: &Value) -> Option<String> {
+    asked_from_input(name, input)?
+        .questions
+        .into_iter()
+        .map(|q| q.question)
+        .find(|q| !q.trim().is_empty())
+}
+
 /// The tool that only waits for the session's own background work to report (#s1222, client
 /// 2.1.356).
 pub(crate) fn tool_waits_on_background(name: &str) -> bool {
@@ -6869,6 +6929,30 @@ pub fn subagent_file(session_path: &std::path::Path, agent_id: &str) -> Option<s
     let stem = session_path.file_stem()?.to_str()?;
     let sadir = session_path.parent()?.join(stem).join("subagents");
     child_file_in(&sadir, agent_id)
+}
+
+/// Every helper's transcript of the session at `session_path` (#s1269): its agents at any depth, in
+/// the one flat `subagents/` dir, then each workflow run's members. By name alone: no file is opened.
+pub(crate) fn helper_transcripts(session_path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Some(sadir) = subagents_dir(session_path) else {
+        return Vec::new();
+    };
+    let runs = std::fs::read_dir(sadir.join("workflows"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path());
+    std::iter::once(sadir)
+        .chain(runs)
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_str()
+                .is_some_and(|n| n.starts_with("agent-") && n.ends_with(".jsonl"))
+        })
+        .map(|e| e.path())
+        .collect()
 }
 
 /// `agent_id`'s transcript under the first of `sadirs` holding it.
@@ -11777,6 +11861,8 @@ fn yield_named(v: &Value) -> bool {
 struct Delivery<'a> {
     task: &'a str,
     exit_code: i32,
+    /// Whether the client calls it a failure (`isError`).
+    failed: bool,
     ran: Option<ToolDuration>,
     /// The file holding the whole output.
     path: &'a str,
@@ -11818,17 +11904,16 @@ impl<'a> Delivery<'a> {
             }
             _ => return None,
         };
-        (whole
-            && !path.is_empty()
-            && result["isError"] == (exit_code != 0)
-            && word("taskId").is_some_and(|id| !id.is_empty()))
-        .then_some(Delivery {
-            task: word("taskId")?,
-            exit_code,
-            ran: call_duration(Some(time("createdAt")?), Some(time("lastUpdatedAt")?)),
-            path,
-            text,
-        })
+        (whole && !path.is_empty() && word("taskId").is_some_and(|id| !id.is_empty())).then_some(
+            Delivery {
+                task: word("taskId")?,
+                exit_code,
+                failed: result["isError"].as_bool()?,
+                ran: call_duration(Some(time("createdAt")?), Some(time("lastUpdatedAt")?)),
+                path,
+                text,
+            },
+        )
     }
 
     /// The one beside a pickup's notices, where that record carries one as measured.
@@ -11836,9 +11921,15 @@ impl<'a> Delivery<'a> {
         Self::read(delivery_beside(v, user_record)?)
     }
 
-    /// Is `el` this command's notice? The two name the task the same way.
+    /// Is `el` this command's notice? The two name the task the same way, and agree on whether it
+    /// failed: any exit but 0 is a failure, unless the notice gives the client's phrase for that
+    /// exit (#s1248), which is the one thing that tells an exit it calls no failure from a flag
+    /// that means something nobody has looked at.
     fn is_of(&self, el: &str) -> bool {
-        !is_agent_notification(el) && tag_inner(el, "task-id").map(str::trim) == Some(self.task)
+        let named = tag_inner(el, "task-id").map(str::trim) == Some(self.task);
+        let excused =
+            || command_ended(el).is_some_and(|e| e.code == self.exit_code && e.phrase.is_some());
+        named && !is_agent_notification(el) && self.failed == (self.exit_code != 0 && !excused())
     }
 
     /// The end of a long output, which is what the client keeps of one, less the line of its own
@@ -11859,23 +11950,29 @@ impl<'a> Delivery<'a> {
     /// its own words and offers the file as a link.
     fn row(&self, el: &str, line: String, mid_turn: bool) -> Box<TaskDelivery> {
         let kept = self.kept_end();
-        let output = strip_ansi(kept.unwrap_or(self.text));
+        let printed = strip_ansi(kept.unwrap_or(self.text));
         // Where the notice gives another code than the delivery, neither is stated.
         let said = command_ended(el);
-        let agreed = said
-            .as_ref()
-            .is_none_or(|(_, code)| *code == self.exit_code);
+        let agreed = said.as_ref().is_none_or(|e| e.code == self.exit_code);
+        // #s1248: why a non-zero exit is not a failure opens the output, as on a foreground call's
+        // card (#s126, `interpreted_exit`): the head alone would show an exit 1 with no reason.
+        let phrase = said.as_ref().filter(|_| agreed).and_then(|e| {
+            let phrase = e.phrase.as_ref()?;
+            Some(format!("[exit {}: {phrase}]", e.code))
+        });
+        let printed = (!printed.trim().is_empty()).then(|| printed.into_owned());
+        let output: Vec<String> = phrase.into_iter().chain(printed).collect();
         Box::new(TaskDelivery {
             // A notice with more to say than its summary (an event) keeps its own line whole.
             description: said
                 .filter(|_| agreed && tag_inner(el, "event").is_none())
-                .map(|(description, _)| description),
+                .map(|e| e.description),
             line,
             execution: agreed.then_some(ToolExecution {
-                status: Some(if self.exit_code == 0 {
-                    ToolStatus::Completed
-                } else {
+                status: Some(if self.failed {
                     ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
                 }),
                 exit_code: Some(self.exit_code),
                 duration: self.ran,
@@ -11884,7 +11981,7 @@ impl<'a> Delivery<'a> {
                 stop_timing_unknown: false,
                 wait: None,
             }),
-            output: (!output.trim().is_empty()).then(|| output.into_owned()),
+            output: (!output.is_empty()).then(|| output.join("\n\n")),
             cut: kept.is_some(),
             full_output: kept.is_some().then(|| self.path.to_string()),
             mid_turn,
@@ -11902,26 +11999,52 @@ fn delivery_beside(v: &Value, user_record: bool) -> Option<&Value> {
     }
 }
 
-/// The description and the exit code a notice's summary gives of a background command's end, in
-/// the two wordings measured: `Background command "…" completed (exit code N)` and `Background
-/// command "…" failed with exit code N`. The description is put on one line and unescaped
-/// ([`decode_entities`]), since a command given none is described by its own text. `None` for any
-/// other wording.
-fn command_ended(el: &str) -> Option<(String, i32)> {
+/// What a notice's summary says of a background command's end.
+struct CommandEnd {
+    description: String,
+    code: i32,
+    /// The client's words for a non-zero exit it calls no failure (#s1248): "No matches found".
+    phrase: Option<String>,
+}
+
+/// What a notice's summary says of a background command's end, in the three wordings measured:
+/// `Background command "…" completed (exit code N)`, the same with `N: <phrase>` for an exit other
+/// than 0 (#s1248), and `Background command "…" failed with exit code N`. The description and the
+/// phrase are put on one line and unescaped ([`decode_entities`]), since a command given no
+/// description is described by its own text. Any phrase is taken, as a foreground call's is
+/// ([`interpreted_exit`]): the reader sees it. `None` for any other wording.
+fn command_ended(el: &str) -> Option<CommandEnd> {
     let said = tag_inner(el, "summary")?
         .trim()
         .strip_prefix("Background command \"")?;
-    let (description, code) = said
+    let one_line = |s: &str| {
+        let s = decode_entities(s);
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let (description, code, phrase) = match said
         .strip_suffix(')')
         .and_then(|s| s.rsplit_once("\" completed (exit code "))
-        .or_else(|| said.rsplit_once("\" failed with exit code "))?;
-    let description = decode_entities(description);
-    let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some((description, code.parse().ok()?)).filter(|(d, _)| !d.is_empty())
+    {
+        Some((description, how)) => match how.split_once(": ") {
+            Some((code, phrase)) => (description, code, Some(one_line(phrase))),
+            None => (description, how, None),
+        },
+        None => {
+            let (description, code) = said.rsplit_once("\" failed with exit code ")?;
+            (description, code, None)
+        }
+    };
+    let ended = CommandEnd {
+        description: one_line(description),
+        code: code.parse().ok()?,
+        phrase,
+    };
+    let explained = |phrase: &String| ended.code != 0 && !phrase.is_empty();
+    (!ended.description.is_empty() && ended.phrase.as_ref().is_none_or(explained)).then_some(ended)
 }
 
 /// Whether a record's `taskDelivery` is one this adapter reads: as measured, on a pickup of tasks'
-/// notices (`text`), beside the notice of the same command.
+/// notices (`text`), beside the notice of the same command, which agrees on whether it failed.
 fn delivery_reads(v: &Value, user_record: bool, text: &str) -> bool {
     is_task_pickup(v, user_record)
         && Delivery::beside(v, user_record)
@@ -11943,7 +12066,7 @@ fn delivery_drift(v: &Value, user_record: bool, text: &str) -> Option<&'static s
     let worded = notification_elements(text)
         .into_iter()
         .filter(|el| d.is_of(el))
-        .all(|el| command_ended(el).is_some_and(|(_, code)| code == d.exit_code));
+        .all(|el| command_ended(el).is_some_and(|e| e.code == d.exit_code));
     if !worded {
         Some("background_command_summary")
     } else if d.text.starts_with(LEFT_OUT) && d.kept_end().is_none() {
@@ -15602,6 +15725,131 @@ mod tests {
             assert_eq!(
                 row(&ended("b1", "count", 0), 4),
                 "end line Background command \"count\" completed (exit code 0), printed \"41\""
+            );
+        }
+
+        /// The notice and the delivery of a command whose exit the client calls no failure (#s1248).
+        fn excused(task: &str, code: i32, phrase: &str, text: &str) -> (String, Value) {
+            let mut given = delivery(task, code, text);
+            given["result"]["isError"] = false.into();
+            let how = format!("completed (exit code {code}: {phrase})");
+            let what = format!("Background command \"look for {task}\" {how}");
+            (told(task, &what), given)
+        }
+
+        /// #s1248: a search that finds nothing exits 1 and has not failed, which the client says in
+        /// two places: `isError` false, and its phrase for the exit in the notice. The row is
+        /// Completed with that exit, and the phrase opens what is folded under it, as on a
+        /// foreground call's card (#s126). In both carriers, in a main session and a sub-agent's,
+        /// whose lines in `--json` stay the notices' own.
+        #[test]
+        fn a_background_search_that_found_nothing_is_completed() {
+            let none = "No matches found";
+            let (el, given) = excused("b1", 1, none, "0 nests");
+            let (late, late_given) = excused("b2", 1, none, "");
+            let mut records = vec![asked("go", 0)];
+            records.extend(read("toolu_r1", 1));
+            records.push(pickup(&el, Some(given), None, 3));
+            records.push(said("Nothing there.", 4));
+            records.push(between(&late, Some(late_given), 5));
+            let row = "end look for b1, Completed 1 in 90s, printed \"[exit 1: No matches found]\\n\\n0 nests\"";
+            let last = "end look for b2, Completed 1 in 90s, printed \"[exit 1: No matches found]\", between turns";
+            let line = |k: &str| {
+                let how = "completed (exit code 1: No matches found)";
+                Value::from(format!("Background command \"look for {k}\" {how}"))
+            };
+            assert_eq!(
+                shape(&records, false),
+                [
+                    "UserText go".to_string(),
+                    format!("[Read | {row}]"),
+                    "AssistantText Nothing there.".to_string(),
+                    format!("{last}, stated {}", line("b2")),
+                ]
+            );
+            let side = shape(&records, true).join("\n");
+            for (row, k) in [(row, "b1"), (last, "b2")] {
+                let want = format!("{row}, stated {}", line(k));
+                assert!(side.contains(&want), "{want}\nin\n{side}");
+            }
+        }
+
+        /// The phrase is the client's, whatever it is: unescaped, on one line, above the end of an
+        /// output it cut. Beside a code of its own it also stands on an exit above 1.
+        #[test]
+        fn a_phrase_for_an_exit_is_drawn_as_the_client_words_it() {
+            let row = |code: i32, phrase: &str, text: &str| {
+                let (el, given) = excused("b1", code, phrase, text);
+                row_of(&el, Some(given), None)
+            };
+            assert_eq!(
+                row(2, "Files differ:\n a &lt; b (2)", "41"),
+                "end look for b1, Completed 2 in 90s, printed \"[exit 2: Files differ: a < b (2)]\\n\\n41\""
+            );
+            assert_eq!(
+                row(1, "No matches found", &format!("{LEFT_OUT}{FILE}]\nnest 41")),
+                format!("end look for b1, Completed 1 in 90s, printed \"[exit 1: No matches found]\\n\\nnest 41\", cut, whole in {FILE:?}")
+            );
+        }
+
+        /// The flag and the phrase are read only together. Either without the other, or beside
+        /// another exit, is a delivery nobody has looked at: the row is the notice's own line, and
+        /// the sweep reports it on both carriers.
+        #[test]
+        fn a_flag_and_a_phrase_that_disagree_are_news() {
+            let notice = |how: &str| told("b1", &format!("Background command \"look\" {how}"));
+            let given = |code: i32, failed: bool| {
+                let mut d = delivery("b1", code, "41");
+                d["result"]["isError"] = failed.into();
+                d
+            };
+            for (how, code, failed) in [
+                ("completed (exit code 1)", 1, false),
+                ("failed with exit code 1", 1, false),
+                ("failed with exit code 1: No matches found", 1, false),
+                ("completed (exit code 1: )", 1, false),
+                ("completed (exit code 1: No matches found)", 1, true),
+                ("completed (exit code 2: No matches found)", 1, false),
+                ("completed (exit code 0)", 0, true),
+            ] {
+                let (el, d) = (notice(how), given(code, failed));
+                let why = format!("{how}, isError {failed} on {code}");
+                let line = format!("Background command \"look\" {}", how.trim_end());
+                assert_eq!(
+                    row_of(&el, Some(d.clone()), None),
+                    format!("end line {line}"),
+                    "{why}"
+                );
+                let late = between(&el, Some(d.clone()), 5);
+                assert_eq!(
+                    unknown_record_keys(&late, "user", &[]),
+                    [TASK_DELIVERY],
+                    "{why}"
+                );
+                let mid = pickup(&el, Some(d), None, 5);
+                assert_eq!(
+                    delivery_drift(&mid, false, &el),
+                    Some("task_delivery"),
+                    "{why}"
+                );
+            }
+            // One whose delivery is read, beside a notice with another code or a phrase for exit 0.
+            for (how, code, failed) in [
+                ("completed (exit code 2: No matches found)", 1, true),
+                ("completed (exit code 0: No matches found)", 0, false),
+            ] {
+                let el = notice(how);
+                let mid = pickup(&el, Some(given(code, failed)), None, 5);
+                let found = delivery_drift(&mid, false, &el);
+                assert_eq!(found, Some("background_command_summary"), "{how}");
+            }
+            let (el, d) = excused("b1", 1, "No matches found", "");
+            let late = between(&el, Some(d.clone()), 5);
+            assert!(unknown_record_keys(&late, "user", &[]).is_empty());
+            assert_eq!(delivery_drift(&late, true, &el), None);
+            assert_eq!(
+                delivery_drift(&pickup(&el, Some(d), None, 5), false, &el),
+                None
             );
         }
 
@@ -25445,13 +25693,16 @@ mod tests {
         // `an_advisor_warnings_date_is_known_only_while_its_text_says_it` (#s1196, a warning's) and
         // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text), and
         // `a_task_delivery_is_known_only_as_measured` and
-        // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's).
+        // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's), and
+        // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
             TOOL_RESULT_FOR_CLAUDE,
             TOOL_REFUSAL,
             INTERRUPTED_BY_SYSTEM,
+            CLIENT_PLATFORM,
+            TURN_ATTRIBUTION_KEY,
             ADVISOR_WARNING_DATE,
             PLUGIN_ROW,
             TASK_DELIVERY,
@@ -26166,6 +26417,103 @@ mod tests {
             ["interruptedBySystem"],
             "a record that does not say whose transcript it is in"
         );
+    }
+
+    /// #s1265: `clientPlatform` and `turnAttributionKey` are known as client 2.1.345 was met writing
+    /// them, on a prompt sent from the desktop app, where each repeats what the record already says.
+    /// Each reports, and alone, once it says something else: a prompt sent from a phone or the web,
+    /// or one counted into another record's turn.
+    #[test]
+    fn a_desktop_prompts_two_keys_are_known_only_as_measured() {
+        let prompt = || {
+            serde_json::json!({"type": "user", "uuid": "u-1", "promptId": "p-1",
+                "entrypoint": "claude-desktop", "promptSource": "sdk", "turnOrigin": "human",
+                "origin": {"kind": "human"}, "clientPlatform": "desktop_app",
+                "turnAttributionKey": "u-1", "message": {"role": "user", "content": "Count the eggs."}})
+        };
+        assert_eq!(
+            unknown_record_keys(&prompt(), "user", &[]),
+            Vec::<&str>::new(),
+            "as measured"
+        );
+        let both = ["clientPlatform", "turnAttributionKey"];
+        for (key, value, reported, why) in [
+            (
+                "clientPlatform",
+                "ios".into(),
+                &both[..1],
+                "sent from a phone",
+            ),
+            (
+                "clientPlatform",
+                "web_claude_ai".into(),
+                &both[..1],
+                "sent from the web",
+            ),
+            ("clientPlatform", Value::Null, &both[..1], "no word"),
+            ("clientPlatform", true.into(), &both[..1], "not a string"),
+            (
+                "entrypoint",
+                "cli".into(),
+                &both[..1],
+                "in a terminal session",
+            ),
+            ("entrypoint", Value::Null, &both[..1], "no entrypoint"),
+            (
+                "turnAttributionKey",
+                "u-2".into(),
+                &both[1..],
+                "another record's turn",
+            ),
+            (
+                "turnAttributionKey",
+                "p-1".into(),
+                &both[1..],
+                "its prompt's id",
+            ),
+            ("turnAttributionKey", 1.into(), &both[1..], "not a string"),
+            ("uuid", Value::Null, &both[1..], "a record with no uuid"),
+            (
+                "turnOrigin",
+                "peer".into(),
+                &both[..],
+                "not the person's prompt",
+            ),
+        ] {
+            let mut record = prompt();
+            record[key] = value;
+            assert_eq!(unknown_record_keys(&record, "user", &[]), reported, "{why}");
+        }
+        // two keys that repeat each other without a string, and the pair on a tool result
+        let mut record = prompt();
+        record["uuid"] = Value::Null;
+        record["turnAttributionKey"] = Value::Null;
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both[1..],
+            "both null"
+        );
+        let mut record = prompt();
+        record.as_object_mut().unwrap().remove("uuid");
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both[1..],
+            "no uuid at all"
+        );
+        let mut record = prompt();
+        record.as_object_mut().unwrap().remove("turnOrigin");
+        record["toolUseResult"] = serde_json::json!({});
+        assert_eq!(
+            unknown_record_keys(&record, "user", &[]),
+            both,
+            "on a tool result"
+        );
+        for ty in ["assistant", "attachment", "system"] {
+            let record = serde_json::json!({"type": ty, "uuid": "u-1", "entrypoint": "claude-desktop",
+                "turnOrigin": "human", "clientPlatform": "desktop_app", "turnAttributionKey": "u-1"});
+            let seen = unknown_record_keys(&record, ty, &[]);
+            assert!(both.iter().all(|k| seen.contains(k)), "{ty}: {seen:?}");
+        }
     }
 
     /// #s1196: `advisorWarningDate` is known on client 2.1.355's `advisor_deprecated` warning while

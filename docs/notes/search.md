@@ -151,7 +151,9 @@ class (`uo(B): x` is your turns or Bash calls), so nothing can contradict — #3
 label and filter intersection are gone. Common tools have RESERVED letters (`shared/search.js`
 `RESERVED_TOOLS`: B Bash, R Read, W Write, E Update, A Agent, S Skill, Q AskUserQuestion, F WebFetch)
 never given to another tool; the rest are per session. The filter popover's tools are checkboxes
-nested under its Tools row (the list moved up at load; the Tool types heading hidden). A step brings
+nested under its Tools row (the list moved up at load; the Tool types heading hidden). A scope row is
+one line of four things, the tick, the label, the hit count and the letter, so its grid has four
+columns (#s1263, `app_shell_a_scope_row_with_its_count_is_one_line`). A step brings
 the match into view on BOTH axes (#354): outputs do not wrap on a phone, so a hit far along a line
 sat past its block's right edge while the vertical landing was exact (the owner's export: every
 step inside one 175,539 px agent process, at the right offset) — `landOnCurrentMark` now scrolls
@@ -357,3 +359,16 @@ drawn anew, is `a_phone_search_takes_no_widening_for_a_place_the_reader_set`. A 
 before a widening holds through a new element and a cleared query
 (`a_phone_search_keeps_a_place_the_reader_set_through_a_widening_and_a_new_element`), and so does a
 drag after it (`a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place`).
+
+**The marks leave the page where it was (#s1244).** On the iPhone, at a session's end, typing a
+search moved the whole text 18px down, and it stayed there until the next step to a hit. The search
+marks the words of a run's badges as well ("2 failed · 1 decli[ne]d"). As the text was marked the page
+was a badge line shorter for a moment, WebKit clamped the offset onto that end, and the page was back
+at its height at once: the offset had gone from 6495 to 6477 with the page 7158 tall before and after.
+No height differs afterwards, so no observer of the engine's hears of it. v1.704.0 did not move. What
+changed since is that a run's heading is laid out by its own width (`run-row`): the likely cause, not
+proved. Chrome shows no such layout. `markSearch` reads the offset before the marks, and `keepOffset`
+(`virtual-window.js`) puts it back where it moved up, by `place()`, so no further than the page's end
+and as the engine's own write. Where nothing moved it writes nothing, and inside a transaction the
+placement does it. `app_shell_a_search_that_marks_a_runs_badges_at_the_end_keeps_the_page_there` stands
+WebKit's layout in; the node contract holds when nothing is written.

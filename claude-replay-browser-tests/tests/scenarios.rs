@@ -45,8 +45,6 @@ fn fixture(name: &str, turns: u32) -> Fixture {
     Fixture { base, path, turns }
 }
 
-/// The id the monitor addresses the fixture by: its file stem, for a Claude session and a Codex
-/// rollout alike (the rail lists `rollout-<id>`, not the session_meta id).
 /// `&trace=viewport` when `SCENARIO_TRACE` is set — the same switch `trace_tail` already reads.
 /// An intermittent viewport case is diagnosed by running it in a loop with the engine's own trace
 /// on and dumping it AT the failing step, not by reasoning about it (#209; #192 built the trace
@@ -66,8 +64,13 @@ fn trace_lines(tab: &headless_chrome::Tab, n: usize) -> String {
     harness::eval(tab, &js).as_str().unwrap_or("").to_string()
 }
 
+/// The id the monitor addresses the fixture by: its file stem, for a Claude session and a Codex
+/// rollout alike (the rail lists `rollout-<id>`, not the session_meta id), and the conversation's
+/// folder for Antigravity, whose transcripts all have one file name.
 fn sid_of(fx: &Fixture) -> String {
-    fx.path.file_stem().unwrap().to_string_lossy().to_string()
+    claude_replay_core::discover::transcript_stem(&fx.path)
+        .expect("a fixture's path names its session")
+        .to_string()
 }
 
 /// A run whose journal NAMES its members (#241): two phases in launch order plus one agent that
@@ -13375,6 +13378,91 @@ fn app_shell_scope_counts_prefix_and_gating() {
     scenario_scope_counts_prefix_and_gating(&page.tab, Surface::AppShell, &fx);
 }
 
+/// #s1263 (the iPhone walk of v1.708.0's landing): with a query typed, a scope row's letter (`u:`) fell under its tick
+/// box, on a line of its own: the row is a grid of three columns and the hit count is a fourth thing in it. With the
+/// counts shown and without, and with a tool picked, whose letter is the longer `o(…):`, each scope row is one line:
+/// the tick, the label, the count, the letter, in that order, none over another and all inside the row.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_scope_row_with_its_count_is_one_line() {
+    let _serial = serial();
+    let fx = scope_fixture("scenario-scope-row-app");
+    let read = "(function(){ return [].slice.call(document.querySelectorAll('#scopeRow .scope-option')).map(function (r) { \
+        var b = r.getBoundingClientRect(), wrong = [], last = null, mid = b.top + b.height / 2; \
+        var parts = ['.scope-check', '.scope-check+span', '.scope-count', '.scope-key'].map(function (s) { return r.querySelector(s); }); \
+        var shown = parts.filter(function (e) { return e.getClientRects().length && getComputedStyle(e).visibility === 'visible'; }); \
+        shown.forEach(function (e) { var g = document.createRange(); g.selectNodeContents(e); var p = e.textContent ? g.getBoundingClientRect() : e.getBoundingClientRect(); \
+          if (Math.abs(p.top + p.height / 2 - mid) > 4) wrong.push(e.className + ' off the line by ' + Math.round(p.top + p.height / 2 - mid)); \
+          if (p.left < b.left - 1 || p.right > b.right + 1) wrong.push(e.className + ' outside the row'); \
+          if (last !== null && p.left < last - 1) wrong.push(e.className + ' over what comes before it'); \
+          last = p.right; }); \
+        return { row: r.dataset.scope, drawn: shown.length, count: parts[2].textContent, letter: parts[3].textContent, wrong: wrong }; }); })()";
+    let mut wrong = Vec::new();
+    for (view, size, insets, port) in [
+        ("a wide window", None, None, 9603),
+        ("upright", Some((390, 844)), None, 9604),
+        ("sideways", Some((844, 390)), Some((0, 47, 21, 47)), 9605),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        let at = harness::probe(tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+        tab.click_point(headless_chrome::browser::tab::point::Point {
+            x: at[0].as_f64().unwrap(),
+            y: at[1].as_f64().unwrap(),
+        })
+        .expect("a click on the search box");
+        settle();
+        for (state, act, count, letter) in [
+            ("no query", "", "", "o:"),
+            (
+                "a query",
+                "var i = document.getElementById('transcriptSearchInput'); i.value = 'needle'; i.dispatchEvent(new Event('input', { bubbles: true }));",
+                "2",
+                "o:",
+            ),
+            (
+                "a query and a tool",
+                "document.querySelector('[data-tool-filter]').click();",
+                "2",
+                "o(…):",
+            ),
+        ] {
+            eval(tab, &format!("(function(){{ {act} return 1; }})()"));
+            settle();
+            settle();
+            eval(tab, "(function(){ if (!document.getElementById('navigatorOptions').classList.contains('open')) document.getElementById('filterTranscriptBtn').click(); return 1; })()");
+            settle();
+            let rows = harness::probe(tab, read);
+            eprintln!("s1263 {view}, {state}: {rows}");
+            let rows = rows.as_array().cloned().unwrap_or_default();
+            if rows.len() != 4
+                || rows[3]["count"] != count
+                || rows[3]["letter"] != letter
+                || rows
+                    .iter()
+                    .any(|r| r["drawn"] != if count.is_empty() { 3 } else { 4 })
+            {
+                wrong.push(format!(
+                    "{view}, {state}: not the four rows it is about: {rows:?}"
+                ));
+            }
+            for r in rows
+                .iter()
+                .filter(|r| r["wrong"].as_array().is_none_or(|w| !w.is_empty()))
+            {
+                wrong.push(format!("{view}, {state}: {} {}", r["row"], r["wrong"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Twelve turns, then a prompt with the word once and a Bash output with it twice.
 fn scope_fixture(name: &str) -> Fixture {
     let base = base(name);
@@ -14099,6 +14187,128 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     let fx = fixture_blocked("scenario-blocked-app");
     let page = open(Surface::AppShell, &fx, 9434);
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: an Antigravity command is read by its exit_code key (#s1274) ───────────────────
+
+/// An Antigravity conversation whose last turn runs two commands, their results as agy 1.6.4 writes
+/// them, the exit code a key of its own, but under a header sentence this build does not know: one
+/// failed with 126, one ended with 0.
+fn fixture_antigravity_exit_code(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let turns = 14;
+    let mut steps: Vec<serde_json::Value> = Vec::new();
+    let mut step = |turn: u32, kind: &str, fields: serde_json::Value| {
+        let n = steps.len();
+        let mut row = serde_json::json!({
+            "step_index": n,
+            "type": kind,
+            "source": if kind == "USER_INPUT" { "USER_EXPLICIT" } else { "MODEL" },
+            "status": "DONE",
+            "created_at": harness::at(&format!("{turn:02}:{:02}", n % 60)),
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        steps.push(row);
+    };
+    for turn in 1..turns {
+        step(
+            turn,
+            "USER_INPUT",
+            serde_json::json!({ "content": format!("question {turn}: how does the build go?") }),
+        );
+        let answer = format!("answer {turn}: the build goes on.\n\n").repeat(6);
+        step(
+            turn,
+            "PLANNER_RESPONSE",
+            serde_json::json!({ "content": answer }),
+        );
+    }
+    step(
+        turns,
+        "USER_INPUT",
+        serde_json::json!({ "content": "Run the two scripts." }),
+    );
+    step(
+        turns,
+        "PLANNER_RESPONSE",
+        serde_json::json!({ "content": "Running both.", "tool_calls": [
+            { "name": "run_command", "args": { "CommandLine": "./locked.sh" } },
+            { "name": "run_command", "args": { "CommandLine": "./open.sh" } },
+        ]}),
+    );
+    for (code, output) in [(126, "permission denied"), (0, "opened")] {
+        step(
+            turns,
+            "GENERIC",
+            serde_json::json!({
+                "content": format!("The command has ended.\n\nCommand output:\n{output}"),
+                "exit_code": code,
+            }),
+        );
+    }
+    step(
+        turns,
+        "PLANNER_RESPONSE",
+        serde_json::json!({ "content": "The first script may not run." }),
+    );
+    let jsonl: String = steps.iter().map(|row| format!("{row}\n")).collect();
+    let path = stores.antigravity_session(SID, &jsonl);
+    Fixture { base, path, turns }
+}
+
+/// #s1274: an Antigravity command that failed reads failed, with its exit code, on both pages, by
+/// the key its result carries and whatever its header sentence says. Read by the sentence alone it
+/// said "finished", with no exit code and no failure presentation.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn both_pages_read_an_antigravity_command_by_its_exit_code_key() {
+    let _serial = serial();
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 9483)] {
+        let fx = fixture_antigravity_exit_code(match surface {
+            Surface::Classic => "agy-exit-code-classic",
+            _ => "agy-exit-code-app",
+        });
+        let page = open(surface, &fx, port);
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        settle();
+        if surface == Surface::AppShell {
+            eval(
+                tab,
+                "document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(b => b.click())",
+            );
+            settle();
+        }
+        let heads = probe(
+            tab,
+            match surface {
+                Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); var c = [...h.querySelectorAll('.chip')].pop(); return { target: (h.querySelector('.tool-target,.tool-path') || {}).textContent || '', failed: !!c && c.classList.contains('fail'), says: (c || {}).textContent || '' }; })",
+                Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ target: (r.querySelector('.renderer-target') || {}).textContent || '', failed: r.dataset.state === 'failed', says: (r.querySelector('.renderer-state') || {}).textContent || '' }))",
+            },
+        );
+        let heads = heads.as_array().cloned().unwrap_or_default();
+        for (target, failed, exit) in [
+            ("./locked.sh", true, "exit 126"),
+            ("./open.sh", false, "exit 0"),
+        ] {
+            let head = heads
+                .iter()
+                .find(|h| h["target"] == target)
+                .unwrap_or_else(|| panic!("{surface:?}: no {target} head among {heads:?}"));
+            assert_eq!(
+                head["failed"], failed,
+                "{surface:?}: failure presentation is the exit code's: {head:?}"
+            );
+            assert!(
+                head["says"].as_str().unwrap_or("").ends_with(exit),
+                "{surface:?}: the head names the exit code: {head:?}"
+            );
+        }
+    }
 }
 
 // ── scenario: a call the person stopped while it ran says cancelled (#s949) ───────────────────
@@ -21998,7 +22208,8 @@ fn finger_to_the_left(tab: &headless_chrome::Tab, sel: &str) -> (i64, i64) {
     (transcript.max(transcript_sideways(tab).0), own)
 }
 
-/// A session that ends on two calls with a target of the same length, one by an MCP tool with a long name (#s1191).
+/// A session that ends on three calls with a target of the same length, one by an MCP tool with a long name (#s1191)
+/// and one by a tool whose name has 24 characters (#s1246).
 /// The calls come last so that they are in the page wherever the view's fonts put things: further up, a page that keeps
 /// only what is near the view can hold neither them nor the group to open.
 fn long_tool_fixture(name: &str) -> Fixture {
@@ -22007,7 +22218,11 @@ fn long_tool_fixture(name: &str) -> Fixture {
     let mut t = long_session(20, Shape::default());
     t += &user_at("question: look at the nests", &now_minus(60));
     let target = "/w/petrel/".repeat(9);
-    for (id, name, at) in [("tu-long", LONG_TOOL, 58), ("tu-short", "NotebookEdit", 56)] {
+    for (id, name, at) in [
+        ("tu-long", LONG_TOOL, 58),
+        ("tu-mid", "mcp__garden__count_nests", 56),
+        ("tu-short", "NotebookEdit", 54),
+    ] {
         t += &harness::named_tool_at(id, name, &target, &now_minus(at));
         t += &harness::tool_result_at(id, &now_minus(at - 1));
     }
@@ -22199,26 +22414,44 @@ fn app_shell_a_table_s_words_stay_whole() {
 /// long MCP name leaves nothing on a phone and 5px in a wide window, so the target drew one letter per line in a head
 /// 1,730px tall. Held on both: the target has a row of its own under the name, most of the head's width, and reads as
 /// lines; a call with a short name keeps its target beside it.
+/// #s1246: so has the target of a call that ended well by a tool whose name has 18 to 24 characters, which stood in a
+/// strip between the name and the state; and beside the open pane on a phone held sideways too, where a long state is
+/// cut in what the name leaves it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
     let _serial = serial();
     let fx = long_tool_fixture("long-tool-target-app");
     // A wide window holds the short name's target whole on one line, so only a phone has it in full to compare.
-    let (long, short) = (
+    let (long, mid, short) = (
         ("performance_analyze_insight", true),
+        ("mcp__garden__count_nests", true),
         ("NotebookEdit", false),
     );
-    for (view, phone, tools) in [
-        ("a phone", true, vec![long, short]),
-        ("a wide window", false, vec![long]),
+    for (view, tools) in [
+        ("a phone", vec![long, mid, short]),
+        ("a phone held sideways, the pane open", vec![long, mid]),
+        ("a wide window", vec![long, mid]),
     ] {
-        let page = if phone {
-            open_phone(Surface::AppShell, &fx, 3913, "")
-        } else {
-            open(Surface::AppShell, &fx, 3914)
+        let page = match view {
+            "a phone" => open_phone(Surface::AppShell, &fx, 3913, ""),
+            "a wide window" => open(Surface::AppShell, &fx, 3914),
+            _ => open_page_as(Surface::AppShell, &fx, 9527, "", Some((667, 375)), false),
         };
         let tab = &page.tab;
+        if view.ends_with("the pane open") {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
         jump_to_end(tab, Surface::AppShell);
         await_tail(tab, Surface::AppShell, "the view to land at the tail");
         settle();
@@ -22255,7 +22488,11 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
                     "(function(){{ var h = {head}, at = function (s) {{ var r = document.createRange(); r.selectNodeContents(h.querySelector(s)); return r.getBoundingClientRect(); }}; \
                        var n = at('.renderer-title'), t = at('.renderer-target'), b = h.getBoundingClientRect(); \
                        return {{ under: t.top >= n.bottom - 1, lines: Math.round(t.height / 20), width: Math.round(t.width), head: Math.round(b.width), tall: Math.round(b.height), \
-                                 past: Math.round(Math.max(n.right, t.right) - b.right) }}; }})()"
+                                 past: Math.round(Math.max(n.right, t.right) - b.right), \
+                                 state: (function () {{ var s = h.querySelector('.renderer-state'), was = s.innerHTML; s.textContent = 'completed · 12m 3s'; \
+                                   var p = s.getClientRects().length ? s.getBoundingClientRect() : null, q = at('.renderer-title'); \
+                                   var ok = !p || p.left >= q.right - 1 && p.right <= b.right - parseFloat(getComputedStyle(h).paddingRight) + 1 && p.top < q.bottom && getComputedStyle(s).overflowX !== 'visible'; \
+                                   s.innerHTML = was; return ok; }})() }}; }})()"
                 ),
             );
             let n = |k: &str| seen[k].as_i64().unwrap_or(-1);
@@ -22267,6 +22504,10 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
                 n("past") <= 0,
                 "{view}: {tool}'s head holds its words: {seen}"
             );
+            assert!(
+                tool != mid.0 || seen["state"] == true,
+                "{view}: a long state stands beside {tool}, cut in what the name leaves it: {seen}"
+            );
             if own_row {
                 assert!(
                     (1..=5).contains(&n("lines")) && n("width") * 2 > n("head") && n("tall") < 260,
@@ -22275,6 +22516,1266 @@ fn app_shell_a_long_tool_name_gives_its_full_target_a_row() {
             }
         }
     }
+}
+
+/// A target no phone and no window of these cases shows whole on one line.
+const COUNT_NESTS: &str = "count --every nest in the south garden's plots and compare each with the last season's ringing log, then flag whatever differs by more than two from what the plots' own keepers wrote down in the spring";
+
+/// What [`full_targets_stay_readable`] asks of the page, for the names it is given. `faults` reads one
+/// row whose target is in full; `real` finds this case's own row by its tool's name, the one outside the sandbox when the name says so;
+/// `plant` draws, with the page's own modules, a row of every name and state, waited or not, with and without badges,
+/// by itself and in a run, beside the view's own group; `sweep` gives them all one width after another. Of `LONG` names
+/// those of up to 24 characters are drawn only with badges.
+const FULL_TARGET_LAB: &str = r#"(function (TOOLS, LONG) {
+  var view = document.getElementById('sessionView'), narrow = view.classList.contains('pl-max-w-620');
+  var words = function (e) { var r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+  var over = function (a, b) { return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; };
+  var read = function (row) {
+    var h = row.querySelector(':scope>.renderer-head'), q = function (s) { return h.querySelector(':scope>' + s); }, inner = parseFloat(getComputedStyle(h).paddingRight);
+    var box = h.getBoundingClientRect(), title = q('.renderer-title'), name = words(title), target = q('.renderer-target').getBoundingClientRect(), s = q('.renderer-state');
+    var pill = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null, n = q('.renderer-change'), note = n && n.getClientRects().length ? n.getBoundingClientRect() : null;
+    var all = q('.renderer-open-all'), badges = [].slice.call(h.querySelectorAll(':scope>.renderer-open-all,:scope>.renderer-change>:not(.wait)')), marks = badges.map(function (e) { return e.getBoundingClientRect(); });
+    var rows = marks.filter(function (m, i) { return !i || m.top > marks[i - 1].top + 2; }).length, long = marks.reduce(function (sum, m) { return sum + m.width + 4; }, -4);
+    var word = row.dataset.stateWord || '', refused = word === 'blocked' || word === 'declined', faults = [], letters = title.textContent.length, column = title.getBoundingClientRect().width;
+    var fault = function (says, bad) { if (bad) faults.push(says); };
+    // A row past 420px keeps a name of over 24 characters beside its badges, as it was before #s1270.
+    var roomy = letters > 24 && box.width > 420 && badges.length > 0;
+    var under = target.top >= name.bottom - 1, lines = Math.round(words(q('.renderer-target')).height / 20);
+    fault('the target is a strip', target.width < 110 && lines > 1);
+    var most = narrow ? (refused ? 65 : 0) : q('.renderer-state>.renderer-state-fit') ? 229 : 108;
+    fault('the target is beside a long name', letters > 17 && !under);
+    fault('the target is under a name the row can hold it beside', letters < 18 && !all && under && box.width - 76 - name.width - most > (letters < 8 ? 150 : 210));
+    fault('the target is past the row', target.right > box.right + 1);
+    fault('the name is cut or broken', title.scrollWidth > title.clientWidth + 1 || letters < 18 && name.height > (box.width < 280 ? 44 : 24));
+    fault('the name is a strip', letters > 17 && name.height > 24 && (column < 109.5 || name.width < 95));
+    fault('a state is drawn or missing', !!pill !== (!narrow || refused));
+    fault('the target is over the name', over(target, name));
+    fault('the head is taller than its lines', box.height > lines * 20 + 80 + Math.max(0, rows - 1) * 20 + (all ? 14 : 0) + (letters < 18 ? 0 : name.height - 16));
+    badges.forEach(function (e, i) {
+      var m = marks[i], says = words(e);
+      fault('a badge is out of sight or cut', m.width < 10 || says.left < m.left - 1 || says.right > m.right + 1);
+      fault('a badge is past the row', m.left < box.left || m.right > box.right || m.bottom > box.bottom + 1);
+      fault('a badge is over another part', over(m, target) || over(m, name) || pill && over(m, pill) || marks.some(function (o, j) { return j < i && over(m, o); }));
+    });
+    fault('badges are stacked in a row that holds them side by side', rows > 1 && !roomy && (under || !q('.renderer-change>.hiddenfail')) && marks[0].left + long < box.right - inner - 1);
+    if (pill) {
+      fault('the state is over the name', over(pill, name));
+      fault('the state is over the target', over(pill, target));
+      fault('the state is past the row', pill.right > box.right || pill.left < box.left);
+      fault('the state is off the name\'s line', (pill.top + pill.bottom) / 2 < name.top || (pill.top + pill.bottom) / 2 > name.bottom);
+      fault('the state is too narrow to see', pill.width < 20);
+      fault('the state ends short of the row', !roomy && pill.right < box.right - inner - 1.5);
+      if (word) {
+        var walk = document.createTreeWalker(s, 4), seen = false;
+        while (walk.nextNode()) { var i = walk.currentNode.data.indexOf(word); if (i < 0) continue; var r = document.createRange(); r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + word.length); r = r.getBoundingClientRect();
+          seen = r.width > 0 && r.left >= pill.left - 1 && r.right <= pill.right - 6 && r.top >= pill.top - 1 && r.bottom <= pill.bottom + 1; break; }
+        fault('the failure\'s word is out of sight', !seen);
+      }
+    }
+    if (note) fault('the note is over another part, or past the row', over(note, target) || over(note, name) || pill && over(note, pill) || note.right > box.right + 1 || note.bottom > box.bottom + 1);
+    return { row: title.textContent + ' [' + s.textContent.trim() + ']' + (badges.length ? ' with ' + badges.map(function (e) { return e.textContent; }).join(', ') : '') + (h.querySelector('.wait') ? ' waited' : '') + (row.parentElement.closest('.renderer') ? ' in a run' : ''), letters: letters, stopped: refused, sent: !!all, name: Math.round(column), state: pill ? Math.round(pill.width) : 0, head: Math.round(box.width), tall: Math.round(box.height), target: Math.round(target.width), lines: lines, under: under, faults: faults };
+  };
+  var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool.split(' ')[0] && !h.querySelector('.sandbox') === (tool.indexOf(' ') < 0) && h.querySelector('.renderer-target').textContent.indexOf('count --every nest') === 0; })[0]; };
+  var plant = function (target) {
+    var ends = [['fail', '2 lines', LONG ? 'cancelled' : 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined', '1s'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
+    var out = { c: 'sandbox', x: 'outside the sandbox' }, hid = { c: 'hiddenfail', x: 'reported failed tests' }, counts = [{ c: 'add', x: '+1204' }, { c: 'del', x: '−387' }];
+    var sets = [[out], [hid], counts, [hid, out], counts.concat(out), counts.concat(hid, out)], sent = ['a', 'b', 'c'].map(function (n) { return { path: '/r/' + n + '.txt', fsig: n, sig: n }; });
+    var ids = [], calls = function (where) { var all = [], add = function (tool, i, waited, marks, files) {
+        var id = ['lab', where, tool, i, waited, marks.map(function (m) { return m.c; }).join('+')].join('-'); ids.push(id);
+        all.push({ t: 'block', id: id, kind: 'tool', tool: tool, fold: true, open: 0, body: [{ p: 'text', text: 'ok' }],
+          head: { name: tool, target: target, files: files, chips: ends[i].slice(1).map(function (x) { return { c: ends[i][0], x: x }; }).concat(marks, waited ? [{ c: 'wait', x: 'waited 12s' }] : []) } }); };
+      TOOLS.forEach(function (tool) { ends.forEach(function (end, i) { sets.forEach(function (marks, k) { add(tool, i, (i + k) % 2 === 1, marks); }); }); });
+      if (!LONG) ends.forEach(function (end, i) { add('SendUserFile', i, false, [], sent); });
+      TOOLS.filter(function (tool) { return !LONG || tool.length > 24; }).forEach(function (tool) { ends.forEach(function (end, i) { [false, true].forEach(function (waited) { add(tool, i, waited, []); }); }); });
+      return all; };
+    var records = calls('alone').concat([{ t: 'block', id: 'lab-run', kind: 'act', fold: true, open: 0, head: { target: 'Ran the counts' }, body: [{ p: 'blocks', items: calls('run') }] }]);
+    var state = { processFolds: new Map([['lab', false]]), processExpanded: new Set(['lab']), processBulk: new Map(), processChosen: new Set(), folds: new Map([['lab-run', false]]), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(ids), noLinks: true };
+    var root = window.__mods[0].renderUnit({ type: 'process', key: 'lab', turn: 1, from: 1, to: 1, owed: 0, views: records.map(function (r, i) { return { index: i, view: window.__mods[1].viewRecord(r) }; }) }, state);
+    document.querySelector('.process-surface:not(.closed)').closest('.virtual-window>*').after(root);
+    return { root: root, rows: ids.map(function (id) { return root.querySelector('[data-record-id="' + id + '"]'); }) };
+  };
+  var sweep = function (target, widths) {
+    var lab = plant(target), own = lab.rows.map(read), wrong = [], tried = 0;
+    widths.forEach(function (w) { lab.rows.forEach(function (r) { r.style.width = w + 'px'; }); lab.rows.map(read).forEach(function (r) { tried++; if (r.head !== w) r.faults.push('not ' + w + 'px wide'); if (r.faults.length) wrong.push(r); }); });
+    lab.root.remove();
+    return { own: own, tried: tried, wrong: wrong };
+  };
+  return { read: read, real: real, sweep: sweep };
+})"#;
+
+/// The names a case of [`full_targets_stay_readable`] draws rows of, and the calls it presses, by the names `real` finds
+/// them by.
+struct FullTargets {
+    base: &'static str,
+    tools: &'static [&'static str],
+    pressed: [&'static str; 4],
+    long: bool,
+}
+
+impl FullTargets {
+    /// The rows it draws: each name in six states with six sets of badges, and waited or not with none, but for long
+    /// names of up to 24 characters; and six sends with Open all where the names aren't long. Each by itself and in a run.
+    fn rows(&self) -> usize {
+        let bare = |name: &&&str| !self.long || name.len() > 24;
+        let sends = if self.long { 0 } else { 6 };
+        2 * (self.tools.len() * 6 * 6 + self.tools.iter().filter(bare).count() * 6 * 2 + sends)
+    }
+}
+
+/// #s1264 (the iPhone walk of v1.708.0's landing): a name of 17 characters is one under those whose full target has a
+/// row of its own at every width, and beside a failure's state on a phone held sideways with the pane open it left its
+/// target 8px, one letter a line in a row 1,388px tall; in a run it left none, and the name and the state were out of
+/// sight. "Bash" left 70px there, and none beside a state that also says the exit code. The row's own width decides for
+/// a name of up to 17 characters. Four real calls are pressed until their targets are in full, one by itself and three
+/// in a run (a "Bash" is always in one); then rows of names of 4, 7, 8, 12 and 17 characters, with every kind of state, waited or not, by
+/// themselves and in a run, are drawn by the page's own modules at the view's width and at every width a row can have.
+/// #s1268: and so are rows with badges (outside the sandbox, a hidden failure's words, a change's counts, two and four of
+/// them), which that rule left out: a failed "Bash" outside the sandbox had a target of 0px in a row 3,348px tall. Each
+/// badge is whole, inside the row and over nothing, and beside the others where the row holds them on one line. A send's
+/// target is under its name at every width, with Open all under it (#s1252).
+/// A target in full is at least 110px wide or on one line, the name and the state are in sight, and nothing is over
+/// anything. The target is under its name only where the row can't hold the two, the state and 110px: in a wide window
+/// it is beside every name.
+/// `CR_FULL_TARGET_SCREENSHOTS=<dir>` saves the pressed calls as PNGs in both themes, for a person to look at.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable() {
+    full_targets_stay_readable(
+        &FullTargets {
+            base: "full-target-names-app",
+            tools: &[
+                "Bash",
+                "TaskGet",
+                "WebFetch",
+                "NotebookEdit",
+                "garden_count_nest",
+            ],
+            pressed: [
+                "garden_count_nest",
+                "Bash",
+                "Bash outside",
+                "mcp__garden__list",
+            ],
+            long: false,
+        },
+        9610,
+    );
+}
+
+/// #s1270: a name of 18 characters or more has its target in full on a row of its own at every width, but past 24 the
+/// badge "outside the sandbox" stood in the state's column and widened it: with a change's counts beside it a name of 27
+/// characters had 41px on a phone upright, and one letter a line in the narrowest row. Beside the open pane on a phone
+/// held sideways a failure's state said in full left it as little.
+/// #s1273: and with no badge at all: a failure's state left 27 characters 20px in a row of 240px, and none when it gave the
+/// exit code too.
+/// Rows of names of 18, 24, 25, 27 and 40 characters with badges, and of the last three without, are drawn and swept as in
+/// the case above: a name has a column of at least 110px or stands on one line, whatever its badges and its state, and
+/// its target, its badges and its failure's word are whole.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_name_of_18_to_40_characters_keeps_its_name_and_full_target_readable() {
+    full_targets_stay_readable(
+        &FullTargets {
+            base: "full-target-long-names-app",
+            tools: &[
+                "mcp__garden__count",
+                "mcp__garden__count_nests",
+                "mcp__garden__count_plants",
+                "performance_analyze_insight",
+                "mcp__garden__count_nests_in_every_garden",
+            ],
+            pressed: [
+                "performance_analyze_insight",
+                "mcp__garden__count_nests outside",
+                "mcp__garden__count_plants outside",
+                "mcp__garden__count_nests_in_every_garden outside",
+            ],
+            long: true,
+        },
+        9615,
+    );
+}
+
+/// Presses the case's calls, draws its rows, and holds what the cases above say of them, on five ports from `port`.
+fn full_targets_stay_readable(names: &FullTargets, port: u16) {
+    let _serial = serial();
+    let (rows, pressed_calls) = (names.rows(), names.pressed);
+    let base = base(names.base);
+    let stores = Stores::new(&base);
+    let call = |id: &str, name: &str, ago: u64| {
+        let (tool, outside) = name
+            .split_once(' ')
+            .map_or((name, false), |(tool, _)| (tool, true));
+        let mut input = serde_json::json!({"command": COUNT_NESTS});
+        if outside {
+            input["dangerouslyDisableSandbox"] = true.into();
+        }
+        let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(ago), "message": {"id": format!("msg-{id}"), "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": tool, "input": input}]}});
+        let failed = serde_json::json!({"type": "user", "timestamp": now_minus(ago - 14), "sandboxed": !outside, "message": {"role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "no such plot\ntry the north one"}]}});
+        format!("{asked}\n{failed}\n")
+    };
+    // The session runs with the Bash sandbox on, so a call outside it says so.
+    let mut t = format!(
+        "{}\n",
+        serde_json::json!({"type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.352",
+            "attachment": {"type": "sandbox_instructions", "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}})
+    );
+    t += &long_session(12, Shape::default());
+    t += &user_at("Count the nests again.", &now_minus(200));
+    // A Bash call beside another tool's makes a run of them.
+    let list = |id: &str, ago: u64| {
+        harness::bash_call_at("ls plots", id, &now_minus(ago))
+            + &tool_result_text(id, "north\\nsouth", &now_minus(ago - 1))
+    };
+    t += &call("alone", names.pressed[0], 190);
+    t += &assistant_at("That failed, so I list them first.", &now_minus(172));
+    t += &list("ls-first", 170);
+    t += &call("short", names.pressed[1], 168);
+    t += &assistant_at("That failed too.", &now_minus(153));
+    t += &call("outside", names.pressed[2], 151);
+    t += &call("nested", names.pressed[3], 136);
+    t += &list("ls", 121);
+    t += &assistant_at("The south count needs you.", &now_minus(110));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 13,
+    };
+    let target = serde_json::to_string(COUNT_NESTS).unwrap();
+    const INSETS: (u32, u32, u32, u32) = (0, 47, 21, 47);
+    let mut wrong = Vec::new();
+    for (view, size, insets, pane, port) in [
+        ("upright", Some((390, 844)), None, false, port),
+        ("sideways", Some((844, 390)), Some(INSETS), false, port + 1),
+        (
+            "sideways, the pane open",
+            Some((844, 390)),
+            Some(INSETS),
+            true,
+            port + 2,
+        ),
+        (
+            "a small phone sideways, the pane open",
+            Some((667, 375)),
+            None,
+            true,
+            port + 3,
+        ),
+        ("a wide window", None, None, false, port + 4),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "mountall=1", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        eval(
+            tab,
+            "(function(){ var at = function (n) { return performance.getEntriesByType('resource').map(function (e) { return e.name; }).filter(function (u) { return u.indexOf('/' + n) > 0; })[0]; }; \
+               Promise.all([import(at('components.js')), import(at('view-model.js'))]).then(function (m) { window.__mods = m; }, function (e) { window.__mods = String(e); }); return 1; })()",
+        );
+        harness::until(
+            tab,
+            "Array.isArray(window.__mods)",
+            "the page's own modules",
+            Duration::from_secs(10),
+            "String(window.__mods)",
+        );
+        eval(
+            tab,
+            &format!(
+                "(function(){{ window.__lab = {FULL_TARGET_LAB}({:?}, {}); return 1; }})()",
+                names.tools, names.long
+            ),
+        );
+        // One fold at a time, then each call: its output, and its whole target. A press draws the rows again.
+        for _ in 0..24 {
+            let left = eval(
+                tab,
+                &format!("(function(){{ \
+                   var shut = document.querySelector('.process-surface.closed [data-process-toggle], .renderer.closed[data-renderer-kind=activity]>.renderer-head'); if (shut) {{ shut.click(); return 1; }} \
+                   var row = {pressed_calls:?}.map(__lab.real).filter(function (r) {{ return !r || r.dataset.target !== 'full'; }})[0]; \
+                   if (row) row.querySelector('.renderer-head').click(); return row ? 1 : 0; }})()"),
+            );
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        let pressed = harness::probe(
+            tab,
+            &format!("{pressed_calls:?}.map(function (tool) {{ var r = __lab.real(tool); return r && r.dataset.target === 'full' ? __lab.read(r) : null; }})"),
+        );
+        eprintln!("s1264 {view}, pressed: {pressed}");
+        full_target_screenshots(tab, view, &pressed_calls);
+        let planted = harness::probe(
+            tab,
+            &format!("__lab.sweep({target}, [240, 250, 260, 270, 280, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 410, 430, 440, 460, 480, 500, 520, 540, 560, 570, 590, 610, 640])"),
+        );
+        let own = planted["own"].as_array().cloned().unwrap_or_default();
+        for row in own.iter().filter(|r| {
+            r["row"]
+                .as_str()
+                .is_some_and(|n| n.contains("14s") && !n.contains('+'))
+        }) {
+            eprintln!("s1264 {view}: {row}");
+        }
+        let mut check = |says: &str, ok: bool, seen: String| {
+            if !ok {
+                wrong.push(format!("{view}: {says}: {seen}"));
+            }
+        };
+        let faulty = |rows: &[serde_json::Value]| -> Vec<serde_json::Value> {
+            rows.iter()
+                .filter(|r| r["faults"].as_array().is_none_or(|f| !f.is_empty()))
+                .cloned()
+                .collect()
+        };
+        let pressed = pressed.as_array().cloned().unwrap_or_default();
+        check(
+            "the pressed calls, one by itself and three in a run, are whole",
+            pressed.len() == 4
+                && faulty(&pressed).is_empty()
+                && pressed.iter().enumerate().all(|(n, p)| {
+                    let marked = p["row"]
+                        .as_str()
+                        .is_some_and(|r| r.contains("with outside the sandbox"));
+                    marked == pressed_calls[n].contains(' ')
+                })
+                && pressed[1..]
+                    .iter()
+                    .all(|p| p["row"].as_str().is_some_and(|r| r.ends_with("in a run"))),
+            format!("{pressed:?}"),
+        );
+        check(
+            "every kind of row is drawn",
+            own.len() == rows,
+            own.len().to_string(),
+        );
+        // The drawn rows stand where the pressed ones do, so what they show is what a session's own would.
+        check(
+            "a drawn row is as wide as the pressed one",
+            own.first()
+                .zip(own.last())
+                .zip(pressed.first().zip(pressed.last()))
+                .is_some_and(|((a, b), (c, d))| a["head"] == c["head"] && b["head"] == d["head"]),
+            format!("{:?} {:?} {pressed:?}", own.first(), own.last()),
+        );
+        let at_home = faulty(&own);
+        check(
+            "every row at the view's own width",
+            at_home.is_empty(),
+            format!("{} of {rows}, first {:?}", at_home.len(), at_home.first()),
+        );
+        let swept = planted["wrong"].as_array().cloned().unwrap_or_default();
+        check(
+            "every row at every width",
+            planted["tried"] == rows * 29 && swept.is_empty(),
+            format!(
+                "{} of {}, such as {:?}",
+                swept.len(),
+                planted["tried"],
+                swept
+                    .iter()
+                    .step_by(1 + swept.len() / 6)
+                    .collect::<Vec<_>>()
+            ),
+        );
+        // Where there is room nothing moved: in a wide window, and upright beside a name of 12 characters with no pill.
+        let beside: Vec<_> = own
+            .iter()
+            .filter(|r| {
+                r["sent"] == false
+                    && !names.long
+                    && (size.is_none()
+                        || view == "upright"
+                            && r["stopped"] == false
+                            && r["letters"].as_i64() < Some(13))
+            })
+            .collect();
+        check(
+            "a target with room is beside its name",
+            beside.iter().all(|r| r["under"] == false),
+            format!("{beside:?}"),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The pressed calls of the cases above, as PNGs in both themes, each with its name clear of the headings that stick.
+fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str, calls: &[&str]) {
+    use headless_chrome::protocol::cdp::Page;
+    let Some(dir) = std::env::var_os("CR_FULL_TARGET_SCREENSHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for theme in ["light", "dark"] {
+        eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
+        for tool in calls {
+            eval(tab, &format!("(function(){{ var r = __lab.real('{tool}'); if (r) {{ r.scrollIntoView({{ block: 'start' }}); document.querySelector('.transcript').scrollTop -= 90; }} return 1; }})()"));
+            settle();
+            let png = tab
+                .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+                .unwrap();
+            let file = format!("{view}-{tool}-{theme}.png")
+                .replace(", ", "-")
+                .replace(' ', "-");
+            std::fs::write(dir.join(file), png).unwrap();
+        }
+    }
+}
+
+/// #s1252 (the iPhone walk of PRs 381 and 382): a send of several files has Open all in its row, and beside the open
+/// pane on a phone held sideways the name, the button and the state left its target nothing: shown in full it was one
+/// letter per line, in a row 730px tall, and its folded row ended past itself. Held upright, sideways with the pane
+/// shut and open, and in a wide window, for sends that ended well, failed, were stopped by a rule or by the person
+/// while they ran, some of them waited: in full, the target has a row of its own under the name, as lines across the
+/// head; and folded or in full, the name and Open all are whole, the state ends where the row does with its failure's
+/// word whole, and none covers another. The open pane's rows are held at other phones' widths too: in the narrowest,
+/// one that failed has Open all under its name.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_send_of_several_files_gives_its_full_target_a_row() {
+    let _serial = serial();
+    let base = base("send-target-app");
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let first = format!(
+        "egg-counts-{}2026.txt",
+        "north-ledge-south-plots-".repeat(6)
+    );
+    let files: Vec<String> = [first.as_str(), "ringing-log.txt", "field-notes.txt"]
+        .iter()
+        .map(|n| {
+            let path = base.join(n);
+            std::fs::write(&path, "forty-two\n").unwrap();
+            path.display().to_string()
+        })
+        .collect();
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Send me the counts.", &at(90_000));
+    let mut ms = 80_000u64;
+    // Six: a small phone's view draws no more of them at once.
+    let sends = [
+        ("ended", false),
+        ("ended", true),
+        ("failed", true),
+        ("stopped", false),
+        ("cancelled", false),
+        ("cancelled", true),
+    ];
+    for (kind, waited) in sends {
+        let id = format!("toolu_send_{kind}_{waited}");
+        let input = serde_json::json!({"files": files, "caption": "the counts"});
+        if waited {
+            t += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms - 1_200), "toolUseId": id,
+                "name": "SendUserFile", "input": input, "promptUuid": "u-send", "lastRowUuid": "u-send"
+            }));
+        }
+        t += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(ms), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "SendUserFile", "input": input}]}
+        }));
+        let mut result = serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(ms - 3_000), "version": "2.1.352",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": kind != "ended",
+                        "content": match kind {
+                            "ended" => "3 files delivered to user.",
+                            "failed" => "Exit code 3\nthe files could not be sent",
+                            "cancelled" => "The user doesn't want to proceed with this tool use.",
+                            _ => "PreToolUse:SendUserFile hook error: [guard] the plots need a person",
+                        }}]}
+        });
+        if kind == "stopped" {
+            result["toolDenialKind"] = "permission-rule".into();
+        }
+        if kind == "cancelled" {
+            result["toolDenialKind"] = "user-rejected".into();
+            result["toolCallEnded"] = "stopped_during_run".into();
+        }
+        t += &line(result);
+        ms -= 6_000;
+    }
+    t += &assistant_at("Two went.", &at(20_000));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 13,
+    };
+    let rows = "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { return h.getClientRects().length && h.querySelector(':scope > .renderer-open-all'); })";
+    // The words' own boxes, not their columns'. `state` is null where the view draws none or the call has none to say.
+    let measure = format!(
+        "{rows}.map(function (h) {{ \
+           var q = function (s) {{ return h.querySelector(':scope > ' + s); }}, box = function (e) {{ return e.getBoundingClientRect(); }}, \
+               words = function (e) {{ var r = document.createRange(); r.selectNodeContents(e); return box(r); }}, over = function (a, b) {{ return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; }}; \
+           var c = getComputedStyle(h), start = box(h).left + parseFloat(c.paddingLeft), end = box(h).right - parseFloat(c.paddingRight), says = h.parentElement.dataset.stateWord || ''; \
+           var n = words(q('.renderer-title')), t = q('.renderer-target'), tw = words(t), tb = box(t), o = box(q('.renderer-open-all')), s = q('.renderer-state'), p = s.getClientRects().length && s.textContent.trim() && box(s).width > 1 ? box(s) : null; \
+           var at = null, w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
+           while (says && !at && w.nextNode()) {{ var i = w.currentNode.data.indexOf(says); if (i >= 0) {{ at = document.createRange(); at.setStart(w.currentNode, i); at.setEnd(w.currentNode, i + says.length); at = box(at); }} }} \
+           var shown = {{ left: Math.max(tw.left, tb.left), right: Math.min(tw.right, tb.right), top: Math.max(tw.top, tb.top), bottom: Math.min(tw.bottom, tb.bottom) }}; \
+           return {{ name: q('.renderer-title').textContent, state: h.parentElement.dataset.state, says: s.textContent.trim(), hover: s.title, as: says, full: h.parentElement.dataset.target === 'full', \
+                     head: Math.round(box(h).width), tall: Math.round(box(h).height), under: tw.top >= n.bottom - 1, lines: Math.round(tw.height / 20), width: Math.round(tb.width), \
+                     ends: [n.right, shown.right, o.right].concat(p ? [p.right] : []).map(function (x) {{ return Math.round(x - end); }}), starts: Math.round(Math.min(n.left, o.left) - start), \
+                     title: q('.renderer-title').getClientRects().length === 1 && n.height < 24, button: q('.renderer-open-all').scrollWidth <= q('.renderer-open-all').clientWidth + 1 && o.width > 40, \
+                     drawn: !!p, word: says ? !!p && at.width > 0 && at.left >= p.left - 1 && at.right <= p.right + 1 && at.bottom <= p.bottom + 1 : null, \
+                     beside: !p || p.top < n.bottom && n.top < p.bottom, \
+                     covers: over(n, o) || over(n, shown) || over(shown, o) || !!p && (over(p, n) || over(p, o) || over(p, shown)) }}; }})"
+    );
+    let mut wrong = Vec::new();
+    for (view, size, insets, pane, port) in [
+        ("upright", Some((390, 844)), None, false, 9530),
+        (
+            "sideways",
+            Some((844, 390)),
+            Some((0, 47, 21, 47)),
+            false,
+            9531,
+        ),
+        (
+            "sideways, the pane open",
+            Some((874, 402)),
+            Some((0, 62, 21, 62)),
+            true,
+            9532,
+        ),
+        (
+            "a small phone sideways, the pane open",
+            Some((667, 375)),
+            None,
+            true,
+            9535,
+        ),
+        ("a wide window", None, None, false, 9536),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        for sel in [
+            ".process-surface.closed [data-process-toggle]",
+            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+        ] {
+            let sel = serde_json::to_string(sel).unwrap();
+            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+            settle();
+        }
+        let mut read = |full: bool| {
+            // As it is drawn; and beside the open pane at the widths of other phones.
+            let widths: &[u32] = if pane {
+                &[0, 240, 255, 270, 297, 304, 312, 330, 361, 420]
+            } else {
+                &[0]
+            };
+            for width in widths {
+                let seen = harness::probe(
+                    tab,
+                    &format!(
+                        "(function(){{ var all = {rows}.map(function (h) {{ return h.parentElement; }}); \
+                           all.forEach(function (e) {{ e.style.width = {width} ? '{width}px' : ''; }}); var seen = {measure}; \
+                           all.forEach(function (e) {{ e.style.width = ''; }}); return seen; }})()"
+                    ),
+                );
+                let which = if full { "in full" } else { "folded" };
+                eprintln!("s1252 {view}, {which}, {width}: {seen}");
+                let rows = seen.as_array().cloned().unwrap_or_default();
+                let mut check = |says: &str, ok: bool| {
+                    if !ok {
+                        wrong.push(format!("{view}, {which}, {width}px: {says}: {seen}"));
+                    }
+                };
+                check(
+                    "six sends, four of them failed or stopped",
+                    rows.len() == 6
+                        && rows.iter().filter(|r| r["word"].is_boolean()).count() == 4
+                        && rows.iter().all(|r| r["full"] == full),
+                );
+                for (r, (kind, waited)) in rows.iter().zip(sends) {
+                    let n = |k: &str| r[k].as_i64().unwrap_or(-1);
+                    let ends = r["ends"].as_array().cloned().unwrap_or_default();
+                    check(
+                        "each send is the one it was made as, and one that waited says so on its state",
+                        match kind {
+                            "ended" => r["as"] == "",
+                            "stopped" => r["as"] == "blocked" || r["as"] == "declined",
+                            word => r["as"] == word,
+                        }
+                            && r["hover"].as_str().is_some_and(|h| h.contains("waited")) == waited,
+                    );
+                    check(
+                        "all of it ends inside the row",
+                        !ends.is_empty()
+                            && ends.iter().all(|e| e.as_i64().is_some_and(|e| e <= 1))
+                            && n("starts") >= -1,
+                    );
+                    check(
+                        "the name and Open all are whole",
+                        r["title"] == true && r["button"] == true,
+                    );
+                    check("nothing covers another", r["covers"] == false);
+                    check(
+                        "a failure's word is whole, beside the name",
+                        r["beside"] == true
+                            && (r["word"] != false
+                                // A view of 620px or less draws no word but a stopped call's.
+                                || view == "upright" && r["drawn"] == false && r["state"] == "failed"),
+                    );
+                    // How many lines is the checkout's own: its path is in the target.
+                    check(
+                        "in full, the target reads as lines across the head",
+                        !full
+                            || r["under"] == true
+                                && n("lines") >= 1
+                                && n("width") * 10 > n("head") * 7
+                                && n("tall") <= n("lines") * 20 + 100,
+                    );
+                }
+            }
+        };
+        read(false);
+        // Two clicks, the files and then the whole target; each one draws the window again.
+        for i in 0..sends.len() {
+            for _ in 0..6 {
+                let last = eval(tab, &format!("(function(){{ var h = {rows}[{i}]; if (!h) return 'missing'; if (h.parentElement.dataset.target === 'full') return 'full'; h.click(); return 'clicked'; }})()"));
+                if last != serde_json::json!("clicked") {
+                    break;
+                }
+                settle();
+            }
+        }
+        read(true);
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// #s1228 (the iPhone walk before v1.701.0): a background command's description shown whole sat between "Background
+/// command" and its pill, "failed · exit 3 · 1m 30s", which left it 71px on a phone held sideways: 17 lines, taller
+/// than the screen. Held upright, sideways and in a wide window: folded, it is one line beside the name; whole, it has
+/// a row of its own under the name, across the head, with the pill whole beside the name (a view of 620px or less draws
+/// none). The call beside it, whose name is short, keeps its target beside its name.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_background_commands_whole_description_has_a_row() {
+    let _serial = serial();
+    let base = base("background-whole-app");
+    let stores = Stores::new(&base);
+    let what = "Check nest 7 against last season's ringing log and flag every egg count that differs by more than two from the south plots' own";
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: look at the nests", &now_minus(200));
+    t += &harness::named_tool_at(
+        "tu-short",
+        "NotebookEdit",
+        &"/w/petrel/".repeat(9),
+        &now_minus(190),
+    );
+    t += &harness::tool_result_at("tu-short", &now_minus(189));
+    let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(180),
+        "attachment": {"type": "queued_command", "commandMode": "task-notification",
+            "prompt": format!("<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command \"{what}\" failed with exit code 3</summary>\n</task-notification>"),
+            "taskDelivery": {"taskId": "b7", "status": "completed",
+                "statusMessage": "Exited with code 3. Full output: /w/b7.output",
+                "createdAt": now_minus(270), "lastUpdatedAt": now_minus(180),
+                "result": {"content": [{"type": "text", "text": "nest 7: two eggs gone"}], "isError": true}, "roundLayout": 2}}});
+    t += &format!("{end}\n");
+    // #s1242: and a call that a rule stopped, whose name is 24 characters.
+    let name = "mcp__garden__count_nests";
+    let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(178), "message": {"id": "msg-mid", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "mid", "name": name, "input": {"command": format!("count --every {what}")}}]}});
+    let refused = serde_json::json!({"type": "user", "timestamp": now_minus(177), "toolDenialKind": "permission-rule",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "mid", "is_error": true,
+            "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+    t += &format!("{asked}\n{refused}\n");
+    t += &assistant_at("Looked.", &now_minus(170));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 21,
+    };
+    let mut wrong = Vec::new();
+    for (view, size, port) in [
+        ("upright", Some((390, 844)), 3926),
+        ("sideways", Some((844, 390)), 3927),
+        ("a wide window", None, 3932),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        for sel in [
+            ".process-surface.closed [data-process-toggle]",
+            ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+        ] {
+            let sel = serde_json::to_string(sel).unwrap();
+            eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+            settle();
+        }
+        // A wide window holds the short name's target whole on one line, so it is never shown in full there.
+        let tools: &[(&str, bool)] = match size {
+            Some((390, _)) => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+                ("NotebookEdit", false),
+            ],
+            _ => &[
+                ("Background command", true),
+                ("mcp__garden__count_nests", true),
+            ],
+        };
+        for &(tool, own_row) in tools {
+            let head = format!(
+                "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ \
+                   return h.getClientRects().length && h.querySelector('.renderer-title').textContent === '{tool}'; }})[0]"
+            );
+            // The words' own boxes, not their columns'. `pill` is null where the view draws none.
+            let look = format!(
+                "(function(){{ var h = {head}; if (!h) return null; \
+                   var at = function (e) {{ var r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }}; \
+                   var n = at(h.querySelector('.renderer-title')), e = h.querySelector('.renderer-target'), t = at(e), b = h.getBoundingClientRect(), \
+                       s = h.querySelector('.renderer-state'), p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
+                   return {{ whole: h.parentElement.dataset.target === 'full', under: t.top >= n.bottom - 1, \
+                             lines: Math.round(t.height / 20), width: Math.round(t.width), head: Math.round(b.width), past: Math.round(Math.max(n.right, t.right) - b.right), \
+                             pill: p && {{ says: s.innerText.trim(), cut: s.scrollWidth > s.clientWidth + 1, inside: p.right <= b.right + 1, clear: p.left >= n.right && p.top < n.bottom && p.bottom <= Math.max(t.top, n.bottom) + 4 }} }}; }})()"
+            );
+            let folded = harness::probe(tab, &look);
+            // Two clicks, the output and then the whole target; each one draws the window again.
+            let mut seen = folded.clone();
+            for _ in 0..6 {
+                if seen["whole"] == true {
+                    break;
+                }
+                eval(
+                    tab,
+                    &format!("(function(){{ var h = {head}; if (h) h.click(); return 1; }})()"),
+                );
+                settle();
+                seen = harness::probe(tab, &look);
+            }
+            let mut check = |says: &str, ok: bool| {
+                if !ok {
+                    wrong.push(format!(
+                        "{view}: {tool}: {says}: folded {folded}, whole {seen}"
+                    ));
+                }
+            };
+            let n = |k: &str| seen[k].as_i64().unwrap_or(-1);
+            check(
+                "folded, one line beside the name",
+                folded["whole"] == false && folded["under"] == false && folded["lines"] == 1,
+            );
+            check("two clicks show it whole", seen["whole"] == true);
+            check(
+                "whole, under the name only where it needs the row",
+                seen["under"] == own_row && n("past") <= 0,
+            );
+            if own_row {
+                check(
+                    "its words read as lines across the head",
+                    (1..=4).contains(&n("lines")) && n("width") * 2 > n("head"),
+                );
+                let upright = matches!(size, Some((390, _)));
+                let refused = tool != "Background command";
+                let says: &[&str] = match (refused, upright) {
+                    (true, _) => &["blocked"],
+                    _ => &["exit 3", "1m 30s"],
+                };
+                check(
+                    "the pill is whole, beside the name and over nothing",
+                    if upright && !refused {
+                        seen["pill"].is_null()
+                    } else {
+                        seen["pill"]["says"]
+                            .as_str()
+                            .is_some_and(|s| says.iter().all(|w| s.contains(w)))
+                            && seen["pill"]["cut"] == false
+                            && seen["pill"]["inside"] == true
+                            && seen["pill"]["clear"] == true
+                    },
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1235 (the iPhone walk before v1.702.0): on a phone held sideways with the right pane open the session has half the
+/// screen, less the safe area, and a failed background command's pill, "failed · exit 3 · 1m 30s", is longer than what
+/// its title leaves: aligned to the row's end, it lay over the title's last letters. The pill is what gives way there.
+/// Held in every view: the title is whole, on one line, with nothing over it, and the pill is whole wherever the row
+/// has the room: with the pane shut, in a wide window, and beside the pane when it is the shorter "exit 0 · 1m 30s".
+/// A failure's word is in sight wherever there is a pill: a call a hook stopped, whose name is long, says "1 lines ·
+/// blocked", and an ellipsis would take the word.
+/// #s1236: so it is with a name of 24 characters, on the small phone and on a nested row there, 23px narrower. What
+/// makes the room there takes none from a target that has some, nor any in a view that draws a failed call no pill, and
+/// a title beside its target in full, which has a row of its own, is broken between its words alone.
+/// #s1242 (the iPhone walk of v1.704.0): that target has its own row in every view, not only beside the pane. Between a
+/// name of 18 to 24 characters and a failure's pill it stood in a strip, at worst one letter a line.
+/// #s1238: a call that waited for a person has a note beside its pill, "waited 12s", and there the pill kept its whole
+/// width, past the row's end. Beside the open pane such a row is drawn as one that didn't wait.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_folded_rows_pill_covers_none_of_its_title() {
+    let _serial = serial();
+    let base = base("pill-over-title-app");
+    let stores = Stores::new(&base);
+    let mut t = long_session(20, Shape::default());
+    t += &user_at("question: count the nests again", &now_minus(200));
+    for (task, code, ago) in [("b7", 3, 180), ("b8", 0, 170)] {
+        let how = if code == 0 {
+            "completed (exit code 0)"
+        } else {
+            "failed with exit code 3"
+        };
+        let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(ago),
+            "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                "prompt": format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"Count the south plots\" {how}</summary>\n</task-notification>"),
+                "taskDelivery": {"taskId": task, "status": "completed",
+                    "statusMessage": format!("Exited with code {code}. Full output: /w/{task}.output"),
+                    "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
+                    "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
+        t += &format!("{end}\n");
+    }
+    for (id, name, ago) in [
+        ("long", "mcp__garden-tools__count_every_nest", 166),
+        ("mid", "mcp__garden__count_nests", 164),
+    ] {
+        let calls = serde_json::json!({"type": "assistant", "timestamp": now_minus(ago), "message": {"id": format!("msg-{id}"), "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": name, "input": {"plot": "south"}}]}});
+        let refused = serde_json::json!({"type": "user", "timestamp": now_minus(ago - 1), "toolDenialKind": "permission-rule",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true,
+                "content": format!("PreToolUse:{name} hook error: [guard] the plots need a person")}]}});
+        t += &format!("{calls}\n{refused}\n");
+    }
+    // One that failed with a target beside the name: "1 lines · failed".
+    let read = serde_json::json!({"type": "assistant", "timestamp": now_minus(162), "message": {"id": "msg-south", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "south", "name": "mcp__garden__count_a", "input": {"path": "garden/plots/south.rs"}}]}});
+    let failed = serde_json::json!({"type": "user", "timestamp": now_minus(162),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "south", "is_error": true, "content": "no such plot"}]}});
+    t += &format!("{read}\n{failed}\n");
+    // And one that waited 12 s for a person first: "waited 12s" beside "1 lines · failed · 1s".
+    let input = serde_json::json!({"path": "garden/plots/north.rs"});
+    let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(175), "message": {"id": "msg-north", "role": "assistant",
+        "content": [{"type": "tool_use", "id": "north", "name": "mcp__garden__count_b", "input": input}]}});
+    let started = serde_json::json!({"type": "call-started", "sessionId": SID, "timestamp": now_minus(163), "toolUseId": "north",
+        "name": "mcp__garden__count_b", "input": input, "promptUuid": "u-nests", "lastRowUuid": "u-nests"});
+    let failed = serde_json::json!({"type": "user", "timestamp": now_minus(162),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "north", "is_error": true, "content": "no such plot"}]}});
+    t += &format!("{asked}\n{started}\n{failed}\n");
+    t += &assistant_at("Counted.", &now_minus(160));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 21,
+    };
+    let mut wrong = Vec::new();
+    // An iPhone of 844 by 390 keeps 47px on each side when it is held sideways.
+    const INSETS: (u32, u32, u32, u32) = (0, 47, 21, 47);
+    // The last of each: the rows whose pill has room there, or none where the view draws a refused call's word alone.
+    let (both, well) = (&["failed", "completed", "blocked"][..], &["completed"][..]);
+    for (view, size, insets, pane, port, whole) in [
+        ("upright", Some((390, 844)), None, false, 3280, None),
+        (
+            "sideways",
+            Some((844, 390)),
+            Some(INSETS),
+            false,
+            3281,
+            Some(both),
+        ),
+        (
+            "sideways, the pane open",
+            Some((844, 390)),
+            Some(INSETS),
+            true,
+            3282,
+            Some(well),
+        ),
+        (
+            "a small phone sideways, the pane open",
+            Some((667, 375)),
+            None,
+            true,
+            3283,
+            Some(&[]),
+        ),
+        // The widest rows a phone has there: from 900px a column of its own takes the outline's place until it is shut.
+        (
+            "a large phone sideways, the pane open",
+            Some((915, 412)),
+            None,
+            true,
+            3287,
+            Some(well),
+        ),
+        (
+            "a phone of 640px sideways, the pane open",
+            Some((640, 360)),
+            None,
+            true,
+            3285,
+            Some(&[]),
+        ),
+        (
+            "the smallest sideways, the pane open",
+            Some((568, 320)),
+            None,
+            true,
+            3286,
+            None,
+        ),
+        ("a wide window", None, None, false, 3284, Some(both)),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            if size.is_some_and(|(width, _)| width >= 900) {
+                eval(
+                    tab,
+                    "(function(){ document.getElementById('drawerHandle').click(); return 1; })()",
+                );
+                settle();
+            }
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        // Twice, as what opens is the last of the session: a short window leaves the next fold below its edge.
+        for _ in 0..2 {
+            for sel in [
+                ".process-surface.closed [data-process-toggle]",
+                ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+            ] {
+                let sel = serde_json::to_string(sel).unwrap();
+                eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+                settle();
+            }
+            jump_to_end(tab, Surface::AppShell);
+            settle();
+        }
+        // The words' own boxes, and the pill's box, which is painted. `pill` is null where the view draws none. In it,
+        // `whole`: every letter is inside that box, and none under an ellipsis; `word`: the failure's own word is, null
+        // for a row with none.
+        let measure =
+            "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
+               return h.getClientRects().length && /^(Background command|mcp__(garden|plots).*__count.*)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               var e = h.querySelector('.renderer-title'), s = h.querySelector('.renderer-state'), b = h.getBoundingClientRect(); \
+               var r = document.createRange(); r.selectNodeContents(e); var n = r.getBoundingClientRect(); \
+               var p = s.getClientRects().length && s.textContent.trim() ? s.getBoundingClientRect() : null; \
+               var says = h.parentElement.dataset.stateWord, parts = [], w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
+               while (w.nextNode()) parts.push(w.currentNode); \
+               var inside = function (t, from, to) { var q = document.createRange(); q.setStart(t, from); q.setEnd(t, to); q = q.getBoundingClientRect(); \
+                 var c = t.parentElement.closest('.renderer-state-word, .renderer-state'), k = getComputedStyle(c); c = c.getBoundingClientRect(); \
+                 return q.width > 0 && q.left >= c.left + parseFloat(k.paddingLeft) - 1 && q.right <= c.right - parseFloat(k.paddingRight) + 1 && q.top >= p.top - 1 && q.bottom <= p.bottom + 1; }; \
+               return { name: e.textContent, state: says === 'blocked' ? says : h.parentElement.dataset.state, folded: h.parentElement.dataset.target !== 'full', lines: r.getClientRects().length, \
+                        cut: e.scrollWidth > e.clientWidth + 1, head: Math.round(b.width), title: Math.round(n.width), \
+                        target: Math.round(h.querySelector('.renderer-target').getBoundingClientRect().width), \
+                        columns: getComputedStyle(h).gridTemplateColumns, view: document.getElementById('sessionView').className, \
+                        pill: p && { says: s.textContent.trim(), over: Math.round(n.right - p.left), width: Math.round(p.width), \
+                                     past: Math.round(p.right - b.right), whole: parts.every(function (t) { return inside(t, 0, t.length); }), \
+                                     word: says ? parts.some(function (t) { var i = t.data.indexOf(says); return i >= 0 && inside(t, i, i + says.length); }) : null } }; })";
+        let seen = harness::probe(tab, measure);
+        eprintln!("s1235 {view}: {seen}");
+        let rows = seen.as_array().cloned().unwrap_or_default();
+        let mut check = |says: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{view}: {says}: {seen}"));
+            }
+        };
+        check(
+            "one failed row, one that ended well, two refused and two failed, all folded",
+            rows.iter().map(|r| r["state"].as_str()).collect::<Vec<_>>()
+                == [
+                    Some("failed"),
+                    Some("completed"),
+                    Some("blocked"),
+                    Some("blocked"),
+                    Some("failed"),
+                    Some("failed"),
+                ]
+                && rows.iter().all(|r| r["folded"] == true),
+        );
+        for row in &rows {
+            let refused = row["state"] == "blocked";
+            // A long name may take more lines, and in the narrowest rows this title takes two, one for each word.
+            let mcp = row["name"].as_str().is_some_and(|n| n.starts_with("mcp__"));
+            let narrow = row["head"].as_i64() < Some(270);
+            check(
+                "the title is whole, on one line",
+                row["cut"] == false
+                    && (mcp || row["lines"] == 1 || narrow && row["lines"] == 2)
+                    && row["title"].as_i64() > Some(if narrow { 70 } else { 100 }),
+            );
+            let p = &row["pill"];
+            match whole {
+                None if !refused => check("no pill", p.is_null()),
+                _ => {
+                    check(
+                        "the pill lies over none of the title, inside the row",
+                        p["over"].as_i64().is_some_and(|o| o <= 0)
+                            && p["past"].as_i64().is_some_and(|o| o <= 0),
+                    );
+                    check(
+                        "the pill has a width a reader sees",
+                        p["width"].as_i64() > Some(20),
+                    );
+                    check("a failure's word is in sight", p["word"] != false);
+                    if whole.is_some_and(|w| w.iter().any(|s| row["state"] == *s)) {
+                        check("the pill is whole", p["whole"] == true);
+                    }
+                }
+            }
+        }
+        // What makes the room takes none from a target that has some: beside chips in the widest rows, and where the
+        // view draws no pill.
+        for row in &rows {
+            let (pill, head) = (&row["pill"], row["head"].as_i64().unwrap_or(0));
+            let room = match pill["says"].as_str() {
+                None => row["name"] == "Background command",
+                Some("1 lines · failed") => head >= 370,
+                _ => false,
+            };
+            if room {
+                check(
+                    "the target keeps the room it has",
+                    row["target"].as_i64() > Some(20),
+                );
+            }
+        }
+        // The first of the two calls that failed with its word alone in the pill, as `statePillHtml` writes one with no other chip.
+        if whole.is_some() {
+            let alone = harness::probe(tab, &format!("(function(){{ \
+                   var s = [].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ return h.querySelector('.renderer-title').textContent === 'mcp__garden__count_a'; }})[0].querySelector('.renderer-state'); \
+                   var was = s.innerHTML; s.textContent = 'failed'; var seen = {measure}.filter(function (r) {{ return r.name === 'mcp__garden__count_a'; }})[0]; s.innerHTML = was; return seen; }})()"));
+            eprintln!("s1236 {view}, the word alone: [{alone}]");
+            let p = &alone["pill"];
+            if p["whole"] != true
+                || p["over"].as_i64() > Some(0)
+                || p["past"].as_i64() > Some(0)
+                || alone["cut"] != false
+                || alone["head"].as_i64() >= Some(315) && alone["target"].as_i64() <= Some(20)
+            {
+                wrong.push(format!("{view}: beside a word alone the pill is not whole, the title is covered or the target lost its room: {alone}"));
+            }
+        }
+        // A name of one word on a row in no group, whose body would let it break anywhere: the first background command's
+        // row, renamed, as it is and then 23px narrower.
+        if pane && whole.is_some() {
+            for less in [0, 23] {
+                let named = harness::probe(tab, &format!("(function(){{ \
+                       var e = document.querySelector('.renderer[data-record-id][data-state=failed]'), n = e.querySelector('.renderer-title'), was = n.textContent; \
+                       n.textContent = 'mcp__garden__count_a'; e.style.width = (e.getBoundingClientRect().width - {less}) + 'px'; \
+                       var seen = {measure}[0]; n.textContent = was; e.style.width = ''; return seen; }})()"));
+                eprintln!("s1236 {view}, a name of one word: [{named}]");
+                let p = &named["pill"];
+                if named["name"] != "mcp__garden__count_a"
+                    || named["cut"] != false
+                    || p["word"] != true
+                    || p["over"].as_i64() > Some(0)
+                    || p["past"].as_i64() > Some(0)
+                {
+                    wrong.push(format!("{view}: a name of one word is cut or covered, or its failure's word out of sight: {named}"));
+                }
+            }
+        }
+        // The call that waited, with a name too short for the rules above to reach: its pill ends inside the row too.
+        if pane && whole.is_some() {
+            let waited = harness::probe(tab, &format!("(function(){{ \
+                   var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
+                   n.textContent = 'mcp__plots__count'; delete e.dataset.title; \
+                   var seen = {measure}.filter(function (r) {{ return r.name === 'mcp__plots__count'; }})[0]; \
+                   n.textContent = 'mcp__garden__count_b'; e.dataset.title = was; return seen; }})()"));
+            eprintln!("s1238 {view}, a short name that waited: [{waited}]");
+            let p = &waited["pill"];
+            if waited["cut"] != false
+                || p["over"].as_i64().is_none_or(|o| o > 0)
+                || p["past"].as_i64().is_none_or(|o| o > 0)
+                || p["word"] != true && waited["head"].as_i64() > Some(255)
+            {
+                wrong.push(format!("{view}: the pill of a call that waited is past the row, or its word out of sight: {waited}"));
+            }
+        }
+        // Its target in full, as a click on it leaves the row: under its own name and under the short one. Beside the
+        // longer name the target takes a row of its own, as it had no width at all there, and so it does under the
+        // shorter one, of 17 characters, in rows as narrow as these (#s1264). The group's body lets any word break, which
+        // a call in no group has not from there, so the row is measured without it.
+        if pane && whole.is_some() {
+            for name in [
+                "mcp__garden__count_b",
+                "mcp__garden__count_nests",
+                "mcp__plots__count",
+            ] {
+                let mid = name.starts_with("mcp__garden");
+                let full = harness::probe(tab, &format!("(function(){{ \
+                       var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__garden__count_b'; }})[0], e = n.closest('.renderer'), was = e.dataset.title; \
+                       n.textContent = '{name}'; if (!{mid}) e.dataset.title = 'near'; e.dataset.target = 'full'; if ({mid}) e.style.width = '255px'; \
+                       var g = e.parentElement.closest('.renderer-body'); if (g) g.style.overflowWrap = 'normal'; \
+                       var seen = {measure}.filter(function (r) {{ return r.name === '{name}' && !r.folded; }})[0]; \
+                       var at = e.querySelector('.renderer-state').getBoundingClientRect(), by = n.getBoundingClientRect(); at = (at.top + at.bottom) / 2; \
+                       seen.beside = at >= by.top && at <= by.bottom; e.style.width = ''; if (g) g.style.overflowWrap = ''; \
+                       n.textContent = 'mcp__garden__count_b'; e.dataset.title = was; delete e.dataset.target; return seen; }})()"));
+                eprintln!("s1238 {view}, {name} that waited, in full: [{full}]");
+                let p = &full["pill"];
+                if full["cut"] != false
+                    || p["over"].as_i64().is_none_or(|o| o > 0)
+                    || p["past"].as_i64().is_none_or(|o| o > 0)
+                    || p["word"] != true && (mid || full["head"].as_i64() > Some(271))
+                    || full["target"].as_i64() <= Some(100)
+                    || full["beside"] != true
+                {
+                    wrong.push(format!("{view}: with its target in full, the pill of a call that waited is past the row, its word out of sight or off the name's line, or its target squeezed: {full}"));
+                }
+            }
+        }
+        // #s1242: a name of 18, 21 and 24 characters beside a failure, its target in full, in every view: the target has
+        // a row of its own under the name, and the name and the failure's word stay in sight. Four badges go under the
+        // target, inside the row, and move neither the name nor the pill. The row is the first failed call's, given each
+        // name and a long target, and the pill of the command that ended or of the stopped call.
+        let shown = harness::probe(
+            tab,
+            &format!("(function(){{ \
+               var named = function (t, state) {{ return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) {{ \
+                 return r.querySelector('.renderer-title').textContent === t && (!state || r.dataset.state === state); }})[0]; }}; \
+               var e = named('mcp__garden__count_a'), at = function (sel) {{ return e.querySelector('.renderer-head>' + sel); }}, seen = [], \
+                   pills = [['failed', named('Background command', 'failed')], ['blocked', named('mcp__garden__count_nests')]].map(function (p) {{ \
+                     return [p[0], p[1].querySelector('.renderer-state').innerHTML]; }}), \
+                   was = ['.renderer-title', '.renderer-target', '.renderer-state'].map(function (sel) {{ return at(sel).innerHTML; }}), word = e.dataset.stateWord; \
+               var box = function (x) {{ var r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }}; \
+               e.dataset.target = 'full'; at('.renderer-target').textContent = 'Count the nests of every plot in the south garden'; \
+               ['mcp__garden__count', 'mcp__garden__count_ab', 'mcp__garden__count_nests'].forEach(function (name) {{ pills.forEach(function (pill) {{ \
+                 at('.renderer-title').textContent = name; at('.renderer-state').innerHTML = pill[1]; e.dataset.stateWord = pill[0]; \
+                 var r = {measure}.filter(function (r) {{ return !r.folded; }})[0], n = box(at('.renderer-title')), t = box(at('.renderer-target')); \
+                 seen.push({{ name: name, word: pill[0], head: r.head, cut: r.cut, title: r.title, pill: r.pill, \
+                             under: t.top >= n.bottom - 1, wide: Math.round(t.width), tall: Math.round(t.height / 20) }}); \
+                 var ch = document.createElement('span'); ch.className = 'renderer-change'; \
+                 ch.innerHTML = '<span class=\"add\">+1204</span><span class=\"del\">−387</span><span class=\"hiddenfail\">reported failed tests</span><span class=\"sandbox\">outside the sandbox</span>'; \
+                 at('.renderer-state').before(ch); \
+                 var q = {measure}.filter(function (r) {{ return !r.folded; }})[0], under = box(at('.renderer-target')).bottom, end = e.querySelector('.renderer-head').getBoundingClientRect().right; \
+                 seen[seen.length - 1].badged = JSON.stringify(q.pill) === JSON.stringify(r.pill) && q.title === r.title && \
+                   [].slice.call(ch.children).every(function (b) {{ var x = b.getBoundingClientRect(); return x.top >= under - 1 && x.right <= end; }}); \
+                 ch.remove(); }}); }}); \
+               ['.renderer-title', '.renderer-target', '.renderer-state'].forEach(function (sel, i) {{ at(sel).innerHTML = was[i]; }}); \
+               e.dataset.stateWord = word; delete e.dataset.target; return seen; }})()"),
+        );
+        eprintln!("s1242 {view}, in full: {shown}");
+        let shown = shown.as_array().cloned().unwrap_or_default();
+        if shown.len() != 6 {
+            wrong.push(format!("{view}: not three names with two pills: {shown:?}"));
+        }
+        for row in &shown {
+            let (p, n) = (&row["pill"], |k: &str| row[k].as_i64().unwrap_or(-1));
+            let pill = if whole.is_none() && row["word"] == "failed" {
+                p.is_null()
+            } else {
+                p["word"] == true
+                    && p["over"].as_i64().is_some_and(|o| o <= 0)
+                    && p["past"].as_i64().is_some_and(|o| o <= 0)
+            };
+            if !pill
+                || row["cut"] != false
+                || n("title") <= 100
+                || row["under"] != true
+                || row["badged"] != true
+                || n("wide") * 2 <= n("head")
+                || !(1..=3).contains(&n("tall"))
+            {
+                wrong.push(format!("{view}: with its target in full, a name of 18 to 24 characters beside a failure has it in a strip, or its name or its word is out of sight: {row}"));
+            }
+        }
+        // The background command's target in full, as a click on it leaves the row, then as a nested row, 23px narrower.
+        let full = harness::probe(tab, "(function(){ \
+               var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state=failed]')).filter(function (r) { return r.querySelector('.renderer-title').textContent === 'Background command'; })[0]; \
+               var h = e.querySelector('.renderer-head'), t = e.querySelector('.renderer-title'); e.dataset.target = 'full'; \
+               var seen = [0, 23].map(function (less) { e.style.width = less ? (e.getBoundingClientRect().width - less) + 'px' : ''; \
+                 var r = document.createRange(); r.selectNodeContents(t); \
+                 return { head: Math.round(h.getBoundingClientRect().width), high: Math.round(h.getBoundingClientRect().height), lines: Math.round(r.getBoundingClientRect().height / 20) }; }); \
+               e.style.width = ''; delete e.dataset.target; return seen; })()");
+        eprintln!("s1236 {view}, in full: {full}");
+        for row in full.as_array().into_iter().flatten() {
+            if row["lines"].as_i64() > Some(2) || row["high"].as_i64() > Some(100) {
+                wrong.push(format!(
+                    "{view}: a title broken inside its words beside a target in full: {full}"
+                ));
+            }
+        }
+        // The background commands as nested rows, 23px narrower: the calls are nested in their group already.
+        if size.is_some() {
+            let nested = harness::probe(tab, &format!("(function(){{ [].slice.call(document.querySelectorAll('.renderer[data-record-id][data-state]')).filter(function (e) {{ return e.querySelector('.renderer-title').textContent === 'Background command'; }}) \
+                   .forEach(function (e) {{ e.style.width = (e.getBoundingClientRect().width - 23) + 'px'; }}); return {measure}; }})()"));
+            eprintln!("s1236 {view}, nested: {nested}");
+            for row in nested.as_array().into_iter().flatten() {
+                let p = &row["pill"];
+                if row["cut"] != false
+                    || p["word"] == false
+                    || !p.is_null()
+                        && (p["over"].as_i64() > Some(0) || p["past"].as_i64() > Some(0))
+                {
+                    wrong.push(format!("{view}, nested: a title cut or covered, or a failure's word out of sight: {row}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// #s1186 (the owner, on an iPhone): the whole transcript could be dragged sideways, which left about a
@@ -28316,7 +29817,9 @@ fn scenario_a_mid_turn_task_notice_is_a_row_of_its_run() {
 /// #s1221, #s1222: a main session whose background commands ended, each with its output beside its
 /// notice (client 2.1.356's `taskDelivery`): one that went well and one that failed, mid-turn among
 /// the calls of a run; one a Yield waited for, its long output cut by the client; one that printed
-/// nothing; and one between turns. The cut one names a file that is really there.
+/// nothing; and one between turns. The cut one names a file that is really there. And two searches
+/// that found nothing (#s1248), whose exit 1 the client calls no failure: one beside the one that
+/// failed, and one between turns.
 fn background_ends_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -28328,10 +29831,10 @@ fn background_ends_fixture(name: &str) -> Fixture {
     std::fs::write(&whole, "PROBE-S1221-START\nPROBE-S1221-CUT\n").unwrap();
     let whole = whole.display().to_string();
     let end = |task: &str, code: i32, text: &str, ago: u64, mid: bool| {
-        let how = if code == 0 {
-            "completed (exit code 0)".to_string()
-        } else {
-            format!("failed with exit code {code}")
+        let how = match code {
+            0 => "completed (exit code 0)".to_string(),
+            1 => "completed (exit code 1: No matches found)".to_string(),
+            _ => format!("failed with exit code {code}"),
         };
         let notice = format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"count {task}\" {how}</summary>\n</task-notification>");
         let path = if task == "b3" { &whole } else { "/w/b.output" };
@@ -28348,7 +29851,7 @@ fn background_ends_fixture(name: &str) -> Fixture {
         let given = serde_json::json!({"taskId": task, "status": "completed",
             "statusMessage": format!("Exited with code {code}. Full output: {path}"),
             "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
-            "result": {"content": content, "isError": code != 0}, "roundLayout": 2});
+            "result": {"content": content, "isError": code > 1}, "roundLayout": 2});
         let mut v = if mid {
             serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command",
                 "commandMode": "task-notification", "prompt": notice, "taskDelivery": given}})
@@ -28373,6 +29876,7 @@ fn background_ends_fixture(name: &str) -> Fixture {
     t += &harness::tool_open_at("c2", &now_minus(275));
     t += &harness::tool_result_at("c2", &now_minus(274));
     t += &end("b2", 3, "PROBE-S1221-BAD nest 7 gone", 273, true);
+    t += &end("b6", 1, "PROBE-S1248-NONE 0 nests", 273, true);
     t += &harness::tool_open_at("c3", &now_minus(272));
     t += &harness::tool_result_at("c3", &now_minus(271));
     let waited = "Resumed after 1 minute: something arrived; it follows this line.";
@@ -28389,6 +29893,8 @@ fn background_ends_fixture(name: &str) -> Fixture {
     t += &assistant_at("All four are in.", &now_minus(260));
     t += &end("b5", 4, "PROBE-S1221-LATE", 200, false);
     t += &assistant_at("The last is in.", &now_minus(199));
+    t += &end("b7", 1, "PROBE-S1248-LATE", 150, false);
+    t += &assistant_at("Nothing there.", &now_minus(149));
     let path = stores.claude_session(SID, &t);
     Fixture {
         base,
@@ -28403,6 +29909,10 @@ fn background_ends_fixture(name: &str) -> Fixture {
 /// that call; between turns it is a line of its own, never the person's words. An output the client
 /// cut says so and offers the file, whose path is nowhere in the text. Before, a main session's page
 /// drew none of the mid-turn ones, and between turns the notice's line alone.
+///
+/// #s1248: a search that found nothing exits 1 and has not failed, so it is in no failure's style, its
+/// run counts one failure and not two, and the client's words for the exit open its output. Before,
+/// it was the notice's line alone.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn scenario_a_background_commands_end_is_a_line_with_its_output() {
@@ -28435,7 +29945,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             "(function(sel){{ \
                var all = [...document.querySelectorAll(sel)]; \
                var seen = {{ link: [...document.querySelectorAll('a, [data-reference-path]')].filter(function(e){{ return e.innerText === 'b3.output'; }}).length }}; \
-               ['b1', 'b2', 'b3', 'b4', 'b5'].forEach(function(k){{ \
+               ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7'].forEach(function(k){{ \
                  var e = all.filter(function(e){{ return e.textContent.indexOf('count ' + k) >= 0; }}).pop(); \
                  if (!e) return; \
                  var top = e; for (var p = e; p; p = p.parentElement) if (p.matches(sel)) top = p; \
@@ -28446,6 +29956,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
                var body = document.body.innerText; \
                seen.path = body.indexOf('/b3.output') >= 0 || body.indexOf('earlier output omitted') >= 0; \
                seen.markup = body.indexOf('task-notification') >= 0; \
+               seen.fails = [...document.querySelectorAll('.process-fail, .failcount')].map(function(e){{ return e.dataset.failJump.split(' ').length; }}); \
                seen.order = ['follows this line', 'count b3', 'count b4', 'All four are in.', 'count b5', 'The last is in.'] \
                  .map(function(w){{ return body.lastIndexOf(w); }}); \
                return JSON.stringify(seen); }})({sel:?})"
@@ -28473,6 +29984,16 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             ("b2", "exit 3", "PROBE-S1221-BAD nest 7 gone"),
             ("b3", "exit 0", "PROBE-S1221-CUT"),
             ("b5", "exit 4", "PROBE-S1221-LATE"),
+            (
+                "b6",
+                "exit 1",
+                "[exit 1: No matches found] PROBE-S1248-NONE 0 nests",
+            ),
+            (
+                "b7",
+                "exit 1",
+                "[exit 1: No matches found] PROBE-S1248-LATE",
+            ),
         ] {
             check(
                 &format!("{k} is a line saying what it was"),
@@ -28485,7 +30006,7 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
             );
             check(
                 &format!("{k} is in the failure style only when it failed"),
-                open[k]["failed"] == !ended.ends_with(" 0"),
+                open[k]["failed"] == ["b2", "b5"].contains(&k),
             );
             // The app shell hides every call's state word in a view of 620px or less, so a phone
             // has the failure from the style alone (`.renderer-state` in production.css).
@@ -28509,15 +30030,25 @@ fn scenario_a_background_commands_end_is_a_line_with_its_output() {
         check("the one that printed nothing shows nothing more", bare);
         // Mid-turn: rows of one run, between the calls they came between.
         let run = open["b1"]["run"].as_str().unwrap_or_default();
-        let at: Vec<Option<usize>> = ["echo c1", "count b1", "echo c2", "count b2", "echo c3"]
-            .iter()
-            .map(|w| run.find(w))
-            .collect();
+        let at: Vec<Option<usize>> = [
+            "echo c1", "count b1", "echo c2", "count b2", "count b6", "echo c3",
+        ]
+        .iter()
+        .map(|w| run.find(w))
+        .collect();
         check(
             "the two mid-turn are rows of the run, in their places",
             at.iter().all(Option::is_some) && at.is_sorted() && open["b2"]["run"] == run,
         );
-        for k in ["b3", "b4", "b5"] {
+        if surface == Surface::AppShell {
+            check(
+                "each run that holds a failure counts one",
+                shut["fails"]
+                    .as_array()
+                    .is_some_and(|f| !f.is_empty() && f.iter().all(|n| n == 1)),
+            );
+        }
+        for k in ["b3", "b4", "b5", "b7"] {
             check(
                 &format!("{k} is a line of its own"),
                 open[k]["alone"] == true,
@@ -31129,6 +32660,357 @@ fn app_shell_gives_a_command_room_before_a_wait_note() {
     let fx = squeeze_fixture("scenario-squeeze-app");
     let page = open(Surface::AppShell, &fx, 9521);
     scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::AppShell);
+}
+
+/// #s1239: beside the open pane on a phone held sideways, a Bash call outside the sandbox had its state past the end of
+/// its row: the badge and the state kept their whole width, and the command already had none. Such a call that failed
+/// ran 63px past it on an iPhone, and one that ended well 1px. There the command gives way first, then the state, down
+/// to its failure word, and then the badge ends in an ellipsis. Measured on [`squeeze_fixture`]'s twins and on four more
+/// Bash calls: one outside the sandbox that changed a file, whose long badge goes under its counts; one that changed a
+/// file and hid a failure, whose two badges are always one above the other on a phone; one whose command has two letters,
+/// with its badge right after it; and one outside the sandbox that waited and failed. All are measured with their target
+/// in full too, with two calls to MCP tools that waited and failed: the badge has a line of its own there, and the state
+/// ended past the row. And with the pane shut, where every badge is whole as before.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_row_with_a_badge_ends_where_it_ends_beside_the_pane() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-badge-row-app");
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let asked = |c: &str| serde_json::json!({"command": c, "dangerouslyDisableSandbox": true});
+    // +12 −3 in a file, and more of what the call said of itself.
+    let changed = |more: serde_json::Value| {
+        let lines: Vec<String> = (0..15)
+            .map(|n| format!("{}terns: {n}", if n < 3 { '-' } else { '+' }))
+            .collect();
+        let mut said = serde_json::json!({"stdout": "42", "stderr": "", "interrupted": false, "bashEditDiff": {"files": [
+            {"filePath": "/r/colony/log.md", "hunks": [{"oldStart": 1, "oldLines": 3, "newStart": 1, "newLines": 12, "lines": lines}]}]}});
+        said.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        said
+    };
+    let none = serde_json::json!({});
+    let mut more = user_at("Count it once more.", &at(56_000));
+    let mut ms = 54_000u64;
+    // Each call, what it gave, or none where it waited and failed.
+    for (id, name, input, said) in [
+        (
+            "counts",
+            "Bash",
+            asked(SQUEEZED),
+            Some(changed(none.clone())),
+        ),
+        (
+            "hidden",
+            "Bash",
+            serde_json::json!({"command": HIDDEN}),
+            Some(changed(serde_json::json!({"hiddenRunFailure": "other"}))),
+        ),
+        (
+            "short",
+            "Bash",
+            serde_json::json!({"command": "ls"}),
+            Some(changed(none.clone())),
+        ),
+        (
+            "seventeen",
+            "mcp__plots__count",
+            serde_json::json!({"colony": "skua-point"}),
+            None,
+        ),
+        (
+            "longer",
+            "mcp__garden__count_nests",
+            serde_json::json!({"colony": "skua-point/".repeat(6)}),
+            None,
+        ),
+        ("failed", "Bash", asked(SQUEEZED), None),
+    ] {
+        let id = format!("toolu_sq_more_{id}");
+        if said.is_none() {
+            more += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms - 1_200), "toolUseId": id,
+                "name": name, "input": input, "promptUuid": "u-sq2", "lastRowUuid": "u-sq2"
+            }));
+        }
+        more += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(ms), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}
+        }));
+        let mut result = serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(ms - 3_000), "version": "2.1.352",
+            "sandboxed": input["dangerouslyDisableSandbox"] != true,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": said.is_none(),
+                        "content": if said.is_none() { "Exit code 3\nno such colony" } else { "42" }}]}
+        });
+        if let Some(said) = said {
+            result["toolUseResult"] = said;
+        }
+        more += &line(result);
+        ms -= 5_000;
+    }
+    more += &assistant_at("It failed.", &at(20_000));
+    let before = std::fs::read_to_string(&fx.path).unwrap();
+    std::fs::write(&fx.path, before + &more).unwrap();
+    let fx = Fixture { turns: 14, ..fx };
+    let marks_of = |row: &serde_json::Value| row["marks"].as_array().cloned().unwrap_or_default();
+    let counts_whole = |row: &serde_json::Value| {
+        marks_of(row)
+            .iter()
+            .filter(|m| {
+                m["says"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with(['+', '−']))
+            })
+            .all(|m| m["whole"] == true)
+    };
+    let in_place = |row: &serde_json::Value| {
+        row["title"] == 24
+            && (row["cut"] == true || row["gap"].as_i64().is_some_and(|g| (0..=10).contains(&g)))
+            && row["past"].as_i64().is_some_and(|p| (-1..=0).contains(&p))
+            // The command gives way before a state without a failure's word is cut.
+            && (row["short"] == false || row["word"].is_boolean() || row["target"].as_i64() <= Some(1))
+    };
+    let mut wrong = Vec::new();
+    for (view, size, insets, pane, port) in [
+        ("sideways", (844, 390), Some((0, 47, 21, 47)), false, 9522),
+        (
+            "sideways, the pane open",
+            (844, 390),
+            Some((0, 47, 21, 47)),
+            true,
+            9523,
+        ),
+        (
+            "a small phone sideways, the pane open",
+            (667, 375),
+            None,
+            true,
+            9524,
+        ),
+        (
+            "a phone of 640px sideways, the pane open",
+            (640, 360),
+            None,
+            true,
+            9525,
+        ),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "", Some(size), false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        // Twice, as what opens is the last of the session: a short window leaves the next fold below its edge.
+        for _ in 0..2 {
+            for sel in [
+                ".process-surface.closed [data-process-toggle]",
+                ".renderer.closed[data-renderer-kind=activity] > .renderer-head",
+            ] {
+                let sel = serde_json::to_string(sel).unwrap();
+                eval(tab, &format!("(function(){{ document.querySelectorAll({sel}).forEach(function (b) {{ b.click(); }}); return 1; }})()"));
+                settle();
+            }
+            jump_to_end(tab, Surface::AppShell);
+            settle();
+        }
+        // Each call's row with a badge (the page draws an Edit as "Update"): where its content box ends, its badges and its state, and whether every letter of
+        // the failure's word, or of the state, is inside the state's box.
+        let measure = "[].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) { \
+               return h.getClientRects().length && h.querySelector(':scope > .renderer-change') && /^(Bash|Update)$/.test(h.querySelector('.renderer-title').textContent); }).map(function (h) { \
+               var q = function (s) { return h.querySelector(s); }, box = function (e) { return e.getBoundingClientRect(); }; \
+               var end = box(h).right - parseFloat(getComputedStyle(h).paddingRight), c = q('.renderer-change'), s = q('.renderer-state'), says = h.parentElement.dataset.stateWord || ''; \
+               var marks = [].slice.call(c.children).filter(function (m) { return !m.classList.contains('wait') && m.getClientRects().length; }), note = c.querySelector('.wait'); \
+               var at = null, w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); \
+               while (says && !at && w.nextNode()) { var i = w.currentNode.data.indexOf(says); if (i >= 0) { at = document.createRange(); at.setStart(w.currentNode, i); at.setEnd(w.currentNode, i + says.length); at = box(at); } } \
+               return { name: q('.renderer-title').textContent, state: h.parentElement.dataset.state, head: Math.round(box(h).width), says: s.textContent.trim(), \
+                        past: Math.round(box(s).right - end), width: Math.round(box(s).width), short: s.scrollWidth > s.clientWidth + 1, target: Math.round(box(q('.renderer-target')).width), \
+                        word: says ? !!at && at.width > 0 && at.left >= box(s).left - 1 && at.right <= box(s).right + 1 && at.bottom <= box(s).bottom + 1 : null, \
+                        marks: marks.map(function (m) { return { says: m.textContent, width: Math.round(box(m).width), whole: m.scrollWidth <= m.clientWidth + 1, past: Math.round(box(m).right - end), clear: box(m).right <= box(s).left + 1 }; }), \
+                        cut: q('.renderer-target').scrollWidth > q('.renderer-target').clientWidth + 1, gap: marks.length ? Math.round(box(marks[0]).left - box(q('.renderer-target')).right) : null, \
+                        over: Math.round(box(q('.renderer-title')).right - box(s).left), title: q('.renderer-title').scrollWidth <= q('.renderer-title').clientWidth + 1 ? Math.round(box(q('.renderer-title')).left - box(h).left) : 'cut', \
+                        badge: Math.round(box(c).left - box(h).left), tall: Math.round(box(h).height), \
+                        note: !!(note && note.getClientRects().length && box(note).width > 1) }; })";
+        let seen = harness::probe(tab, measure);
+        eprintln!("s1239 {view}: {seen}");
+        let rows = seen.as_array().cloned().unwrap_or_default();
+        let mut check = |says: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{view}: {says}: {seen}"));
+            }
+        };
+        check(
+            "seven Bash calls that ended well, two Edits and a Bash call that failed",
+            rows.len() == 10
+                && rows.iter().filter(|r| r["name"] == "Update").count() == 2
+                && rows.iter().filter(|r| r["state"] == "failed").count() == 1
+                && rows.last().is_some_and(|r| r["state"] == "failed"),
+        );
+        for row in &rows {
+            let marks = row["marks"].as_array().cloned().unwrap_or_default();
+            check(
+                "the state ends inside its row",
+                row["past"].as_i64().is_some_and(|p| p <= 0)
+                    && (row["word"].is_null() || row["width"].as_i64() > Some(10)),
+            );
+            check("a failure's word is whole", row["word"] != false);
+            check(
+                "each badge is drawn, clear of the state",
+                !marks.is_empty()
+                    && marks
+                        .iter()
+                        .all(|m| m["width"].as_i64() > Some(10) && m["clear"] == true),
+            );
+            // Only the narrowest rows cut a badge, and only a long one: never a change's counts.
+            if !pane || row["name"] == "Update" {
+                check(
+                    "the badge is whole",
+                    marks.iter().all(|m| m["whole"] == true),
+                );
+            }
+            check("a change's counts are whole", counts_whole(row));
+            check(
+                "the name in its place, the badge right after a command shown whole, and the state at the row's end",
+                in_place(row),
+            );
+            check(
+                "no wait note beside the open pane",
+                !pane || row["note"] == false,
+            );
+        }
+        // The same rows at every width from 240px to 420px, as a call nested deeper or a window of another size has them.
+        if pane {
+            for width in [240, 255, 261, 270, 297, 319, 330, 340, 365, 380, 420] {
+                let rows = harness::probe(tab, &format!("(function(){{ \
+                       var all = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ return e.querySelector(':scope > button.renderer-head > .renderer-change'); }}); \
+                       all.forEach(function (e) {{ e.style.width = '{width}px'; }}); var seen = {measure}; all.forEach(function (e) {{ e.style.width = ''; }}); return seen; }})()"));
+                let rows = rows.as_array().cloned().unwrap_or_default();
+                if rows.len() != 10 {
+                    wrong.push(format!("{view}, at {width}px: {} rows", rows.len()));
+                }
+                for row in &rows {
+                    let marks = row["marks"].as_array().cloned().unwrap_or_default();
+                    if row["head"] != width
+                        || row["past"].as_i64().is_none_or(|p| p > 0)
+                        || row["word"].is_boolean() && row["width"].as_i64() <= Some(10)
+                        || row["word"] == false
+                        || marks.is_empty()
+                        || marks
+                            .iter()
+                            .any(|m| m["width"].as_i64() <= Some(10) || m["clear"] != true)
+                        || !counts_whole(row)
+                        || !in_place(row)
+                    {
+                        wrong.push(format!("{view}, at {width}px: a state past its row or cut in its word, a badge out of sight or away from its command, or a count cut: {row}"));
+                    }
+                }
+                // One line for each Bash call, but where a long badge goes under the counts.
+                let two: Vec<usize> = (0..rows.len())
+                    .filter(|n| rows[*n]["name"] == "Bash" && rows[*n]["tall"].as_i64() > Some(40))
+                    .collect();
+                if two != [6, 7] {
+                    wrong.push(format!("{view}, at {width}px: rows {two:?} have two lines, not the two with counts and a long badge: {rows:?}"));
+                }
+            }
+            // Counts and a long badge stay side by side where a short command leaves them the room.
+            let roomy = harness::probe(tab, &format!("(function(){{ \
+                   var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ var c = e.querySelector(':scope > button.renderer-head > .renderer-change'); return c && e.getClientRects().length && e.querySelector('.renderer-title').textContent === 'Bash' && c.querySelector('.sandbox') && c.querySelector('.add'); }})[0], \
+                     t = e.querySelector('.renderer-target'), was = t.innerHTML; \
+                   t.textContent = 'ls'; e.style.width = '500px'; \
+                   var seen = {measure}, at = [].slice.call(document.querySelectorAll('.renderer[data-record-id] > button.renderer-head')).filter(function (h) {{ \
+                       return h.getClientRects().length && h.querySelector(':scope > .renderer-change') && /^(Bash|Update)$/.test(h.querySelector('.renderer-title').textContent); }}).indexOf(e.querySelector(':scope > button.renderer-head')); \
+                   t.innerHTML = was; e.style.width = ''; return [seen[at]]; }})()"));
+            eprintln!("s1239 {view}, counts and a long badge with room: [{roomy}]");
+            let row = &roomy[0];
+            if row["head"] != 500
+                || row["tall"].as_i64().is_none_or(|t| t > 40)
+                || row["past"] != 0
+                || !in_place(row)
+                || marks_of(row).len() < 2
+                || !marks_of(row).iter().all(|m| m["whole"] == true)
+            {
+                wrong.push(format!("{view}: counts and a long badge that have the room are not side by side: {roomy}"));
+            }
+            // The target shown in full (the third press on a head), the badge on a line of its own under it.
+            for width in [255, 271, 297, 340] {
+                let full = harness::probe(tab, &format!("(function(){{ \
+                       var all = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ return e.querySelector(':scope > button.renderer-head > .renderer-change'); }}); \
+                       all.forEach(function (e) {{ e.style.width = '{width}px'; e.dataset.target = 'full'; }}); var seen = {}; all.forEach(function (e) {{ e.style.width = ''; delete e.dataset.target; }}); return seen; }})()", measure.replace("/^(Bash|Update)$/", "/^(Bash|Update|mcp__.*)$/")));
+                let rows = full.as_array().cloned().unwrap_or_default();
+                let fits = |r: &serde_json::Value| {
+                    // A name of 18 to 24 letters has the badge under it, and a shorter one the badge under the target.
+                    let longer = r["name"] == "mcp__garden__count_nests";
+                    r["head"] == width
+                        && r["past"].as_i64().is_some_and(|p| p <= 0)
+                        && r["over"].as_i64().is_some_and(|p| p <= 0)
+                        && (r["word"] != false || r["name"] == "mcp__plots__count" && width < 297)
+                        && r["cut"] == false
+                        && r["title"] == 24
+                        && longer == (r["badge"] == 24)
+                        && marks_of(r)
+                            .iter()
+                            .all(|m| m["whole"] == true && m["past"].as_i64() <= Some(0))
+                };
+                if rows.len() != 12 || !rows.iter().all(fits) {
+                    let odd: Vec<_> = rows.iter().filter(|r| !fits(r)).collect();
+                    wrong.push(format!("{view}, at {width}px, each target in full: {} rows, and past the row, over the name, cut or out of place: {odd:?}", rows.len()));
+                }
+            }
+            // A call that waited and ended well, its target in full: a longer state gives way before it reaches the name.
+            let ended = harness::probe(tab, &format!("(function(){{ \
+                   var n = [].slice.call(document.querySelectorAll('.renderer-title')).filter(function (n) {{ return n.textContent === 'mcp__plots__count'; }})[0], e = n.closest('.renderer'), \
+                     s = e.querySelector('.renderer-state'), was = [s.innerHTML, e.dataset.state, e.dataset.stateWord]; \
+                   s.textContent = '120 lines · 12m 3s'; e.dataset.state = 'completed'; delete e.dataset.stateWord; e.dataset.target = 'full'; e.style.width = '270px'; \
+                   var seen = {}.filter(function (r) {{ return r.name === 'mcp__plots__count'; }})[0]; \
+                   s.innerHTML = was[0]; e.dataset.state = was[1]; e.dataset.stateWord = was[2]; delete e.dataset.target; e.style.width = ''; return seen; }})()", measure.replace("/^(Bash|Update)$/", "/^mcp__.*$/")));
+            eprintln!("s1239 {view}, a longer state that waited, in full: [{ended}]");
+            if ended["head"] != 270
+                || ended["over"].as_i64().is_none_or(|o| o > 0)
+                || ended["past"].as_i64().is_none_or(|p| p > 0)
+            {
+                wrong.push(format!("{view}: with its target in full, a longer state lies over the name or past the row: {ended}"));
+            }
+            // The longest failure word beside a change's counts, in the narrowest rows.
+            for width in [240, 255] {
+                let longest = harness::probe(tab, &format!("(function(){{ \
+                       var e = [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (e) {{ var t = e.querySelector(':scope > button.renderer-head > .renderer-title'); return t && t.textContent === 'Update'; }})[0], \
+                         s = e.querySelector('.renderer-state'), was = [s.innerHTML, e.dataset.state]; \
+                       s.textContent = e.dataset.stateWord = 'cancelled'; e.dataset.state = 'failed'; e.style.width = '{width}px'; \
+                       var seen = {measure}.filter(function (r) {{ return r.name === 'Update' && r.state === 'failed'; }})[0]; \
+                       s.innerHTML = was[0]; delete e.dataset.stateWord; e.dataset.state = was[1]; e.style.width = ''; return seen; }})()"));
+                eprintln!("s1239 {view}, the longest word beside counts at {width}px: [{longest}]");
+                if longest["head"] != width
+                    || longest["past"].as_i64().is_none_or(|p| p > 0)
+                    || longest["word"] != true
+                {
+                    wrong.push(format!(
+                        "{view}: the longest word is past a row of {width}px: {longest}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // ── scenario: the classic page's sandbox-marked head keeps its command room on a phone (#s1108)
@@ -35099,6 +36981,627 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     let page = open_page_as(Surface::AppShell, &fx, 3462, "", Some((390, 844)), false);
     watch_for_settle(&page.tab);
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
+}
+
+/// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
+/// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, and at
+/// four beside the open pane on one held sideways, for an Activity run and a Thinking one (whose state is a word that is
+/// never drawn), with the run's target cut and in full, and with each set of badges a run can have: every badge ends
+/// before the arrows and holds its own words, or ends them in an ellipsis; none is over another, the title or the
+/// target; and none breaks between its words while the row has room for it whole, or while a cut target still has
+/// some to give. The badges, and the Thinking run's words, are put into a real run's heading.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-run-badges-app");
+    let page = open_phone(Surface::AppShell, &fx, 9526, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    let run = "[].slice.call(document.querySelectorAll('.renderer')).filter(function (r) { \
+        return r.querySelector(':scope>.renderer-children-toggle') && r.querySelector(':scope>.renderer-head>.renderer-change>.failcount'); }).pop()";
+    let mut wrong = Vec::new();
+    for (width, height) in [
+        (390, 844),
+        (375, 812),
+        (360, 780),
+        (320, 693),
+        (844, 390),
+        (740, 360),
+        (667, 375),
+        (640, 360),
+    ] {
+        harness::phone(tab, width, height);
+        if width > height {
+            eval(
+                tab,
+                "(function(){ if (document.querySelector('#sessionView').classList.contains('preview-off')) document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        settle();
+        let mut last = serde_json::Value::Null;
+        for _ in 0..6 {
+            last = eval(tab, &format!("(function(){{ var r = {run}; if (!r) return 'missing'; if (!r.classList.contains('closed')) return 'open'; r.querySelector(':scope>.renderer-head').click(); return 'clicked'; }})()"));
+            if last == serde_json::json!("open") {
+                break;
+            }
+            settle();
+        }
+        assert_eq!(
+            last,
+            serde_json::json!("open"),
+            "{width}px: a click opens the run"
+        );
+        let seen = harness::probe(tab, &format!("(function(){{ \
+               var r = {run}, head = r.querySelector(':scope>.renderer-head'), at = function (s) {{ return head.querySelector(':scope>' + s); }}, \
+                   box = at('.renderer-change'), was = box.innerHTML, had = r.dataset.target, seen = [], \
+                   title = at('.renderer-title'), state = at('.renderer-state'), first = [title.textContent, state.innerHTML, r.dataset.state, r.dataset.rendererKind]; \
+               var as = function (words, inner, st, kind) {{ title.textContent = words; state.innerHTML = inner; r.dataset.state = st; r.dataset.rendererKind = kind; }}; \
+               var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+               var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, \
+                   two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
+                   counts = b('add', '+1204') + b('del', '−387'), out = b('sandbox', 'outside the sandbox'), hid = b('hiddenfail', 'reported failed tests'); \
+               [first, ['Thinking', 'reasoning', 'reasoning', 'thinking']].forEach(function (run, thinks) {{ as.apply(null, run); \
+               [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid, hid + out].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
+                 box.innerHTML = html; if (full) r.dataset.target = 'full'; else delete r.dataset.target; \
+                 var arrows = r.querySelector(':scope>.renderer-children-toggle').getBoundingClientRect(), badges = [].slice.call(box.children), \
+                     css = getComputedStyle(head), gaps = at('.renderer-state').getClientRects().length ? 3 : 2, \
+                     room = head.getBoundingClientRect().right - parseFloat(css.paddingRight) - words(at('.renderer-title')).right - gaps * parseFloat(css.columnGap), \
+                     give = full ? 0 : at('.renderer-target').getBoundingClientRect().width, \
+                     parts = [words(at('.renderer-title')), at('.renderer-target').getBoundingClientRect()].concat(badges.map(function (e) {{ return e.getBoundingClientRect(); }})) \
+                       .filter(function (p) {{ return p.width > 0; }}), over = 0; \
+                 parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
+                   if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
+                 seen.push({{ thinks: thinks, set: set, full: full, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                   past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
+                   out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
+                   broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; if (give > 1) return true; \
+                     e.style.cssText = 'position:absolute;white-space:nowrap'; var whole = e.getBoundingClientRect().width; e.style.cssText = ''; \
+                     return whole + 1 <= room; }}).length, room: Math.round(room), \
+                   tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); }}); \
+               as.apply(null, first); box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
+        eprintln!("s1244 {width}px: {seen}");
+        let seen = seen.as_array().cloned().unwrap_or_default();
+        if seen.len() != 36 {
+            wrong.push(format!(
+                "{width}px: not nine sets, cut and in full, on both runs: {seen:?}"
+            ));
+        }
+        for row in &seen {
+            let n = |k: &str| row[k].as_i64().unwrap_or(99);
+            if n("arrows") < 20
+                || n("arrows") == 99
+                || n("past") > 0
+                || n("out") > 0
+                || n("over") > 0
+                || n("broke") > 0
+            {
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, or broken though it fits: {row}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1267: on a phone held sideways beside the open pane the head of an Agent process drew its count of failed calls as a
+/// red oval with no word in it, over the first letter of the section's own count: the short form was chosen by the view's
+/// width, and it is the session's column that is narrow. At every column from 240px up, with the section folded and open,
+/// for tallies of one to five kinds of failure, short and long counts of events, and turns of two and three digits: one
+/// form shows, its text (a `Range`) whole inside its own box and the control's; the control is clear of the turn, the
+/// events and the arrows, which stay inside the card; events too long for their box are cut there, not drawn on over the
+/// arrows; and the words show wherever the head has room for them beside the
+/// whole count of events, as they did before. The columns are swept in the page, in a view of 620px or less and in one
+/// past it, and then real phones are read, upright and sideways, the pane shut and open, in both themes. The tallies are
+/// drawn by the page's own `failJumpHtml`, put into the last section's head.
+/// `CR_FAIL_COUNT_SCREENSHOTS=<dir>` saves 667 by 375 beside the open pane in both themes, for a person to look at.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-head-fail-count-app");
+    let page = open_phone(Surface::AppShell, &fx, 9632, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    eval(
+        tab,
+        "import('/monitor-ui/components.js').then(function (m) { window.__failJump = m.failJumpHtml; }); 1",
+    );
+    until(
+        tab,
+        "!!window.__failJump",
+        "the page's own markup of a count",
+        Duration::from_secs(10),
+        "typeof window.__failJump",
+    );
+    // `look(widths)` reads the head as it is, or with each tally at each of those widths of the transcript, given as the
+    // column's less its margins (`null`: as laid out), and answers what is wrong, the counts, and one line per tally of
+    // where the words take over.
+    eval(
+        tab,
+        "window.__headLook = function (columns, margins) { \
+           var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), sum = s.querySelector('.process-surface-summary'), \
+               at = function (c) { return sum.querySelector(':scope>.' + c); }, inner = s.closest('.transcript-inner'), \
+               phone = document.getElementById('sessionView').classList.contains('pl-max-w-620'), \
+               text = function (e) { var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }, \
+               box = function (e) { return e.getBoundingClientRect(); }, shown = function (e) { return e.getClientRects().length > 0; }, \
+               was = { fail: at('process-fail').outerHTML, events: at('process-surface-count').textContent, turn: at('process-surface-label').dataset.turnLabel, style: inner.style.cssText, closed: s.classList.contains('closed') }, \
+               tallies = ['1 failed', '12 failed', '10 cancelled', '1 failed · 1 declined', '2 failed · 1 declined', '10 declined · 10 cancelled', '1 failed · 2 blocked · 1 declined', \
+                 '10 failed · 12 blocked · 10 declined', '3 failed · 1 cancelled · 1 blocked · 1 declined', '12 failed · 1 cancelled · 1 blocked · 1 declined · 1 killed'], \
+               seen = { read: 0, wrong: 0, first: [], from: {}, least: null }; \
+           tallies.forEach(function (tally, which) { \
+             var n = tally.split(' · ').reduce(function (all, one) { return all + parseInt(one, 10); }, 0), ids = []; while (ids.length < n) ids.push('b' + ids.length); \
+             [[n + ' events', '04'], [n + 40 + ' events · 12 updates · 3 earlier still loading', '123']].forEach(function (side, long) { \
+               at('process-fail').outerHTML = window.__failJump('process-fail', ids, tally, 'this section', 'button', true); \
+               at('process-surface-count').textContent = side[0]; at('process-surface-label').dataset.turnLabel = side[1]; \
+               var chip = at('process-fail'), words = chip.querySelector('.fail-words'), short = chip.querySelector('.fail-sum'), events = at('process-surface-count'); \
+               chip.style.cssText = 'position:absolute'; words.style.display = 'inline'; short.style.display = 'none'; events.style.cssText = 'display:block;position:absolute'; \
+               var pill = box(chip).width, count = text(events).width; \
+               chip.style.cssText = words.style.cssText = short.style.cssText = events.style.cssText = ''; \
+               columns.forEach(function (column) { [true, false].forEach(function (closed) { \
+                 if (column) inner.style.cssText = 'width:' + (column - margins) + 'px;max-width:none'; \
+                 s.classList.toggle('closed', closed); \
+                 var card = box(s), head = box(sum), label = at('process-surface-label'), last = sum.lastElementChild, c = box(chip), form = [words, short].filter(shown), bad = [], \
+                     css = getComputedStyle(sum), t = form.length ? text(form[0]) : c, f = form.length ? box(form[0]) : c; \
+                 if (form.length !== 1) bad.push('forms ' + form.length); \
+                 if (form.length && form[0].textContent !== (form[0] === words ? tally : '✕' + n)) bad.push('says ' + form[0].textContent); \
+                 if (t.width < 8 || t.left < f.left - 0.5 || t.right > f.right + 0.5) bad.push('text cut by ' + Math.round(t.right - f.right)); \
+                 if (t.left < c.left + 4 || t.right > c.right - 4) bad.push('text past the control by ' + Math.round(t.right - c.right)); \
+                 if (Math.min(t.top + t.height / 2 - c.top, c.bottom - t.top - t.height / 2) < 5) bad.push('text off the control\\'s line'); \
+                 [['turn', label], ['events', events], ['arrows', last], ['chevron', sum.firstElementChild]].forEach(function (o) { var b = box(o[1]); \
+                   if (b.width > 0 && Math.min(b.right, Math.max(c.right, t.right)) - Math.max(b.left, Math.min(c.left, t.left)) > 0.5) bad.push('over the ' + o[0]); }); \
+                 if (box(events).width > 0 && text(events).right > box(events).right + 0.5 && getComputedStyle(events).overflowX === 'visible') bad.push('the events run on past their box'); \
+                 if (box(label).width < 30) bad.push('no turn'); \
+                 if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
+                 if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
+                 var room = head.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.gridTemplateColumns) - box(label).width - 25 - 5 * parseFloat(css.columnGap); \
+                 if (!phone && box(label).width > 100 && room >= pill + count + 0.5 && form[0] !== words) bad.push('the short form with room for the words'); \
+                 seen.read++; \
+                 if (form[0] === words && !long && !closed && !(tally in seen.from)) seen.from[tally] = [column, Math.round(head.width), Math.round(room - pill)]; \
+                 if (!seen.least || t.width < seen.least) seen.least = Math.round(t.width * 10) / 10; \
+                 if (bad.length) { seen.wrong++; if (seen.first.length < 6 || which !== seen.last) seen.first.push([tally, side[0], closed ? 'folded' : 'open', 'column ' + column, 'head ' + Math.round(head.width), \
+                   'label ' + Math.round(box(label).width), 'control ' + Math.round(c.width), 'events ' + Math.round(box(events).width), bad.join(', ')].join(' | ')); seen.last = which; } \
+               }); }); inner.style.cssText = was.style; }); }); \
+           at('process-fail').outerHTML = was.fail; at('process-surface-count').textContent = was.events; at('process-surface-label').dataset.turnLabel = was.turn; s.classList.toggle('closed', was.closed); \
+           return seen; }; 1",
+    );
+    let mut wrong = Vec::new();
+    let mut check = |at: &str, seen: &serde_json::Value, least: i64| {
+        eprintln!("s1267 {at}: {seen}");
+        if seen["read"].as_i64().unwrap_or(0) < least || seen["wrong"] != 0 {
+            wrong.push(format!(
+                "{at}: {} of {} heads: {}",
+                seen["wrong"], seen["read"], seen["first"]
+            ));
+        }
+    };
+    let beside_the_pane = |open: bool| {
+        eval(
+            tab,
+            &format!("(function(){{ if (document.querySelector('#sessionView').classList.contains('preview-off') === {open}) document.querySelector('#previewBtn').click(); return 1; }})()"),
+        );
+        let share = if open { 2 } else { 1 };
+        harness::until(
+            tab,
+            &format!("Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / {share}) <= 2"),
+            "the session at its width beside the pane, or alone",
+            Duration::from_secs(5),
+            "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+        );
+        settle();
+    };
+    settle();
+    check(
+        "columns of 240 to 620px, upright",
+        &harness::probe(tab, "window.__headLook([].concat.apply([], Array.from({ length: 191 }, function (_, i) { return 240 + 2 * i; })), 48)"),
+        7640,
+    );
+    harness::phone(tab, 844, 390);
+    settle();
+    check(
+        "columns of 240 to 880px, sideways",
+        &harness::probe(tab, "window.__headLook([].concat.apply([], Array.from({ length: 321 }, function (_, i) { return 240 + 2 * i; })), 26)"),
+        12840,
+    );
+    for (width, height) in [
+        (320, 693),
+        (360, 780),
+        (375, 812),
+        (390, 844),
+        (640, 360),
+        (667, 375),
+        (740, 360),
+        (844, 390),
+        (896, 414),
+    ] {
+        harness::phone(tab, width, height);
+        settle();
+        for open in [false, true] {
+            if width < height && open {
+                continue;
+            }
+            if width > height {
+                beside_the_pane(open);
+            }
+            for theme in ["light", "dark"] {
+                eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
+                settle();
+                let column = eval(tab, "Math.round(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width)");
+                let beside = if open { ", the pane open" } else { "" };
+                check(
+                    &format!("{width} by {height}{beside}, {theme}, a column of {column}px"),
+                    &harness::probe(tab, "window.__headLook([null], 0)"),
+                    40,
+                );
+                if (width, open) == (667, true) {
+                    head_count_screenshots(tab, theme);
+                }
+            }
+        }
+        if width > height {
+            beside_the_pane(false);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The last section's head at the top of a phone's screen, with the session's own tally and with one failure.
+fn head_count_screenshots(tab: &headless_chrome::Tab, theme: &str) {
+    use headless_chrome::protocol::cdp::Page;
+    let Some(dir) = std::env::var_os("CR_FAIL_COUNT_SCREENSHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = "var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), c = s.querySelector('.process-fail');";
+    eval(
+        tab,
+        &format!("(function(){{ {head} s.scrollIntoView({{ block: 'center' }}); return 1; }})()"),
+    );
+    settle();
+    for (name, dress) in [
+        ("2-failed-1-declined", ""),
+        (
+            "1-failed",
+            "window.__was = c.outerHTML; c.outerHTML = window.__failJump('process-fail', ['b1'], '1 failed', 'this section', 'button', true);",
+        ),
+    ] {
+        eval(tab, &format!("(function(){{ {head} {dress} return 1; }})()"));
+        let png = tab
+            .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+            .unwrap();
+        std::fs::write(dir.join(format!("667x375-pane-{name}-{theme}.png")), png).unwrap();
+    }
+    eval(
+        tab,
+        &format!("(function(){{ {head} c.outerHTML = window.__was; return 1; }})()"),
+    );
+}
+
+/// #s1262: a turn with both kinds of run, each holding rows that say how a call or a command ended. A thought that no
+/// call followed is a Thinking run once a background command's end joins it (`block_kind`): here one that failed and
+/// one that ended well. After a line of the agent's, an Activity run holds the same two ends and four Bash calls: one
+/// that failed, one a hook stopped, one the person declined and one that ended well.
+fn both_runs_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let end = |task: &str, code: i32, ago: u64| {
+        let how = if code == 0 {
+            "completed (exit code 0)"
+        } else {
+            "failed with exit code 3"
+        };
+        let end = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(ago),
+            "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                "prompt": format!("<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>Background command \"Count plot {task}\" {how}</summary>\n</task-notification>"),
+                "taskDelivery": {"taskId": task, "status": "completed",
+                    "statusMessage": format!("Exited with code {code}. Full output: /w/{task}.output"),
+                    "createdAt": now_minus(ago + 90), "lastUpdatedAt": now_minus(ago),
+                    "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": code != 0}, "roundLayout": 2}}});
+        format!("{end}\n")
+    };
+    let refused = |id: &str, kind: &str, text: &str, ago: u64| {
+        let mut v = serde_json::json!({"type": "user", "timestamp": now_minus(ago), "toolDenialKind": kind,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": text}]}});
+        if kind == "user-rejected" {
+            v["toolDenialBeforeRun"] = true.into();
+        }
+        format!("{v}\n")
+    };
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the nests again.", &now_minus(200));
+    t += &thinking_at("The south plots are still being counted.", &now_minus(198));
+    t += &end("s1", 3, 190);
+    t += &end("s2", 0, 188);
+    t += &assistant_at("One count failed, so I look at its log.", &now_minus(180));
+    t += &harness::bash_call_at("cat south.log", "r-fail", &now_minus(170));
+    t += &harness::error_result_at(
+        "r-fail",
+        "Exit code 1\\ncat: south.log: No such file or directory",
+        &now_minus(168),
+    );
+    t += &harness::bash_call_at("rm south.lock", "r-hook", &now_minus(166));
+    t += &refused(
+        "r-hook",
+        "permission-rule",
+        "PreToolUse:Bash hook error: [guard] the plots need a person",
+        165,
+    );
+    t += &harness::bash_call_at("rm north.lock", "r-decl", &now_minus(164));
+    t += &refused(
+        "r-decl",
+        "user-rejected",
+        "The user doesn't want to proceed with this tool use.",
+        163,
+    );
+    t += &harness::bash_call_at("ls plots", "r-ok", &now_minus(162));
+    t += &tool_result_text("r-ok", "north\\nsouth", &now_minus(160));
+    t += &end("n1", 3, 158);
+    t += &end("n2", 0, 156);
+    t += &assistant_at("The south count needs you.", &now_minus(150));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1262 (the iPhone walk of v1.704.0): a failed row inside a run drawn as Thinking showed only its red name, with an
+/// empty space where an Activity run's says "2 lines · failed · 2s". The rule that hides the Thinking row's own word
+/// hid the state of every row nested in it. In a wide window and on a phone held sideways, every row of either run says
+/// how it ended; upright, where a view draws a stopped call's word alone, that word shows in both; and the word
+/// "reasoning" shows nowhere. No call makes a Thinking run by itself, so the Activity run is also read with its heading
+/// written as a Thinking one's: its rows say then what they said before. `visibility` keeps an element's box, so what
+/// shows is read as the page's visible text, never as a width.
+/// `CR_RUN_STATE_SCREENSHOTS=<dir>` saves each run as a PNG in both themes, for a person to look at.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_row_in_a_thinking_run_says_how_it_ended() {
+    let _serial = serial();
+    let fx = both_runs_fixture("run-row-states-app");
+    // The last two runs that hold rows. `as` writes the Activity run's heading as a Thinking one's, and back.
+    let runs = "var both = [].slice.call(document.querySelectorAll('.renderer:is([data-renderer-kind=activity],[data-renderer-kind=thinking])')).filter(function (r) { \
+            return r.querySelector(':scope>.renderer-body>.renderer-children .renderer'); }).slice(-2), \
+        thinks = both[0], acts = both[1], own = function (r, s) { return r.querySelector(':scope>.renderer-head>' + s); }, \
+        was = window.__was || (window.__was = acts && [own(acts, '.renderer-title').textContent, own(acts, '.renderer-state').innerHTML, acts.dataset.state, acts.dataset.rendererKind]), \
+        as = function (h) { own(acts, '.renderer-title').textContent = h[0]; own(acts, '.renderer-state').innerHTML = h[1]; acts.dataset.state = h[2]; acts.dataset.rendererKind = h[3]; }, \
+        thinking = ['Thinking', 'reasoning', 'reasoning', 'thinking'];";
+    let read = format!(
+        "(function(){{ {runs} if (!thinks || !acts) return {{ missing: [!thinks, !acts] }}; \
+           var shown = function (e) {{ return e.getClientRects().length && e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility === 'visible' ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }}; \
+           var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+           var look = function (run) {{ var o = own(run, '.renderer-state'); return {{ state: run.dataset.state, open: !run.classList.contains('closed'), word: o.textContent, shown: shown(o), \
+             rows: [].slice.call(run.querySelectorAll(':scope>.renderer-body>.renderer-children .renderer')).map(function (r) {{ \
+               var s = own(r, '.renderer-state'), p = s.getBoundingClientRect(), n = words(own(r, '.renderer-title')), h = own(r, '.renderer-title').parentElement, b = h.getBoundingClientRect(); \
+               return {{ row: own(r, '.renderer-title').textContent + ' ' + own(r, '.renderer-target').textContent, state: r.dataset.stateWord || r.dataset.state, shown: shown(s), \
+                         clear: !shown(s) || p.left >= n.right - 1 && p.right <= b.right + 1 && p.top >= b.top - 1 && p.bottom <= b.bottom + 1 }}; }}) }}; }}; \
+           var seen = {{ thinks: look(thinks), acts: look(acts) }}; as(thinking); seen.dressed = look(acts); as(was); return seen; }})()"
+    );
+    let mut wrong = Vec::new();
+    for (view, size, insets, port) in [
+        ("a wide window", None, None, 9600),
+        ("upright", Some((390, 844)), None, 9601),
+        ("sideways", Some((844, 390)), Some((0, 47, 21, 47)), 9602),
+    ] {
+        let page = open_page_as(Surface::AppShell, &fx, port, "mountall=1", size, false);
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        // One at a time, each looked up afresh: clicked together, the Thinking run stayed shut on the phone held sideways.
+        for _ in 0..8 {
+            let left = eval(tab, &format!("(function(){{ {runs} \
+                var shut = document.querySelectorAll('.process-surface.closed [data-process-toggle]'); if (shut.length) {{ shut[shut.length - 1].click(); return 1; }} \
+                var run = both.filter(function (r) {{ return r.classList.contains('closed'); }}).pop(); if (run) own(run, '.renderer-title').parentElement.click(); return run ? 1 : 0; }})()"));
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        let seen = harness::probe(tab, &read);
+        eprintln!("s1262 {view}: {seen}");
+        run_state_screenshots(tab, view, runs);
+        // What was seen is printed above, once a view.
+        let mut check = |says: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{view}: not {says}"));
+            }
+        };
+        let list = |run: &str, key: &str| -> Vec<String> {
+            seen[run]["rows"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r[key].as_str().unwrap_or("?").to_string())
+                .collect()
+        };
+        check(
+            "a real Thinking run with a failed and a finished row, and an Activity run with six, both open",
+            seen["thinks"]["state"] == "reasoning"
+                && seen["thinks"]["open"] == true
+                && seen["acts"]["open"] == true
+                && seen["thinks"]["word"] == "reasoning"
+                && list("thinks", "state") == ["failed", "completed"]
+                && list("acts", "state")
+                    == [
+                        "failed",
+                        "blocked",
+                        "declined",
+                        "completed",
+                        "failed",
+                        "completed",
+                    ],
+        );
+        check(
+            "a Thinking row's own word is never in sight",
+            seen["thinks"]["shown"] == "" && seen["dressed"]["shown"] == "",
+        );
+        check(
+            "the rows of an Activity run say the same once its heading is a Thinking one's",
+            list("dressed", "shown") == list("acts", "shown"),
+        );
+        check(
+            "the rows of the Thinking run say what the same rows of the Activity run do",
+            list("thinks", "shown") == list("acts", "shown")[4..],
+        );
+        if view == "upright" {
+            check(
+                "a stopped call's word alone",
+                list("dressed", "shown") == ["", "blocked", "declined", "", "", ""],
+            );
+        } else {
+            let says = list("dressed", "shown");
+            check(
+                "every row says how it ended, a failure in its own word",
+                says.iter().all(|s| !s.is_empty())
+                    && ["failed", "blocked", "declined"]
+                        .iter()
+                        .zip(&says)
+                        .all(|(word, s)| s.contains(word))
+                    && says[4].contains("failed"),
+            );
+        }
+        check(
+            "each state inside its row, clear of the name",
+            ["thinks", "acts", "dressed"].iter().all(|run| {
+                seen[run]["rows"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().all(|r| r["clear"] == true))
+            }),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The two runs of [`both_runs_fixture`], and the Activity one with a Thinking heading, as PNGs in both themes.
+fn run_state_screenshots(tab: &headless_chrome::Tab, view: &str, runs: &str) {
+    use headless_chrome::protocol::cdp::Page;
+    let Some(dir) = std::env::var_os("CR_RUN_STATE_SCREENSHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for theme in ["light", "dark"] {
+        eval(tab, &format!("(function(){{ if ((document.documentElement.dataset.theme || 'light') !== '{theme}') document.getElementById('themeBtn').click(); return 1; }})()"));
+        for (name, heading, run) in [
+            ("thinking", "was", "thinks"),
+            ("activity", "was", "acts"),
+            ("activity-as-thinking", "thinking", "acts"),
+        ] {
+            eval(tab, &format!("(function(){{ {runs} as({heading}); {run}.scrollIntoView({{ block: 'center' }}); return 1; }})()"));
+            settle();
+            let png = tab
+                .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+                .unwrap();
+            let file = format!("{}-{name}-{theme}.png", view.replace(' ', "-"));
+            std::fs::write(dir.join(file), png).unwrap();
+        }
+        eval(
+            tab,
+            &format!("(function(){{ {runs} as(was); return 1; }})()"),
+        );
+    }
+}
+
+/// #s1244 (the iPhone walk of its landing): at a session's end, typing a search moved the whole text 18px down until the
+/// next step to a hit. The search marks the words of a run's badges too ("2 failed · 1 decli[ne]d"), and as they were
+/// marked the page was a badge line shorter for a moment: the offset was clamped onto that end, and the page was back at
+/// its height at once. Chrome shows no such layout, so the case stands it in: a mark put into a run's badges draws that
+/// heading 18px shorter for one layout. The marks leave the page where it was, at the end and following it, and the next
+/// turn finds it there. The app shell's alone: the shift was met there, in its own marking of the hits (`markSearch`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_that_marks_a_runs_badges_at_the_end_keeps_the_page_there() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-search-badges-app");
+    let page = open_phone(Surface::AppShell, &fx, 9537, "");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    until_engine_quiet(tab);
+    eval(
+        tab,
+        "(function(){ var s = document.querySelector('.transcript'), own = CharacterData.prototype.replaceWith; window.__clamps = []; \
+           CharacterData.prototype.replaceWith = function () { \
+             var badges = this.parentElement && this.parentElement.closest('.renderer-change'); own.apply(this, arguments); \
+             if (!badges || !s.contains(badges)) return; \
+             var head = badges.closest('.renderer-head'), was = s.scrollTop; \
+             head.style.marginBottom = '-18px'; void s.scrollHeight; var low = s.scrollTop; head.style.marginBottom = ''; void s.scrollHeight; \
+             window.__clamps.push([Math.round(was), Math.round(low), Math.round(s.scrollTop)]); }; return 1; })()",
+    );
+    let read = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(tab, "(function(){ var s = document.querySelector('.transcript'); return JSON.stringify({ top: Math.round(s.scrollTop), all: s.scrollHeight, gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), clamps: window.__clamps, marked: document.querySelectorAll('.renderer-change mark.search-mark').length }); })()")
+                .as_str()
+                .unwrap_or("{}"),
+        )
+        .unwrap_or_default()
+    };
+    let before = read();
+    assert!(
+        before["gap"].as_i64().is_some_and(|g| g <= 2) && engine_following(tab),
+        "the premise: the reader at the end and the page following it: {before}"
+    );
+    assert!(
+        harness::search(tab, Surface::AppShell, "ne") > 0,
+        "the query has hits"
+    );
+    let after = read();
+    let clamps = after["clamps"].as_array().cloned().unwrap_or_default();
+    assert!(
+        after["marked"].as_i64().unwrap_or(0) > 0
+            && after["all"] == before["all"]
+            && clamps.iter().any(|c| {
+                c[0].as_i64().unwrap_or(0) - c[1].as_i64().unwrap_or(0) == 18 && c[2] == c[1]
+            }),
+        "the premise: the search marked a run's badge, the page was 18px shorter for one layout, which moved the \
+         offset, and is as tall as before: {after} (before: {before})"
+    );
+    assert!(
+        after["top"] == before["top"] && engine_following(tab),
+        "the marks leave the page where it was, following the end: {after} (before: {before})"
+    );
+    settle();
+    let rest = read();
+    assert!(
+        rest["top"] == before["top"] && engine_following(tab),
+        "and so it stays at rest: {rest} (before: {before})"
+    );
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("live question: and the west colony?", &now_minus(20)),
+            assistant_at("live answer: nothing nests there.", &now_minus(19))
+        ),
+    );
+    until(
+        tab,
+        "/nothing nests there/.test(document.querySelector('.transcript').textContent)",
+        "the live turn to be drawn",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').scrollHeight",
+    );
+    settle();
+    assert!(
+        at_tail(tab, Surface::AppShell) && engine_following(tab),
+        "the next turn lands with the page at its end: {}",
+        read()
+    );
 }
 
 /// Every flash goes, so a landing is told by its own; then the last control `selector` matches

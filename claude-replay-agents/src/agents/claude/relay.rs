@@ -23,7 +23,7 @@
 //! any case, written `&lt;`, so the first closing tag ends it. It is unsigned: the note on its
 //! task, signed by its sender, is its proof (#s819), and the pages name that note on the card.
 
-use claude_replay_engine::seam::Relay;
+use claude_replay_engine::seam::{Message, Relay};
 
 const OPEN: &str = "<relayed-session-message";
 const CLOSE: &str = "</relayed-session-message>";
@@ -74,6 +74,23 @@ pub(crate) fn read(turn: &str, typed: impl FnOnce() -> String) -> Option<Read> {
             reply: get("reply"),
             typed: typed(),
         },
+    })
+}
+
+/// The relayed message one transcript line records (#s1215): its sender's name and the rest of its
+/// envelope, where the fold makes the line that sender's turn, a typed prompt's record or a queued
+/// one's pickup alike. An agent's text, a tool's output, a sub-agent's prompt, a prompt that
+/// quotes an envelope and a line that does not parse record none.
+pub fn message_in_record(line: &str) -> Option<(String, Relay)> {
+    let mut made = Vec::new();
+    super::model::decode_line(line, &mut String::new(), &mut made);
+    made.into_iter().find_map(|m| match m {
+        Message::PeerText {
+            from,
+            relay: Some(relay),
+            ..
+        } => Some((from, *relay)),
+        _ => None,
     })
 }
 
@@ -215,6 +232,65 @@ pub(crate) mod tests {
             "first <relayed-session-message and </RELAYED-session-message&gt; and &lt;b&gt;"
         );
         assert_eq!(r.relay.from_box, None);
+    }
+
+    /// #s1215: one line of a transcript records a relay's message where the fold would make it its
+    /// sender's turn, and nowhere else.
+    #[test]
+    fn a_transcript_line_records_a_relays_message_only_as_a_prompt() {
+        use serde_json::json;
+        let user = |content: serde_json::Value| {
+            json!({"type": "user", "timestamp": "2026-12-07T02:15:50.000Z",
+                "message": {"role": "user", "content": content}})
+        };
+        let pickup = |mode: &str| {
+            json!({"type": "attachment", "timestamp": "2026-12-07T02:15:50.000Z",
+                "attachment": {"type": "queued_command", "commandMode": mode, "prompt": pasted(REAL)}})
+        };
+        for line in [
+            user(json!(REAL)),
+            user(json!(pasted(REAL))),
+            pickup("prompt"),
+        ] {
+            let (from, relay) = message_in_record(&line.to_string()).expect("a relay's message");
+            assert_eq!(from, "Aries");
+            assert_eq!(relay.id.as_deref(), Some("T6698-1796609746605"));
+        }
+        let mut helper = user(json!(REAL));
+        helper["isSidechain"] = json!(true);
+        let mut meta = user(json!(REAL));
+        meta["isMeta"] = json!(true);
+        for (why, line) in [
+            (
+                "a prompt that quotes it",
+                user(json!(format!("see {REAL}"))).to_string(),
+            ),
+            (
+                "a tool result",
+                user(json!([{"type": "tool_result", "tool_use_id": "t", "content": REAL}]))
+                    .to_string(),
+            ),
+            (
+                "an agent's text",
+                json!({"type": "assistant", "message": {"role": "assistant",
+                    "content": [{"type": "text", "text": REAL}]}})
+                .to_string(),
+            ),
+            ("a sub-agent's prompt", helper.to_string()),
+            ("the client's own words", meta.to_string()),
+            ("a notice's pickup", pickup("task-notification").to_string()),
+            (
+                "a queued prompt, no turn yet",
+                json!({"type": "queue-operation", "operation": "enqueue", "content": REAL})
+                    .to_string(),
+            ),
+            ("a line cut short", {
+                let whole = user(json!(REAL)).to_string();
+                whole[..whole.len() - 3].to_string()
+            }),
+        ] {
+            assert!(message_in_record(&line).is_none(), "{why}");
+        }
     }
 
     #[test]

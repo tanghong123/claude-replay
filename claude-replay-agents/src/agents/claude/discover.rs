@@ -6,7 +6,7 @@
 //! dispatchers — live in the facade crate's `discover`.
 
 use claude_replay_engine::seam::{
-    Agent, Candidate, CardMemo, CardOutcome, ClientWait, SessionCard,
+    Agent, BackgroundWork, Candidate, CardMemo, CardOutcome, ClientWait, SessionCard,
 };
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -86,6 +86,59 @@ pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
         out.push(uploads);
     }
     out
+}
+
+/// The files the session's background work writes to (#s1269): its helpers' transcripts, and what its
+/// commands print into, `<scratch root>/<project slug>/<session id>/tasks/<id>.output`.
+///
+/// Measured over 24 such folders of clients 2.1.356 to 2.1.358 (2026-12-24): 5,429 entries, all named
+/// `.output`, up to 703 in one folder; each folder whose session's transcript was still there lay
+/// under that transcript's own project slug (23 of 23); and the 317 that were links all led to a
+/// helper's transcript. A link is therefore left out: that transcript is listed itself, and its dated
+/// records say more than its size. The project's folder counts only as [`scratch_dirs`] counts it,
+/// when nobody but the transcript's owner could have made it.
+///
+/// A forked session's commands can print under the id of the session it was forked from: 7 of 10
+/// forks did (client 2.1.346, 2026-12-24), for up to 18 hours, and then under their own. Those
+/// outputs aren't listed. That folder is the other session's too, and what the other one's commands
+/// print would then pass for this one's.
+pub(crate) fn background_work(transcript: &Path) -> BackgroundWork {
+    #[cfg(unix)]
+    let outputs = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(transcript)
+            .map(|m| task_outputs(&scratch_root(m.uid()), m.uid(), transcript))
+            .unwrap_or_default()
+    };
+    #[cfg(not(unix))]
+    let outputs = Vec::new();
+    BackgroundWork {
+        transcripts: super::model::helper_transcripts(transcript),
+        outputs,
+    }
+}
+
+/// The output files, links left out, of the session at `transcript` under the per-user scratch
+/// `root` of `uid`. The folder's own listing says which are links, so none is opened or measured.
+#[cfg(unix)]
+fn task_outputs(root: &Path, uid: u32, transcript: &Path) -> Vec<PathBuf> {
+    let (Some(slug), Some(session)) = (
+        transcript.parent().and_then(Path::file_name),
+        transcript.file_stem(),
+    ) else {
+        return Vec::new();
+    };
+    let Some(project) = project_scratch(root, slug, uid) else {
+        return Vec::new();
+    };
+    std::fs::read_dir(project.join(session).join("tasks"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "output"))
+        .collect()
 }
 
 /// The project's folder under the per-user scratch root, `<root>/<slug>`, when only `uid` could
@@ -1619,6 +1672,66 @@ mod tests {
                 "scratch_dirs lists the project folder exactly when it passes"
             );
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1269: what a session's background work writes to. Its commands' output files under its own
+    /// `tasks/`, never a link (a helper's transcript is listed as one, below) nor another session's;
+    /// its helpers' transcripts, a workflow's members among them, and not the files beside them.
+    /// Nothing where there is no such folder, or where another account could have made it.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_s_background_work_is_its_own_outputs_and_helpers() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let base = std::env::temp_dir().join(format!("cr-background-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let slug = "-Users-dev-repo";
+        let sid = "f4d4b2d3-c2c0-4e5e-917d-4617babf9cb4";
+        let project = base.join("store").join(slug);
+        let transcript = project.join(format!("{sid}.jsonl"));
+        let put = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "{}\n").unwrap();
+        };
+        put(&transcript);
+        let uid = std::fs::metadata(&transcript).unwrap().uid();
+        let root = base.join("claude-1");
+        assert!(
+            task_outputs(&root, uid, &transcript).is_empty(),
+            "no folder"
+        );
+        assert!(super::super::model::helper_transcripts(&transcript).is_empty());
+
+        let helpers = project.join(sid).join("subagents");
+        let flat = helpers.join("agent-a1.jsonl");
+        let member = helpers.join("workflows/wf_1/agent-b1.jsonl");
+        put(&flat);
+        put(&member);
+        put(&helpers.join("agent-a1.meta.json"));
+        put(&helpers.join("workflows/wf_1/journal.jsonl"));
+        let mut found = super::super::model::helper_transcripts(&transcript);
+        found.sort();
+        assert_eq!(found, [flat.clone(), member]);
+
+        let tasks = root.join(slug).join(sid).join("tasks");
+        put(&tasks.join("b1.output"));
+        put(&tasks.join("notes.txt"));
+        put(&root.join(slug).join("another-session/tasks/b9.output"));
+        std::os::unix::fs::symlink(&flat, tasks.join("a1.output")).unwrap();
+        let mode = |p: &Path, mode: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        mode(&root, 0o700);
+        mode(&root.join(slug), 0o700);
+        assert_eq!(
+            task_outputs(&root, uid, &transcript),
+            [tasks.join("b1.output")]
+        );
+        mode(&root, 0o777);
+        assert!(
+            task_outputs(&root, uid, &transcript).is_empty(),
+            "a root anyone may write in is not the session's"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

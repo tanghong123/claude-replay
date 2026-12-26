@@ -155,7 +155,7 @@ fn lengthen_guide(repo: &Path) {
 
 /// The note's place, field and Save, the sheet's, and what a tap there hits, as JSON (`kb`: the
 /// keyboard a case emulates over the window's foot, 0 for none).
-const NOTE_GEOMETRY: &str = "(function(){ var H = innerHeight, kb = window.__kb || 0, s = document.querySelector('.review-sheet').getBoundingClientRect(), f = document.querySelector('.review-sheet .ann-draft textarea').getBoundingClientRect(), b = document.querySelector('.review-sheet .ann-draft .ann-composer-row button.primary'), br = b.getBoundingClientRect(), hit = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2), sc = document.querySelector('.review-sheet .ann-draft textarea').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; var top = sc ? sc.getBoundingClientRect().top : s.top, fh = document.elementFromPoint(f.left + 8, f.top + 4); return JSON.stringify({ inner: H, kb: kb, sheet: [s.top, s.bottom].map(Math.round), scrollerTop: Math.round(Math.max(top, s.top)), field: [f.top, f.bottom].map(Math.round), fieldHit: !!fh && fh.matches('.review-sheet .ann-draft textarea'), save: [br.top, br.bottom].map(Math.round), saveHit: !!hit && b.contains(hit), focused: !!document.activeElement && document.activeElement.matches('.review-sheet .ann-draft textarea') }); })()";
+const NOTE_GEOMETRY: &str = "(function(){ var H = innerHeight, kb = window.__kb || 0, s = document.querySelector('.review-sheet').getBoundingClientRect(), f = document.querySelector('.review-sheet .ann-draft textarea').getBoundingClientRect(), b = document.querySelector('.review-sheet .ann-draft .ann-composer-row button.primary'), br = b.getBoundingClientRect(), hit = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2), sc = document.querySelector('.review-sheet .ann-draft textarea').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; var top = sc ? sc.getBoundingClientRect().top : s.top, fh = document.elementFromPoint(f.left + 8, f.top + 4); return JSON.stringify({ inner: H, kb: kb, sheet: [s.top, document.querySelector('.review-sheet-body').getBoundingClientRect().bottom].map(Math.round), under: !kb || !!(document.elementFromPoint(s.left + s.width / 2, H - kb + 20) || document.body).closest('.review-sheet'), scrollerTop: Math.round(Math.max(top, s.top)), field: [f.top, f.bottom].map(Math.round), fieldHit: !!fh && fh.matches('.review-sheet .ann-draft textarea'), save: [br.top, br.bottom].map(Math.round), saveHit: !!hit && b.contains(hit), focused: !!document.activeElement && document.activeElement.matches('.review-sheet .ann-draft textarea') }); })()";
 
 /// #s627: a line in the lower part of the open review sheet selected, and a note started on it, its
 /// field taking the focus.
@@ -169,6 +169,21 @@ fn start_a_note_low(tab: &headless_chrome::Tab) {
 /// A note started on the line `pick` chooses: a script over `ps`, the sheet's paragraphs, and `H`, the
 /// window's height.
 fn start_a_note(tab: &headless_chrome::Tab, pick: &str) {
+    start_a_note_in(tab, ".review-sheet", pick);
+}
+
+/// The same in the layer `root` names: the review sheet, or the preview pane (`#previewBody`).
+fn start_a_note_in(tab: &headless_chrome::Tab, root: &str, pick: &str) {
+    let eval = |tab, js: &str| eval(tab, &js.replace(".review-sheet", root));
+    let until = |tab, js: &str, what, patience, seen: &str| {
+        until(
+            tab,
+            &js.replace(".review-sheet", root),
+            what,
+            patience,
+            &seen.replace(".review-sheet", root),
+        )
+    };
     let line = eval(
         tab,
         &format!("(function(){{ var H = innerHeight, ps = [...document.querySelectorAll('.review-sheet .doc p')]; var p = {pick}; if (!p) return 'none: ' + ps.map(function(p){{ return Math.round(p.getBoundingClientRect().top); }}).join(','); var w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); var n = w.nextNode(); var r = document.createRange(); r.setStart(n, 0); r.setEnd(n, Math.min(n.data.length, 12)); var s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); return p.textContent.slice(0, 12); }})()"),
@@ -240,7 +255,7 @@ fn a_note_stays_above_the_keyboard(
         "(function(){ Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
     );
     let visible = format!(
-        "(function(){{ var g = {geometry}; g = JSON.parse(g); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && (!{save_in_view} || (g.save[0] >= top && g.save[1] <= bottom && g.saveHit)); }})()"
+        "(function(){{ var g = {geometry}; g = JSON.parse(g); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && (!{save_in_view} || (g.save[0] >= top && g.save[1] <= bottom && g.saveHit)); }})()"
     );
     until(
         tab,
@@ -289,7 +304,7 @@ fn a_note_stays_above_the_keyboard(
     );
     until(
         tab,
-        &format!("(function(){{ var s = document.querySelector('.review-sheet').getBoundingClientRect(); return Math.round(s.top) === {rest_top} && Math.round(s.bottom) === {rest_bottom}; }})()"),
+        &format!("(function(){{ var s = document.querySelector('.review-sheet').getBoundingClientRect(), b = document.querySelector('.review-sheet-body').getBoundingClientRect(); return Math.round(s.top) === {rest_top} && Math.round(b.bottom) === {rest_bottom}; }})()"),
         "the sheet where it was again once the keyboard is down",
         Duration::from_secs(5),
         geometry,
@@ -437,6 +452,88 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
         Some(1),
         "and mdrev invites one"
     );
+}
+
+/// #s1251: what is asked of the host's mdrev routes as the pane opens a document, and refused. The
+/// viewer falls back from a route the host lacks, so a pin that asks for a new one shows it as an
+/// error in the console and nowhere else: 1.1.101 did, with `edit-offer`. Each fetch is taken as it
+/// is made, since the page's own record of its requests leaves out one whose answer is never
+/// read; and any error counts, since a route we lack is a 404 only when the request names a
+/// document (it is a 400 with no `root`, a 403 with no `path`). `REFUSED` lists what is refused on
+/// purpose (`contract` says why, route by route). A route that joins it here is to be served, or
+/// refused on purpose and listed. A route asked later, only in
+/// a tab of its own, or by an `EventSource` isn't seen.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_viewer_asks_for_no_route_the_host_lacks() {
+    const REFUSED: [&str; 5] = [
+        "log 501",
+        "open 404", // the app's own, of held text: whether its path is a file here
+        "pages/agent/seen 404",
+        "recents 404",
+        "review 404", // shared review, which the pane doesn't offer
+    ];
+    const WATCH: &str = r#"(function () {
+      const f = window.fetch; window.__asked = [];
+      window.fetch = function (u, init) {
+        const route = new URL(u && u.url || u, location.href).pathname.split(/\/api\/mdrev[^/]*\//)[1];
+        const r = f.apply(this, arguments);
+        if (route) {
+          const a = { route: route, status: 'unanswered' };
+          window.__asked.push(a);
+          r.then(x => { a.status = x.status; }, () => { a.status = 'failed'; });
+        }
+        return r;
+      };
+      return 'ok';
+    })()"#;
+    // Each route with its answer, once each.
+    const ASKED: &str =
+        "[...new Set(window.__asked.map(a => a.route + ' ' + a.status))].sort().join(', ')";
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-routes");
+    let m = Monitor::spawn(Kind::V1, 9529, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    eval(&tab, WATCH);
+    for (what, title) in [("held text", "Field notes"), ("a file", "The guide")] {
+        eval(
+            &tab,
+            "window.__asked.length = 0; window.__seen = ''; window.__seenAt = performance.now(); 'ok'",
+        );
+        if what == "a file" {
+            open_guide(&tab, &repo);
+        } else {
+            open_notes(&tab);
+        }
+        // Open, every request answered, and two seconds without a route not asked for before.
+        let settled = format!(
+            "(function () {{ const now = {ASKED}, h = document.querySelector('#previewBody .mdrev-host h1'); \
+               if (now !== window.__seen) {{ window.__seen = now; window.__seenAt = performance.now(); }} \
+               return !!h && h.textContent.trim() === {title:?} && /(^|, )text 200/.test(now) \
+                 && !/unanswered/.test(now) && performance.now() - window.__seenAt > 2000; }})()"
+        );
+        until(
+            &tab,
+            &settled,
+            "the viewer to open the document and ask for what it wants",
+            Duration::from_secs(45),
+            ASKED,
+        );
+        // The list the wait ended on: a poll asked since would stand in a new one unanswered.
+        let asked = eval(&tab, "window.__seen");
+        let asked = asked.as_str().unwrap();
+        eprintln!("#s1251: {what}: {asked}");
+        let lacked: Vec<&str> = asked
+            .split(", ")
+            .filter(|r| {
+                let status = r.rsplit(' ').next().unwrap();
+                status.parse::<u16>().map_or(true, |n| n >= 400) && !REFUSED.contains(r)
+            })
+            .collect();
+        assert!(lacked.is_empty(), "{what}: {lacked:?} of {asked}");
+    }
 }
 
 /// #s876: every read of the viewer's text, in the order it was ASKED: the document and revision it
@@ -3280,7 +3377,7 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
         "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
     );
     let visible = format!(
-        "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
+        "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
     until(
         &tab,
@@ -3369,6 +3466,423 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
         "the note above the keyboard again after a pinch at the document's end",
         Duration::from_secs(5),
         NOTE_GEOMETRY,
+    );
+}
+
+/// #s1253: a note on the document's last line, the keyboard up, and one tap on its Save. The press takes
+/// the focus from the field, and the sheet used to grow back to the window's foot at once, before the
+/// tap's mouseup: scrolled to its end, the taller sheet moved the note's card down, and Save got no
+/// click (on the rig iPhone, both notes of twelve that were on the last paragraph). The one tap files
+/// the note, and the sheet then fills the window again.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-end",
+        3300,
+        "document.activeElement.blur()",
+    );
+}
+
+/// The same tap where the press gives the focus to Save itself, as Chrome on Android does and iOS does
+/// not: the sheet hears a focus come as well as one go.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap_that_focuses_save() {
+    one_tap_saves_a_note_at_the_documents_end(
+        "mdrev-sheet-save-focus",
+        3301,
+        "b.focus({ preventScroll: true })",
+    );
+}
+
+/// `press` is what the tap's mousedown does with the focus: a script over `b`, the Save under it.
+fn one_tap_saves_a_note_at_the_documents_end(world: &str, port: u16, press: &str) {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world(world);
+    lengthen_guide(&repo);
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        port,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (_browser, tab) = chrome_tab();
+    harness::phone(&tab, 440, 956);
+    open_shell(&m, &tab);
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        &format!("!!document.querySelector('#previewBody .mdrev-host h1') && {REVIEW_OFFERED}"),
+        "the guide in the pane, with its Review control",
+        Duration::from_secs(30),
+        PANE,
+    );
+    assert_eq!(eval(&tab, PRESS_REVIEW).as_str(), Some("more"));
+    until(
+        &tab,
+        "!!document.querySelector('.review-sheet .mdrev-host h1') && !!document.querySelector('.review-sheet .doc p')",
+        "the review sheet, its document drawn",
+        Duration::from_secs(30),
+        "(document.querySelector('.review-sheet') || {innerText: 'no sheet'}).innerText.slice(0, 200)",
+    );
+    let two_frames = harness::TWO_FRAMES;
+    assert_eq!(
+        eval(
+            &tab,
+            "(function(){ var sc = document.querySelector('.review-sheet .doc p').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; if (!sc) return false; window.__sc = sc; sc.scrollTop = sc.scrollHeight; return sc.scrollTop > 0; })()"
+        ),
+        true,
+        "the sheet scrolled to the guide's end"
+    );
+    eval(&tab, two_frames);
+    start_a_note(
+        &tab,
+        "ps.filter(function(p){ return /^Berth 40 /.test(p.textContent); })[0]",
+    );
+    // The keyboard rises, as `a_note_stays_above_the_keyboard` raises it; the reader types, and is at
+    // the document's end.
+    eval(
+        &tab,
+        "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    let visible = format!(
+        "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
+    );
+    until(
+        &tab,
+        &visible,
+        "the sheet ending above the keyboard, the note's Save in view",
+        Duration::from_secs(5),
+        NOTE_GEOMETRY,
+    );
+    tab.type_str("ferry moved").unwrap();
+    eval(
+        &tab,
+        "(function(){ window.__sc.scrollTop = window.__sc.scrollHeight; return true; })()",
+    );
+    eval(&tab, two_frames);
+    until(
+        &tab,
+        &visible,
+        "Save in view at the document's end",
+        Duration::from_secs(5),
+        NOTE_GEOMETRY,
+    );
+    // What the page hears of the tap, and where Save is as the sheet has changed under it: the case
+    // proves nothing where the taller sheet moves no card.
+    let at = eval(
+        &tab,
+        "(function(){ window.__heard = []; ['mousedown', 'focusout', 'mouseup', 'click'].forEach(function(k){ addEventListener(k, function(e){ var s = document.querySelector('.review-sheet-body').getBoundingClientRect(); window.__heard.push(k + ' ' + (e.target.className || e.target.localName) + ' sheet ' + Math.round(s.height)); }, true); }); var r = document.querySelector('.review-sheet .ann-draft .ann-composer-row button.primary').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2, window.__sc.scrollHeight - window.__sc.clientHeight - window.__kb, Math.round(window.__sc.scrollTop)]); })()",
+    );
+    let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap();
+    assert!(
+        at[3] > at[2] + 40.0,
+        "at the document's end the taller sheet would move the note's card: {at:?}"
+    );
+    // The rest of a phone's tap in one run, as iOS sends it (2 ms from mousedown to click on the rig
+    // iPhone): the press takes the focus from the field, the listeners' microtasks run, and mouseup and
+    // click go to what is under the finger by then. `finger_tap` sends the press and the lift by two
+    // commands on Linux, with room for a frame between them, which a tap never has.
+    eval(
+        &tab,
+        &format!("(async function(){{ var x = {}, y = {}, at = function(){{ return document.elementFromPoint(x, y); }}, send = function(el, k){{ el.dispatchEvent(new MouseEvent(k, {{ bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0 }})); }}; var b = at(); send(b, 'mousedown'); {press}; for (var i = 0; i < 5; i++) await Promise.resolve(); var up = at(); send(up, 'mouseup'); if (up === b) b.click(); else send(b.closest('.ann-draft'), 'click'); return up === b; }})()", at[0], at[1]),
+    );
+    until(
+        &tab,
+        "!document.querySelector('.review-sheet .ann-draft textarea')",
+        "the note filed by the one tap on Save, its draft gone",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__heard)",
+    );
+    // The keyboard goes down after the tap, as iOS's does, and the sheet fills the window.
+    until(
+        &tab,
+        "(function(){ var s = document.querySelector('.review-sheet').getBoundingClientRect(), b = document.querySelector('.review-sheet-body').getBoundingClientRect(); return Math.abs(b.bottom - innerHeight) <= 1 && s.top <= 1; })()",
+        "the sheet at the window's foot again, no field having the focus",
+        Duration::from_secs(5),
+        "JSON.stringify(document.querySelector('.review-sheet').getBoundingClientRect())",
+    );
+    let (mut notes, mut dirs) = (String::new(), vec![repo.join(".mdrev")]);
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if f.path().is_dir() {
+                dirs.push(f.path());
+            } else {
+                notes += &std::fs::read_to_string(f.path()).unwrap_or_default();
+            }
+        }
+    }
+    assert_eq!(
+        notes.matches("ferry moved").count(),
+        1,
+        "the note filed once: {notes}"
+    );
+}
+
+/// #s1255: a note started low in the preview pane itself, the keyboard up. The pane had no fit of its own,
+/// so mdrev's box stood where the line was, under the keyboard: on the rig iPhone Save was covered in 8
+/// notes of 12, and in 5 the whole field. The pane's document ends above the keyboard and the note is
+/// brought into view, as in the review sheet; the pane itself stays, so what is under Safari's bar over
+/// the keyboard is the pane and not the session behind it. The reader's own scroll is left alone while
+/// they type, and with the keyboard down the document fills the pane again.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_pane_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard("mdrev-pane-keyboard", 3302, (440, 956), "fixed", 0);
+}
+
+/// The same on an iPad held upright, where the pane lies over the session, 10px in from the window's edge.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn an_ipad_pane_over_the_session_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard(
+        "mdrev-pane-keyboard-ipad",
+        3305,
+        (1032, 1376),
+        "fixed",
+        10,
+    );
+}
+
+/// And on a wide iPad held sideways, where the pane is a column beside the session, with a margin.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn an_ipad_pane_beside_the_session_keeps_a_note_above_the_keyboard() {
+    a_pane_keeps_a_note_above_the_keyboard(
+        "mdrev-pane-keyboard-wide",
+        3306,
+        (1376, 1032),
+        "static",
+        10,
+    );
+}
+
+/// `placed` is how the pane's rules place it at `size`, and `edge` how far its foot stands from the
+/// window's: the case is about that layout or says so.
+fn a_pane_keeps_a_note_above_the_keyboard(
+    world: &str,
+    port: u16,
+    size: (u32, u32),
+    placed: &str,
+    edge: i64,
+) {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world(world);
+    lengthen_guide(&repo);
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        port,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (_browser, tab) = chrome_tab();
+    harness::phone(&tab, size.0, size.1);
+    open_shell(&m, &tab);
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        "!!document.querySelector('#previewBody .mdrev-host h1') && document.querySelectorAll('#previewBody .doc p').length > 30",
+        "the guide in the pane, drawn",
+        Duration::from_secs(30),
+        PANE,
+    );
+    assert_eq!(
+        eval(
+            &tab,
+            "getComputedStyle(document.querySelector('#preview')).position"
+        )
+        .as_str(),
+        Some(placed),
+        "how the pane is placed at {size:?}"
+    );
+    start_a_note_in(
+        &tab,
+        "#previewBody",
+        "ps.find(function(p){ var r = p.getBoundingClientRect(); return r.top > H * 0.62 && r.bottom < H * 0.9 && /^Berth/.test(p.textContent); })",
+    );
+    let geometry = NOTE_GEOMETRY
+        .replace(".review-sheet-body", "#previewBody")
+        .replace("closest('.review-sheet')", "closest('#preview')")
+        .replace(".review-sheet", "#previewBody");
+    let before = eval(&tab, &geometry);
+    let before: serde_json::Value = serde_json::from_str(before.as_str().unwrap_or("{}")).unwrap();
+    let (inner, foot) = (
+        before["inner"].as_i64().unwrap(),
+        before["sheet"][1].as_i64().unwrap(),
+    );
+    assert!(
+        before["save"][1].as_i64().unwrap_or(0) > inner - inner * 45 / 100 && inner - foot == edge,
+        "the note's Save lies where the keyboard will be, the pane's document down to {edge}px from the window's foot: {before}"
+    );
+    // The keyboard rises, as `a_note_stays_above_the_keyboard` raises it.
+    let raise = "(function(){ window.__kb = Math.round(innerHeight * 0.45); Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return innerHeight - window.__kb; } }); Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: function () { return window.__kb; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()";
+    eval(&tab, raise);
+    let visible = format!(
+        "(function(){{ var g = JSON.parse({geometry}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
+    );
+    until(
+        &tab,
+        &visible,
+        "the pane's document ending above the keyboard, the note's field and its Save in view, the pane behind the keyboard",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // Away by the reader's own scroll: the keyboard's next event at the same height leaves them there.
+    let scroller = "(function(){ var sc = document.querySelector('#previewBody .ann-draft textarea').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; return sc; })()";
+    let away = eval(
+        &tab,
+        &format!("(function(){{ var sc = {scroller}; window.__was = sc.scrollTop; sc.scrollTop += 300; return Math.round(sc.scrollTop - window.__was); }})()"),
+    )
+    .as_i64()
+    .unwrap();
+    assert!(
+        away > 150,
+        "the pane's document scrolled by the reader: {away}"
+    );
+    eval(
+        &tab,
+        "(function(){ visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    eval(&tab, harness::TWO_FRAMES);
+    assert_eq!(
+        eval(
+            &tab,
+            &format!("Math.round({scroller}.scrollTop - window.__was)")
+        )
+        .as_i64()
+        .unwrap(),
+        away,
+        "the pane left where the reader scrolled it while typing"
+    );
+    // A pinch, the note scrolled out of view: nothing moves while the page is zoomed, and back at a scale
+    // of 1 the note is brought into view once, as in the review sheet. The reader is by the document's
+    // start, clear of its end, where the pane at its whole height clamps their place (the step after).
+    let place = || -> (i64, i64) {
+        let v = eval(
+            &tab,
+            &format!("(function(){{ var sc = {scroller}; return JSON.stringify([Math.round(sc.scrollTop), Math.round(sc.scrollHeight - sc.clientHeight)]); }})()"),
+        );
+        let v: Vec<i64> = serde_json::from_str(v.as_str().unwrap_or("[]")).unwrap();
+        (v[0], v[1])
+    };
+    let pinch_in = "(function(){ Object.defineProperty(visualViewport, 'scale', { configurable: true, get: function () { return 1.6; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()";
+    let pinch_out = "(function(){ delete visualViewport.scale; visualViewport.dispatchEvent(new Event('resize')); return visualViewport.scale === 1; })()";
+    let kb = eval(&tab, "window.__kb").as_i64().unwrap();
+    eval(
+        &tab,
+        &format!("(function(){{ {scroller}.scrollTop = 20; return true; }})()"),
+    );
+    let (away, end) = place();
+    assert!(
+        away == 20 && away + kb + 40 <= end && eval(&tab, &visible) == false,
+        "scrolled to {away} of {end}, clear of the clamp, the note out of view: {}",
+        eval(&tab, &geometry)
+    );
+    assert_eq!(eval(&tab, pinch_in), true, "a pinch in");
+    eval(&tab, harness::TWO_FRAMES);
+    assert_eq!(
+        place().0,
+        away,
+        "the pane left where the reader scrolled it while the page is zoomed"
+    );
+    assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
+    until(
+        &tab,
+        &visible,
+        "the note brought into view once, back at a scale of 1",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // The reader at the document's end: the raise comes off while the page is zoomed, so the end moves up by
+    // it and takes them along, by that and no more, and back at a scale of 1 the note is above the keyboard
+    // again.
+    eval(
+        &tab,
+        &format!(
+            "(function(){{ var sc = {scroller}; sc.scrollTop = sc.scrollHeight; return true; }})()"
+        ),
+    );
+    eval(&tab, harness::TWO_FRAMES);
+    let at_end = place().0;
+    assert_eq!(
+        eval(&tab, pinch_in),
+        true,
+        "a pinch in at the document's end"
+    );
+    eval(&tab, harness::TWO_FRAMES);
+    let clamped = place().0;
+    assert!(
+        (at_end - clamped - (kb - edge)).abs() <= 1,
+        "the reader moved by the raise alone, {}px: {at_end} to {clamped}",
+        kb - edge
+    );
+    assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
+    until(
+        &tab,
+        &visible,
+        "the note above the keyboard again after a pinch at the document's end",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // The keyboard put away: the document fills the pane again, and nothing of the fit is left on it.
+    eval(
+        &tab,
+        "(function(){ delete visualViewport.height; delete visualViewport.offsetTop; window.__kb = 0; document.activeElement.blur(); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    let filled = format!("Math.round(document.querySelector('#previewBody').getBoundingClientRect().bottom) === {foot} && document.querySelector('#preview').style.paddingBottom === ''");
+    until(
+        &tab,
+        &filled,
+        "the pane's document at the window's foot again once the keyboard is down",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // The focus leaves the field and no click follows (a press that ends elsewhere, #s1253's review): the
+    // pane fills again by itself, whatever the keyboard says.
+    let refocus = "(function(){ document.querySelector('#previewBody .ann-draft textarea').focus({ preventScroll: true }); return true; })()";
+    let again = |why: &str| {
+        eval(&tab, refocus);
+        eval(&tab, raise);
+        until(&tab, &visible, why, Duration::from_secs(5), &geometry);
+    };
+    again("the note above the keyboard a second time");
+    eval(
+        &tab,
+        "(function(){ document.activeElement.blur(); return true; })()",
+    );
+    until(
+        &tab,
+        &filled,
+        "the pane's document at the window's foot once the focus has left the field, with no click",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    // A trackpad comes with the keyboard up, and the pointer is fine: the pane isn't kept any more, and the
+    // raise goes with the keyboard's next word (#s1256: it stayed until the document went).
+    again("the note above the keyboard a third time");
+    harness::touch_screen(&tab, false);
+    until(
+        &tab,
+        "!matchMedia('(pointer: coarse)').matches",
+        "the pointer turned fine",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    eval(
+        &tab,
+        "(function(){ delete visualViewport.height; delete visualViewport.offsetTop; window.__kb = 0; visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+    );
+    until(
+        &tab,
+        &filled,
+        "the pane's document at the window's foot once the pointer is fine",
+        Duration::from_secs(5),
+        &geometry,
     );
 }
 

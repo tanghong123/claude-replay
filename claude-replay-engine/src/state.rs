@@ -194,6 +194,9 @@ pub struct StateSignals {
     pub ends_with_question: bool,
     /// The final assistant text's first line (detail for idle verdicts).
     pub final_line: Option<String>,
+    /// The first line of the question each open call puts to the reader, by the call's id (#s1231),
+    /// as [`tail_pulse`] reads them. The rules take only that of a call `pending` holds too.
+    pub asked: Vec<(String, String)>,
     /// The last tool result in the tail reported failure (#23).
     pub last_tool_error: bool,
     /// A workflow fleet this session launched still has members RUNNING (#252). A `Workflow`
@@ -252,7 +255,15 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         } else {
             (
                 StateReason::Question,
-                s.final_line.clone().unwrap_or_else(|| t.name.clone()),
+                // The question itself (#s1231): the first open call's that can be read. The last
+                // prose may be an earlier turn's: a call can be the first thing a turn says.
+                s.pending
+                    .iter()
+                    .filter(|t| t.interactive)
+                    .find_map(|t| s.asked.iter().find(|(id, _)| *id == t.id))
+                    .map(|(_, question)| question.clone())
+                    .or_else(|| s.final_line.clone())
+                    .unwrap_or_default(),
             )
         };
         return Verdict::observed(Wait, reason, what);
@@ -442,6 +453,10 @@ pub struct TailPulse {
     pub last: TailLast,
     /// The last assistant prose in the window (full text; consumers first-line it).
     pub final_text: Option<String>,
+    /// The question each call of the current turn with no result yet puts to the reader (#s1231; full
+    /// text too), by the call's id, in order. One whose result was lost is over with its turn, or
+    /// with the person's next word.
+    pub asked: Vec<(String, String)>,
     pub queued_prompt: bool,
     pub last_tool_error: bool,
     /// The turn's last word was a FAILURE note — the API failed, or the agent reported the turn
@@ -587,6 +602,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     for (at, m) in msgs.iter().enumerate() {
         while opens.next_if(|&o| o <= at).is_some() {
             at_open = (pulse.last_failure, pulse.last_tool_error);
+            pulse.asked.clear();
         }
         let delivered = match m {
             Message::UserText { text }
@@ -621,6 +637,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 failed_since_word = false;
                 word_at = at;
                 at_open = (pulse.last_failure, pulse.last_tool_error);
+                pulse.asked.clear();
             }
             // #s754: a notice asks the agent to act, so the agent answers it as a prompt. Neither
             // it nor another session's message is the person's word: a quiet turn one opens keeps
@@ -681,8 +698,19 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 pulse.last_failure = true;
                 failed_since_word = true;
             }
-            Message::ToolResult { is_error, .. } => {
+            Message::ToolUse {
+                id, name, input, ..
+            } => {
+                let question = adapter.tool_question(name, input);
+                pulse.asked.extend(question.map(|q| (id.clone(), q)));
+            }
+            Message::ToolResult {
+                tool_use_id,
+                is_error,
+                ..
+            } => {
                 pulse.last_tool_error = *is_error == Some(true);
+                pulse.asked.retain(|(id, _)| id != tool_use_id);
             }
             Message::QueueOp {
                 op, content, prose, ..
@@ -799,8 +827,30 @@ mod tests {
             (AgentState::Wait, StateReason::Question)
         );
         assert_eq!(v.detail, "Which option?");
+        // #s1231: the call's own question before the last prose, which may be an earlier turn's;
+        // and with neither, nothing: a tool's name tells a person nothing.
+        let asked = |id: &str, q: &str| (id.to_string(), q.to_string());
+        s.asked = vec![asked("t1", "Which colour?")];
+        assert_eq!(derive_state(&s).detail, "Which colour?");
+        // Not one that no open call asks; and of two open calls, the first whose question is known
+        // (a call whose result was lost stays pending, its question gone with its turn).
+        s.asked = vec![asked("t0", "Which shape?")];
+        assert_eq!(derive_state(&s).detail, "Which option?");
+        s.asked.push(asked("t2", "Which size?"));
+        s.pending.push(PendingTool {
+            id: "t2".into(),
+            ..pending("AskUserQuestion", true)
+        });
+        assert_eq!(derive_state(&s).detail, "Which size?");
+        (s.asked, s.final_line) = (vec![], None);
+        assert_eq!(derive_state(&s).detail, "");
+        s.asked = vec![asked("t1", "Which colour?")];
         s.pending = vec![pending("ExitPlanMode", true)];
-        assert_eq!(derive_state(&s).reason, StateReason::PlanApproval);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.reason, v.detail.as_str()),
+            (StateReason::PlanApproval, "plan ready for approval")
+        );
     }
 
     /// Rule 2b (#s76): the client's own word that it waits on the reader is a wait, whatever

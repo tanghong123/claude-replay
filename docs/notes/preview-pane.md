@@ -15,8 +15,9 @@ the machine is looked at. **The pin moves only by `scripts/vendor-mdrev.sh <vers
 release's `mdrev-embed-<version>.tar.gz`, checked against the digest the release publishes; refuses
 < 1.1.6, whose guest ignores the `toolbar`/`review`/`annotate` options), then gates, the full browser
 suite and a commit of its own. mdrev's source repository is private: only its public release may
-enter this repository. The bundle is served from memory at `/mdrev/<version>/` (immutable, since the prefix
-names the version) and the page learns the version from `data-mdrev`. A page outlives its monitor
+enter this repository. The bundle, its licence notices included (#s1251), is served from memory at `/mdrev/<version>/` (immutable, since the prefix
+names the version) and the page learns the version from `data-mdrev`. A new pin may ask for a route the monitor lacks,
+which shows as an error in the console and nowhere else; `the_viewer_asks_for_no_route_the_host_lacks` names one asked as a document opens in the pane. A page outlives its monitor
 (#s352, Hong saw a Markdown file as raw text): after an upgrade that moved the pin, a page loaded
 before it asks for a bundle the monitor answers 404, so the loader reads the version the monitor
 serves now off `/markdown` (the detached page, under 2 KiB), loads that bundle, and the pane says once that a reload
@@ -145,5 +146,18 @@ or come before shared review is set up, `a_phone_offers_review_with_others_only_
 (`preview.js`) mounts the document with `mountMarkdown(…, {review: true})` in `.review-sheet` over the
 whole app (z 95: above the drawer, below the toasts), and its 44px close control unmounts it — no
 navigation, so the transcript's offset is unchanged (`a_phone_reviews_in_a_full_screen_sheet_and_…`).
+On a touch screen what the sheet holds, and what the pane holds while it shows a document (#s1255), ends
+above an on-screen keyboard while a field inside has the focus, and mdrev's note card is brought into
+view (`keepAboveKeyboard`, #s627). The layer's padding raises its content and the layer stays where it
+is, or what lies behind it shows under Safari's bar over the keyboard
+(`a_phone_pane_keeps_a_note_above_the_keyboard`, `a_phone_review_sheet_keeps_a_note_above_the_keyboard`).
+The fit counts the layer's `top` and its margin: on an iPad the pane stands 10px in, by its `top` where it
+lies over the session and by its margin where it is a column
+(`an_ipad_pane_over_the_session_keeps_a_note_above_the_keyboard`, `an_ipad_pane_beside_…`).
+When the focus leaves its fields, or comes to something that is no field, the layer fits again in the
+next frame, never at once (#s1253): a tap on Save takes the focus at its mousedown, and a sheet grown
+back before the mouseup clamped a document scrolled to its end, moved the note's card from under the
+finger, and Save got no click (`a_phone_review_sheet_saves_a_note_at_the_documents_end_on_one_tap`, and
+`…_on_one_tap_that_focuses_save` for Chrome on Android, which focuses the button it presses).
 The mount element is a flex ITEM with a height, never a flex container: as one it squeezed mdrev into
 a shrink-to-fit column, which the case now catches by hit-testing the heading.

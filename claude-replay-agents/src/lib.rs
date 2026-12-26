@@ -21,5 +21,7 @@ pub use agents::claude::discover as claude_discover;
 pub use agents::claude::inbox as claude_inbox;
 // #s754: an agent-accounts notice's key source, installed the same way.
 pub use agents::claude::notice as claude_notice;
+// #s1215: a relay's message as a transcript records it, for `agent-monitor relay`.
+pub use agents::claude::relay as claude_relay;
 pub use agents::codex::discover as codex_discover;
 pub use agents::qoderwork::discover as qoderwork_discover;

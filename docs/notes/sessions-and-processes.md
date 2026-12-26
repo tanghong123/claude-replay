@@ -211,9 +211,29 @@ so a caller tells a look that could not tell (an untied process, a probe with no
 agent it never reads ended; a test holds it to what a look that tied everything answers for every
 registered agent. `SessionProcesses::current_session()` names the session the calling process runs
 in, from the variable its agent puts in every command's environment (`CLAUDE_CODE_SESSION_ID`,
-`CODEX_THREAD_ID`), the nearest agent up the parent chain deciding where both are set (one bounded
-`ps`; no answer is `None`), and `session_of(transcript)` the key a look answers a transcript's
+`CODEX_THREAD_ID`, and since #s1276 `ANTIGRAVITY_CONVERSATION_ID`), the nearest of those agents up
+the parent chain deciding where more than one is set (one bounded `ps`; no answer is `None`), and `session_of(transcript)` the key a look answers a transcript's
 session by: a Claude transcript's name, a Codex rollout's head through the look's own reading, none
 for a Claude sub-agent, which runs in its root's process (#s898). Measured: the variable named the
 nearest `claude`'s record, and 18 live records named sessions whose transcripts bear their names;
 Codex's half is agent-metrics' reading, with no Codex on the machines measured.
+
+**An Antigravity session is named with the one at its top** (#s1276, for the session a commit made
+inside one belongs to). `current_session_with_root()` answers what `current_session()` does, and the
+root where the agent says it: Antigravity gives a sub-agent's command the sub-agent's own id and the
+top conversation's (`ANTIGRAVITY_ROOT_CONVERSATION_ID`), the same one however deep it is. `root` is the
+session's own id in a top session and `None` where the agent doesn't say, so `None` is no word that a
+session is a top one: Claude Code and Codex never say it. Measured with the command-line program 1.6.4
+on macOS, for a session, its sub-agent and that one's own; not with the IDE.
+- **One variable set answers with no probe, and Antigravity needs that**: it runs a command in a
+  sandbox of its own unless told otherwise, and `ps` can't be run there (it is setuid). So an
+  Antigravity started from Claude Code's or Codex's command, which has their variable too, gets `None`
+  in its sandbox and its own session outside it. A Claude Code or a Codex started from Antigravity's
+  command gets `None` too where it still runs in that sandbox. `sysctl` and `proc_pidpath` do read
+  the chain in there; nothing uses them, since a program in that sandbox can't write outside the
+  project's folder and the temporary ones either, so agent-metrics' hook could keep no record.
+- **Its process is `antigravity`**: Homebrew's `agy` is a script that runs it in its place. The walk up
+  the chain knows both names. The look does not: it can tie no Antigravity process to a session, so
+  one is passed over, as neither a Codex nor an untied `claude`.
+- **An agent on the chain whose variable isn't set is passed over** too, so it passes on its
+  starter's, as it does where one variable is set and no probe runs.

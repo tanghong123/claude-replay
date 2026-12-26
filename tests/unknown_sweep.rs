@@ -190,15 +190,15 @@ fn a_yield_result_and_a_plugins_kept_state_are_known_as_measured() {
 /// other shapes that report are the adapter's cases.
 #[test]
 fn a_background_commands_end_is_known_as_measured_in_both_carriers() {
-    let sweep = |name: &str, status: &str, mode: &str| {
+    let end = |name: &str, status: &str, mode: &str, how: &str, code: i32, failed: bool| {
         let root = scratch(name);
         let project = root.join("claude").join("-work-elsewhere");
         std::fs::create_dir_all(&project).unwrap();
-        let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"count\" failed with exit code 3</summary>\n</task-notification>";
+        let notice = format!("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"count\" {how}</summary>\n</task-notification>");
         let given = serde_json::json!({"taskId": "b1", "status": status,
-            "statusMessage": "Exited with code 3. Full output: /tmp/skua/b1.output",
+            "statusMessage": format!("Exited with code {code}. Full output: /tmp/skua/b1.output"),
             "createdAt": "2026-12-22T10:00:00.000Z", "lastUpdatedAt": "2026-12-22T10:00:05.000Z",
-            "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": true}, "roundLayout": 2});
+            "result": {"content": [{"type": "text", "text": "41 nests"}], "isError": failed}, "roundLayout": 2});
         let mut lines = String::new();
         for (s, mut record) in [
             serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}),
@@ -232,6 +232,9 @@ fn a_background_commands_end_is_known_as_measured_in_both_carriers() {
         found.sort();
         found
     };
+    let sweep = |name: &str, status: &str, mode: &str| {
+        end(name, status, mode, "failed with exit code 3", 3, true)
+    };
     assert_eq!(
         sweep("end-known", "completed", "task-notification"),
         Vec::<String>::new()
@@ -250,6 +253,22 @@ fn a_background_commands_end_is_known_as_measured_in_both_carriers() {
             "text.envelope task_delivery 1"
         ]
     );
+    // #s1248: an exit the client calls no failure is known by its flag and the notice's phrase
+    // together (2.1.356); either alone, or a phrase for another exit, is news.
+    let none = "completed (exit code 1: No matches found)";
+    let news = [
+        "record.key user.taskDelivery 1",
+        "text.envelope task_delivery 1",
+    ];
+    for (name, how, code, failed, want) in [
+        ("end-none", none, 1, false, &[][..]),
+        ("end-no-phrase", "failed with exit code 1", 1, false, &news),
+        ("end-phrase-alone", none, 1, true, &news),
+        ("end-other-code", none, 2, false, &news),
+    ] {
+        let found = end(name, "completed", "task-notification", how, code, failed);
+        assert_eq!(found, want, "{name}");
+    }
 }
 
 /// #s1164: the note Claude Code 2.1.354 writes the model after a slow command, whole: one fixed
@@ -1052,6 +1071,50 @@ fn antigravity_reports_projection_drift_from_its_isolated_store() {
     assert!(session.blocks().iter().any(|block| matches!(
         block, claude_replay_core::Block::ToolResult(text) if text == "Unpaired result text"
     )));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// #s1274: agy 1.6.4 writes a command's exit code as a key of its result, which the adapter reads. A
+/// whole number is no news, whatever its sign; a value the adapter cannot read is still reported.
+#[test]
+fn an_antigravity_exit_code_is_known_only_as_a_whole_number() {
+    let root = scratch("antigravity-exit-code");
+    let logs = root
+        .join("antigravity/brain")
+        .join(SID)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let swept = |codes: &[&str]| -> Vec<serde_json::Value> {
+        let calls = vec![r#"{"name":"run_command","args":{"CommandLine":"x"}}"#; codes.len()];
+        let mut lines = format!(
+            r#"{{"step_index":0,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-25T10:00:00Z","tool_calls":[{}]}}"#,
+            calls.join(",")
+        );
+        for (i, code) in codes.iter().enumerate() {
+            lines += &format!(
+                "\n{{\"step_index\":{},\"type\":\"GENERIC\",\"source\":\"MODEL\",\"status\":\"DONE\",\"created_at\":\"2026-12-25T10:00:01Z\",\"content\":\"x\",\"exit_code\":{code}}}",
+                i + 1
+            );
+        }
+        std::fs::write(logs.join("transcript.jsonl"), lines + "\n").unwrap();
+        let (out, err, ok) = run(&root, &root, &["--unknown", "--agent", "agy", "--json"]);
+        assert!(ok, "{err}");
+        assert!(err.contains("scanning 1 transcript(s)"), "{err}");
+        rows(&out)
+            .into_iter()
+            .filter(|row| row["name"].as_str().unwrap_or("").contains("exit_code"))
+            .collect()
+    };
+    let known = swept(&["0", "126", "-1"]);
+    assert!(known.is_empty(), "a whole number is read: {known:?}");
+    let odd = swept(&[r#""126""#, "null", "1.5", "4294967296", "0"]);
+    assert_eq!(odd.len(), 1, "{odd:?}");
+    assert_eq!(odd[0]["name"], "GENERIC.exit_code (unexpected type)");
+    assert_eq!(odd[0]["where"], "record.key");
+    assert_eq!(
+        odd[0]["count"], 4,
+        "each value that cannot be read: {odd:?}"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 

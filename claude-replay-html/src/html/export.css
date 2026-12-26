@@ -566,7 +566,7 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .inbox-do.open .inbox-do-h::before { content: "▾"; }
 .inbox-do-h:focus-visible { outline: 2px solid var(--inbox); outline-offset: 2px; border-radius: 3px; }
 .inbox-do-b { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Another session's message (#s79, Hong's choice: a card from the left). Never the person's
+/* Another session's message (#s79, the owner's choice: a card from the left). Never the person's
    ❯ card: a rule in the peer hue down its left edge, its sender above the message. */
 .pturn {
   position: relative; margin: 0 0 10px; padding: 10px 16px 12px 14px;

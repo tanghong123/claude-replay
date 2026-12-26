@@ -1503,9 +1503,9 @@ var GitBlobSource = class {
    * reach, with `more`, in one diff-tree run (loadSteps); what is asked once
    * is not walked again. The rule then reads them from the cache.
    */
-  prefetch(cache, graph, trunk, starts, more) {
+  prefetch(cache, graph, trunk, starts2, more) {
     const keys2 = [...more];
-    const walk = [...starts];
+    const walk = [...starts2];
     while (walk.length > 0) {
       const x = walk.pop();
       if (trunk.at.has(x) || cache.fetched.has(x))
@@ -1556,18 +1556,18 @@ var GitBlobSource = class {
     if (graph) {
       const off = shas.filter((s2) => !trunk.at.has(s2));
       await this.listOutside(cache, graph, off);
-      const starts = [...off];
+      const starts2 = [...off];
       const keys2 = [];
       for (const path2 of new Set(wanted.map((a) => a.path))) {
         if (cache.lines.has(path2))
           continue;
         const merges = await this.broughtIn(cache, map3, namesOf(map3, path2));
         for (const m of merges ?? []) {
-          starts.push(...m.others);
+          starts2.push(...m.others);
           keys2.push(...m.others.map((q) => `${m.merge}\0${q}`));
         }
       }
-      this.prefetch(cache, graph, trunk, starts, keys2);
+      this.prefetch(cache, graph, trunk, starts2, keys2);
     }
     await Promise.all(wanted.map((a) => this.nameAt(a.rev, a.path)));
   }
@@ -3278,10 +3278,10 @@ var VFile = class {
    * @returns {undefined}
    *   Nothing.
    */
-  set basename(basename3) {
-    assertNonEmpty(basename3, "basename");
-    assertPart(basename3, "basename");
-    this.path = default2.join(this.dirname || "", basename3);
+  set basename(basename4) {
+    assertNonEmpty(basename4, "basename");
+    assertPart(basename4, "basename");
+    this.path = default2.join(this.dirname || "", basename4);
   }
   /**
    * Get the parent path (example: `'~'`).
@@ -13960,14 +13960,19 @@ var EditMap = class {
    */
   constructor() {
     this.map = [];
+    this.index = /* @__PURE__ */ new Map();
   }
   /**
    * Create an edit: a remove and/or add at a certain place.
    *
    * @param {number} index
+   *   Index at which to apply the edit.
    * @param {number} remove
+   *   Count of items to remove at the index.
    * @param {Array<Event>} add
+   *   Items to add at the index.
    * @returns {undefined}
+   *   Nothing.
    */
   add(index2, remove, add) {
     addImplementation(this, index2, remove, add);
@@ -13988,7 +13993,9 @@ var EditMap = class {
    * Done, change the events.
    *
    * @param {Array<Event>} events
+   *   List of events to apply the edits to.
    * @returns {undefined}
+   *   Nothing.
    */
   consume(events) {
     this.map.sort(function(a, b) {
@@ -14014,22 +14021,22 @@ var EditMap = class {
       slice = vecs.pop();
     }
     this.map.length = 0;
+    this.index.clear();
   }
 };
 function addImplementation(editMap, at, remove, add) {
-  let index2 = 0;
   if (remove === 0 && add.length === 0) {
     return;
   }
-  while (index2 < editMap.map.length) {
-    if (editMap.map[index2][0] === at) {
-      editMap.map[index2][1] += remove;
-      editMap.map[index2][2].push(...add);
-      return;
-    }
-    index2 += 1;
+  const existing = editMap.index.get(at);
+  if (existing) {
+    existing[1] += remove;
+    existing[2].push(...add);
+    return;
   }
-  editMap.map.push([at, remove, add]);
+  const change = [at, remove, add];
+  editMap.map.push(change);
+  editMap.index.set(at, change);
 }
 
 // node_modules/micromark-extension-gfm-table/lib/infer.js
@@ -14080,10 +14087,15 @@ function tokenizeTable(effects, ok3, nok) {
   function start(code4) {
     let index2 = self2.events.length - 1;
     while (index2 > -1) {
-      const type = self2.events[index2][1].type;
+      const {
+        type
+      } = self2.events[index2][1];
       if (type === "lineEnding" || // Note: markdown-rs uses `whitespace` instead of `linePrefix`
-      type === "linePrefix") index2--;
-      else break;
+      type === "linePrefix") {
+        index2--;
+      } else {
+        break;
+      }
     }
     const tail = index2 > -1 ? self2.events[index2][1].type : null;
     const next2 = tail === "tableHead" || tail === "tableRow" ? bodyRowStart : headRowBefore;
@@ -18479,6 +18491,60 @@ function directiveToText(node2) {
   const attrs = node2.attributes && Object.keys(node2.attributes).length ? `{${Object.entries(node2.attributes).map(([k, v]) => v === "" || v === null ? k : `${k}="${v}"`).join(" ")}}` : "";
   return { type: "text", value: `:${node2.name ?? ""}${label4}${attrs}`, position: node2.position };
 }
+function leafToParagraph(node2, src) {
+  const pos = node2.position;
+  const text9 = src.charCodeAt(0) === 65279 ? src.slice(1) : src;
+  const from = pos?.start.offset ?? 0;
+  const written = text9.slice(from, pos?.end.offset ?? 0).trimEnd();
+  if (!pos || !written.startsWith("::")) {
+    return { type: "paragraph", children: [{ type: "text", value: `:${directiveToText(node2).value}` }] };
+  }
+  const position4 = { start: { ...pos.start }, end: { ...pos.end, offset: from + written.length } };
+  return { type: "paragraph", children: [{ type: "text", value: written, position: position4 }], position: position4 };
+}
+function giveBack(parent) {
+  parent.children = parent.children.map((c) => {
+    if (c.type === "textDirective")
+      return directiveToText(c);
+    if ("children" in c)
+      giveBack(c);
+    return c;
+  });
+}
+var directiveTextFromMarkdown = {
+  exit: {
+    directiveText(token) {
+      const node2 = this.stack[this.stack.length - 1];
+      this.exit(token);
+      node2.value = directiveToText(node2).value;
+    }
+  }
+};
+var colonThenDigit = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const after = (code4) => code4 !== null && code4 >= 48 && code4 <= 57 ? ok3(code4) : nok(code4);
+    return (code4) => {
+      effects.enter("directiveTextMarker");
+      effects.consume(code4);
+      effects.exit("directiveTextMarker");
+      return after;
+    };
+  }
+};
+function digitLedTakesNoLabel(ext) {
+  const text9 = ext.text?.[58];
+  if (!text9 || !ext.flow?.[58])
+    return ext;
+  const guarded = {
+    ...text9,
+    tokenize(effects, ok3, nok) {
+      const bare = text9.tokenize.call(this, { ...effects, attempt: (_construct, _ok, fail) => fail }, ok3, nok);
+      return effects.check(colonThenDigit, bare, text9.tokenize.call(this, effects, ok3, nok));
+    }
+  };
+  return { ...ext, text: { ...ext.text, [58]: guarded } };
+}
 function textOf(node2) {
   if (node2.type === "text")
     return node2.value;
@@ -18772,22 +18838,22 @@ function wikiUrl(target) {
   const file = path2 === "" ? "" : IMAGE_EXT.test(path2) || /\.\w{1,5}$/.test(path2) ? path2 : `${path2}.md`;
   return heading3 ? `${file}#${slug(heading3)}` : file;
 }
-function posAt(span2, like) {
-  if (!span2)
+function posAt(span, like) {
+  if (!span)
     return void 0;
   const { line = 1, column = 1 } = like.position?.start ?? {};
-  return { start: { offset: span2[0], line, column }, end: { offset: span2[1], line, column } };
+  return { start: { offset: span[0], line, column }, end: { offset: span[1], line, column } };
 }
-function textNode(value2, span2, like) {
+function textNode(value2, span, like) {
   const t = { type: "text", value: value2 };
-  const position4 = posAt(span2, like);
+  const position4 = posAt(span, like);
   if (position4)
     t.position = position4;
   return t;
 }
-function wrapped(type, inner, span2, innerSpan, like) {
+function wrapped(type, inner, span, innerSpan, like) {
   const node2 = { type, children: [textNode(inner, innerSpan, like)] };
-  const position4 = posAt(span2, like);
+  const position4 = posAt(span, like);
   if (position4)
     node2.position = position4;
   return node2;
@@ -18909,7 +18975,7 @@ function definitionList(children2, like) {
     const head2 = leadingText(line);
     const isDef = /^:\s/.test(head2);
     let nodes = line.nodes;
-    let span2 = line.span;
+    let span = line.span;
     if (isDef) {
       const first = nodes[0];
       const cut = /^:\s+/.exec(head2)[0].length;
@@ -18917,13 +18983,13 @@ function definitionList(children2, like) {
       const fpos = first.position;
       const restSpan = fpos?.start.offset !== void 0 && fpos.end.offset !== void 0 ? [fpos.start.offset + cut, fpos.end.offset] : null;
       nodes = rest ? [textNode(rest, restSpan, first), ...nodes.slice(1)] : nodes.slice(1);
-      if (span2 && restSpan)
-        span2 = [restSpan[0], span2[1]];
+      if (span && restSpan)
+        span = [restSpan[0], span[1]];
     } else if (items.length > 0 && items[items.length - 1].type === "mdvDt") {
       return null;
     }
     const item = { type: isDef ? "mdvDd" : "mdvDt", children: nodes };
-    const pos = posAt(span2, like);
+    const pos = posAt(span, like);
     if (pos)
       item.position = pos;
     items.push(item);
@@ -18974,6 +19040,8 @@ function mdvExtensions(src) {
       const next2 = [];
       for (const child of parent.children) {
         let node2 = child;
+        if (node2.type === "leafDirective")
+          node2 = leafToParagraph(node2, src);
         if (node2.type === "blockquote")
           githubAlert(node2, src);
         else if (node2.type === "heading")
@@ -18984,7 +19052,7 @@ function mdvExtensions(src) {
             node2 = list4;
         } else if (node2.type === "containerDirective")
           node2 = containerToAlert(node2);
-        else if (node2.type === "leafDirective" || node2.type === "textDirective") {
+        else if (node2.type === "textDirective") {
           next2.push(directiveToText(node2));
           continue;
         }
@@ -18997,6 +19065,8 @@ function mdvExtensions(src) {
         }
         if ("children" in node2 && !OPAQUE.has(node2.type))
           visit2(node2);
+        else if (node2.type === "link" || node2.type === "linkReference")
+          giveBack(node2);
         next2.push(node2);
       }
       parent.children = next2;
@@ -19665,7 +19735,12 @@ function gfmWithoutAutolinksOrTables(options) {
 }
 var mayHoldAutolink = (src) => /@|www|http|&(?:#|[a-z][a-z\d]*;)/i.test(src);
 function build(autolinks, tables = true) {
-  return unified().use(remarkParse).use(autolinks ? remarkGfm : tables ? gfmWithoutAutolinks : gfmWithoutAutolinksOrTables, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkLatexMath).use(remarkDirective).freeze();
+  return unified().use(remarkParse).use(autolinks ? remarkGfm : tables ? gfmWithoutAutolinks : gfmWithoutAutolinksOrTables, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkLatexMath).use(remarkDirective).use(directiveText2).freeze();
+}
+function directiveText2() {
+  const data = this.data();
+  data.micromarkExtensions = (data.micromarkExtensions ?? []).map(digitLedTakesNoLabel);
+  (data.fromMarkdownExtensions ??= []).push(directiveTextFromMarkdown);
 }
 function plainTail(src, parser) {
   if (src.length < 16384 || src.includes("\r") || /(^|\n) {0,3}\[/.test(src))
@@ -20018,9 +20093,9 @@ function overlapCount(a, b) {
   }
   return k;
 }
-function segment(string3, segmenter2) {
+function segment(string3, segmenter) {
   const parts = [];
-  for (const segmentObj of Array.from(segmenter2.segment(string3))) {
+  for (const segmentObj of Array.from(segmenter.segment(string3))) {
     const segment2 = segmentObj.segment;
     if (parts.length && /\s/.test(parts[parts.length - 1]) && /\s/.test(segment2)) {
       parts[parts.length - 1] += segment2;
@@ -20030,9 +20105,9 @@ function segment(string3, segmenter2) {
   }
   return parts;
 }
-function trailingWs(string3, segmenter2) {
-  if (segmenter2) {
-    return leadingAndTrailingWs(string3, segmenter2)[1];
+function trailingWs(string3, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string3, segmenter)[1];
   }
   let i;
   for (i = string3.length - 1; i >= 0; i--) {
@@ -20042,21 +20117,21 @@ function trailingWs(string3, segmenter2) {
   }
   return string3.substring(i + 1);
 }
-function leadingWs(string3, segmenter2) {
-  if (segmenter2) {
-    return leadingAndTrailingWs(string3, segmenter2)[0];
+function leadingWs(string3, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string3, segmenter)[0];
   }
   const match = string3.match(/^\s*/);
   return match ? match[0] : "";
 }
-function leadingAndTrailingWs(string3, segmenter2) {
-  if (!segmenter2) {
+function leadingAndTrailingWs(string3, segmenter) {
+  if (!segmenter) {
     return [leadingWs(string3), trailingWs(string3)];
   }
-  if (segmenter2.resolvedOptions().granularity != "word") {
+  if (segmenter.resolvedOptions().granularity != "word") {
     throw new Error('The segmenter passed must have a granularity of "word"');
   }
-  const segments = segment(string3, segmenter2);
+  const segments = segment(string3, segmenter);
   const firstSeg = segments[0];
   const lastSeg = segments[segments.length - 1];
   const head2 = /\s/.test(firstSeg) ? firstSeg : "";
@@ -20078,11 +20153,11 @@ var WordDiff = class extends Diff {
   tokenize(value2, options = {}) {
     let parts;
     if (options.intlSegmenter) {
-      const segmenter2 = options.intlSegmenter;
-      if (segmenter2.resolvedOptions().granularity != "word") {
+      const segmenter = options.intlSegmenter;
+      if (segmenter.resolvedOptions().granularity != "word") {
         throw new Error('The segmenter passed must have a granularity of "word"');
       }
-      parts = segment(value2, segmenter2);
+      parts = segment(value2, segmenter);
     } else {
       parts = value2.match(tokenizeIncludingWhitespace) || [];
     }
@@ -20145,10 +20220,10 @@ var WordDiff = class extends Diff {
   }
 };
 var wordDiff = new WordDiff();
-function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep, segmenter2) {
+function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep, segmenter) {
   if (deletion && insertion) {
-    const [oldWsPrefix, oldWsSuffix] = leadingAndTrailingWs(deletion.value, segmenter2);
-    const [newWsPrefix, newWsSuffix] = leadingAndTrailingWs(insertion.value, segmenter2);
+    const [oldWsPrefix, oldWsSuffix] = leadingAndTrailingWs(deletion.value, segmenter);
+    const [newWsPrefix, newWsSuffix] = leadingAndTrailingWs(insertion.value, segmenter);
     if (startKeep) {
       const commonWsPrefix = longestCommonPrefix(oldWsPrefix, newWsPrefix);
       startKeep.value = replaceSuffix(startKeep.value, newWsPrefix, commonWsPrefix);
@@ -20163,15 +20238,15 @@ function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep
     }
   } else if (insertion) {
     if (startKeep) {
-      const ws = leadingWs(insertion.value, segmenter2);
+      const ws = leadingWs(insertion.value, segmenter);
       insertion.value = insertion.value.substring(ws.length);
     }
     if (endKeep) {
-      const ws = leadingWs(endKeep.value, segmenter2);
+      const ws = leadingWs(endKeep.value, segmenter);
       endKeep.value = endKeep.value.substring(ws.length);
     }
   } else if (startKeep && endKeep) {
-    const newWsFull = leadingWs(endKeep.value, segmenter2), [delWsStart, delWsEnd] = leadingAndTrailingWs(deletion.value, segmenter2);
+    const newWsFull = leadingWs(endKeep.value, segmenter), [delWsStart, delWsEnd] = leadingAndTrailingWs(deletion.value, segmenter);
     const newWsStart = longestCommonPrefix(newWsFull, delWsStart);
     deletion.value = removePrefix(deletion.value, newWsStart);
     const newWsEnd = longestCommonSuffix(removePrefix(newWsFull, newWsStart), delWsEnd);
@@ -20179,13 +20254,13 @@ function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep
     endKeep.value = replacePrefix(endKeep.value, newWsFull, newWsEnd);
     startKeep.value = replaceSuffix(startKeep.value, newWsFull, newWsFull.slice(0, newWsFull.length - newWsEnd.length));
   } else if (endKeep) {
-    const endKeepWsPrefix = leadingWs(endKeep.value, segmenter2);
-    const deletionWsSuffix = trailingWs(deletion.value, segmenter2);
+    const endKeepWsPrefix = leadingWs(endKeep.value, segmenter);
+    const deletionWsSuffix = trailingWs(deletion.value, segmenter);
     const overlap = maximumOverlap(deletionWsSuffix, endKeepWsPrefix);
     deletion.value = removeSuffix(deletion.value, overlap);
   } else if (startKeep) {
-    const startKeepWsSuffix = trailingWs(startKeep.value, segmenter2);
-    const deletionWsPrefix = leadingWs(deletion.value, segmenter2);
+    const startKeepWsSuffix = trailingWs(startKeep.value, segmenter);
+    const deletionWsPrefix = leadingWs(deletion.value, segmenter);
     const overlap = maximumOverlap(startKeepWsSuffix, deletionWsPrefix);
     deletion.value = removePrefix(deletion.value, overlap);
   }
@@ -20197,9 +20272,6 @@ var WordsWithSpaceDiff = class extends Diff {
   }
 };
 var wordsWithSpaceDiff = new WordsWithSpaceDiff();
-function diffWordsWithSpace(oldStr, newStr, options) {
-  return wordsWithSpaceDiff.diff(oldStr, newStr, options);
-}
 
 // node_modules/diff/libesm/diff/line.js
 var LineDiff = class extends Diff {
@@ -20267,112 +20339,21 @@ function diffArrays(oldArr, newArr, options) {
 }
 
 // packages/engine/dist/text.js
-var ATOMIC = "\uFFFC";
-var TRANSPARENT = /* @__PURE__ */ new Set(["strong", "emphasis", "delete", "link", "linkReference"]);
-var ATOMIC_TYPES = /* @__PURE__ */ new Set(["inlineCode", "image", "imageReference", "html", "footnoteReference", "inlineMath"]);
-function project(container) {
-  const pieces = [];
-  let text9 = "";
-  const walk = (parent) => {
-    parent.children.forEach((child, childIndex) => {
-      const node2 = child;
-      if (node2.type === "text") {
-        pieces.push({ kind: "text", parent, childIndex, node: node2, start: text9.length, end: text9.length + node2.value.length });
-        text9 += node2.value;
-      } else if (node2.type === "break") {
-        pieces.push({ kind: "atomic", parent, childIndex, node: node2, start: text9.length, end: text9.length + 1 });
-        text9 += "\n";
-      } else if (ATOMIC_TYPES.has(node2.type)) {
-        pieces.push({ kind: "atomic", parent, childIndex, node: node2, start: text9.length, end: text9.length + 1 });
-        text9 += ATOMIC;
-      } else if (TRANSPARENT.has(node2.type) && "children" in node2) {
-        walk(node2);
-      } else if ("children" in node2) {
-        walk(node2);
-      } else if ("value" in node2 && typeof node2.value === "string") {
-        pieces.push({ kind: "atomic", parent, childIndex, node: node2, start: text9.length, end: text9.length + 1 });
-        text9 += ATOMIC;
-      }
-    });
-  };
-  walk(container);
-  return { text: text9, pieces };
-}
-function atomKey(node2) {
-  switch (node2.type) {
-    case "inlineCode":
-      return "code:" + node2.value;
-    case "image":
-      return "img:" + node2.url + ":" + (node2.alt ?? "");
-    case "imageReference":
-      return "imgref:" + node2.identifier;
-    case "html":
-      return "html:" + node2.value;
-    case "footnoteReference":
-      return "fnref:" + node2.identifier;
-    case "break":
-      return "break";
-    // a formula is one token, and two formulae differ by their TeX
-    case "inlineMath":
-      return "math:" + String(node2.value);
-    default:
-      return "atom:" + node2.type;
-  }
-}
-function contentText(container) {
-  let text9 = "";
-  const walk = (parent) => {
-    for (const child of parent.children) {
-      const node2 = child;
-      if (node2.type === "text")
-        text9 += node2.value;
-      else if (node2.type === "break")
-        text9 += "\n";
-      else if (ATOMIC_TYPES.has(node2.type))
-        text9 += atomKey(node2);
-      else if ("children" in node2)
-        walk(node2);
-      else if ("value" in node2 && typeof node2.value === "string")
-        text9 += String(node2.value);
-    }
-  };
-  walk(container);
-  return text9;
-}
-var CJK_RE = /[⺀-鿿가-힯豈-﫿぀-ヿ]/;
-var hasCJK = (s2) => CJK_RE.test(s2);
-var segmenter;
-function getSegmenter() {
-  return segmenter ??= new Intl.Segmenter(void 0, { granularity: "word" });
-}
-var WORD_RE = /(\s+|\d+(?:\.\d+)+|[A-Za-z0-9_]+|￼|.)/gsu;
-function tokenize2(text9) {
-  const out = [];
-  if (!hasCJK(text9)) {
-    for (const m of text9.matchAll(WORD_RE)) {
-      const t = m[0];
-      out.push({ text: t, start: m.index, key: /^\s+$/.test(t) ? " " : t });
-    }
-    return out;
-  }
-  let i = 0;
-  while (i < text9.length) {
-    const next2 = text9.indexOf(ATOMIC, i);
-    const end = next2 === -1 ? text9.length : next2;
-    if (end > i) {
-      const chunk = text9.slice(i, end);
-      for (const seg of getSegmenter().segment(chunk)) {
-        const t = seg.segment;
-        out.push({ text: t, start: i + seg.index, key: /^\s+$/.test(t) ? " " : t });
-      }
-    }
-    if (next2 === -1)
-      break;
-    out.push({ text: ATOMIC, start: next2, key: ATOMIC });
-    i = next2 + 1;
-  }
-  return out;
-}
+var SEGMENTED = String.raw`[\u2E80-\u2FFF\u3001-\u30FF\u3190-\u319F\u31C0-\u9FFF\uAC00-\uD7A3\uF900-\uFAFF\uFF70\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]`;
+var EXT_LETTERS = String.raw`\uFF9E\uFF9F`;
+var EXT = String.raw`(?:(?!\u200B)[\p{M}\p{Cf}\p{Emoji_Modifier}${EXT_LETTERS}]|(?<=\u200D)\p{Extended_Pictographic})`;
+var DICT_RUN_RE = new RegExp(String.raw`(?:(?!${EXT})${SEGMENTED}${EXT}*)+`, "gu");
+var KATAKANA = String.raw`[\p{sc=Katakana}\u3031-\u3035\u309B\u309C\u30A0\u30FC\uFF70]`;
+var KANJI_KANA_HANGUL = String.raw`[\p{sc=Han}\p{sc=Hiragana}\uAC00-\uD7A3]`;
+var AHLETTER = String.raw`(?:(?!${KANJI_KANA_HANGUL}|${KATAKANA}|\p{Ideographic}|[${EXT_LETTERS}])[\p{L}\p{Nl}])`;
+var NUMERIC = String.raw`\p{Nd}`;
+var EXTEND_NUM_LET = String.raw`[\p{Pc}\u202F]`;
+var HEBREW_LETTER = String.raw`[\u05D0-\u05EA\u05EF-\u05F2\uFB1D\uFB1F-\uFB28\uFB2A-\uFB4F]`;
+var MID_LETTER = String.raw`:\u00B7\u0387\u055F\u05F4\u2027\uFE13\uFE55\uFF1A`;
+var MID_NUM = String.raw`,;\u037E\u0589\u060C\u060D\u066C\u07F8\u2044\uFE10\uFE14\uFE50\uFE54\uFF0C\uFF1B`;
+var MID_NUM_LET_Q = String.raw`.\u2018\u2019\u2024\uFE52\uFF07\uFF0E'`;
+var WORD = String.raw`(?:${AHLETTER}|${NUMERIC}|${EXTEND_NUM_LET}|${KATAKANA})${EXT}*` + String.raw`(?:(?<!${KATAKANA}${EXT}*)(?:${AHLETTER}|${NUMERIC})${EXT}*` + String.raw`|${EXTEND_NUM_LET}${EXT}*` + String.raw`|(?<=(?:${KATAKANA}|${EXTEND_NUM_LET})${EXT}*)${KATAKANA}${EXT}*` + String.raw`|(?<=${AHLETTER}${EXT}*)[${MID_LETTER}${MID_NUM_LET_Q}]${EXT}*(?=${AHLETTER})` + String.raw`|(?<=${NUMERIC}${EXT}*)[${MID_NUM}${MID_NUM_LET_Q}]${EXT}*(?=${NUMERIC})` + String.raw`|(?<=${HEBREW_LETTER}${EXT}*)"${EXT}*(?=${HEBREW_LETTER}))*` + String.raw`(?:(?<=${HEBREW_LETTER}${EXT}*)'${EXT}*)?`;
+var RULE_RE = new RegExp(String.raw`\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]|(?:(?![\u00A0\u2007\u202F])\p{Zs})+${EXT}*|(?:${KANJI_KANA_HANGUL}${EXT}*)+|${WORD}|\p{Regional_Indicator}{1,2}${EXT}*|[^]${EXT}*`, "gu");
 
 // packages/engine/dist/similarity.js
 function bigrams(s2) {
@@ -20396,13 +20377,6 @@ function dice(a, sizeA, b, sizeB) {
       common += Math.min(n, other);
   }
   return 2 * common / (sizeA + sizeB);
-}
-function sharedPrefixLen(a, b) {
-  const n = Math.min(a.length, b.length);
-  let i = 0;
-  while (i < n && a[i] === b[i])
-    i++;
-  return i;
 }
 function textSimilarity(a, b) {
   if (a === b)
@@ -20448,1428 +20422,15 @@ function linesAlike(a, b) {
   return grid;
 }
 
-// packages/engine/dist/nodes.js
-var phrasing2 = (n) => n;
-var block = (n) => n;
-function mark(node2, kind) {
-  const data = node2.data ??= {};
-  data.mdvKind = kind;
-}
-function ins(children2) {
-  return phrasing2({ type: "mdvIns", children: children2 });
-}
-function del(children2) {
-  return phrasing2({ type: "mdvDel", children: children2 });
-}
-
 // packages/engine/dist/inline.js
-var deepClone = (v) => JSON.parse(JSON.stringify(v));
-function patchAtomKeys(tokens, pieces) {
-  let p2 = 0;
-  for (const t of tokens) {
-    if (t.key !== ATOMIC)
-      continue;
-    while (p2 < pieces.length && pieces[p2].end <= t.start)
-      p2++;
-    const piece = pieces[p2];
-    if (piece && piece.kind === "atomic")
-      t.key = atomKey(piece.node);
-  }
-}
-var isWs = (t) => t.key === " ";
-function delChildren(tokens, pieces) {
-  const out = [];
-  let buf = "";
-  let bufFrom = null;
-  const flush2 = () => {
-    if (buf) {
-      const at = bufFrom ? positionOf(bufFrom.piece.node) : null;
-      const exact = at !== null && bufFrom !== null && at.end - at.start === bufFrom.piece.end - bufFrom.piece.start;
-      const position4 = at === null || bufFrom === null ? void 0 : span(exact ? at.start + bufFrom.local : at.start, exact ? at.start + bufFrom.local + buf.length : at.end);
-      out.push({ type: "text", value: buf, ...position4 ? { position: position4 } : {} });
-    }
-    buf = "";
-    bufFrom = null;
-  };
-  let p2 = 0;
-  for (const t of tokens) {
-    while (p2 < pieces.length && pieces[p2].end <= t.start)
-      p2++;
-    const piece = pieces[p2];
-    if (t.text === ATOMIC || t.key !== (isWs(t) ? " " : t.text)) {
-      if (piece && piece.kind === "atomic") {
-        flush2();
-        out.push(deepClone(piece.node));
-        continue;
-      }
-    }
-    if (bufFrom && piece && bufFrom.piece !== piece)
-      flush2();
-    if (!bufFrom && piece && piece.kind === "text")
-      bufFrom = { piece, local: t.start - piece.start };
-    buf += t.text;
-  }
-  flush2();
-  return out;
-}
-function positionOf(node2) {
-  const a = node2.position?.start?.offset;
-  const b = node2.position?.end?.offset;
-  return a === void 0 || b === void 0 ? null : { start: a, end: b };
-}
-function span(start, end) {
-  return { start: { line: 1, column: 1, offset: start }, end: { line: 1, column: 1, offset: end } };
-}
-function tokensOf(proj) {
-  const tokens = tokenize2(proj.text);
-  patchAtomKeys(tokens, proj.pieces);
-  return tokens;
-}
-function measure(tokensA, tokensB, script, drawn) {
-  const real = (t) => t.filter((x) => !isWs(x)).length;
-  const totalA = real(tokensA);
-  const totalB = real(tokensB);
-  if (totalA === 0 || totalB === 0)
-    return { churn: 0, runs: 0, density: 0, keptShare: 1, spotsPerKept: 0, oneSided: true };
-  let removed = 0;
-  let added = 0;
-  for (const part of script) {
-    if (part.removed)
-      removed += real(part.value);
-    else if (part.added)
-      added += real(part.value);
-  }
-  let runs = 0;
-  let prevMarked = false;
-  let prevRemoved = false;
-  let keptChars = 0;
-  let delChars = 0;
-  let insChars = 0;
-  for (const part of drawn) {
-    const n = real(part.value);
-    const len = part.value.reduce((sum, t) => sum + (isWs(t) ? 0 : t.text.length), 0);
-    if (part.removed)
-      delChars += len;
-    else if (part.added)
-      insChars += len;
-    else
-      keptChars += len;
-    if (part.removed || part.added) {
-      if (n > 0) {
-        if (!prevMarked || !(part.added && prevRemoved))
-          runs++;
-        prevMarked = true;
-        prevRemoved = Boolean(part.removed);
-      }
-    } else {
-      if (n > 0)
-        prevMarked = false;
-      prevRemoved = false;
-    }
-  }
-  const chars = Math.max(tokensA.reduce((n, t) => n + t.text.length, 0), tokensB.reduce((n, t) => n + t.text.length, 0), 1);
-  return {
-    churn: Math.min(removed / totalA, added / totalB),
-    runs,
-    density: 100 * runs / chars,
-    keptShare: keptChars / Math.max(keptChars + delChars, keptChars + insChars, 1),
-    spotsPerKept: runs === 0 ? 0 : keptChars > 0 ? 100 * runs / keptChars : Infinity,
-    oneSided: delChars === 0 !== (insChars === 0)
-  };
-}
-var sameWord = (x, y) => x.key === y.key || x.key !== " " && x.text !== ATOMIC && y.text !== ATOMIC && x.key.toLowerCase() === y.key.toLowerCase();
-function markCaseChanges(script, tokensA, tokensB) {
-  const out = [];
-  let ai = 0;
-  let bi = 0;
-  for (const part of script) {
-    if (part.added) {
-      out.push(part);
-      bi += part.value.length;
-      continue;
-    }
-    if (part.removed) {
-      out.push(part);
-      ai += part.value.length;
-      continue;
-    }
-    let from = 0;
-    for (let k = 0; k < part.value.length; k++) {
-      if (tokensA[ai + k].key === " " || tokensA[ai + k].text === tokensB[bi + k].text)
-        continue;
-      if (k > from)
-        out.push({ value: part.value.slice(from, k) });
-      out.push({ value: [tokensA[ai + k]], removed: true });
-      out.push({ value: [tokensB[bi + k]], added: true });
-      from = k + 1;
-    }
-    if (from < part.value.length)
-      out.push({ value: part.value.slice(from) });
-    ai += part.value.length;
-    bi += part.value.length;
-  }
-  return out;
-}
-function diffTokens(tokensA, tokensB, ownerA, ownerB, landsTopLevel) {
-  if (editingRule) {
-    tokensA = editingTokens(tokensA);
-    tokensB = editingTokens(tokensB);
-  }
-  const script = markCaseChanges(diffArrays(tokensA, tokensB, { comparator: sameWord }), tokensA, tokensB);
-  if (!editingRule) {
-    const parts = collapseRegions(groupShredded(script, ownerA, ownerB), landsTopLevel);
-    return { parts, tokensA, tokensB, shape: measure(tokensA, tokensB, script, parts) };
-  }
-  const grouped = editingGroups(script, tokensA, tokensB, ownerA, ownerB);
-  const drawn = refineLetters(grouped.parts, grouped.tokensA, grouped.tokensB);
-  return { ...drawn, shape: measure(tokensA, tokensB, script, drawn.parts) };
-}
-function append(to, from) {
-  for (const x of from)
-    to.push(x);
-}
-var editingRule = false;
-function setEditingRule(on) {
-  editingRule = on;
-}
-function editingTokens(tokens) {
-  const cut = (t) => t.text !== ATOMIC && (isWs(t) || t.key === t.text && hasCJK(t.text)) && Array.from(t.text).length > 1;
-  if (!tokens.some(cut))
-    return tokens;
-  const out = [];
-  for (const t of tokens) {
-    if (!cut(t)) {
-      out.push(t);
-      continue;
-    }
-    let at = t.start;
-    for (const ch of Array.from(t.text)) {
-      out.push({ text: ch, start: at, key: isWs(t) ? " " : ch });
-      at += ch.length;
-    }
-  }
-  return out;
-}
-function editingGroups(script, tokensA, tokensB, ownerA, ownerB) {
-  const marked = (p2) => Boolean(p2 && (p2.added || p2.removed));
-  const parts = [];
-  const outA = [];
-  const outB = [];
-  let ai = 0;
-  let bi = 0;
-  const asFound = (from, to) => {
-    for (let k = from; k < to; k++) {
-      const p2 = script[k];
-      const n = p2.value.length;
-      if (!p2.added)
-        append(outA, tokensA.slice(ai, ai + n));
-      if (!p2.removed)
-        append(outB, tokensB.slice(bi, bi + n));
-      if (!p2.added)
-        ai += n;
-      if (!p2.removed)
-        bi += n;
-      parts.push(p2);
-    }
-  };
-  let i = 0;
-  while (i < script.length) {
-    if (!marked(script[i])) {
-      asFound(i, i + 1);
-      i++;
-      continue;
-    }
-    let j = i;
-    let a = ai;
-    let b = bi;
-    let end = i;
-    let endA = ai;
-    let endB = bi;
-    while (j < script.length) {
-      const p2 = script[j];
-      const n = p2.value.length;
-      if (marked(p2)) {
-        if (p2.removed)
-          a += n;
-        else
-          b += n;
-        j++;
-        end = j;
-        endA = a;
-        endB = b;
-        continue;
-      }
-      if (realWords(p2.value) !== 0 || !marked(script[j + 1]))
-        break;
-      a += n;
-      b += n;
-      j++;
-    }
-    const x = tokensA.slice(ai, endA);
-    const y = tokensB.slice(bi, endB);
-    const together = end - i > 1 && x.length > 0 && y.length > 0 && oneOwner(x, ownerA) && oneOwner(y, ownerB);
-    const fine = together ? byLetter(x, y, "exact") ?? alignUnits(x, y) ?? { parts: [{ value: x, removed: true }, { value: y, added: true }], tokensA: x, tokensB: y } : null;
-    if (fine) {
-      append(parts, fine.parts);
-      append(outA, fine.tokensA);
-      append(outB, fine.tokensB);
-      ai = endA;
-      bi = endB;
-    } else
-      asFound(i, end);
-    i = end;
-  }
-  return { parts: coalesce(parts), tokensA: outA, tokensB: outB };
-}
-function unitsOf(toks) {
-  const out = [];
-  for (const run5 of wordsOf(toks)) {
-    const last = out[out.length - 1];
-    if (isWs(run5[0])) {
-      if (last && last.space.length === 0)
-        last.space = run5;
-      else
-        out.push({ core: [], space: run5 });
-    } else
-      out.push({ core: run5, space: [] });
-  }
-  return out;
-}
-var textOf2 = (toks) => toks.map((t) => t.text).join("");
-function alignUnits(x, y) {
-  const ux = unitsOf(x);
-  const uy = unitsOf(y);
-  if (ux.length * uy.length > 2500)
-    return null;
-  const same2 = (a, b) => {
-    if (!a.core.length || !b.core.length)
-      return null;
-    const ta = textOf2(a.core);
-    const tb = textOf2(b.core);
-    if (ta === tb)
-      return "same";
-    const fine = byLetter(a.core, b.core, "exact");
-    return fine && fine.parts.some((p2) => !p2.added && !p2.removed) ? "stretch" : null;
-  };
-  const n = ux.length;
-  const m = uy.length;
-  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      dp[i][j] = same2(ux[i], uy[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const pairs = [];
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (same2(ux[i], uy[j]) && dp[i][j] === dp[i + 1][j + 1] + 1)
-      pairs.push([i++, j++]);
-    else if (dp[i + 1][j] >= dp[i][j + 1])
-      i++;
-    else
-      j++;
-  }
-  if (!pairs.some(([i, j]) => same2(ux[i], uy[j]) === "stretch"))
-    return null;
-  const parts = [];
-  const tokensA = [];
-  const tokensB = [];
-  const out = (toks, side) => {
-    if (!toks.length)
-      return;
-    parts.push(side === "removed" ? { value: toks, removed: true } : { value: toks, added: true });
-    append(side === "removed" ? tokensA : tokensB, toks);
-  };
-  const keep = (a, b) => {
-    if (!a.length && !b.length)
-      return;
-    if (a.length === b.length && textOf2(a) === textOf2(b)) {
-      parts.push({ value: b });
-      append(tokensA, a);
-      append(tokensB, b);
-    } else {
-      out(a, "removed");
-      out(b, "added");
-    }
-  };
-  let pi = 0;
-  let pj = 0;
-  for (const [i, j] of [...pairs, [n, m]]) {
-    const r = ux.slice(pi, i).flatMap((u) => [...u.core, ...u.space]);
-    const a = uy.slice(pj, j).flatMap((u) => [...u.core, ...u.space]);
-    let k = 0;
-    while (k < r.length && k < a.length && isWs(r[r.length - 1 - k]) && r[r.length - 1 - k].text === a[a.length - 1 - k].text)
-      k++;
-    out(r.slice(0, r.length - k), "removed");
-    out(a.slice(0, a.length - k), "added");
-    if (k)
-      keep(r.slice(r.length - k), a.slice(a.length - k));
-    if (i < n && j < m) {
-      const a2 = ux[i];
-      const b = uy[j];
-      if (same2(a2, b) === "same")
-        keep(a2.core, b.core);
-      else {
-        const fine = byLetter(a2.core, b.core, "exact");
-        append(parts, fine.parts);
-        append(tokensA, fine.tokensA);
-        append(tokensB, fine.tokensB);
-      }
-      keep(a2.space, b.space);
-    }
-    pi = i + 1;
-    pj = j + 1;
-  }
-  return { parts: coalesce(parts), tokensA, tokensB };
-}
-function textShape(aText, bText) {
-  return diffTokens(tokenize2(aText), tokenize2(bText), noOwner, noOwner, () => true).shape;
-}
-function inlineDiff(a, b) {
-  const projA = project(a);
-  const projB = project(b);
-  const tokensA = tokensOf(projA);
-  const tokensB = tokensOf(projB);
-  const landsTopLevel = (bi) => {
-    if (projB.pieces.length === 0)
-      return true;
-    const off = bi < tokensB.length ? tokensB[bi].start : projB.text.length;
-    return pieceAt(projB.pieces, off)?.parent === b;
-  };
-  const drawn = diffTokens(tokensA, tokensB, ownerLookup(projA), ownerLookup(projB), landsTopLevel);
-  return { b, projA, projB, tokensA: drawn.tokensA, tokensB: drawn.tokensB, parts: drawn.parts, shape: drawn.shape };
-}
-var MAX_BRIDGE = 2;
-var ENDS_SENTENCE = /[.!?][)"'\u2019\u201d\]]*$/;
-var realWords = (toks) => toks.filter((t) => !isWs(t)).length;
-var realText = (toks) => toks.filter((t) => !isWs(t)).map((t) => t.text).join("");
-var realKeyText = (toks) => toks.filter((t) => !isWs(t)).map((t) => t.text === ATOMIC ? t.key : t.text).join("");
-var WORDY = /[\p{L}\p{N}]/u;
-var trivialPair = (del2, ins2) => {
-  const d = realKeyText(del2);
-  const i = realKeyText(ins2);
-  if (!d || !i)
-    return false;
-  return d.toLowerCase() === i.toLowerCase() || !WORDY.test(d) && !WORDY.test(i);
-};
-var trivialAt = (parts, j) => Boolean(parts[j]?.removed && parts[j + 1]?.added && trivialPair(parts[j].value, parts[j + 1].value));
-function ownerLookup(proj) {
-  return (t) => proj.pieces.find((pc) => pc.start <= t.start && t.start < pc.end)?.parent ?? null;
-}
-var noOwner = () => null;
-var oneOwner = (toks, owner) => {
-  const seen = toks.filter((t) => !isWs(t)).map(owner);
-  return seen.every((o) => o === seen[0]);
-};
-function bridgeable(eq, del2, ins2) {
-  const words = realWords(eq);
-  if (words === 0)
-    return true;
-  if (words > MAX_BRIDGE)
-    return false;
-  if (eq.some((t) => ENDS_SENTENCE.test(t.text.trim())))
-    return false;
-  return words <= Math.max(realWords(del2), realWords(ins2));
-}
-function groupShredded(parts, ownerA, ownerB) {
-  const out = [];
-  let i = 0;
-  while (i < parts.length) {
-    if (!parts[i].added && !parts[i].removed) {
-      out.push(parts[i++]);
-      continue;
-    }
-    const del2 = [];
-    const ins2 = [];
-    let j = i;
-    let taken = 0;
-    let pairAlone = false;
-    for (; ; ) {
-      while (j < parts.length && (parts[j].added || parts[j].removed)) {
-        if (trivialAt(parts, j)) {
-          const twoSided = realText(del2) !== "" && realText(ins2) !== "";
-          if (del2.length + ins2.length > 0 && !twoSided && realWords(del2) + realWords(ins2) > MAX_BRIDGE)
-            break;
-          if (del2.length + ins2.length === 0) {
-            del2.push(...parts[j].value);
-            ins2.push(...parts[j + 1].value);
-            j += 2;
-            taken += 2;
-            let k = j;
-            let hasDel = false;
-            let hasIns = false;
-            let words = 0;
-            while (k < parts.length && (parts[k].added || parts[k].removed)) {
-              if (parts[k].removed && realText(parts[k].value) !== "")
-                hasDel = true;
-              if (parts[k].added && realText(parts[k].value) !== "")
-                hasIns = true;
-              words += realWords(parts[k].value);
-              k++;
-            }
-            if (!(hasDel && hasIns) && words > MAX_BRIDGE) {
-              pairAlone = true;
-              break;
-            }
-            continue;
-          }
-        }
-        (parts[j].removed ? del2 : ins2).push(...parts[j].value);
-        j++;
-        taken++;
-      }
-      if (pairAlone)
-        break;
-      const eq = parts[j];
-      const next2 = parts[j + 1];
-      const joins = eq && !eq.added && !eq.removed && next2 && (next2.added || next2.removed) && bridgeable(eq.value, del2, ins2) && // and only within one inline element, on both sides
-      oneOwner([...del2, ...eq.value, ...next2.removed ? next2.value : []], ownerA) && oneOwner([...ins2, ...eq.value, ...next2.added ? next2.value : []], ownerB);
-      if (joins) {
-        del2.push(...eq.value);
-        ins2.push(...eq.value);
-        j++;
-        continue;
-      }
-      break;
-    }
-    if (taken === 1)
-      out.push(parts[i]);
-    else {
-      if (del2.length > 0)
-        out.push({ value: del2, removed: true });
-      if (ins2.length > 0)
-        out.push({ value: ins2, added: true });
-    }
-    i = j;
-  }
-  return coalesce(out);
-}
-function coalesce(parts) {
-  const out = [];
-  for (const p2 of parts) {
-    const last = out[out.length - 1];
-    if (last && (last.removed && p2.removed || last.added && p2.added))
-      last.value = [...last.value, ...p2.value];
-    else
-      out.push({ ...p2 });
-  }
-  return out;
-}
-var REGION_GAP = 6;
-var REGION_KEPT = 0.375;
-var REGION_MIN_LEN = 80;
-var regionRule = "kept";
-function setRegionRule(rule) {
-  regionRule = rule;
-}
-var realChars = (toks) => toks.reduce((n, t) => n + (isWs(t) ? 0 : t.text.length), 0);
-function collapseRegions(parts, landsTopLevel) {
-  const bAt = [];
-  let bi = 0;
-  for (const p2 of parts) {
-    bAt.push(bi);
-    if (!p2.removed)
-      bi += p2.value.length;
-  }
-  const marked = (p2) => Boolean(p2 && (p2.added || p2.removed));
-  const out = [];
-  let from = 0;
-  const flush2 = (to) => {
-    const seg = parts.slice(from, to);
-    let last = seg.length - 1;
-    while (last >= 0 && !marked(seg[last]))
-      last--;
-    const isReplacement = (i) => Boolean(seg[i].removed && seg[i + 1]?.added) && realChars(seg[i].value) > 0 && realChars(seg[i + 1].value) > 0 && !trivialPair(seg[i].value, seg[i + 1].value);
-    let first = -1;
-    for (let i = 0; i < last && first < 0; i++)
-      if (isReplacement(i) && landsTopLevel(bAt[from + i]))
-        first = i;
-    if (first < 0 || regionRule === "none") {
-      out.push(...seg);
-      return;
-    }
-    const inner = seg.slice(first, last + 1);
-    let kept = 0;
-    let del2 = 0;
-    let ins2 = 0;
-    for (const p2 of inner) {
-      const n = realChars(p2.value);
-      if (p2.removed)
-        del2 += n;
-      else if (p2.added)
-        ins2 += n;
-      else
-        kept += n;
-    }
-    const longer = Math.max(kept + del2, kept + ins2);
-    if (longer < REGION_MIN_LEN || kept / Math.max(longer, 1) > REGION_KEPT) {
-      out.push(...seg);
-      return;
-    }
-    out.push(...seg.slice(0, first));
-    out.push({ value: inner.flatMap((p2) => p2.added ? [] : p2.value), removed: true });
-    out.push({ value: inner.flatMap((p2) => p2.removed ? [] : p2.value), added: true });
-    out.push(...seg.slice(last + 1));
-  };
-  for (let i = 0; i < parts.length; i++) {
-    const p2 = parts[i];
-    if (!marked(p2) && (realWords(p2.value) >= REGION_GAP || sentenceLandmark(p2.value, parts[i + 1]?.value[0]))) {
-      flush2(i);
-      out.push(p2);
-      from = i + 1;
-    }
-  }
-  flush2(parts.length);
-  return out;
-}
-var LETTERS_KEPT_SHARE = 0.5;
-var LETTERS_MIN_KEPT = 2;
-var UNCUTTABLE = /[\p{M}\u200d\ufe0f\u{10000}-\u{10ffff}]/u;
-var WHOLE_WORD = /[\p{N}\p{M}\u200d\ufe0f\u{10000}-\u{10ffff}]/u;
-function refineLetters(parts, tokensA, tokensB) {
-  const outA = [];
-  const outB = [];
-  const out = [];
-  let ai = 0;
-  let bi = 0;
-  let refined = false;
-  for (let i = 0; i < parts.length; i++) {
-    const p2 = parts[i];
-    const next2 = parts[i + 1];
-    if (p2.removed && next2?.added) {
-      const a = tokensA.slice(ai, ai + p2.value.length);
-      const b = tokensB.slice(bi, bi + next2.value.length);
-      const fine = editingRule ? byLetter(a, b, "exact") ?? byWord(a, b) ?? byLetter(a, b, "typed") : byWord(a, b);
-      if (fine) {
-        append(out, fine.parts);
-        append(outA, fine.tokensA);
-        append(outB, fine.tokensB);
-        ai += a.length;
-        bi += b.length;
-        i++;
-        refined = true;
-        continue;
-      }
-    }
-    const n = p2.value.length;
-    if (!p2.added)
-      append(outA, tokensA.slice(ai, ai + n));
-    if (!p2.removed)
-      append(outB, tokensB.slice(bi, bi + n));
-    if (!p2.added)
-      ai += n;
-    if (!p2.removed)
-      bi += n;
-    out.push(p2);
-  }
-  return refined ? { parts: coalesce(out), tokensA: outA, tokensB: outB } : { parts, tokensA, tokensB };
-}
-function wordsOf(toks) {
-  const out = [];
-  for (const t of toks) {
-    const last = out[out.length - 1];
-    if (last && isWs(last[0]) === isWs(t))
-      last.push(t);
-    else
-      out.push([t]);
-  }
-  return out;
-}
-function byWord(a, b) {
-  const wa = wordsOf(a);
-  const wb = wordsOf(b);
-  if (wa.length !== wb.length)
-    return null;
-  const parts = [];
-  const tokensA = [];
-  const tokensB = [];
-  let any = false;
-  for (let k = 0; k < wa.length; k++) {
-    const x = wa[k];
-    const y = wb[k];
-    if (isWs(x[0]) !== isWs(y[0]))
-      return null;
-    if (isWs(x[0])) {
-      if (x.length !== y.length)
-        return null;
-      parts.push({ value: y });
-      append(tokensA, x);
-      append(tokensB, y);
-      continue;
-    }
-    const fine = byLetter(x, y);
-    if (fine) {
-      any = true;
-      append(parts, fine.parts);
-      append(tokensA, fine.tokensA);
-      append(tokensB, fine.tokensB);
-    } else {
-      parts.push({ value: x, removed: true }, { value: y, added: true });
-      append(tokensA, x);
-      append(tokensB, y);
-    }
-  }
-  return any ? { parts: coalesce(parts), tokensA, tokensB } : null;
-}
-function byLetter(x, y, mode = "reading") {
-  if (x.some((t) => t.text === ATOMIC) || y.some((t) => t.text === ATOMIC))
-    return null;
-  const sa = x.map((t) => t.text).join("");
-  const sb = y.map((t) => t.text).join("");
-  if ((mode === "exact" ? UNCUTTABLE : WHOLE_WORD).test(sa + sb))
-    return null;
-  let head2 = 0;
-  while (head2 < sa.length && head2 < sb.length && sa[head2] === sb[head2])
-    head2++;
-  let tail = 0;
-  while (tail < sa.length - head2 && tail < sb.length - head2 && sa[sa.length - 1 - tail] === sb[sb.length - 1 - tail])
-    tail++;
-  const kept = head2 + tail;
-  const fewest = hasCJK(sa + sb) ? 1 : LETTERS_MIN_KEPT;
-  if (mode === "exact") {
-    if (sa.length === sb.length || kept < Math.min(sa.length, sb.length))
-      return null;
-  } else if (mode === "typed") {
-    if (/\s/.test(sb.slice(head2, sb.length - tail)) || sb.slice(0, head2).trim().length < fewest)
-      return null;
-  } else if (kept < fewest || kept < LETTERS_KEPT_SHARE * Math.max(sa.length, sb.length))
-    return null;
-  const cutsOf = (toks) => toks.map((t) => t.start - toks[0].start);
-  const cutsA = cutsOf(x);
-  const cutsB = cutsOf(y);
-  const cut = (word, base3, s2, e, cuts) => {
-    const at = [s2, ...[...new Set(cuts.filter((c) => c > s2 && c < e))].sort((p2, q) => p2 - q), e];
-    const toks = [];
-    for (let k = 0; k + 1 < at.length; k++) {
-      const text9 = word.slice(at[k], at[k + 1]);
-      toks.push({ text: text9, start: base3 + at[k], key: text9 });
-    }
-    return toks;
-  };
-  const parts = [];
-  const tokensA = [];
-  const tokensB = [];
-  const keep = (oa, ob, n) => {
-    if (n === 0)
-      return;
-    const both = [...cutsA.map((c) => c - oa), ...cutsB.map((c) => c - ob)].filter((c) => c > 0 && c < n);
-    const tA = cut(sa, x[0].start, oa, oa + n, both.map((c) => c + oa));
-    const tB = cut(sb, y[0].start, ob, ob + n, both.map((c) => c + ob));
-    parts.push({ value: tB });
-    append(tokensA, tA);
-    append(tokensB, tB);
-  };
-  keep(0, 0, head2);
-  if (sa.length - tail > head2) {
-    const t = cut(sa, x[0].start, head2, sa.length - tail, cutsA);
-    parts.push({ value: t, removed: true });
-    append(tokensA, t);
-  }
-  if (sb.length - tail > head2) {
-    const t = cut(sb, y[0].start, head2, sb.length - tail, cutsB);
-    parts.push({ value: t, added: true });
-    append(tokensB, t);
-  }
-  keep(sa.length - tail, sb.length - tail, tail);
-  return { parts, tokensA, tokensB };
-}
-var TERMINAL = /^[.!?]$/;
-var CLOSER = /^[)"'\u2019\u201d\]]$/;
-function sentenceLandmark(toks, after) {
-  let words = 0;
-  let ends = false;
-  for (let i = 0; i < toks.length; i++) {
-    const t = toks[i];
-    if (isWs(t))
-      continue;
-    if (TERMINAL.test(t.text)) {
-      const next2 = i + 1 < toks.length ? toks[i + 1] : after;
-      if (!next2 || isWs(next2) || CLOSER.test(next2.text))
-        ends = true;
-    } else if (WORDY.test(t.text))
-      words++;
-  }
-  return ends && words >= 1;
-}
-function mergeInline(a, b) {
-  return mergeInlineDiff(inlineDiff(a, b));
-}
-function mergeInlineDiff(d) {
-  const { b, projA, projB, tokensA, tokensB, parts } = d;
-  if (parts.length === 1 && !parts[0].added && !parts[0].removed)
-    return false;
-  const insRanges = [];
-  const delOps = [];
-  let ai = 0;
-  let bi = 0;
-  for (const part of parts) {
-    const n = part.value.length;
-    if (part.added) {
-      const toks = tokensB.slice(bi, bi + n);
-      if (toks.length && (editingRule || !toks.every(isWs))) {
-        const s2 = toks[0].start;
-        const last = toks[toks.length - 1];
-        insRanges.push({ s: s2, e: last.start + last.text.length });
-      }
-      bi += n;
-    } else if (part.removed) {
-      const toks = tokensA.slice(ai, ai + n);
-      if (toks.length && (editingRule || !toks.every(isWs))) {
-        const off = bi < tokensB.length ? tokensB[bi].start : projB.text.length;
-        delOps.push({ off, children: delChildren(toks, projA.pieces) });
-      }
-      ai += n;
-    } else {
-      ai += n;
-      bi += n;
-    }
-  }
-  if (insRanges.length === 0 && delOps.length === 0)
-    return false;
-  applyMarks(b, projB, insRanges, delOps);
-  return true;
-}
-function pieceAt(pieces, off) {
-  for (const piece of pieces)
-    if (off <= piece.end)
-      return piece;
-  return pieces[pieces.length - 1];
-}
-function applyMarks(b, proj, insRanges, delOps) {
-  const { pieces } = proj;
-  if (pieces.length === 0) {
-    const spliced = delOps.flatMap((d) => [del(d.children)]);
-    b.children = [...spliced, ...b.children];
-    return;
-  }
-  const edits = /* @__PURE__ */ new Map();
-  const editFor = (piece) => {
-    let e = edits.get(piece);
-    if (!e)
-      edits.set(piece, e = { piece, wraps: [], dels: [] });
-    return e;
-  };
-  for (const r of insRanges) {
-    for (const piece of pieces) {
-      if (piece.end <= r.s)
-        continue;
-      if (piece.start >= r.e)
-        break;
-      editFor(piece).wraps.push({ s: Math.max(r.s, piece.start) - piece.start, e: Math.min(r.e, piece.end) - piece.start });
-    }
-  }
-  for (const d of delOps) {
-    const target = pieceAt(pieces, d.off);
-    editFor(target).dels.push({ local: Math.max(0, Math.min(d.off - target.start, target.end - target.start)), children: d.children });
-  }
-  const byParent = /* @__PURE__ */ new Map();
-  for (const e of edits.values()) {
-    const list4 = byParent.get(e.piece.parent) ?? [];
-    list4.push(e);
-    byParent.set(e.piece.parent, list4);
-  }
-  for (const [parent, list4] of byParent) {
-    list4.sort((x, y) => y.piece.childIndex - x.piece.childIndex);
-    for (const e of list4) {
-      const replacement2 = rebuildNode(e);
-      parent.children.splice(e.piece.childIndex, 1, ...replacement2);
-    }
-  }
-}
-function rebuildNode(e) {
-  const { piece } = e;
-  e.dels.sort((x, y) => x.local - y.local);
-  if (piece.kind === "atomic") {
-    const wrapped2 = e.wraps.length > 0 ? ins([piece.node]) : piece.node;
-    const before = e.dels.filter((d) => d.local === 0).map((d) => del(d.children));
-    const after = e.dels.filter((d) => d.local > 0).map((d) => del(d.children));
-    return [...before, wrapped2, ...after];
-  }
-  const text9 = piece.node.value;
-  const at = positionOf(piece.node);
-  const exact = at !== null && at.end - at.start === text9.length;
-  const placed2 = (s2, e2, value2) => at === null ? { type: "text", value: value2 } : { type: "text", value: value2, position: span(exact ? at.start + s2 : at.start, exact ? at.start + e2 : at.end) };
-  const cuts = /* @__PURE__ */ new Set([0, text9.length]);
-  for (const w of e.wraps) {
-    cuts.add(w.s);
-    cuts.add(w.e);
-  }
-  for (const d of e.dels)
-    cuts.add(d.local);
-  const bounds = [...cuts].sort((x, y) => x - y);
-  const out = [];
-  let delIdx = 0;
-  for (let i = 0; i < bounds.length - 1; i++) {
-    const s2 = bounds[i];
-    const eEnd = bounds[i + 1];
-    while (delIdx < e.dels.length && e.dels[delIdx].local <= s2) {
-      out.push(del(e.dels[delIdx].children));
-      delIdx++;
-    }
-    const seg = text9.slice(s2, eEnd);
-    if (seg.length === 0)
-      continue;
-    const inIns = e.wraps.some((w) => s2 >= w.s && eEnd <= w.e);
-    const t = placed2(s2, eEnd, seg);
-    out.push(inIns ? ins([t]) : t);
-  }
-  while (delIdx < e.dels.length) {
-    out.push(del(e.dels[delIdx].children));
-    delIdx++;
-  }
-  return out;
-}
-
-// packages/engine/dist/align.js
-var SIM_THRESHOLD = 0.35;
-var PREFIX_ESCAPE = 16;
-var REWRITE_KEPT = 0.375;
-var REWRITE_SPOTS = 6;
-var REWRITE_MIN_LEN = 80;
-var RUN_MIN_LEN = 160;
-var policy = "auto";
-function isRewrite(shape) {
-  if (policy !== "auto")
-    return policy === "always";
-  if (shape.oneSided)
-    return false;
-  return shape.keptShare <= REWRITE_KEPT || shape.spotsPerKept >= REWRITE_SPOTS;
-}
-function isRegionRewrite(shape) {
-  if (policy !== "auto")
-    return policy === "always";
-  return !shape.oneSided && shape.keptShare <= REWRITE_KEPT;
-}
-var COALESCABLE = /* @__PURE__ */ new Set(["paragraph", "heading", "blockquote", "list"]);
-function blockText(node2) {
-  switch (node2.type) {
-    case "paragraph":
-    case "heading":
-      return contentText(node2);
-    case "code":
-    case "html":
-    case "yaml":
-      return node2.value;
-    case "thematicBreak":
-      return "---";
-    case "definition":
-      return `[${node2.identifier}]: ${node2.url}`;
-    case "table":
-      return node2.children.map((r) => rowText(r)).join("\n");
-    default:
-      if ("children" in node2) {
-        return node2.children.map((c) => blockText(c)).join("\n");
-      }
-      return "value" in node2 ? String(node2.value) : node2.type;
-  }
-}
-function rowText(row) {
-  return row.children.map((c) => contentText(c)).join("|");
-}
-function makeInfo(node2) {
-  const text9 = blockText(node2);
-  const bg = bigrams(text9);
-  let bgSize = 0;
-  for (const n of bg.values())
-    bgSize += n;
-  const type = node2.type === "yaml" ? "frontmatter" : node2.type;
-  return { node: node2, type, text: text9, bg, bgSize };
-}
-function similarity(a, b) {
-  if (a.type !== b.type)
-    return -1;
-  if (a.text === b.text)
-    return 1;
-  const ratio = Math.min(a.text.length, b.text.length) / Math.max(a.text.length || 1, b.text.length || 1);
-  let sim = ratio < 0.15 ? 0 : dice(a.bg, a.bgSize, b.bg, b.bgSize);
-  if (sim < SIM_THRESHOLD && sharedPrefixLen(a.text, b.text) >= PREFIX_ESCAPE)
-    sim = SIM_THRESHOLD;
-  return sim;
-}
-function coalesceRewriteRuns(ops, aInfos, bInfos) {
-  const out = [];
-  let run5 = [];
-  const changed = (op) => op.op === "del" || op.op === "ins" || op.op === "pair" && aInfos[op.i].text !== bInfos[op.j].text;
-  const flush2 = () => {
-    if (run5.length === 0)
-      return;
-    const aIdx = [];
-    const bIdx = [];
-    let coalescable = run5.length > 1;
-    for (const op of run5) {
-      if (op.op === "pair") {
-        aIdx.push(op.i);
-        bIdx.push(op.j);
-        if (!COALESCABLE.has(aInfos[op.i].type) || !COALESCABLE.has(bInfos[op.j].type))
-          coalescable = false;
-      } else if (op.op === "del") {
-        aIdx.push(op.i);
-        if (!COALESCABLE.has(aInfos[op.i].type))
-          coalescable = false;
-      } else if (op.op === "ins") {
-        bIdx.push(op.j);
-        if (!COALESCABLE.has(bInfos[op.j].type))
-          coalescable = false;
-      }
-    }
-    if (coalescable && aIdx.length > 0 && bIdx.length > 0) {
-      const aText = aIdx.map((i) => aInfos[i].text).join(" ");
-      const bText = bIdx.map((j) => bInfos[j].text).join(" ");
-      if (Math.max(aText.length, bText.length) >= RUN_MIN_LEN && isRegionRewrite(textShape(aText, bText))) {
-        out.push({ op: "rewrite", aIdx, bIdx });
-        run5 = [];
-        return;
-      }
-    }
-    out.push(...run5);
-    run5 = [];
-  };
-  for (const op of ops) {
-    if (changed(op))
-      run5.push(op);
-    else {
-      flush2();
-      out.push(op);
-    }
-  }
-  flush2();
-  return out;
-}
-function alignOps(a, b) {
-  const same2 = (x, y) => x.type === y.type && x.text === y.text;
-  const ops = [];
-  let lo = 0;
-  while (lo < a.length && lo < b.length && same2(a[lo], b[lo])) {
-    ops.push({ op: "pair", i: lo, j: lo });
-    lo++;
-  }
-  let hiA = a.length;
-  let hiB = b.length;
-  while (hiA > lo && hiB > lo && same2(a[hiA - 1], b[hiB - 1])) {
-    hiA--;
-    hiB--;
-  }
-  const key2 = (x) => `${x.type}\0${x.text}`;
-  const countB = /* @__PURE__ */ new Map();
-  for (let j = lo; j < hiB; j++)
-    countB.set(key2(b[j]), (countB.get(key2(b[j])) ?? 0) + 1);
-  const countA = /* @__PURE__ */ new Map();
-  for (let i = lo; i < hiA; i++)
-    countA.set(key2(a[i]), (countA.get(key2(a[i])) ?? 0) + 1);
-  const whereB = /* @__PURE__ */ new Map();
-  for (let j = lo; j < hiB; j++)
-    if (countB.get(key2(b[j])) === 1)
-      whereB.set(key2(b[j]), j);
-  const candidates = [];
-  for (let i = lo; i < hiA; i++) {
-    const k = key2(a[i]);
-    if (countA.get(k) === 1 && whereB.has(k))
-      candidates.push({ i, j: whereB.get(k) });
-  }
-  const chain = longestIncreasingByJ(candidates);
-  const anchors = [];
-  for (let k = 0; k < chain.length; ) {
-    let end = k;
-    while (end + 1 < chain.length && chain[end + 1].i === chain[end].i + 1 && chain[end + 1].j === chain[end].j + 1)
-      end++;
-    if (end - k + 1 >= ANCHOR_RUN)
-      anchors.push(...chain.slice(k, end + 1));
-    k = end + 1;
-  }
-  let ai = lo;
-  let bj = lo;
-  for (const anchor of [...anchors, { i: hiA, j: hiB }]) {
-    if (anchor.i > ai || anchor.j > bj) {
-      for (const op of alignExhaustive(a.slice(ai, anchor.i), b.slice(bj, anchor.j))) {
-        if (op.op === "pair")
-          ops.push({ op: "pair", i: op.i + ai, j: op.j + bj });
-        else if (op.op === "del")
-          ops.push({ op: "del", i: op.i + ai });
-        else if (op.op === "ins")
-          ops.push({ op: "ins", j: op.j + bj });
-      }
-    }
-    if (anchor.i < hiA)
-      ops.push({ op: "pair", i: anchor.i, j: anchor.j });
-    ai = anchor.i + 1;
-    bj = anchor.j + 1;
-  }
-  for (let k = 0; k < a.length - hiA; k++)
-    ops.push({ op: "pair", i: hiA + k, j: hiB + k });
-  return ops;
-}
-var ANCHOR_RUN = 3;
-function longestIncreasingByJ(candidates) {
-  const tails = [];
-  const prev = new Array(candidates.length).fill(-1);
-  for (let c = 0; c < candidates.length; c++) {
-    const j = candidates[c].j;
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (candidates[tails[mid]].j < j)
-        lo = mid + 1;
-      else
-        hi = mid;
-    }
-    prev[c] = lo > 0 ? tails[lo - 1] : -1;
-    tails[lo] = c;
-  }
-  const out = [];
-  for (let c = tails.length > 0 ? tails[tails.length - 1] : -1; c >= 0; c = prev[c])
-    out.push(candidates[c]);
-  return out.reverse();
-}
-function alignExhaustive(a, b) {
-  const n = a.length;
-  const m = b.length;
-  const dp = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
-  const sim = Array.from({ length: Math.max(n, 1) }, () => new Float64Array(Math.max(m, 1)).fill(-1));
-  for (let i2 = n - 1; i2 >= 0; i2--) {
-    for (let j2 = m - 1; j2 >= 0; j2--) {
-      sim[i2][j2] = similarity(a[i2], b[j2]);
-      const skip = Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
-      const paired = sim[i2][j2] >= SIM_THRESHOLD ? dp[i2 + 1][j2 + 1] + 1 + sim[i2][j2] : -1;
-      dp[i2][j2] = Math.max(skip, paired);
-    }
-  }
-  const ops = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    const paired = sim[i][j] >= SIM_THRESHOLD ? dp[i + 1][j + 1] + 1 + sim[i][j] : -1;
-    if (paired >= 0 && paired >= dp[i][j] - 1e-9) {
-      ops.push({ op: "pair", i, j });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      ops.push({ op: "del", i });
-      i++;
-    } else {
-      ops.push({ op: "ins", j });
-      j++;
-    }
-  }
-  while (i < n)
-    ops.push({ op: "del", i: i++ });
-  while (j < m)
-    ops.push({ op: "ins", j: j++ });
-  return ops;
-}
-var CODE_LINE_CHURN = 0.4;
-function linesOf2(part) {
-  const lines = part.split("\n");
-  if (lines[lines.length - 1] === "")
-    lines.pop();
-  return lines;
-}
-function pairRows(del2, ins2) {
-  const shape = textShape(del2, ins2);
-  if (shape.churn >= CODE_LINE_CHURN)
-    return [{ k: "del", text: del2 }, { k: "ins", text: ins2 }];
-  const pieces = [];
-  for (const d of diffWordsWithSpace(del2, ins2)) {
-    pieces.push({ k: d.added ? "ins" : d.removed ? "del" : "ctx", text: d.value });
-  }
-  return [{ k: "mod", text: ins2, pieces }];
-}
-function codeLineDiff(aValue, bValue) {
-  const rows = [];
-  const norm = (v) => v === "" || v.endsWith("\n") ? v : v + "\n";
-  const parts = diffLines(norm(aValue), norm(bValue));
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const next2 = parts[i + 1];
-    if (part.removed && next2?.added) {
-      const dels = linesOf2(part.value);
-      const inss = linesOf2(next2.value);
-      const n = Math.min(dels.length, inss.length);
-      for (let j = 0; j < n; j++)
-        rows.push(...pairRows(dels[j], inss[j]));
-      for (const text9 of dels.slice(n))
-        rows.push({ k: "del", text: text9 });
-      for (const text9 of inss.slice(n))
-        rows.push({ k: "ins", text: text9 });
-      i++;
-      continue;
-    }
-    const k = part.added ? "ins" : part.removed ? "del" : "ctx";
-    for (const text9 of linesOf2(part.value))
-      rows.push({ k, text: text9 });
-  }
-  return rows;
-}
-function codeDiff(aValue, bValue, lang, langFrom) {
-  const rows = codeLineDiff(aValue, bValue);
-  const node2 = {
-    type: "mdvCodeDiff",
-    lang,
-    // recorded only when the fence CHANGED kind, so nothing downstream has to
-    // ask the question in the ordinary case
-    ...(langFrom ?? null) === (lang ?? null) ? {} : { langFrom: langFrom ?? null },
-    rows,
-    data: { hProperties: { className: ["mdv-code-diff"] } }
-  };
-  mark(node2, "mod");
-  if (Object.hasOwn(node2, "langFrom"))
-    noteShape(node2, `fence ${node2.langFrom ?? "plain"} \u2192 ${lang ?? "plain"}`);
-  return node2;
-}
-function placed(node2, from) {
-  const position4 = from.position;
-  if (position4)
-    node2.position = position4;
-  return node2;
-}
-function asCode(node2, lang) {
-  return { type: "code", lang, value: "value" in node2 ? String(node2.value) : blockText(node2) };
-}
-function shapeNote(a, b) {
-  if (a.type === "heading" && b.type === "heading" && a.depth !== b.depth)
-    return `heading ${a.depth} \u2192 ${b.depth}`;
-  if (a.type === "list" && b.type === "list" && Boolean(a.ordered) !== Boolean(b.ordered))
-    return b.ordered ? "bullets \u2192 numbers" : "numbers \u2192 bullets";
-  if (a.type === "code" && b.type === "code" && (a.lang ?? null) !== (b.lang ?? null))
-    return `fence ${a.lang ?? "plain"} \u2192 ${b.lang ?? "plain"}`;
-  return null;
-}
-function noteShape(node2, text9) {
-  if (text9)
-    (node2.data ??= {}).mdvNote = text9;
-}
-function structurallyEqual(a, b) {
-  if (a.type !== b.type)
-    return false;
-  if (a.type === "heading")
-    return a.depth === b.depth;
-  if (a.type === "list")
-    return Boolean(a.ordered) === Boolean(b.ordered);
-  if (a.type === "code")
-    return (a.lang ?? null) === (b.lang ?? null);
-  return true;
-}
-function mergePair(a, b, exactText) {
-  if (exactText && structurallyEqual(a, b) && b.type !== "list" && b.type !== "blockquote" && b.type !== "table") {
-    return [b];
-  }
-  switch (b.type) {
-    case "paragraph":
-    case "heading":
-    case "mdvDt":
-    case "mdvDd": {
-      const aText = contentText(a);
-      const bText = contentText(b);
-      const long = Math.max(aText.length, bText.length) >= REWRITE_MIN_LEN;
-      const diff = inlineDiff(a, b);
-      if (long && isRewrite(diff.shape)) {
-        mark(a, "del");
-        mark(b, "ins");
-        return [a, b];
-      }
-      const changed = mergeInlineDiff(diff);
-      if (changed || !structurallyEqual(a, b)) {
-        mark(b, "mod");
-        noteShape(b, shapeNote(a, b));
-      }
-      return [b];
-    }
-    case "code": {
-      if (a.value === b.value && structurallyEqual(a, b))
-        return [b];
-      const drew = (x) => x.lang === "mermaid";
-      if (drew(a) !== drew(b)) {
-        mark(a, "del");
-        mark(b, "ins");
-        return [a, b];
-      }
-      return [block(placed(codeDiff(a.value, b.value, b.lang, a.lang), b))];
-    }
-    case "html": {
-      if (a.value === b.value)
-        return [b];
-      return [block(placed(codeDiff(a.value, b.value, "html"), b))];
-    }
-    case "yaml": {
-      const av = String(a.value);
-      const bv = String(b.value);
-      if (av === bv)
-        return [b];
-      return [block(placed(codeDiff(av, bv, "yaml"), b))];
-    }
-    case "table": {
-      mergeTable(a, b);
-      return [b];
-    }
-    case "listItem": {
-      const ap = a.children;
-      const bp = b.children;
-      if (ap.length === 1 && bp.length === 1 && ap[0].type === "paragraph" && bp[0].type === "paragraph") {
-        const merged = mergePair(ap[0], bp[0], false);
-        if (merged.length === 2) {
-          const aItem = a;
-          const bItem = b;
-          aItem.children = [merged[0]];
-          bItem.children = [merged[1]];
-          mark(a, "del");
-          mark(b, "ins");
-          merged[0].data = {};
-          merged[1].data = {};
-          return [a, b];
-        }
-        b.children = merged;
-        if (merged.some((m) => m.data?.mdvKind))
-          mark(b, "mod");
-        return [b];
-      }
-      b.children = mergeContainers(ap, bp);
-      if (!structurallyEqual(a, b)) {
-        mark(b, "mod");
-        noteShape(b, shapeNote(a, b));
-      }
-      return [b];
-    }
-    case "list":
-    case "blockquote":
-    case "footnoteDefinition":
-    case "mdvDefList": {
-      const bp = b;
-      bp.children = mergeContainers(a.children, bp.children);
-      if (!structurallyEqual(a, b)) {
-        mark(b, "mod");
-        noteShape(b, shapeNote(a, b));
-      }
-      return [b];
-    }
-    default: {
-      mark(a, "del");
-      mark(b, "ins");
-      return [a, b];
-    }
-  }
-}
-function mergeTable(a, b) {
-  const aInfos = a.children.map(rowInfo);
-  const bInfos = b.children.map(rowInfo);
-  const ops = alignOps(aInfos, bInfos);
-  const merged = [];
-  for (const op of ops) {
-    if (op.op === "pair") {
-      const ra = a.children[op.i];
-      const rb = b.children[op.j];
-      if (rowText(ra) !== rowText(rb)) {
-        const shared = Math.min(ra.children.length, rb.children.length);
-        for (let c = 0; c < shared; c++) {
-          if (mergeInline(ra.children[c], rb.children[c]))
-            mark(rb.children[c], "mod");
-        }
-        for (let c = shared; c < rb.children.length; c++)
-          mark(rb.children[c], "ins");
-      }
-      merged.push(rb);
-    } else if (op.op === "del") {
-      mark(a.children[op.i], "del");
-      merged.push(a.children[op.i]);
-    } else if (op.op === "ins") {
-      mark(b.children[op.j], "ins");
-      merged.push(b.children[op.j]);
-    }
-  }
-  b.children = merged;
-}
-function rowInfo(row) {
-  const text9 = rowText(row);
-  const bg = bigrams(text9);
-  let bgSize = 0;
-  for (const n of bg.values())
-    bgSize += n;
-  return { node: row, type: "tableRow", text: text9, bg, bgSize };
-}
-function asDeleted(node2) {
-  const shown = node2.type === "html" || node2.type === "yaml" ? asCode(node2, node2.type === "html" ? "html" : "yaml") : node2;
-  mark(shown, "del");
-  return shown;
-}
-var editingBlocks = false;
-function pairInPlace(ops, a, b) {
-  const out = [];
-  for (let k = 0; k < ops.length; ) {
-    let e = k;
-    while (e < ops.length && (ops[e].op === "del" || ops[e].op === "ins"))
-      e++;
-    if (e === k) {
-      out.push(ops[k++]);
-      continue;
-    }
-    const run5 = ops.slice(k, e);
-    const del2 = run5.filter((o) => o.op === "del");
-    const ins2 = run5.filter((o) => o.op === "ins");
-    const kind = del2.length === 1 ? a[del2[0].i].type : null;
-    if (del2.length === 1 && ins2.length === 1 && kind === b[ins2[0].j].type && (kind === "paragraph" || kind === "heading"))
-      out.push({ op: "pair", i: del2[0].i, j: ins2[0].j });
-    else
-      out.push(...run5);
-    k = e;
-  }
-  return out;
-}
-function mergeContainers(aChildren, bChildren) {
-  const aInfos = aChildren.map(makeInfo);
-  const bInfos = bChildren.map(makeInfo);
-  const aligned = alignOps(aInfos, bInfos);
-  const ops = coalesceRewriteRuns(editingBlocks ? pairInPlace(aligned, aInfos, bInfos) : aligned, aInfos, bInfos);
-  const out = [];
-  for (const op of ops) {
-    if (op.op === "rewrite") {
-      for (const i of op.aIdx)
-        out.push(asDeleted(aChildren[i]));
-      for (const j of op.bIdx) {
-        mark(bChildren[j], "ins");
-        out.push(bChildren[j]);
-      }
-      continue;
-    }
-    if (op.op === "pair") {
-      out.push(...mergePair(aChildren[op.i], bChildren[op.j], aInfos[op.i].text === bInfos[op.j].text));
-    } else if (op.op === "del") {
-      if (aChildren[op.i].type === "definition")
-        continue;
-      out.push(asDeleted(aChildren[op.i]));
-    } else {
-      const b = bChildren[op.j];
-      if (b.type !== "definition")
-        mark(b, "ins");
-      out.push(b);
-    }
-  }
-  return out;
-}
-function mergeDocs(a, b, opts = {}) {
-  const editing = opts.editing ?? false;
-  policy = opts.rewrite ?? (editing ? "never" : "auto");
-  setRegionRule(opts.regions ?? (editing ? "none" : "kept"));
-  setEditingRule(editing);
-  editingBlocks = editing;
-  try {
-    return mergeDocsUnder(a, b);
-  } finally {
-    policy = "auto";
-    setRegionRule("kept");
-    setEditingRule(false);
-    editingBlocks = false;
-  }
-}
-function mergeDocsUnder(a, b) {
-  const children2 = mergeContainers(a.children, b.children);
-  const have = /* @__PURE__ */ new Set();
-  for (const c of children2)
-    if (c.type === "definition")
-      have.add(c.identifier);
-  for (const c of a.children) {
-    if (c.type === "definition" && !have.has(c.identifier)) {
-      have.add(c.identifier);
-      children2.push(c);
-    }
-  }
-  return { type: "root", children: children2 };
-}
+var UNIT_DIGIT = new RegExp("\\p{N}", "u");
+var DECIMAL_DIGIT = new RegExp("^\\p{Nd}$", "u");
+var HAN = new RegExp("^\\p{Script=Han}+$", "u");
+var CJK_BOUND_SUFFIX = /* @__PURE__ */ new Set([..."\u5668\u7AEF\u8005\u6846\u683C\u73AF\u9762\u5939\u680F"]);
+var CJK_BOUND_PREFIX = /* @__PURE__ */ new Set([..."\u7B2C"]);
+var CJK_FUNCTION = /* @__PURE__ */ new Set([..."\u7684\u5730\u5F97\u548C\u4E0E\u6216\u4E14\u5728\u4E8E\u662F\u4E86\u53CA\u5E76\u800C\u4E5F\u90FD\u5C31\u624D\u53C8\u8FD8\u628A\u88AB\u8BA9\u7ED9\u5BF9\u5411\u4ECE\u5230\u4E3A\u4EE5\u5C06\u7B49\u4E0D\u6CA1\u5F88\u66F4\u6700\u518D\u5DF2\u8FD9\u90A3\u5176\u6B64\u4E4B\u7531\u6309\u7528\u6BD4\u8DDF\u540C\u82E5\u5982\u4F46\u5374\u5219\u5373\u4FBF\u6BCF\u5404\u5148\u540E\u4F1A\u80FD\u53EF\u8981\u8BE5\u9700\u5E94\u53BB\u6765\u4E0A\u4E0B\u4E2D\u5185\u5916\u524D\u91CC\u65F6\u7740\u8FC7\u5417\u5462\u5427\u554A\u5B83\u4ED6\u5979\u6211\u4F60\u6240\u56E0\u53EA\u4ECD\u975E\u65E0\u6709"]);
+var CJK_PLACE = /* @__PURE__ */ new Set([..."\u4E0A\u4E0B\u4E2D\u5185\u5916\u524D\u540E\u91CC"]);
+var CJK_NUMERAL = /* @__PURE__ */ new Set([..."\u4E00\u4E8C\u4E24\u4E09\u56DB\u4E94\u516D\u4E03\u516B\u4E5D\u5341\u767E\u5343\u4E07\u51E0\u534A\u591A\u4E2A"]);
 
 // node_modules/mdast-util-to-hast/lib/handlers/blockquote.js
 function blockquote2(state2, node2) {
@@ -24774,9 +23335,9 @@ function walkWordDiff(before, after) {
   let added = "";
   const compare = runComparer();
   const flush2 = () => {
-    const words = removed && added ? compare.run(removed, added) : void 0;
-    if (words) {
-      for (const part of words)
+    const words2 = removed && added ? compare.run(removed, added) : void 0;
+    if (words2) {
+      for (const part of words2)
         emit(part.added ? "ins" : part.removed ? "del" : "same", part.value);
     } else if (!removed || !added) {
       emit("del", removed);
@@ -24926,12 +23487,12 @@ function answerFor(entry, removed, added, allowed) {
   }
   return answer ?? void 0;
 }
-function frozen(words) {
-  if (!words)
+function frozen(words2) {
+  if (!words2)
     return null;
-  for (const part of words)
+  for (const part of words2)
     Object.freeze(part);
-  return Object.freeze(words);
+  return Object.freeze(words2);
 }
 function runComparer() {
   let left = WALK_WORK;
@@ -24944,16 +23505,16 @@ function runComparer() {
     const allowed = rewriteAllowance(may, before, after);
     if (before + after - 2 * shared > allowed)
       return { words: void 0, tried: false };
-    const words = answerFor(kept, removed, added, allowed);
-    const explored = words ? words.reduce((n, part) => n + (part.added || part.removed ? part.count ?? 0 : 0), 0) : allowed;
+    const words2 = answerFor(kept, removed, added, allowed);
+    const explored = words2 ? words2.reduce((n, part) => n + (part.added || part.removed ? part.count ?? 0 : 0), 0) : allowed;
     left -= comparisonWork(explored, before, after);
-    return { words, tried: true };
+    return { words: words2, tried: true };
   };
   const halving = (removed, added) => {
-    const { words, tried } = compare(removed, added);
-    if (tried && !words)
+    const { words: words2, tried } = compare(removed, added);
+    if (tried && !words2)
       run5 /= 2;
-    return words;
+    return words2;
   };
   return {
     run: halving,
@@ -24999,7 +23560,7 @@ function manyLines(text9) {
 function byRows(removed, added, compare) {
   const a = removed.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const b = added.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const paired = pairRows2(a, b, compare.afford, compare.charge);
+  const paired = pairRows(a, b, compare.afford, compare.charge);
   if (!paired)
     return a.length * b.length > ROW_PAIRS ? replacement(removed, added) : anchored(removed, added, compare.window, 0);
   const flat = [];
@@ -25021,9 +23582,9 @@ function byRows(removed, added, compare) {
   const blocks = [];
   const inner = /* @__PURE__ */ new Map();
   const width = b.length + 1;
-  const starts = new Set(flat.map(([i, , j]) => i * width + j));
+  const starts2 = new Set(flat.map(([i, , j]) => i * width + j));
   const ends = new Set(flat.map(([, i, , j]) => i * width + j));
-  const regions = paired.unsure.filter(([ri, rI, rj, rJ]) => starts.has(ri * width + rj) && ends.has(rI * width + rJ));
+  const regions = paired.unsure.filter(([ri, rI, rj, rJ]) => starts2.has(ri * width + rj) && ends.has(rI * width + rJ));
   for (const block2 of flat) {
     const [ia, ib, ja, jb] = block2;
     const region = doubted.has(block2) ? void 0 : regions.find(([ri, rI, rj, rJ]) => ia >= ri && ib <= rI && ja >= rj && jb <= rJ);
@@ -25050,12 +23611,12 @@ function byRows(removed, added, compare) {
       if (!single(other))
         return 0;
       const [i, , j] = blocks[other];
-      const [there2, partner] = ia < ib ? [b[j], a[i]] : [a[i], b[j]];
+      const [there2, partner2] = ia < ib ? [b[j], a[i]] : [a[i], b[j]];
       let n = 0;
       for (const row of ia < ib ? a.slice(ia, ib) : b.slice(ja, jb)) {
         for (const unit of row.split(/[|\n。！？；，、.!?;,]/)) {
           const clause = unit.replace(/^\s*(?:[-*+>]|#+)\s+/, "").trim();
-          if (clause.length >= MERGED_CLAUSE && there2.includes(clause) && !partner.includes(clause))
+          if (clause.length >= MERGED_CLAUSE && there2.includes(clause) && !partner2.includes(clause))
             n += clause.length;
         }
       }
@@ -25088,9 +23649,9 @@ function byRows(removed, added, compare) {
   };
   const stretch = (x, y) => {
     if (x && y) {
-      const words = compare.window(x, y);
-      if (words)
-        for (const part of words)
+      const words2 = compare.window(x, y);
+      if (words2)
+        for (const part of words2)
           push2({ kind: part.added ? "ins" : part.removed ? "del" : "same", text: part.value });
       else
         for (const piece of anchored(x, y, compare.window, 1))
@@ -25107,8 +23668,8 @@ function byRows(removed, added, compare) {
       continue;
     }
     const own12 = inner.get(block2);
-    const words = own12 ? compare.window(a.slice(ia, ib).join(""), b.slice(ja, jb).join("")) : void 0;
-    for (const [pa, pb, qa, qb] of words ? settled(block2, words, paired.weight) : own12 ?? [block2])
+    const words2 = own12 ? compare.window(a.slice(ia, ib).join(""), b.slice(ja, jb).join("")) : void 0;
+    for (const [pa, pb, qa, qb] of words2 ? settled(block2, words2, paired.weight) : own12 ?? [block2])
       stretch(a.slice(pa, pb).join(""), b.slice(qa, qb).join(""));
   }
   return pieces;
@@ -25120,14 +23681,14 @@ var SKIP_B = 2;
 var PAIR = 4;
 var MERGED = 8;
 var SPLIT = 16;
-function settled([ia, ib, ja, jb], words, weight) {
+function settled([ia, ib, ja, jb], words2, weight) {
   const n = ib - ia;
   const m = jb - ja;
   const kept = new Int32Array(n * m);
   let i = 0;
   let j = 0;
   let most = 1;
-  for (const part of words) {
+  for (const part of words2) {
     for (let k = 0; k < part.value.length; k++) {
       const c = part.value.charCodeAt(k);
       if (!part.added && !part.removed && c > 32 && i < n && j < m)
@@ -25186,7 +23747,7 @@ function settled([ia, ib, ja, jb], words, weight) {
   }
   return out;
 }
-function pairRows2(a, b, afford, charge) {
+function pairRows(a, b, afford, charge) {
   const n = a.length;
   const m = b.length;
   const ids = /* @__PURE__ */ new Map();
@@ -25210,9 +23771,9 @@ function pairRows2(a, b, afford, charge) {
         keys2.push(id(text9));
         if (table2)
           keys2.push(id(`${col}\0${text9}`));
-        const words = wordsWithSpaceDiff.tokenize(text9);
-        if (words.length > 1) {
-          for (const t of words) {
+        const words2 = wordsWithSpaceDiff.tokenize(text9);
+        if (words2.length > 1) {
+          for (const t of words2) {
             if (!anchorable(t))
               continue;
             const k = id(`${t}`);
@@ -25493,15 +24054,15 @@ function vouched(pairs, chain, failed, n, m) {
 }
 function keyChain(x, y, xw, yw, charge) {
   let size = 0;
-  let words = 0;
+  let words2 = 0;
   for (const rows of [x, y]) {
     for (const keys2 of rows) {
-      words += keys2.length;
+      words2 += keys2.length;
       for (const k of keys2)
         size = Math.max(size, k + 1);
     }
   }
-  charge(Math.ceil(2 * words / LOOKUPS_PER_WORK));
+  charge(Math.ceil(2 * words2 / LOOKUPS_PER_WORK));
   const rowOf = (rows) => {
     const at = new Int32Array(size).fill(-1);
     rows.forEach((keys2, i) => {
@@ -25583,10 +24144,10 @@ var GATE_LIFT = 2;
 var GATE_STEP = 8;
 function pastChance(x, y, pairs, charge) {
   let size = 0;
-  let words = 0;
+  let words2 = 0;
   for (const rows of [x, y]) {
     for (const keys2 of rows) {
-      words += keys2.length;
+      words2 += keys2.length;
       for (const k of keys2)
         size = Math.max(size, k + 1);
     }
@@ -25598,7 +24159,7 @@ function pastChance(x, y, pairs, charge) {
         inB[k]++;
     });
   }
-  charge(Math.ceil(2 * words / LOOKUPS_PER_WORK));
+  charge(Math.ceil(2 * words2 / LOOKUPS_PER_WORK));
   const single = [];
   pairs.forEach(([i0, i1, j0, j1], k) => {
     if (i1 - i0 === 1 && j1 - j0 === 1)
@@ -25617,10 +24178,10 @@ function pastChance(x, y, pairs, charge) {
     sharedTo[at + 1] = sharedTo[at] + keysShared(x[i], y[j]);
     chanceTo[at + 1] = chanceTo[at] + chance;
   });
-  const span2 = Math.min(GATE_ROWS, single.length);
+  const span = Math.min(GATE_ROWS, single.length);
   for (let from = 0; ; from += GATE_STEP) {
-    const start = Math.min(from, single.length - span2);
-    const end = start + span2;
+    const start = Math.min(from, single.length - span);
+    const end = start + span;
     if (sharedTo[end] - sharedTo[start] < GATE_LIFT * (chanceTo[end] - chanceTo[start])) {
       for (let k = single[start]; k <= single[end - 1]; k++)
         failed[k] = 1;
@@ -25726,8 +24287,8 @@ var SHORT_UNIT = 16;
 function units(text9) {
   const all4 = text9.match(/[^|\n。！？；，、.!?;,]*[|\n。！？；，、.!?;,]|[^|\n。！？；，、.!?;,]+$/g) ?? [];
   return all4.flatMap((unit) => {
-    const words = wordsWithSpaceDiff.tokenize(unit);
-    return words.length <= SHORT_UNIT ? words : [unit];
+    const words2 = wordsWithSpaceDiff.tokenize(unit);
+    return words2.length <= SHORT_UNIT ? words2 : [unit];
   });
 }
 function byUnits(removed, added, compare) {
@@ -25751,9 +24312,9 @@ function byUnits(removed, added, compare) {
   let y = "";
   const between = () => {
     if (x && y) {
-      const words = compare.window(x, y);
-      if (words)
-        for (const part of words)
+      const words2 = compare.window(x, y);
+      if (words2)
+        for (const part of words2)
           push2({ kind: part.added ? "ins" : part.removed ? "del" : "same", text: part.value });
       else
         for (const piece of anchored(x, y, compare.window, 1))
@@ -25804,9 +24365,9 @@ function anchored(removed, added, compare, depth) {
     const x = a.slice(i0, i).join("");
     const y = b.slice(j0, j).join("");
     if (x && y) {
-      const words = compare(x, y);
-      if (words)
-        for (const part of words)
+      const words2 = compare(x, y);
+      if (words2)
+        for (const part of words2)
           push2({ kind: part.added ? "ins" : part.removed ? "del" : "same", text: part.value });
       else
         for (const piece of anchored(x, y, compare, depth + 1))
@@ -25877,7 +24438,7 @@ function lineNumbers(tokens) {
   return lines;
 }
 function lineWords(tokens, lines, once) {
-  const words = [];
+  const words2 = [];
   const content3 = [];
   tokens.forEach((t, k) => {
     if (!/[\p{L}\p{N}]/u.test(t))
@@ -25887,10 +24448,10 @@ function lineWords(tokens, lines, once) {
       content3.push(line);
     if (once.has(t))
       return;
-    const m = words[line] ??= /* @__PURE__ */ new Map();
+    const m = words2[line] ??= /* @__PURE__ */ new Map();
     m.set(t, (m.get(t) ?? 0) + 1);
   });
-  return { words, content: content3 };
+  return { words: words2, content: content3 };
 }
 function nearRows(content3, row) {
   let lo = 0;
@@ -26071,11 +24632,11 @@ function markChangedWords(from, to) {
   let out = "";
   let cursor = 0;
   for (const hunk of textHunks(from, to)) {
-    const span2 = to.slice(hunk.from, hunk.to);
-    const lead = /^\s*/.exec(span2)[0];
-    const trail2 = span2.trim() ? /\s*$/.exec(span2)[0] : "";
+    const span = to.slice(hunk.from, hunk.to);
+    const lead = /^\s*/.exec(span)[0];
+    const trail2 = span.trim() ? /\s*$/.exec(span)[0] : "";
     const was = hunk.was.trim();
-    const now = span2.trim();
+    const now = span.trim();
     const arrow = was && now ? " \u2192 " : " ";
     out += `${to.slice(cursor, hunk.from)}${lead}${S}${was}${S}${arrow}${S}${now}${S}${trail2}`;
     cursor = hunk.to;
@@ -26112,7 +24673,7 @@ function mergeDiagramLabels(before, after) {
       return null;
     let k = 0;
     let tooLong = false;
-    const join14 = (from, to) => {
+    const join15 = (from, to) => {
       const body3 = markChangedWords(from.trim(), to.trim());
       if (body3.split(LABEL_SEAM).join("").length > MAX_MERGED_LABEL)
         tooLong = true;
@@ -26125,7 +24686,7 @@ function mergeDiagramLabels(before, after) {
       }
       changed++;
       const i2 = colonAt(lineB);
-      const body3 = join14(was[0], now[0]);
+      const body3 = join15(was[0], now[0]);
       const line2 = `${lineB.slice(0, i2 + 1)} ${grammar === "quoted-colon" ? `"${body3.replace(/"/g, "'")}"` : body3}`;
       if (tooLong)
         return null;
@@ -26144,7 +24705,7 @@ function mergeDiagramLabels(before, after) {
         if (id)
           nodes.add(id[1]);
       }
-      return `${open}"${join14(from, to).replace(/"/g, "'")}"${close2}`;
+      return `${open}"${join15(from, to).replace(/"/g, "'")}"${close2}`;
     });
     if (tooLong)
       return null;
@@ -35501,78 +34062,7 @@ function cleanHtml(chunks) {
 }
 
 // packages/engine/dist/render.js
-function reportedKind(node2, kind) {
-  if (kind !== "mod")
-    return kind;
-  const fence4 = node2;
-  const drawn = fence4.type === "mdvCodeDiff" || fence4.type === "code";
-  if (drawn && ((fence4.langFrom ?? fence4.lang) === "mermaid" || fence4.lang === "mermaid"))
-    return "mod";
-  let ins2 = false;
-  let del2 = false;
-  let rowsDrawn = false;
-  const walk = (n) => {
-    if (n.type === "mdvIns")
-      ins2 = true;
-    else if (n.type === "mdvDel")
-      del2 = true;
-    else if (n.type === "mdvCodeDiff") {
-      for (const row of n.rows) {
-        if (row.k === "ins")
-          ins2 = true;
-        else if (row.k === "del")
-          del2 = true;
-        if (row.k !== "ctx")
-          rowsDrawn = true;
-      }
-    } else if (n !== node2 && n.data?.mdvKind !== void 0 && n.data.mdvKind !== "mod") {
-      return;
-    }
-    for (const child of n.children ?? [])
-      walk(child);
-  };
-  walk(node2);
-  if (ins2 && !del2)
-    return "ins";
-  if (del2 && !ins2)
-    return "del";
-  if (!ins2 && !del2 && !rowsDrawn && node2.data?.mdvNote)
-    return "shape";
-  return "mod";
-}
-function assignChangeIds(root5) {
-  const changes = [];
-  const visit2 = (node2, within) => {
-    const kind = node2.data?.mdvKind;
-    const own12 = kind !== void 0 && (within === null || within === "mod" && kind !== "mod");
-    if (own12) {
-      const id = "c" + changes.length;
-      const reported = reportedKind(node2, kind);
-      const note = node2.data?.mdvNote;
-      changes.push({ id, kind: reported, key: keyOf(node2), ...note ? { note } : {} });
-      const data = node2.data ??= {};
-      const props = data.hProperties ??= {};
-      const cls = Array.isArray(props["className"]) ? props["className"] : [];
-      props["className"] = [...cls, "mdv-block-" + (reported === "shape" ? "shape" : kind)];
-      props["data-mdv-change"] = id;
-      if (note)
-        props["data-mdv-note"] = note;
-    }
-    for (const child of node2.children ?? [])
-      visit2(child, own12 ? kind : within);
-  };
-  for (const child of root5.children)
-    visit2(child, null);
-  return changes;
-}
-function keyOf(node2) {
-  if (node2.type === "mdvCodeDiff") {
-    const rows = node2.rows;
-    return rows.map((r) => r.text).join("\n").slice(0, 240);
-  }
-  return blockText(node2).slice(0, 240);
-}
-function tokensOf2(html7) {
+function tokensOf(html7) {
   const out = [];
   let at = 0;
   const re2 = /<span([^>]*)>([^<]*)<\/span>|([^<]+)/g;
@@ -35588,7 +34078,7 @@ function tokensOf2(html7) {
   return at === html7.length ? out : null;
 }
 function markedLine(pieces, highlighted, struck = "") {
-  const tokens = highlighted === null ? null : tokensOf2(highlighted);
+  const tokens = highlighted === null ? null : tokensOf(highlighted);
   const slice = (start, end) => {
     if (!tokens)
       return escapeHtml(pieces.filter((p2) => p2.k !== "del").map((p2) => p2.text).join("").slice(start, end));
@@ -35638,7 +34128,7 @@ function floorColumns(table2) {
   const floors = [];
   for (const { tr: tr2 } of rows) {
     cellsOf(tr2).forEach((cell, j) => {
-      const longest = Math.max(0, ...textOf3(cell).split(/\s+/).map(columnsOf));
+      const longest = Math.max(0, ...textOf2(cell).split(/\s+/).map(columnsOf));
       floors[j] = Math.max(floors[j] ?? 0, Math.min(10, longest));
     });
   }
@@ -35656,8 +34146,8 @@ function floorColumns(table2) {
   }
   keepWhereThereIsRoom(table2, rows, cellsOf);
 }
-function textOf3(n, without) {
-  return n.type === "text" ? n.value : n.type === "element" ? n.tagName === without ? "" : n.children.map((c) => textOf3(c, without)).join("") : n.type === "raw" ? /^<br\b/i.test(n.value) ? " " : "" : "";
+function textOf2(n, without) {
+  return n.type === "text" ? n.value : n.type === "element" ? n.tagName === without ? "" : n.children.map((c) => textOf2(c, without)).join("") : n.type === "raw" ? /^<br\b/i.test(n.value) ? " " : "" : "";
 }
 var OPAQUE2 = /* @__PURE__ */ new Set(["img", "svg", "math", "picture", "video", "audio", "iframe", "object", "embed", "canvas", "input", "button", "select", "textarea", "table"]);
 function opaque(n) {
@@ -35674,7 +34164,7 @@ var MARK = "\uE000";
 var CUT = "\uE001";
 function drawnOf(n, folded) {
   if (n.type !== "element")
-    return textOf3(n);
+    return textOf2(n);
   const inner = n.children.map((c) => drawnOf(c, folded)).join("");
   if (n.tagName === "ins")
     return `${MARK}${inner}`;
@@ -35715,7 +34205,7 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
     const cells2 = cellsOf(tr2);
     columns = Math.max(columns, cells2.length);
     cells2.forEach((cell, j) => {
-      const plain = textOf3(cell);
+      const plain = textOf2(cell);
       const drawn = [drawnOf(cell, false), drawnOf(cell, true)];
       if (head2) {
         header[j] = Math.max(header[j] ?? 0, ...drawn.map((d) => columnsOf(wordsIn(asLetters(d)).join(" "))));
@@ -35730,10 +34220,10 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
       letters2[j] = Math.max(letters2[j] ?? 0, longestIn(plain));
       amount[j] = (amount[j] ?? 0) + columnsOf(wordsIn(plain).join(""));
       for (const side of ["ins", "del"]) {
-        const words = wordsIn(textOf3(cell, side));
-        if (words.length)
+        const words2 = wordsIn(textOf2(cell, side));
+        if (words2.length)
           worded[j] = true;
-        if (words.length > 1 || words.some((w) => columnsOf(w) > 10))
+        if (words2.length > 1 || words2.some((w) => columnsOf(w) > 10))
           text9[j] = true;
       }
     });
@@ -35807,7 +34297,7 @@ var ITEM_MARK = (() => {
       bytes[i] = Math.floor(Math.random() * 256);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 })();
-function makeHandlers(opts, policy2, cleaned) {
+function makeHandlers(opts, policy, cleaned) {
   const inline = (tagName) => (state2, node2) => {
     const el = { type: "element", tagName, properties: {}, children: state2.all(node2) };
     state2.patch(node2, el);
@@ -35879,7 +34369,7 @@ function makeHandlers(opts, policy2, cleaned) {
      * the default handler passes the value straight through, which is what
      * trusting it means.
      */
-    ...policy2 === "filter" ? {
+    ...policy === "filter" ? {
       html(state2, node2) {
         const value2 = cleaned.get(node2) ?? "";
         if (!value2)
@@ -35888,7 +34378,7 @@ function makeHandlers(opts, policy2, cleaned) {
         state2.patch(node2, el);
         return el;
       }
-    } : policy2 === "escape" ? {
+    } : policy === "escape" ? {
       html(state2, node2, parent) {
         const value2 = String(node2.value);
         if (value2.replace(COMMENT, "").trim() === "")
@@ -35966,14 +34456,14 @@ function makeHandlers(opts, policy2, cleaned) {
       const merged = hasBefore && after.trim() ? mergeDiagramLabels(before, after) : null;
       const views = merged ? [["merged", merged.source], ["before", before], ["after", after]] : hasBefore ? [["after", after], ["before", before]] : [["after", after]];
       const changeId = node2.data?.hProperties?.["data-mdv-change"];
-      const span2 = opts.sourceMap ? rangeOf(node2) : null;
+      const span = opts.sourceMap ? rangeOf(node2) : null;
       return {
         type: "raw",
         value: toHtml(marked, { allowDangerousHtml: true }) + diagramCanvas(views, {
           changed: merged?.changed ?? 0,
           nodes: merged?.nodes ?? [],
           ...changeId ? { marks: String(changeId) } : {},
-          ...span2 ? { src: ` data-mdv-src="${span2[0]},${span2[1]}"` } : {}
+          ...span ? { src: ` data-mdv-src="${span[0]},${span[1]}"` } : {}
         })
       };
     },
@@ -35990,8 +34480,8 @@ function makeHandlers(opts, policy2, cleaned) {
       if (node2.lang === "mermaid" && (mdvKind === void 0 || mdvKind === "ins" || mdvKind === "del")) {
         const props2 = node2.data?.hProperties ?? {};
         const mark3 = mdvKind ? { kind: mdvKind, id: props2["data-mdv-change"] ? String(props2["data-mdv-change"]) : void 0 } : void 0;
-        const span3 = opts.sourceMap ? rangeOf(node2) : null;
-        const stamp2 = span3 ? ` data-mdv-src="${span3[0]},${span3[1]}"${mdvKind === "del" ? ' data-mdv-side="from"' : ""}` : "";
+        const span2 = opts.sourceMap ? rangeOf(node2) : null;
+        const stamp2 = span2 ? ` data-mdv-src="${span2[0]},${span2[1]}"${mdvKind === "del" ? ' data-mdv-side="from"' : ""}` : "";
         return {
           type: "raw",
           value: `<pre class="mdv-mermaid">${escapeText2(node2.value)}
@@ -36003,8 +34493,8 @@ function makeHandlers(opts, policy2, cleaned) {
       const highlighted = opts.highlightBlock(node2.value, node2.lang);
       if (highlighted === null)
         return fallback();
-      const span2 = opts.sourceMap ? rangeOf(node2) : null;
-      const html7 = span2 ? highlighted.replace(/^<pre\b/, `<pre data-mdv-src="${span2[0]},${span2[1]}"${mdvKind === "del" ? ' data-mdv-side="from"' : ""}`) : highlighted;
+      const span = opts.sourceMap ? rangeOf(node2) : null;
+      const html7 = span ? highlighted.replace(/^<pre\b/, `<pre data-mdv-src="${span[0]},${span[1]}"${mdvKind === "del" ? ' data-mdv-side="from"' : ""}`) : highlighted;
       const kind = mdvKind;
       if (kind === void 0)
         return { type: "raw", value: html7 };
@@ -36132,8 +34622,8 @@ function stampSource(node2, side = "to") {
       stampSource(child, here);
       return child;
     }
-    const span2 = rangeOf(child);
-    if (!span2 || !child.value)
+    const span = rangeOf(child);
+    if (!span || !child.value)
       return child;
     return {
       type: "element",
@@ -36143,7 +34633,7 @@ function stampSource(node2, side = "to") {
        * was sixteen bytes on every text run in the document for nothing.
        */
       properties: {
-        "data-mdv-src": `${span2[0]},${span2[1]}`,
+        "data-mdv-src": `${span[0]},${span[1]}`,
         ...here === "from" ? { "data-mdv-side": "from" } : {}
       },
       children: [child]
@@ -36154,12 +34644,29 @@ function stampBlocks(root5) {
   for (const child of root5.children) {
     if (child.type !== "element")
       continue;
-    const span2 = rangeOf(child);
-    if (!span2)
+    const span = rangeOf(child);
+    if (!span)
       continue;
     child.properties ??= {};
-    child.properties["data-mdv-src"] = `${span2[0]},${span2[1]}`;
+    const stamp2 = `${span[0]},${span[1]}`;
+    child.properties["data-mdv-src"] = stamp2;
+    asOwnRun(child, stamp2);
   }
+}
+var OWN_RUN = "data-mdv-run";
+function asOwnRun(p2, stamp2) {
+  if (p2.tagName !== "p" || Object.keys(p2.properties ?? {}).length !== 1 || p2.children.length !== 1)
+    return;
+  const run5 = p2.children[0];
+  if (run5.type !== "element" || run5.tagName !== "span" || Object.keys(run5.properties ?? {}).length !== 1)
+    return;
+  if (run5.properties["data-mdv-src"] !== stamp2 || run5.children.length !== 1 || run5.children[0].type !== "text")
+    return;
+  p2.children = [run5.children[0]];
+  p2.properties[OWN_RUN] = "";
+}
+function ownRunHtml(stamp2, text9) {
+  return `<p data-mdv-src="${stamp2}" ${OWN_RUN}="">${text9}</p>`;
 }
 var SAFE_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"]);
 function safeUrl(value2) {
@@ -36208,7 +34715,7 @@ function markDiscussion(root5) {
   const kids = root5.children.filter((c) => c.type === "element");
   const headings = kids.filter((el) => /^h[1-6]$/.test(el.tagName) && !isDeleted(el));
   const head2 = headings.at(-1);
-  if (!head2 || !DISCUSS.test(textOf3(head2).trim()))
+  if (!head2 || !DISCUSS.test(textOf2(head2).trim()))
     return;
   if (headings.length < 2)
     return;
@@ -36252,7 +34759,7 @@ function plainTailHtml(root5, opts) {
     const d = text9.position?.end.offset;
     if ([a, b, c, d].some((n) => typeof n !== "number" || !Number.isFinite(n)))
       break;
-    tail.push(opts.sourceMap ? `<p data-mdv-src="${a},${b}"><span data-mdv-src="${c},${d}">${text9.value}</span></p>` : `<p>${text9.value}</p>`);
+    tail.push(!opts.sourceMap ? `<p>${text9.value}</p>` : a === c && b === d ? ownRunHtml(`${a},${b}`, text9.value) : `<p data-mdv-src="${a},${b}"><span data-mdv-src="${c},${d}">${text9.value}</span></p>`);
     i--;
   }
   if (tail.length < 128)
@@ -36268,41 +34775,27 @@ function treeToHtml(root5, opts = {}) {
   const plainTail2 = plainTailHtml(root5, opts);
   if (plainTail2 !== void 0)
     return plainTail2;
-  let policy2 = opts.html ?? "filter";
+  let policy = opts.html ?? "filter";
   const cleaned = /* @__PURE__ */ new Map();
-  if (policy2 === "filter") {
+  if (policy === "filter") {
     const units2 = htmlUnits(root5);
     if (units2.length > 0) {
       const out = cleanHtml(units2.map((u) => u.map((n) => n.value).join("")));
       if (out)
         units2.forEach((u, i) => u.forEach((n, j) => cleaned.set(n, j === 0 ? out[i] : "")));
       else
-        policy2 = "escape";
+        policy = "escape";
     }
   }
-  const hast = toHast(root5, { handlers: makeHandlers(opts, policy2, cleaned), allowDangerousHtml: true });
+  const hast = toHast(root5, { handlers: makeHandlers(opts, policy, cleaned), allowDangerousHtml: true });
   if (opts.sourceMap) {
     stampSource(hast);
     stampBlocks(hast);
   }
   markDiscussion(hast);
-  if (policy2 !== "trust")
+  if (policy !== "trust")
     sanitizeUrls(hast);
   return toHtml(hast, { allowDangerousHtml: true });
-}
-function statsOf(changes) {
-  const stats = { insBlocks: 0, delBlocks: 0, modBlocks: 0, shapeBlocks: 0 };
-  for (const c of changes) {
-    if (c.kind === "ins")
-      stats.insBlocks++;
-    else if (c.kind === "del")
-      stats.delBlocks++;
-    else if (c.kind === "shape")
-      stats.shapeBlocks++;
-    else
-      stats.modBlocks++;
-  }
-  return stats;
 }
 var NAMED_ENTITIES = {
   amp: "&",
@@ -36503,11 +34996,11 @@ function readsLikeNear(docText, anchor) {
     return { state: "orphaned" };
   const coarse = best;
   const isSpace2 = (i) => i < 0 || i >= docText.length || /\s/.test(docText[i]);
-  const starts = [];
+  const starts2 = [];
   const ends = [];
   for (let i = Math.max(0, coarse.start - step * 3); i <= Math.min(docText.length, coarse.start + step * 3); i++) {
     if (!isSpace2(i) && isSpace2(i - 1))
-      starts.push(i);
+      starts2.push(i);
   }
   for (let i = Math.max(0, coarse.start); i <= Math.min(docText.length, coarse.start + Math.ceil(len * 2)); i++) {
     if (!isSpace2(i - 1) && isSpace2(i))
@@ -36524,7 +35017,7 @@ function readsLikeNear(docText, anchor) {
       out.push(xs[xs.length - 1]);
     return out;
   };
-  for (const s2 of thinned(starts)) {
+  for (const s2 of thinned(starts2)) {
     for (const e of thinned(ends)) {
       if (e - s2 < len * 0.4 || e - s2 > len * 2)
         continue;
@@ -36533,6 +35026,25 @@ function readsLikeNear(docText, anchor) {
   }
   const found = best;
   return found.similarity >= FUZZY_FLOOR ? { state: "changed", start: found.start, end: found.end, similarity: found.similarity } : { state: "orphaned" };
+}
+var isMovedClose = (r) => !r.id && !r.draft && (r.event === "resolved" || r.event === "wontfix");
+function closeInThread(note) {
+  const c = note.resolvedBy;
+  if (!c?.at)
+    return void 0;
+  const replies = note.replies ?? [];
+  const closer = c.by ?? note.author;
+  const mark3 = (a) => typeof a === "object" ? `${a.name ?? ""}@${a.host}` : a ? "agent" : "";
+  const same2 = (r) => (note.status === "open" || r.event === note.status) && r.body === (c.note ?? "") && (r.commit ?? "") === (c.commit ?? "") && r.author === closer && mark3(r.agent) === mark3(c.agent);
+  return replies.find((r) => isMovedClose(r) && same2(r) && movedFrom(r, c.at, replies));
+}
+function movedFrom(r, at, replies) {
+  const until = Date.parse(r.at);
+  for (let t = at; t !== r.at; t = new Date(Date.parse(t) + 1).toISOString()) {
+    if (!(Date.parse(t) < until) || !replies.some((o) => o !== r && o.at === t))
+      return false;
+  }
+  return true;
 }
 var walks = /* @__PURE__ */ new Map();
 function walkBetween(fromText, toText) {
@@ -36631,7 +35143,7 @@ function intoRewrite(toText, anchor, del2, start, end) {
       return { state: first === anchor.start ? "exact" : "moved", start: first, end: first + anchor.exact.length, rewritten: true };
     return { state: "orphaned", at, rewritten: true };
   }
-  const line = linesOf3(toText, at, runEnd, start, end);
+  const line = linesOf2(toText, at, runEnd, start, end);
   const away = elsewhere(toText, anchor, del2, line);
   const own12 = (s2, e) => s2 >= line.start && e <= line.end || away;
   const verbatim = verbatimNear(toText, anchor, start, line, away);
@@ -36649,7 +35161,7 @@ function intoRewrite(toText, anchor, del2, start, end) {
     return { state: "orphaned", at: same2.start, rewritten: true };
   return same2;
 }
-function linesOf3(toText, at, runEnd, start, end) {
+function linesOf2(toText, at, runEnd, start, end) {
   const from = Math.max(at, toText.lastIndexOf("\n", start - 1) + 1);
   const newline = toText.indexOf("\n", Math.max(start, end - 1));
   return { start: from, end: newline < 0 || newline > runEnd ? runEnd : newline };
@@ -36751,8 +35263,8 @@ function onSameLine(toText, anchor, at, runEnd, start, end) {
       s2 = Math.max(at, e - 1);
   }
   const now = toText.slice(s2, e);
-  const similarity2 = now.length < 2 || anchor.exact.length < 2 ? now === anchor.exact ? 1 : 0 : textSimilarity(now, anchor.exact);
-  return { state: "changed", start: s2, end: e, similarity: similarity2, rewritten: true };
+  const similarity = now.length < 2 || anchor.exact.length < 2 ? now === anchor.exact ? 1 : 0 : textSimilarity(now, anchor.exact);
+  return { state: "changed", start: s2, end: e, similarity, rewritten: true };
 }
 function mapAnchor(fromText, toText, given) {
   const anchor = sane(given);
@@ -36841,8 +35353,8 @@ function mapAnchor(fromText, toText, given) {
   }
   if (startDropped && endDropped)
     return { state: "orphaned", at: mappedStart };
-  const similarity2 = textSimilarity(now, anchor.exact);
-  if (similarity2 < FUZZY_FLOOR) {
+  const similarity = textSimilarity(now, anchor.exact);
+  if (similarity < FUZZY_FLOOR) {
     const around = resolveAnchor(toText, { ...anchor, start: mappedStart, end: mappedEnd });
     if (around.start !== void 0 && around.end !== void 0 && around.state !== "orphaned") {
       const plainly = around.state === "exact" || around.state === "moved" || (around.similarity ?? 0) >= HEIR_FLOOR;
@@ -36850,46 +35362,12 @@ function mapAnchor(fromText, toText, given) {
         return around.state === "exact" ? { ...around, state: "moved" } : around;
     }
   }
-  if (similarity2 < WALK_FLOOR)
+  if (similarity < WALK_FLOOR)
     return { state: "orphaned", at: mappedStart };
-  return { state: "changed", start: mappedStart, end: mappedEnd, similarity: similarity2 };
-}
-
-// packages/engine/dist/blame.js
-var MAX_BLAME_STEPS = 25;
-function attributeChanges(combined, steps) {
-  const blame = {};
-  for (const change of combined) {
-    const key2 = change.key ?? "";
-    const commits = [];
-    for (let i = steps.length - 1; i >= 0; i--) {
-      const match = steps[i].keys.some((k) => k.key === key2 || key2.length > 8 && textSimilarity(k.key, key2) > 0.4);
-      if (match)
-        commits.push(steps[i].info);
-    }
-    if (commits.length > 0)
-      blame[change.id] = { commits };
-  }
-  return blame;
+  return { state: "changed", start: mappedStart, end: mappedEnd, similarity };
 }
 
 // packages/engine/dist/index.js
-function stripUnchangedFrontmatter(root5) {
-  root5.children = root5.children.filter((c) => {
-    if (c.type !== "yaml")
-      return true;
-    const data = c.data;
-    return data?.mdvKind !== void 0;
-  });
-}
-function renderDiff(aSrc, bSrc, opts = {}) {
-  const a = parseMd(aSrc);
-  const b = parseMd(bSrc);
-  const merged = mergeDocs(a, b, { rewrite: opts.rewrite, regions: opts.regions, editing: opts.editing });
-  stripUnchangedFrontmatter(merged);
-  const changes = assignChangeIds(merged);
-  return { html: treeToHtml(merged, opts), changes, stats: statsOf(changes) };
-}
 var lastPlain = null;
 function renderPlainTail(src, opts) {
   const tail = plainTailForRender(src);
@@ -36905,11 +35383,7 @@ function renderPlainTail(src, opts) {
     const text9 = tail.lines[n];
     if (text9) {
       const end = offset + text9.length;
-      if (opts.sourceMap) {
-        const stamp2 = `${offset},${end}`;
-        chunks.push(`<p data-mdv-src="${stamp2}"><span data-mdv-src="${stamp2}">${text9}</span></p>`);
-      } else
-        chunks.push(`<p>${text9}</p>`);
+      chunks.push(opts.sourceMap ? ownRunHtml(`${offset},${end}`, text9) : `<p>${text9}</p>`);
     }
     offset += text9.length + 1;
   }
@@ -36938,6 +35412,8 @@ import { hostname } from "node:os";
 var HARNESSES = [
   { name: "codex", vars: ["CODEX_THREAD_ID"] },
   { name: "qoder", vars: ["QODER_CLI"] },
+  // Antigravity CLI (agy): set in every command it runs (checked 2026-12-21, agy 1.5.27)
+  { name: "agy", vars: ["ANTIGRAVITY_CONVERSATION_ID"] },
   { name: "claude", vars: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"] }
 ];
 function harnessHere(env2 = process.env) {
@@ -37020,7 +35496,7 @@ import { spawn as spawn5 } from "node:child_process";
 import { createHash as createHash2, randomBytes as randomBytes2, randomInt } from "node:crypto";
 import { existsSync as existsSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync6, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync4, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir4, hostname as hostname2, userInfo } from "node:os";
-import { basename as basename2, dirname as dirname4, join as join9 } from "node:path";
+import { basename as basename3, dirname as dirname4, join as join9 } from "node:path";
 
 // packages/core/dist/events.js
 import { appendFileSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, renameSync as renameSync3, statSync as statSync2, unlinkSync } from "node:fs";
@@ -37267,6 +35743,7 @@ function helperConfig() {
     GIT_CONFIG_VALUE_1: '!f() { test "$1" = get || exit 0; printf "username=%s\\npassword=%s\\n" "$MDREV_GIT_USER" "$MDREV_GIT_TOKEN"; }; f'
   };
 }
+var quietRuns = /* @__PURE__ */ new Set();
 function runQuiet(cmd, args, o = {}) {
   return new Promise((done) => {
     const env2 = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/usr/bin/false", SSH_ASKPASS: "/usr/bin/false", SSH_ASKPASS_REQUIRE: "never", GH_PROMPT_DISABLED: "1", ...o.env };
@@ -37280,6 +35757,13 @@ function runQuiet(cmd, args, o = {}) {
     })();
     if (!child)
       return done(null);
+    const pid = child.pid;
+    if (pid !== void 0) {
+      quietRuns.add(pid);
+      const forget = () => void quietRuns.delete(pid);
+      child.once("exit", forget);
+      child.once("error", forget);
+    }
     const out = [];
     const err = [];
     let timedOut = false;
@@ -37590,6 +36074,11 @@ var EN = {
     if (!settings)
       return why;
     return `${why} ${reason2.why === "subscribed" ? "Unsubscribe" : "Turn these off"}: ${settings}`;
+  },
+  brief: ({ why, project: project2, from }) => {
+    const subject = why === "mentioned" ? `${from} mentioned you in a note in ${project2}` : why === "replied" ? `${from} replied in a discussion you took part in, in ${project2}` : `${from} left new notes in ${project2}, which you subscribe to`;
+    return { subject, text: `${subject}.
+To read it, ask ${from}, or a leader of the team that holds the repository, for access.` };
   }
 };
 var ZH = {
@@ -37606,6 +36095,11 @@ var ZH = {
     if (!settings)
       return why;
     return `${why}${reason2.why === "subscribed" ? "\u9000\u8BA2" : "\u4E0D\u60F3\u6536"}\uFF1A${settings}`;
+  },
+  brief: ({ why, project: project2, from }) => {
+    const subject = why === "mentioned" ? `${from} \u5728 ${project2} \u7684\u4E00\u6761\u6279\u6CE8\u91CC @ \u4E86\u4F60` : why === "replied" ? `${from} \u5728 ${project2} \u56DE\u590D\u4E86\u4F60\u53C2\u4E0E\u7684\u8BA8\u8BBA` : `${from} \u5728\u4F60\u8BA2\u9605\u7684 ${project2} \u91CC\u6709\u65B0\u6279\u6CE8`;
+    return { subject, text: `${subject}\u3002
+\u8981\u770B\u5185\u5BB9\uFF0C\u8BF7\u627E ${from} \u6216\u62E5\u6709\u8FD9\u4E2A\u4ED3\u5E93\u7684\u56E2\u961F\u7684\u8D1F\u8D23\u4EBA\u5F00\u6743\u9650\u3002` };
   }
 };
 function notifyWords(locale) {
@@ -37619,7 +36113,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, closeSync, mkdirSync as mkdirSync4, openSync, readFileSync as readFileSync5, readdirSync as readdirSync3, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { stat as stat2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { dirname as dirname3, join as join8 } from "node:path";
+import { basename as basename2, dirname as dirname3, join as join8 } from "node:path";
 
 // packages/core/dist/note-ops.js
 init_annotations();
@@ -37900,18 +36394,25 @@ async function serviceRemote(root5, repos) {
   }
   return null;
 }
-async function notesOutOfGit(root5) {
+async function notesOutOfGit(root5, o = {}) {
+  let unwritten = false;
   try {
     statSync3(join8(root5, ".mdrev"));
   } catch {
-    mkdirSync4(join8(root5, ".mdrev"), { recursive: true });
-    await ensureNotesIgnored(root5);
+    if (o.write === false)
+      unwritten = true;
+    else {
+      mkdirSync4(join8(root5, ".mdrev"), { recursive: true });
+      await ensureNotesIgnored(root5);
+    }
   }
   const tracked = await run3(root5, ["ls-files", "--", ".mdrev/annotations"]);
   if (tracked.code === 0 && tracked.out.trim()) {
     const n = tracked.out.trim().split("\n").length;
     return `notes here are committed to git (${n} file${n === 1 ? "" : "s"} under .mdrev/annotations); \`mdrev --untrack-notes\` untracks them`;
   }
+  if (unwritten)
+    return null;
   const ignored = await run3(root5, ["check-ignore", "-q", ".mdrev/annotations/probe.md.jsonl"]);
   if (ignored.code !== 0)
     return "git does not ignore .mdrev/ here, so a note could go out with a commit; restore .mdrev/.gitignore (a line `*`) to use the service";
@@ -38047,6 +36548,20 @@ function keepEffective(id, got) {
   }
   writeJson(effectiveFile(id), { effectiveAt: typeof got.effectiveAt === "number" ? got.effectiveAt : kept?.effectiveAt ?? 0, notes });
 }
+var heldFile = (id) => join8(repoDir(id), "held.json");
+function heldLooks(id) {
+  const kept = readJson(heldFile(id));
+  const out = /* @__PURE__ */ new Map();
+  for (const [note, l] of Object.entries(kept?.notes ?? {})) {
+    if (typeof l?.root === "string" && typeof l.path === "string" && typeof l.seen === "string" && typeof l.head === "string") {
+      out.set(note, { root: l.root, path: l.path, seen: l.seen, head: l.head });
+    }
+  }
+  return out;
+}
+function keepHeldLooks(id, looks) {
+  writeJson(heldFile(id), { notes: Object.fromEntries(looks) });
+}
 var statting = /* @__PURE__ */ new Map();
 function goneOnce(root5) {
   let pending = statting.get(root5);
@@ -38171,9 +36686,6 @@ async function stampedNotes(root5) {
   return out;
 }
 async function waitingForPush(mode) {
-  const sym = await run3(mode.root, ["symbolic-ref", "--short", "-q", "HEAD"]);
-  const branch = sym.code === 0 ? sym.out.trim() : null;
-  const theirs = branch ? (await run3(mode.root, ["rev-parse", "-q", "--verify", `refs/remotes/${mode.remote}/${branch}`])).out.trim() : "";
   const out = [];
   for (const s2 of await stampedNotes(mode.root)) {
     const draft = (s2.note.replies ?? []).findLast((r) => r.draft && !r.draft.shared)?.draft;
@@ -38182,7 +36694,8 @@ async function waitingForPush(mode) {
       continue;
     if ((await run3(mode.root, ["merge-base", "--is-ancestor", commit, "HEAD"])).code !== 0)
       continue;
-    if (theirs && (await run3(mode.root, ["merge-base", "--is-ancestor", commit, theirs])).code === 0)
+    const unsent = await run3(mode.root, ["rev-list", "--max-count=1", commit, "--not", `--remotes=${mode.remote}`], void 0, { GIT_NO_LAZY_FETCH: "1" });
+    if (unsent.code === 0 && !unsent.out.trim())
       continue;
     out.push(s2);
   }
@@ -38652,7 +37165,7 @@ var PUSH_NOWHERE = "/nonexistent/mdrev-read-job-pushes-nothing/";
 function classify(r, what, url) {
   const said = gitSaid(r);
   const remote = serverSaid(r);
-  const words = withoutAddresses(r.err, url);
+  const words2 = withoutAddresses(r.err, url);
   if (r.timedOut)
     return new StoreError(`${what} ${url}: no answer in time \u2014 nothing was lost; try again later`, "offline");
   if (/hook declined/i.test(r.err) && !/protected branch hook declined/i.test(r.err)) {
@@ -38670,7 +37183,7 @@ function classify(r, what, url) {
     const where = r.err.split("\n").find((l) => l.includes(PUSH_NOWHERE))?.trim();
     return new StoreError(`${what} ${url}: this run may only read, so its push goes to a path that is not there and nothing was sent to the server \u2014 the records wait here for a run that may push (${where || said})`, "denied");
   }
-  if (/repository .*not found|does not appear to be a git repository|not found|no such repository/i.test(words) && !/couldn't find remote ref/i.test(r.err)) {
+  if (/repository .*not found|does not appear to be a git repository|not found|no such repository/i.test(words2) && !/couldn't find remote ref/i.test(r.err)) {
     return new StoreError(`${what} ${url}: no such store, or you cannot see it \u2014 check "review" in .mdrev.json (git: ${said})`, "missing");
   }
   if (/funny refname|hidden ref|refusing to (create|update)|not a valid ref|invalid ref|\bis illegal\b/i.test(r.err)) {
@@ -38685,10 +37198,10 @@ function classify(r, what, url) {
   if (/fsck error/i.test(r.err)) {
     return new StoreError(`${what} ${url}: this machine's own object checks (fetch.fsckObjects or transfer.fsckObjects in git's settings) refused something the store holds (git: ${whyRejected(r)}). Nothing was lost; tell whoever looks after the store, quoting this`, "denied");
   }
-  if (/authentication failed|could not read (username|password)|\b401\b|unauthori[sz]ed|invalid credentials/i.test(words)) {
+  if (/authentication failed|could not read (username|password)|\b401\b|unauthori[sz]ed|invalid credentials/i.test(words2)) {
     return new StoreError(`${what} ${url}: the server did not accept this machine's credentials \u2014 sign in to it again as you would for the code (git: ${said})`, "denied");
   }
-  if (/permission|denied|not allowed|protected branch|forbidden|\b403\b/i.test(words)) {
+  if (/permission|denied|not allowed|protected branch|forbidden|\b403\b/i.test(words2)) {
     return new StoreError(`${what} ${url}: the server refused ${what.startsWith("push") ? "this push" : "this fetch"} \u2014 check that you can ${what.startsWith("push") ? "push to" : "read"} the code repository with these credentials; if you can, ask the store's maintainer for access (git: ${said})`, "denied");
   }
   return new StoreError(`${what} ${url}: ${said} \u2014 nothing was lost; it goes with the next push`, "offline");
@@ -41219,11 +39732,11 @@ ${offer.skipped ? `  (${offer.skipped})
     if (!pointer)
       throw new StoreError(NO_POINTER, "other");
   }
-  const carried2 = await pairingFollowed(root5);
-  if (carried2) {
-    io.say(`${formatFollowed(carried2)}
+  const carried3 = await pairingFollowed(root5);
+  if (carried3) {
+    io.say(`${formatFollowed(carried3)}
 `);
-    return carried2;
+    return carried3;
   }
   const git3 = await identityOf(root5);
   io.say(describeStore(pointer, await storeVsOrigin(root5, pointer)));
@@ -41539,10 +40052,10 @@ async function ownSnapshots(source, store, records) {
   const at = (r) => (r.anchor?.side === "from" && r.fromRev ? r.fromRev : r.commit) ?? "";
   const named = (r) => [r.commit, r.fromRev].every((v) => v === void 0 || typeof v === "string" && !unreadable(v));
   const asks = notes.map((r) => named(r) ? { commit: at(r), path: typeof r.path === "string" ? r.path : "" } : { commit: "", path: "" });
-  const copies2 = await committedCopies(source.repoRoot, asks);
+  const copies3 = await committedCopies(source.repoRoot, asks);
   const dropped = [];
   notes.forEach((r, i) => {
-    const copy = copies2[i];
+    const copy = copies3[i];
     if (copy?.blob && copy.commit && copy.blob === r.blob)
       kept.set(r.id, copy.commit);
     else if (!copy)
@@ -42374,12 +40887,16 @@ async function reviewSort(source, ids, o) {
   }
   return out;
 }
-async function reviewNotify(source, ids, who) {
+async function reviewNotify(source, ids, who, readers = {}) {
   if (who.via !== "viewer" && who.via !== "person")
     throw new StoreError("telling people of a push is the pusher's act (D1): it follows their Push", "other");
   const { store, me } = await pairedStore(source.repoRoot);
-  return notifyPush(source, store, me, ids).catch((e) => ({ sent: [], failed: [{ error: e.message }] }));
+  return notifyPush(source, store, me, ids, readers).catch((e) => ({ sent: [], failed: [{ error: e.message }] }));
 }
+var LEFT_OUT = {
+  "cannot-read": "can't read this repository",
+  unconfirmed: "can't confirm right now that they can read this repository"
+};
 async function reviewFetch(source, who) {
   const { store, me } = await pairedStore(source.repoRoot);
   const cache = await store.fetch();
@@ -42454,7 +40971,7 @@ async function sendCode(source, store, me, want) {
   if (!tool)
     throw new StoreError(`no tool for ${channel} on this machine to send the code \u2014 install your organisation's plugin`, "other");
   const code4 = String(randomInt(1e6)).padStart(6, "0");
-  const project2 = basename2(source.repoRoot);
+  const project2 = basename3(source.repoRoot);
   const from = { name: await senderName(source.repoRoot, me, hostNotify().host), email: me.email };
   const text9 = `${from.name} <${from.email}> asked mdrev to send review notifications for ${project2} to this address. The code is ${code4}; it lasts ten minutes. If you did not ask, ignore this.`;
   const failed = await sendWith(channel, tool, from, [{ to: want.email, why: "confirm", subject: `mdrev: your code is ${code4}`, text: text9 }], 3e4);
@@ -42522,7 +41039,7 @@ function firstLineOf(body3, max = 140) {
   const line = (body3.split("\n").find((l) => l.trim()) ?? "").trim();
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
 }
-async function notifyPush(source, store, me, landed) {
+async function notifyPush(source, store, me, landed, readers = {}) {
   const deadline = Date.now() + notifyBudgetMs;
   const records = store.cache().records.filter(readable);
   const byId = new Map(records.map((r) => [r.id, r]));
@@ -42548,6 +41065,8 @@ async function notifyPush(source, store, me, landed) {
   const oldOnly = move ? [...new Set((move.from?.channels ?? []).filter((c) => CHANNEL_NAME.test(c) && !notify.channels.includes(c)))] : [];
   const channels = [...notify.channels, ...oldOnly];
   if (channels.length === 0) {
+    if (readers.only === "who")
+      return { sent: [], failed: [], would: [] };
     stamp2();
     if (notify.named)
       return { sent: [], failed: notify.refused.map((error) => ({ error })), none: notify.refused.length ? "the project's .mdrev.json names no channel mdrev can use" : "the project's .mdrev.json names an empty list of channels", noneBecause: "project" };
@@ -42640,9 +41159,25 @@ async function notifyPush(source, store, me, landed) {
     }
     people.set(s2.email, { why: "subscribed", docs: new Set(theirs), ...s2.path ? {} : { project: true } });
   }
+  if (readers.only === "who") {
+    const owners = /* @__PURE__ */ new Map();
+    for (const s2 of subs)
+      if (s2.author !== s2.email && people.has(s2.email) && !owners.get(s2.email)?.includes(s2.author))
+        owners.set(s2.email, [...owners.get(s2.email) ?? [], s2.author]);
+    return { sent: [], failed: [], would: [...people.keys()], ...owners.size ? { owners: Object.fromEntries(owners) } : {} };
+  }
+  const named = (emails) => new Set(emails.map((e) => e.trim().toLowerCase()));
+  const tell = readers.tell && named(readers.tell);
+  const brief = named(readers.brief ?? []);
+  const unread = named(readers.unread ?? []);
+  const untold = [...people.keys()].filter((to) => unread.has(to) || tell && !tell.has(to) && !brief.has(to)).map((to) => {
+    people.delete(to);
+    const why = unread.has(to) ? "cannot-read" : "unconfirmed";
+    return { to, error: LEFT_OUT[why], why };
+  });
   if (people.size === 0) {
     stamp2();
-    return { sent: [], failed: [] };
+    return { sent: [], failed: untold };
   }
   const from = { name: await senderName(source.repoRoot, me, host), email: me.email };
   const linkOf = (d, thread, ref) => pattern && d && (d.commit || !pattern.includes("{commit}")) ? linkTo(pattern, d.commit ?? "", d.path, { ref: ref ?? d.ref, note: thread ?? d.thread }) : void 0;
@@ -42658,7 +41193,7 @@ async function notifyPush(source, store, me, landed) {
       w.openLine({ ...d.commit ? { commit: d.commit } : {}, path: path2, ...link3 ? { link: link3 } : {} })
     ];
   });
-  const result = { sent: [], failed: notify.refused.map((error) => ({ error })) };
+  const result = { sent: [], failed: [...notify.refused.map((error) => ({ error })), ...untold] };
   const vouch = async (channel, timeoutMs) => {
     const tool = toolFor(channel);
     if (!tool) {
@@ -42693,7 +41228,14 @@ async function notifyPush(source, store, me, landed) {
   const movedLine = (through) => move ? `${movedSaid}${!moveOnly && through.length ? ` This message also goes through ${spoken(through)}, this once.` : ""}
 
 ` : "";
+  const briefly = (to, why) => {
+    const known = host?.languages?.[to];
+    const said = (known ? [known] : ["en", "zh-Hans"]).map((l) => notifyWords(l).brief({ why, project: project2, from: from.name }));
+    return { to, why, subject: said.map((s2) => s2.subject).join(" \xB7 "), text: said.map((s2) => s2.text).join("\n\n") };
+  };
   const messages2 = (through) => [...people.entries()].map(([to, p2]) => {
+    if (brief.has(to))
+      return briefly(to, p2.why);
     const paths = [...p2.docs];
     const first = paths[0] ?? "";
     const d = docs.get(first);
@@ -43082,7 +41624,7 @@ async function upgradeAnchors(source, path2, annotations) {
   if (stale.length === 0)
     return annotations;
   const texts = /* @__PURE__ */ new Map();
-  const textOf4 = async (a) => {
+  const textOf3 = async (a) => {
     const key2 = a.blob ?? "";
     if (!texts.has(key2)) {
       let text9 = null;
@@ -43099,7 +41641,7 @@ async function upgradeAnchors(source, path2, annotations) {
   };
   const upgraded = /* @__PURE__ */ new Map();
   for (const ann of stale) {
-    const src = await textOf4(ann);
+    const src = await textOf3(ann);
     if (src === null)
       continue;
     const at = src.indexOf(ann.anchor.exact);
@@ -43170,7 +41712,7 @@ async function collectNotes(source, q = {}) {
         state: m.state,
         ...m.start !== void 0 ? { currentText: text9.slice(m.start, m.end) } : {},
         // a rendered-space note's offsets index the rendered text, which has no lines of the file: no place for it
-        ...m.start !== void 0 && m.end !== void 0 && src && spaceOf(annotation.anchor) === "source" ? linesOf4(src, m.start, m.end) : {},
+        ...m.start !== void 0 && m.end !== void 0 && src && spaceOf(annotation.anchor) === "source" ? linesOf3(src, m.start, m.end) : {},
         ...await closingSubjectOf(source, annotation, subjects)
       });
     }
@@ -43223,6 +41765,28 @@ async function closingSubjectOf(source, annotation, subjects) {
 function anchoredIn(text9, anchor) {
   return text9.slice(anchor.start, anchor.end) === anchor.exact;
 }
+function closeIntoThread(note, kind) {
+  const c = note.resolvedBy;
+  if (!c || !(c.note || c.commit || c.by))
+    return null;
+  const replies = note.replies ?? [];
+  if (closeInThread(note))
+    return { replies };
+  const after = Math.max(Date.now(), ...replies.map((r) => Date.parse(r.at) + 1).filter(Number.isFinite));
+  let at = c.at && Number.isFinite(Date.parse(c.at)) ? c.at : new Date(after).toISOString();
+  while (replies.some((r) => r.at === at))
+    at = new Date(Date.parse(at) + 1).toISOString();
+  const entry = {
+    author: c.by ?? note.author,
+    at,
+    body: c.note ?? "",
+    event: kind,
+    ...c.commit ? { commit: c.commit } : {},
+    ...c.agent ? { agent: c.agent } : {},
+    ...c.device ? { device: c.device } : {}
+  };
+  return { replies: [...replies, entry].sort((a, b) => a.at.localeCompare(b.at)) };
+}
 async function closeNote(source, id, status, note, by, who = CLI) {
   if (isSharedId(id)) {
     if (status === "wontfix")
@@ -43239,7 +41803,9 @@ async function closeNote(source, id, status, note, by, who = CLI) {
       commit = (await source.resolve("HEAD")).rev;
   } catch {
   }
-  const { agent: _was, device: _from, ...before } = found.annotation.resolvedBy ?? {};
+  const was = found.annotation;
+  const history = was.status === "open" ? closeIntoThread(was, "resolved") : null;
+  const { agent: _was, device: _from, ...before } = (was.status === "open" ? void 0 : was.resolvedBy) ?? {};
   const resolvedBy = {
     ...before,
     ...note ? { note } : {},
@@ -43251,7 +41817,8 @@ async function closeNote(source, id, status, note, by, who = CLI) {
   };
   const updated = await updateAnnotation(source.notesHome, found.path, id, {
     status,
-    ...Object.keys(resolvedBy).length > 0 ? { resolvedBy } : {}
+    ...Object.keys(resolvedBy).length > 0 ? { resolvedBy } : {},
+    ...history ?? {}
   });
   return updated ? { path: found.path, annotation: updated } : null;
 }
@@ -43284,9 +41851,11 @@ async function reopenNote(source, id, why, author, who = CLI) {
   const found = await findAnnotation(source.notesHome, id);
   if (!found)
     return null;
-  if (found.annotation.status === "open")
-    return { path: found.path, annotation: found.annotation };
-  const updated = await updateAnnotation(source.notesHome, found.path, id, { status: "open" });
+  const was = found.annotation;
+  if (was.status === "open")
+    return { path: found.path, annotation: was };
+  const history = closeIntoThread(was, was.status === "wontfix" ? "wontfix" : "resolved");
+  const updated = await updateAnnotation(source.notesHome, found.path, id, { status: "open", ...history ? { ...history, resolvedBy: void 0 } : {} });
   if (!updated)
     return null;
   if (!why && !who.agent)
@@ -43374,7 +41943,7 @@ function formatNotes(views, o = {}) {
     if (v.state === "changed" && v.currentText) {
       lines.push(`    now:   "${ellipsis(v.currentText, 68)}"`);
     }
-    if (a.status === "open" && a.resolvedBy?.note) {
+    if (a.status === "open" && a.resolvedBy?.note && !closeInThread(a)) {
       lines.push(`    (was closed: ${hang(a.resolvedBy.note, 17)})`);
     }
     for (const r of a.replies ?? []) {
@@ -43386,6 +41955,11 @@ function formatNotes(views, o = {}) {
       }
       if (r.event === "reopened") {
         lines.push(`    reopened by ${name}${r.body ? `: ${hang(r.body, 18 + name.length)}` : ""}`);
+        continue;
+      }
+      if (isMovedClose(r)) {
+        const head2 = `    ${r.event === "wontfix" ? "won't fix" : "closed"} by ${name}${r.commit ? ` at ${r.commit.slice(0, 8)}` : ""}`;
+        lines.push(`${head2}${r.body ? `: ${hang(r.body, head2.length + 2)}` : ""}`);
         continue;
       }
       const by = `${name}: `;
@@ -43423,10 +41997,10 @@ function ellipsis(s2, n) {
   const flat = s2.replace(/\s+/g, " ").trim();
   return flat.length <= n ? flat : `${flat.slice(0, n - 1)}\u2026`;
 }
-function linesOf4(src, start, end) {
-  const words = src.slice(start, end);
-  const first = start + (words.length - words.trimStart().length);
-  const last = Math.max(first, start + words.trimEnd().length - 1);
+function linesOf3(src, start, end) {
+  const words2 = src.slice(start, end);
+  const first = start + (words2.length - words2.trimStart().length);
+  const last = Math.max(first, start + words2.trimEnd().length - 1);
   return { ...noteWhere(src, first), endLine: noteWhere(src, last).line };
 }
 
@@ -43490,30 +42064,6 @@ function agentLastRead(home, id) {
 import { hostname as hostname4, userInfo as userInfo3 } from "node:os";
 import { dirname as dirname6, extname, resolve as resolvePath, sep } from "node:path";
 init_annotations();
-var Lru = class {
-  max;
-  map = /* @__PURE__ */ new Map();
-  constructor(max) {
-    this.max = max;
-  }
-  get(key2) {
-    const v = this.map.get(key2);
-    if (v !== void 0) {
-      this.map.delete(key2);
-      this.map.set(key2, v);
-    }
-    return v;
-  }
-  set(key2, v) {
-    this.map.delete(key2);
-    this.map.set(key2, v);
-    if (this.map.size > this.max)
-      this.map.delete(this.map.keys().next().value);
-  }
-  clear() {
-    this.map.clear();
-  }
-};
 var SourceRegistry = class {
   defaultSource;
   roots = /* @__PURE__ */ new Map();
@@ -43554,106 +42104,9 @@ var Recents = class {
 var NOTE_FIELDS = /* @__PURE__ */ new Set(["body", "anchor", "type", "rev", "fromRev", "target", "about", "ref", "saveId", "shared", "whole", "session"]);
 var Review = class {
   registry;
-  opts;
   recents = new Recents();
-  cache = new Lru(50);
-  stepCache = new Lru(200);
-  constructor(registry, opts = {}) {
+  constructor(registry) {
     this.registry = registry;
-    this.opts = opts;
-  }
-  renderOptions() {
-    return this.opts.render?.() ?? {};
-  }
-  /** One document, rendered — plain when there is no range, a redline when there is. */
-  async doc(args) {
-    const source = await this.registry.get(args.root);
-    const root5 = source.repoRoot;
-    const path2 = args.path;
-    this.recents.note(root5, path2);
-    const toSpec = args.to ?? WORKTREE2;
-    const to = await source.resolve(toSpec);
-    const from = args.from && args.from !== toSpec ? await source.resolve(args.from) : null;
-    const ready = this.opts.ready?.() ?? true;
-    const cacheable = from !== null && from.rev !== WORKTREE2 && to.rev !== WORKTREE2 && ready;
-    const key2 = `${root5}|${from?.rev ?? ""}..${to.rev}:${path2}`;
-    if (cacheable) {
-      const hit = this.cache.get(key2);
-      if (hit)
-        return hit;
-    }
-    const toSrc = await source.readBlob(to.rev, path2);
-    const opts = this.renderOptions();
-    let body3;
-    if (from === null || from.rev === to.rev) {
-      body3 = {
-        ...renderPlain(toSrc, { ...opts, sourceMap: true }),
-        changes: [],
-        stats: { insBlocks: 0, delBlocks: 0, modBlocks: 0, shapeBlocks: 0 },
-        path: path2,
-        from: null,
-        to,
-        src: toSrc
-      };
-    } else {
-      const fromSrc = await source.readBlob(from.rev, path2).catch(() => "");
-      body3 = { ...renderDiff(fromSrc, toSrc, { ...opts, sourceMap: true }), path: path2, from, to, src: toSrc, srcFrom: fromSrc };
-      if (source.isGit)
-        body3.blame = await this.blame(source, path2, from, to, body3.changes).catch(() => void 0);
-    }
-    if (cacheable)
-      this.cache.set(key2, body3);
-    return body3;
-  }
-  /**
-   * Range blame: which in-range commit introduced each change. Walks the
-   * adjacent pair-diffs (cached per pair) and matches changes by their block
-   * text key — exact match first, else best Dice similarity above 0.4. A block
-   * touched by several in-range commits attributes to the NEWEST one.
-   */
-  async blame(source, path2, from, to, combined) {
-    if (combined.length === 0 || !source.isGit)
-      return void 0;
-    const all4 = await source.commitsFor(path2);
-    const fromTime = from.rev === EMPTY ? -1 : Date.parse(from.commit?.date ?? "") || -1;
-    const toTime = to.rev === WORKTREE2 ? Infinity : Date.parse(to.commit?.date ?? "") || Infinity;
-    const inRange = all4.filter((c) => {
-      const t = Date.parse(c.date);
-      return t > fromTime && t <= toTime;
-    }).reverse();
-    const boundaries = inRange.map((c) => ({
-      rev: c.sha,
-      info: { sha: c.sha, subject: c.subject, author: c.author, date: c.date }
-    }));
-    if (to.rev === WORKTREE2) {
-      boundaries.push({ rev: WORKTREE2, info: { sha: WORKTREE2, subject: "uncommitted changes", author: "", date: "" } });
-    }
-    if (boundaries.length === 0 || boundaries.length > MAX_BLAME_STEPS)
-      return void 0;
-    if (boundaries.length === 1) {
-      const only = { commits: [boundaries[0].info] };
-      return Object.fromEntries(combined.map((c) => [c.id, only]));
-    }
-    const steps = [];
-    let prevRev = from.rev;
-    let prevSrc = await source.readBlob(prevRev, path2).catch(() => "");
-    for (const b of boundaries) {
-      const src = await source.readBlob(b.rev, path2).catch(() => "");
-      const cacheKey = `${source.repoRoot}|${prevRev}..${b.rev}:${path2}`;
-      let changes = this.stepCache.get(cacheKey);
-      if (!changes) {
-        changes = renderDiff(prevSrc, src).changes.map((c) => ({ kind: c.kind, key: c.key ?? "" }));
-        if (b.rev !== WORKTREE2)
-          this.stepCache.set(cacheKey, changes);
-      }
-      steps.push({ info: b.info, keys: changes });
-      prevRev = b.rev;
-      prevSrc = src;
-    }
-    for (const step of steps) {
-      step.info.body = await source.bodyOf(step.info.sha).catch(() => "");
-    }
-    return attributeChanges(combined, steps);
   }
   /**
    * The document's revisions — and whether the file on disk is still the
@@ -43955,8 +42408,230 @@ async function canonicalAnchor(source, blob, anchor) {
   }
 }
 
+// packages/core/dist/committed-anchor.js
+function anchorOnCommitted(seen, committed, anchor) {
+  if (anchor.space !== "source" || typeof anchor.exact !== "string" || anchor.exact.length === 0)
+    return null;
+  if (seen.slice(anchor.start, anchor.end) !== anchor.exact)
+    return null;
+  const at = committedAt(seen, committed, anchor.start, anchor.exact);
+  if (at === null)
+    return null;
+  const end = at + anchor.exact.length;
+  if (committed.slice(at, end) !== anchor.exact)
+    return null;
+  const now = buildAnchor(committed, at, end, anchor.trail ?? []);
+  return { ...anchor, prefix: now.prefix, suffix: now.suffix, start: now.start, end: now.end, exact: anchor.exact, space: "source" };
+}
+function committedAt(seen, committed, start, exact) {
+  const t = { seen, committed, steps: walkWordDiff(seen, committed), paragraphs: blocksOf(seen) };
+  let at = null;
+  for (const here of starts(t, start, start + exact.length)) {
+    if (here === null || at !== null && here !== at)
+      return null;
+    at = here;
+  }
+  return at ?? carried2(t.steps, start);
+}
+function* starts(t, start, end) {
+  for (const [i, paragraph3] of t.paragraphs.entries()) {
+    const lo = Math.max(paragraph3.start, start);
+    const hi = Math.min(paragraph3.end, end);
+    if (lo >= hi)
+      continue;
+    const image3 = imageOf(t.steps, paragraph3);
+    if (image3) {
+      yield image3.at + (start - paragraph3.start);
+      continue;
+    }
+    const twin = partner(t.seen, t.committed, t.steps, t.paragraphs, i);
+    if (!twin) {
+      yield null;
+      continue;
+    }
+    const ours = t.seen.slice(paragraph3.start, paragraph3.end);
+    const theirs = t.committed.slice(twin.start, twin.end);
+    const pair = { paragraph: paragraph3, twin, ours, theirs, walk: walkWordDiff(ours, theirs) };
+    for (const reading2 of readings(t, pair)) {
+      for (const [k, sentence] of reading2.sentences.entries()) {
+        const from = Math.max(sentence.start, lo);
+        const to = Math.min(sentence.end, hi);
+        if (from >= to)
+          continue;
+        const here = placed(t, pair, reading2, k, from, to);
+        yield here === null ? null : here - (from - start);
+      }
+    }
+  }
+}
+function readings(t, { twin, ours, theirs }) {
+  const read = (parted) => ({ sentences: sentencesOf(t.seen, t.paragraphs, parted), heads: sentencesOf(t.committed, [twin], parted) });
+  return [ours, theirs].some((text9) => stopsOf(text9).some((s2) => s2.unsure)) ? [read(false), read(true)] : [read(false)];
+}
+function placed(t, { paragraph: paragraph3, twin, ours, theirs, walk }, r, k, at, to) {
+  const sentence = r.sentences[k];
+  const said = t.seen.slice(sentence.start, sentence.end);
+  if (copies2(ours, said) <= copies2(theirs, said)) {
+    const kept = imageOf(walk, { start: sentence.start - paragraph3.start, end: sentence.end - paragraph3.start });
+    if (kept)
+      return twin.start + kept.at + (at - sentence.start);
+  }
+  const same2 = sentencePartner(t, r, k);
+  if (!same2)
+    return null;
+  const head2 = t.committed.slice(same2.start, same2.end);
+  const quoted = t.seen.slice(at, to);
+  if (copies2(said, quoted) > copies2(head2, quoted))
+    return null;
+  return same2.start + carried2(walkWordDiff(said, head2), at - sentence.start);
+}
+function copies2(text9, part) {
+  let n = 0;
+  for (let i = text9.indexOf(part); i >= 0; i = text9.indexOf(part, i + 1))
+    n++;
+  return n;
+}
+function partner(seen, committed, steps, ours, i) {
+  const fence4 = (k) => {
+    const image3 = imageOf(steps, ours[k]);
+    return image3 && !image3.moved ? image3 : null;
+  };
+  let lo = i;
+  while (lo > 0 && !fence4(lo - 1))
+    lo--;
+  let hi = i;
+  while (hi < ours.length - 1 && !fence4(hi + 1))
+    hi++;
+  const from = lo > 0 ? fence4(lo - 1).at + (ours[lo - 1].end - ours[lo - 1].start) : 0;
+  const to = hi < ours.length - 1 ? fence4(hi + 1).at : committed.length;
+  const theirs = blocksOf(committed).filter((b) => b.start >= from && b.end <= to);
+  const text9 = (doc) => (b) => words(doc.slice(b.start, b.end));
+  const best = closest(text9(seen)(ours[i]), theirs.map(text9(committed)), HALF);
+  if (best < 0)
+    return null;
+  return closest(text9(committed)(theirs[best]), ours.map(text9(seen)), ANY) === i ? theirs[best] : null;
+}
+function sentencePartner(t, r, k) {
+  r.spoken ??= r.sentences.map((s2) => words(t.seen.slice(s2.start, s2.end)));
+  const text9 = (s2) => words(t.committed.slice(s2.start, s2.end));
+  const best = closest(r.spoken[k], r.heads.map(text9), ANY);
+  if (best < 0)
+    return null;
+  return closest(text9(r.heads[best]), r.spoken, ANY) === k ? r.heads[best] : null;
+}
+var WORD2 = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}])+/gu;
+function words(text9) {
+  const counts = /* @__PURE__ */ new Map();
+  let count = 0;
+  for (const [w] of text9.matchAll(WORD2)) {
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+    count++;
+  }
+  return { counts, count };
+}
+var HALF = (s2) => 4 * s2.shared > s2.count;
+var ANY = (s2) => s2.shared > 0;
+function closest(mine, candidates, enough) {
+  const shares = candidates.map((them) => {
+    let shared = 0;
+    for (const [w, n] of mine.counts)
+      shared += Math.min(n, them.counts.get(w) ?? 0);
+    return { shared, count: mine.count + them.count };
+  });
+  const above = (a, b) => a.shared * b.count - b.shared * a.count;
+  let best = -1;
+  shares.forEach((s2, k) => {
+    if (enough(s2) && (best < 0 || above(s2, shares[best]) > 0))
+      best = k;
+  });
+  return best >= 0 && !shares.some((s2, k) => k !== best && above(s2, shares[best]) === 0) ? best : -1;
+}
+var BLANK = /^[\s>]*$/;
+var STARTS = /^(?: *>)* *(\||([-*+]|\d+[.)])(?:\s|$))/;
+function blocksOf(text9) {
+  const out = [];
+  let open = null;
+  for (let at = 0; at < text9.length; ) {
+    const nl = text9.indexOf("\n", at);
+    const end = nl < 0 ? text9.length : nl;
+    const line = text9.slice(at, end);
+    if (BLANK.test(line)) {
+      open = null;
+    } else if (!open || STARTS.test(line)) {
+      open = { start: at, end };
+      out.push(open);
+    } else {
+      open.end = end;
+    }
+    at = end + 1;
+  }
+  return out;
+}
+var STOPS = /[.!?][\p{Pe}\p{Pf}"'*_`~]*(?=\s+(\S))|[。！？]/gu;
+var SMALL = /[\p{Ll}\p{N}]/u;
+var INSIDE = /(?<![\p{L}\p{N}.])(?:e\.g|i\.e|cf|vs)\.$/iu;
+var NUMBERED = /(?<![\p{L}\p{N}.])(?:figs?|eqs?|nos?|secs?|chs?|vols?|pp?|approx|ca)\.$/iu;
+function stopsOf(body3) {
+  const out = [];
+  for (const m of body3.matchAll(STOPS)) {
+    const end = m.index + m[0].length;
+    const next2 = m[1] ?? "";
+    const word = body3.slice(Math.max(0, m.index - 7), m.index + 1);
+    if (INSIDE.test(word) || new RegExp("\\p{N}", "u").test(next2) && NUMBERED.test(word))
+      continue;
+    out.push({ end, unsure: SMALL.test(next2) });
+  }
+  return out;
+}
+function sentencesOf(text9, paragraphs2, parted) {
+  const out = [];
+  for (const paragraph3 of paragraphs2) {
+    const body3 = text9.slice(paragraph3.start, paragraph3.end);
+    let from = 0;
+    for (const { end, unsure } of stopsOf(body3)) {
+      if (unsure && !parted)
+        continue;
+      out.push({ start: paragraph3.start + from, end: paragraph3.start + end });
+      const next2 = body3.slice(end).search(/\S/);
+      from = next2 < 0 ? body3.length : end + next2;
+    }
+    if (from < body3.length)
+      out.push({ start: paragraph3.start + from, end: paragraph3.end });
+  }
+  return out;
+}
+function imageOf(steps, block2) {
+  let image3 = null;
+  for (const step of steps) {
+    if (step.kind === "ins") {
+      if (step.before > block2.start && step.before < block2.end)
+        return null;
+      continue;
+    }
+    if (step.before + step.text.length <= block2.start)
+      continue;
+    if (step.before >= block2.end)
+      break;
+    if (step.movedTo !== void 0)
+      return { at: step.movedTo + (block2.start - step.before), moved: true };
+    if (step.kind === "del")
+      return null;
+    image3 ??= { at: step.after + (block2.start - step.before), moved: false };
+  }
+  return image3;
+}
+function carried2(steps, start) {
+  const step = steps.find((s2) => s2.kind !== "ins" && s2.before + s2.text.length > start);
+  return step.after + (start - step.before);
+}
+
 // packages/core/dist/worktree-search.js
 var CLONE_MS = 30 * 6e4;
+
+// packages/core/dist/made.js
+var DAY2 = 24 * 36e5;
+var PAIRING_STALE_MS = 14 * DAY2;
+var REMOVED_KEEP_MS = 30 * DAY2;
 
 // packages/core/dist/env-proxy.js
 import * as http from "node:http";
@@ -44005,7 +42680,7 @@ function choose(env2, api) {
 // packages/cli/dist/cli.js
 import { homedir as homedir5, hostname as hostname5, userInfo as userInfo4 } from "node:os";
 import { existsSync as existsSync3, readFileSync as readFileSync9 } from "node:fs";
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { timingSafeEqual } from "node:crypto";
 import { resolve as resolvePath2 } from "node:path";
@@ -44528,12 +43203,14 @@ function createFollower(source, query) {
       for (const v of views) {
         const replies = (v.annotation.replies ?? []).map(replyKey);
         const prev = state2.get(v.annotation.id);
-        if (!prev || prev.phase === "closed" || prev.closedAt !== v.annotation.resolvedBy?.at) {
+        const had = new Set(prev?.replies);
+        const twice = closeInThread(v.annotation);
+        const backBeside = Boolean(twice && had.has(replyKey(twice)));
+        if (!prev || prev.phase === "closed" || prev.closedAt !== v.annotation.resolvedBy?.at && !backBeside) {
           emitted.push(v);
         } else {
-          const had = new Set(prev.replies);
           const fresh = (v.annotation.replies ?? []).filter((r) => !had.has(replyKey(r)));
-          if (fresh.some((r) => !isAgentReply(r)))
+          if (fresh.some((r) => isMovedClose(r) ? r !== twice : !isAgentReply(r)))
             emitted.push(v);
         }
         state2.set(v.annotation.id, { phase: "open", path: v.path, replies, closedAt: v.annotation.resolvedBy?.at });
@@ -44667,6 +43344,8 @@ function sleep(ms2, signal) {
 
 // packages/cli/dist/service-notes.js
 import { execFile as execFile4 } from "node:child_process";
+import { readFile as readFile5 } from "node:fs/promises";
+import { join as join12 } from "node:path";
 var git2 = (cwd, args) => new Promise((done) => execFile4("git", args, { cwd }, (e, out) => done({ code: e ? 1 : 0, out: String(out) })));
 var elsewhereHeading = (branch) => `On ${branch}, not this checkout's branch:`;
 function formatElsewhere(groups, o = {}) {
@@ -44779,6 +43458,9 @@ var InService = class _InService {
     if (isSharedId(id))
       return act();
     return withLock(this.mode.repo.id, async () => {
+      const waiting = await findAnnotation(this.source.notesHome, id);
+      if (waiting?.annotation.waitsForCommit || waiting?.annotation.neverCommitted)
+        await this.release(waiting.path);
       const before = await findAnnotation(this.source.notesHome, id);
       const done = await act();
       if (!before)
@@ -44798,6 +43480,168 @@ var InService = class _InService {
   missing(id) {
     const s2 = silence(this.mode);
     return s2 ? `no note '${id}' in this computer's copy, synced as of ${s2.asOf}: the service did not answer then, so a note filed since may not be here yet \u2014 list the notes again in a minute` : `no note '${id}'`;
+  }
+  /**
+   * A NOTE FILED ON A DOCUMENT WITH CHANGES NOT COMMITTED (docs/personal-service.md, "A note is filed on committed
+   * text"). The reader's agent may be part-way through an edit of the document they are reading; the reader changed
+   * nothing, and their note must not be lost or wait on a commit that is not theirs to make. So:
+   *
+   * - on words that ARE committed (the edit is elsewhere), the note is filed on HEAD's text at once, the same words
+   *   in the same place, and syncs as any note does;
+   * - on words that are NOT committed yet, it stays on this computer, unstamped and marked `waitsForCommit`: shown on
+   *   the page, handed to a paired agent, and filed on the service by itself once its words are committed (`release`).
+   *
+   * Nothing is committed for anyone, and the service still never holds words that are not committed. Called under
+   * the repository's lock (`adding`), with the note as `create` wrote it, stamped; answers the note as it now stands.
+   */
+  async fileUncommitted(path2, note) {
+    const looks = { all: heldLooks(this.mode.repo.id), changed: false };
+    const filed = await this.onHead(path2, note, looks);
+    if (filed) {
+      await this.rewrite(path2, filed);
+      return { note: filed, held: false };
+    }
+    const { personal: _p, device: _d, ...rest } = note;
+    const held = { ...rest, waitsForCommit: true };
+    await this.rewrite(path2, held);
+    if (looks.changed)
+      keepHeldLooks(this.mode.repo.id, looks.all);
+    return { note: held, held: true };
+  }
+  /**
+   * HELD NOTES GO ONCE THEIR WORDS ARE COMMITTED. Each note held here — waiting (`waitsForCommit`), or taken as
+   * committed without its words (`neverCommitted`) — is looked at again: on its own branch, when its words now stand
+   * in HEAD's text as the reader saw them, it is stamped, moved onto that text and queued whole — its replies and its
+   * state with it, whatever happened to it while it was held. Otherwise it stays here, and which of the two it is
+   * follows from the commits (`committedWithout`): a document with nothing left to commit is not a commit, since the
+   * agent may have stashed its edit with HEAD where it was. A note taken as committed without its words is not given
+   * up: the same words committed later file it, and its own words back in the working tree make it wait again
+   * (`inWorkingTree`) — not any other change to the document, which a commit would not file it with.
+   *
+   * Run by every listing (the page's poll, an agent's `--notes`, a follow) and before a change to a held note, so a
+   * commit is seen within a poll while anything is looking; with nothing looking the note is here, and goes with the
+   * next look. Under the repository's lock; `only` limits it to one document.
+   *
+   * A look walks the diff between the note's snapshot and HEAD's text once per HEAD text of the document, not once
+   * per listing: one that found the words not there is kept (`held.json`, `onHead`), and the listings after it at the
+   * same HEAD take that answer. Whether the document still has changes not committed is asked each time — `git status`
+   * of one path, no walk — and then, for each held note: with none, whether a commit has changed it since the note was
+   * saved (two `git rev-parse`); with some, for a note committed without its words, whether they are back in the
+   * working tree (a read of the file and a walk to it). So a held note costs a listing a handful of git calls, and a
+   * note committed without its words one walk more while the document has changes not committed.
+   */
+  async release(only) {
+    const docs = only !== void 0 ? [{ path: only, annotations: await listAnnotations(this.source.notesHome, only) }] : await listAllAnnotations(this.source.notesHome);
+    const looks = { all: heldLooks(this.mode.repo.id), changed: false };
+    let here;
+    for (const { path: path2, annotations } of docs) {
+      let clean;
+      const held = /* @__PURE__ */ new Set();
+      for (const note of annotations.filter((a) => a.waitsForCommit || a.neverCommitted)) {
+        if (here === void 0)
+          here = await this.branch();
+        if ((note.ref ?? null) !== here) {
+          held.add(note.id);
+          continue;
+        }
+        const filed = await this.onHead(path2, note, looks);
+        if (filed) {
+          await this.rewrite(path2, filed);
+          if ((await recordChange(this.mode, path2, null, filed)).length)
+            this.sent = true;
+          continue;
+        }
+        held.add(note.id);
+        if (clean === void 0)
+          clean = !await this.uncommitted(path2);
+        const without = clean ? await this.committedWithout(path2, note) : Boolean(note.neverCommitted) && !await this.inWorkingTree(path2, note);
+        if (without === Boolean(note.neverCommitted))
+          continue;
+        const { waitsForCommit: _w, neverCommitted: _n, ...rest } = note;
+        await this.rewrite(path2, without ? { ...rest, neverCommitted: true } : { ...rest, waitsForCommit: true });
+      }
+      for (const [id, look] of looks.all) {
+        if (look.root !== this.mode.root || look.path !== path2 || held.has(id))
+          continue;
+        looks.all.delete(id);
+        looks.changed = true;
+      }
+    }
+    if (looks.changed)
+      keepHeldLooks(this.mode.repo.id, looks.all);
+  }
+  /**
+   * Whether the document was committed without a held note's words, asked when its words are not in HEAD's text and
+   * it has nothing left to commit: whether a commit has changed it since the note was saved, so that HEAD's text of it
+   * is not the text HEAD had then (`rev`, the commit the note was taken on). With HEAD's text as it was, nothing was
+   * committed — the agent put its edit away — and the note waits. A note taken where HEAD had no such document (`rev`
+   * the working tree) counts any HEAD text of it as a commit since.
+   */
+  async committedWithout(path2, note) {
+    const blobAt = async (rev) => (await git2(this.mode.root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}:${path2}`])).out.trim();
+    const then = typeof note.rev === "string" && /^[0-9a-f]{40,64}$/.test(note.rev) ? await blobAt(note.rev) : "";
+    return await blobAt("HEAD") !== then;
+  }
+  /**
+   * Whether a note that stays here, committed without its words, has its words back in the working tree: placed on the
+   * file as it now is by the rule that files a note on HEAD's text (`anchorOnCommitted`), so that committing the file
+   * as it is would file it. Asked only while the document has changes not committed, by each listing: a read of the
+   * file and a walk to it, which no look is kept for.
+   */
+  async inWorkingTree(path2, note) {
+    if (!note.blob || !note.anchor)
+      return false;
+    const seen = await this.source.readSnapshot(note.blob);
+    const now = await readFile5(join12(this.mode.root, path2), "utf8").catch(() => void 0);
+    return seen !== void 0 && now !== void 0 && anchorOnCommitted(seen, now, note.anchor) !== null;
+  }
+  /** Whether any note is held here for its words to be committed: read without the lock, so a poll with none takes none. */
+  async anyWaiting(only) {
+    const docs = only !== void 0 ? [{ annotations: await listAnnotations(this.source.notesHome, only) }] : await listAllAnnotations(this.source.notesHome);
+    return docs.some((d) => d.annotations.some((a) => a.waitsForCommit || a.neverCommitted));
+  }
+  /**
+   * The note as it is filed on HEAD's text — stamped, on HEAD, its snapshot HEAD's blob of the document and its
+   * anchor in that text — or null when what it is on is not committed there (`anchorOnCommitted`). A note on the whole
+   * document quotes no words, and a note on struck text quotes the older revision's, a commit's: both need only HEAD
+   * to have the document. With `looks`, a walk that finds the words not there is kept, and one kept at the same
+   * snapshot and HEAD text is taken for the walk (`HeldLook`).
+   */
+  async onHead(path2, note, looks) {
+    const head2 = (await git2(this.mode.root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).out.trim();
+    if (!head2)
+      return null;
+    const blob = await this.source.snapshotBlob(path2, head2);
+    if (!blob)
+      return null;
+    const { uncommitted: _u, waitsForCommit: _w, neverCommitted: _n, ...rest } = note;
+    const stamped2 = { ...rest, personal: true, device: this.mode.joined.device, rev: head2 };
+    if (note.whole)
+      return { ...stamped2, blob };
+    if (note.anchor?.side === "from") {
+      const older = note.fromRev && (await git2(this.mode.root, ["cat-file", "-e", `${note.fromRev}^{commit}`])).code === 0;
+      return older ? stamped2 : null;
+    }
+    const last = looks?.all.get(note.id);
+    if (last && last.seen === note.blob && last.head === blob)
+      return null;
+    const seen = note.blob ? await this.source.readSnapshot(note.blob) : void 0;
+    const committed = await this.source.readSnapshot(blob);
+    if (seen === void 0 || committed === void 0 || !note.anchor)
+      return null;
+    const anchor = anchorOnCommitted(seen, committed, note.anchor);
+    if (anchor)
+      return { ...stamped2, blob, anchor };
+    if (looks && note.blob) {
+      looks.all.set(note.id, { root: this.mode.root, path: path2, seen: note.blob, head: blob });
+      looks.changed = true;
+    }
+    return null;
+  }
+  /** One record of a document's sidecar replaced by its id, the rest as they are. */
+  async rewrite(path2, note) {
+    const all4 = await listAnnotations(this.source.notesHome, path2);
+    await writeSidecar(this.source.notesHome, path2, all4.map((a) => a.id === note.id ? note : a));
   }
   /** A note filed here, under the lock: written, then queued whole. */
   async adding(file) {
@@ -44824,6 +43668,8 @@ var InService = class _InService {
   }
   /** Before a listing: what waits goes, and what changed comes — unless the service answered within `minGapMs`. */
   async listing(say, o = {}) {
+    if (await this.anyWaiting(o.path))
+      await withLock(this.mode.repo.id, () => this.release(o.path));
     const r = await sync(this.mode, { timeoutMs: o.timeoutMs ?? ASK_MS, ...o.minGapMs ? { minGapMs: o.minGapMs } : {} });
     if (r.said)
       say(r.said);
@@ -44853,10 +43699,11 @@ var InService = class _InService {
   /**
    * A viewer's records, each note that is not personal marked `localOnly` — in the answer, never the record — so the
    * laptop's page says it stays on this computer ("Personal notes"; #s4932): it never syncs, and the person's other
-   * devices never see it. A shared thread is the review store's, and is not marked.
+   * devices never see it. A shared thread is the review store's, and is not marked; nor is a note that waits for its
+   * words to be committed, which the page draws as on its way.
    */
   static markLocalOnly(records) {
-    return records.map((r) => r.personal || r.shared ? r : { ...r, localOnly: true });
+    return records.map((r) => r.personal || r.shared || r.waitsForCommit ? r : { ...r, localOnly: true });
   }
   /**
    * C6 ON A LAPTOP (docs/personal-service.md, "Branches"; #s148): in service
@@ -44891,11 +43738,11 @@ var InService = class _InService {
 
 // packages/cli/dist/version.js
 import { readFileSync as readFileSync8 } from "node:fs";
-import { dirname as dirname7, join as join12 } from "node:path";
+import { dirname as dirname7, join as join13 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function mdrevVersion() {
   const here = dirname7(fileURLToPath2(import.meta.url));
-  for (const candidate of [join12(here, "package.json"), join12(here, "..", "package.json")]) {
+  for (const candidate of [join13(here, "package.json"), join13(here, "..", "package.json")]) {
     try {
       const { version } = JSON.parse(readFileSync8(candidate, "utf8"));
       if (typeof version === "string" && version)
@@ -44956,7 +43803,10 @@ var USAGE = `mdrev-cli \u2014 mdrev's store, from the command line, for a host a
                                                 then answer as --quick does
   mdrev-cli review push [--ids A,B] [--no-notify]   send the unpushed shared records (only these, given --ids); lists them and the destination;
                                                 --no-notify leaves telling people to review notify, for a host that answers first
-  mdrev-cli review notify --ids A,B             a viewer's (--viewer): tell the people a push concerns, of these landed records, each once
+  mdrev-cli review notify --ids A,B             a viewer's (--viewer): tell the people a push concerns, of these landed records, each once;
+                                                --who only answers whom it would tell; --tell E,F tells nobody but these and --brief I,J, who
+                                                hear only who wrote and in which repository; --unread G,H says who of the others
+                                                can't read the repository (docs/personal-service.md)
   mdrev-cli review sort --ids A,B --email E --since T   a host's (--viewer), after a fetch: of records a joined computer
                                                 pushed, which are told already, E's to tell (written after T), not
                                                 in the store yet, or refused (docs/service-devices.md, s243)
@@ -45116,6 +43966,14 @@ function parse5(argv) {
       o.code = next2();
     else if (a === "--ids")
       o.ids = next2().split(",").map((x) => x.trim()).filter(Boolean);
+    else if (a === "--who")
+      o.who = true;
+    else if (a === "--tell")
+      o.tell = next2().split(",").map((x) => x.trim()).filter(Boolean);
+    else if (a === "--brief")
+      o.brief = next2().split(",").map((x) => x.trim()).filter(Boolean);
+    else if (a === "--unread")
+      o.unread = next2().split(",").map((x) => x.trim()).filter(Boolean);
     else if (a === "--email")
       o.email = next2();
     else if (a === "--since")
@@ -45344,12 +44202,12 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
       if ((side || o.draftFor !== void 0) && agentHere && id && (isSharedId(id) && ["reply", "resolve", "reopen"].includes(sub ?? "") || o.draft && sub === "reply")) {
         const kind = o.draft ? "thread" : sub;
         const noteId = o.draft ? id : need(asking, "--for (the note that asked)");
-        const words = sub === "reply" ? need(o.body, "--body") : o.note ?? "";
-        const draft = () => draftShared(source, kind, id, words, author, who);
+        const words2 = sub === "reply" ? need(o.body, "--body") : o.note ?? "";
+        const draft = () => draftShared(source, kind, id, words2, author, who);
         const done = side ? await side.changing(noteId, draft) : await draft();
         const d = done.annotation.replies?.at(-1)?.draft;
         if (o.text)
-          said(`${d?.id ?? "draft"} written on ${noteId}, for your person to share`, done.path, words || kind);
+          said(`${d?.id ?? "draft"} written on ${noteId}, for your person to share`, done.path, words2 || kind);
         else
           emit(o.draftFor !== void 0 ? { ...done.annotation, path: done.path } : done.annotation);
         if (side)
@@ -45381,7 +44239,7 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
             if (line)
               say(line);
             if (side)
-              await side.listing(say, o.records ? { timeoutMs: 1e3, minGapMs: 5e3 } : { flush: true });
+              await side.listing(say, o.records ? { timeoutMs: 1e3, minGapMs: 5e3, path: o.path } : { flush: true, path: o.path });
             if (o.follow) {
               const wired = as.signal ? { signal: as.signal, off: () => {
               } } : followSignals();
@@ -45504,11 +44362,11 @@ ${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
             if (typeof record.saveId === "string" && (record.shared !== true || o.viewer)) {
               const made2 = record.shared === true ? await savedThread(source, path2, record.saveId) : await savedNote(source, path2, record.saveId);
               if (made2) {
-                const words = String(record.body).trim();
+                const words2 = String(record.body).trim();
                 let now = made2;
-                if (words && words !== made2.body) {
+                if (words2 && words2 !== made2.body) {
                   try {
-                    const edited = side ? await side.changing(made2.id, () => editNote(source, made2.id, words, who)) : await editNote(source, made2.id, words, who);
+                    const edited = side ? await side.changing(made2.id, () => editNote(source, made2.id, words2, who)) : await editNote(source, made2.id, words2, who);
                     if (edited)
                       now = edited.annotation;
                   } catch (e) {
@@ -45539,19 +44397,21 @@ ${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
               emit(side ? InService.markLocalOnly([note])[0] : note);
               return 0;
             }
-            let refused = false;
+            let held = null;
             const made = await side.adding(async () => {
               const note = await create3();
-              if (note.uncommitted) {
-                await dropNote(source, note.id, who);
-                refused = true;
-                return null;
-              }
-              return { path: path2, note };
+              if (!note.uncommitted)
+                return { path: path2, note };
+              const filed = await side.fileUncommitted(path2, note);
+              if (!filed.held)
+                return { path: path2, note: filed.note };
+              held = filed.note;
+              return null;
             });
-            if (refused || !made)
-              throw new UsageError(`in service mode a note is filed on committed text, and ${path2} has changes not committed: commit them, then file the note`);
-            emit(made);
+            const answer = made ?? held;
+            if (!answer)
+              throw new UsageError(`the note on ${path2} was not filed`);
+            emit(answer);
             return 0;
           }
           case "reply": {
@@ -45875,13 +44735,13 @@ ${p2.machineName ? `this machine's display name is now ${p2.machineName}, for ev
           const pointer = await pointerFor(source.repoRoot);
           if (!pointer)
             throw new UsageError(NO_POINTER);
-          const carried2 = await pairingFollowed(source.repoRoot);
-          if (carried2) {
+          const carried3 = await pairingFollowed(source.repoRoot);
+          if (carried3) {
             if (o.text)
-              out(`${formatFollowed(carried2)}
+              out(`${formatFollowed(carried3)}
 `);
             else
-              emit({ paired: carried2, followed: carried2.moved?.at(-1) });
+              emit({ paired: carried3, followed: carried3.moved?.at(-1) });
             return 0;
           }
           const name = o.name ?? machineDisplayName() ?? void 0;
@@ -45922,7 +44782,7 @@ Write this? [y/N] `)).trim().toLowerCase();
           } : void 0;
           const own12 = await suggestedPointer(root5);
           const elsewhere2 = Boolean(o.store?.trim() && (!own12 || sameRepository(o.store.trim()) !== sameRepository(own12.remote)));
-          const hasFile = existsSync3(join13(root5, ".mdrev.json"));
+          const hasFile = existsSync3(join14(root5, ".mdrev.json"));
           if (o.inFile || hasFile || elsewhere2) {
             if (o.off)
               throw new UsageError(hasFile ? `this project names its store in .mdrev.json: --off turns off the switch in the store's ref, which is not read here \u2014 remove "review" from .mdrev.json and commit that to stop naming the store` : "--off turns off the switch in the store's ref of the project's own repository: it takes no --in-file and no --store naming another");
@@ -46007,7 +44867,7 @@ ${formatCodeOffer(before.code).join("\n")}
         case "notify": {
           if (!o.ids?.length)
             throw new UsageError("review notify needs --ids, the records a push landed");
-          emit(await reviewNotify(source, o.ids, personal));
+          emit(await reviewNotify(source, o.ids, personal, { ...o.who ? { only: "who" } : {}, ...o.tell ? { tell: o.tell } : {}, ...o.brief ? { brief: o.brief } : {}, ...o.unread ? { unread: o.unread } : {} }));
           return 0;
         }
         case "sort": {
@@ -46119,7 +44979,7 @@ var NOTES_KEY_ONLY = `the notes key is for the person's own notes: anything shar
 function keyOk(given, file) {
   let token = "";
   try {
-    token = readFileSync9(join13(process.env.MDREV_STATE_DIR ?? join13(homedir5(), ".mdrev"), file), "utf8").trim();
+    token = readFileSync9(join14(process.env.MDREV_STATE_DIR ?? join14(homedir5(), ".mdrev"), file), "utf8").trim();
   } catch {
     return false;
   }

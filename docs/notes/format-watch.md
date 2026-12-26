@@ -147,6 +147,9 @@ its comment in the code gives:
   of the client's two interrupt lines and nothing else (`system_interrupt_as_measured`). In a main
   session it reports: the page would say the person interrupted, and whether it should is the
   owner's question;
+- the record keys `clientPlatform` and `turnAttributionKey` (#s1265) only on a prompt the person sent
+  (`turnOrigin` "human"): the first as "desktop_app" beside `entrypoint` "claude-desktop", the second
+  as the record's own `uuid`. A prompt sent from a phone or the web reports;
 - the record key `advisorWarningDate` (#s1196) only as a `YYYY-MM-DD` on the `advisor_deprecated`
   warning, while the warning's own text names that month and day (`advisor_date_as_measured`);
 - a `note` part of length 0 in a framed Agent result's `toolResultParts` (#s1196), only where the
@@ -248,8 +251,15 @@ beside the notice, as `taskDelivery`: about nine in ten inside a mid-turn pickup
 the `user` record that brings the notice between turns. Each task comes once. Measured on denali,
 2026-12-23, about 1,370 of them over 3 days; the census comment on `TASK_DELIVERY` has the shape.
 Two of its fields mislead: `status` is "completed" whatever the outcome, so the outcome is read from
-the exit code in `statusMessage`, which `isError` always agreed with; and a long text is its last
+the exit code in `statusMessage` and from `isError`; and a long text is its last
 12,000 or so characters, behind a line of the client's that says so.
+
+**An exit the client calls no failure is Completed** (#s1248): a search that finds nothing exits 1,
+`isError` is then false, and the notice says why, `completed (exit code 1: No matches found)`. The row
+reads `exit 1` without the failure look, and the phrase opens its output, as on a foreground call's
+card (#s126). The flag and the phrase went together in 2 of 2 such ends and 374 of 374 others with a
+non-zero exit (denali, 2026-12-23), so they are read only together (`Delivery::is_of`): either without
+the other, or beside another exit code, is reported as a delivery not as measured.
 
 What a page makes of it is one row where the notice came (`Block::TaskDelivery`, made by
 `pickup_told`), and nothing on the command's own card. It says "Background command", the
@@ -270,8 +280,9 @@ What `--unknown` reports:
   the notice of the same command;
 - `text.envelope task_delivery`: the same inside an attachment, whose keys the sweep does not walk;
 - `text.envelope background_command_summary`: one read beside a notice worded otherwise than
-  `Background command "…" completed (exit code N)` or `… failed with exit code N`, or giving another
-  exit code. The row is then the notice's own line, with the output still under it;
+  `Background command "…" completed (exit code N)`, the same with `N: <phrase>`, or `… failed with exit
+  code N`, or giving another exit code. The row is then the notice's own line, with the output still
+  under it;
 - `text.envelope task_delivery_cut`: an output that opens as a cut one does and names another file
   than `statusMessage` does. Nobody has compared the two paths on real records, so this row says so
   if they ever differ; until then such a line stays in the output, as something the command printed;
@@ -524,6 +535,15 @@ one line. They look like a test's, though what wrote them wasn't found. It holds
 dropped and it is not reported, in any store the Claude decoder reads; Antigravity's own check still
 reports one. A record with any key and no type is reported as `(absent)`, and so is a line that is no
 object; that name goes on no known list. The case: `an_empty_object_is_no_record_type`.
+
+**An Antigravity command's exit code is read from the result's `exit_code` key** (#s1274), which agy
+1.6.4 brought (6 results in 3 conversations on diablo, 2026-12-25; 1.5.27 wrote none), and the header
+sentence, `Command exited with code N.`, is the fallback for a result without the key. The key was seen
+on `run_command` results that are `DONE`, always beside the header and agreeing with it, so it is read
+on those alone: a running, canceled or failed step, and another tool's result, reads as before. A value
+that is no whole number an exit code can hold is not read and is reported. The cases:
+`a_command_result_is_read_by_its_exit_code_key_then_by_its_header` and
+`an_antigravity_exit_code_is_known_only_as_a_whole_number`.
 
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with

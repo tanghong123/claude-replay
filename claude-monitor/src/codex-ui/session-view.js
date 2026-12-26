@@ -154,7 +154,7 @@ export const MOUNT_OPTIONS = Object.freeze([
  *    runtime from `mermaid` rather than the address the page's head names; the head must still name
  *    one, as it says the page draws diagrams (`mountApp` writes it there when it has none). Every
  *    route, mdrev's included, still goes through `backend`.
- *  - `reviewSheet`: the native app's, which the kit's guide does not list (#s596, Hong on #s555: "The
+ *  - `reviewSheet`: the native app's, which the kit's guide does not list (#s596, the owner on #s555: "The
  *    phone's Review sheet on an iPad too (native app only)"): `true` offers the pane's Review control
  *    and its full-screen sheet at every width, where without it only a phone reader is offered them
  *    (a desktop reviews in the detached tab, the pane's ↗). The app passes it while it opens no window
@@ -889,7 +889,7 @@ useMermaidRuntime(path => assets()?.mermaid || backend().url(path));
 // …and its diagrams are drawn in the view's theme, which the view's element carries (stage 5b).
 useMermaidTheme(() => sessionView);
 const WINDOWED = new URLSearchParams(location.search).get("windowed") !== "0";
-// #s285 bounds what a reader across a network keeps of the head (about 16 MB, Hong's choice on #s290
+// #s285 bounds what a reader across a network keeps of the head (about 16 MB, the owner's choice on #s290
 // for a phone's memory). A reader at the monitor's own machine reads the rest behind it, as it held
 // every record before #s769, so a turn it has read is never drawn as a placeholder again.
 const KEEP_BYTES_HERE = backend().local ? Infinity : 0;
@@ -1022,7 +1022,7 @@ function markTitleWord() {
   // evaluation the search is not built yet and this does nothing.
   fitSearchField();
 }
-// #s581 (Hong: "give room to agent name, and show agent type and repo name in the drop down menu"):
+// #s581 (the owner: "give room to agent name, and show agent type and repo name in the drop down menu"):
 // where the title and the crumb (the agent and the project) do not both fit, the crumb gives way
 // whole, with its divider, and the title takes its room; the title's menu then names the agent and
 // the project at its head (`.session-copy-about`), so nothing is lost. Decided by what the bar draws,
@@ -1036,8 +1036,12 @@ function fitHeading() {
   const heading = sessionTitle.parentElement, crumb = byId("sessionCrumb"), chip = byId("statusChip");
   if (!heading?.classList.contains("session-heading") || !crumb) return;
   heading.classList.toggle("crumb-off", false); heading.classList.toggle("chip-dot", false);
-  if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) return;
   const cut = node => node.scrollWidth > node.clientWidth + 1;
+  if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) {
+    // #s1229: a phone reader wide enough for the chip keeps its words even where they are cut.
+    setClass(infoState, chip && cut(chip) ? "info-state chip-cut" : "info-state");
+    return;
+  }
   const cap = parseFloat(getComputedStyle(sessionTitle).maxWidth);
   const squeezed = cut(sessionTitle) && !(sessionTitle.getBoundingClientRect().width >= cap - 1);
   // A crumb not drawn is off too, so the heading's least is then the lower one with no crumb in it,
@@ -1052,6 +1056,15 @@ function fitHeading() {
   // #s598: then the status chip, with the crumb as just decided: where its words are cut (squeezed
   // beside the name, or past its max-width), it shows only its dot (`chip-dot`), its words its title.
   heading.classList.toggle("chip-dot", !!chip?.querySelector(".state-dot") && cut(chip));
+  // #s1229: and Info says it.
+  setClass(infoState, heading.classList.contains("chip-dot") ? "info-state chip-cut" : "info-state");
+}
+/** #s1229: the state's words at the head of Info's card, for where the bar doesn't say them whole: a phone's view of 560px
+ *  or less draws no chip, a wider one may cut it, and a tight bar has only its dot, whose tooltip a finger can't reach.
+ *  Written with the chip and shown by the stylesheet only there (#170: elsewhere it would say again what the bar says). */
+var infoState; // the Info card's, once it is made: a header can be drawn during module evaluation
+function paintInfoState(words, detail) {
+  setMarkup(infoState, words && `<span>${words}</span>${detail ? `<small>${escapeText(detail)}</small>` : ""}`);
 }
 /** At the next frame: the bar, the search box beside the heading and the header's text each change
  *  what fits, and the answer changes the box's room in turn, so it is read once they have settled. */
@@ -1158,6 +1171,7 @@ function paintHeader() {
     setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), liveMeta.agent_type ? `Sub-agent · ${liveMeta.agent_type}` : "Sub-agent");
     setTitle(byId("statusChip"), "");
+    paintInfoState(escapeText(byId("statusChip")?.textContent));
     setAttr(sessionTitle, "tabindex", 0);
     setHidden(sessionCopyMenu, false);
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), liveMeta.sid || selectedId());
@@ -1170,6 +1184,7 @@ function paintHeader() {
     setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), "None selected");
     setTitle(byId("statusChip"), "");
+    paintInfoState("");
     setAttr(sessionTitle, "tabindex", -1);
     setHidden(sessionCopyMenu, true);
     setSessionCopyMenu(false);
@@ -1183,7 +1198,9 @@ function paintHeader() {
     ? `${agentName(row.agent)} · worker of ${starter.name || starter.id}`
     : `${agentName(row.agent)} · ${row._group?.label || ""}`);
   setClass(byId("statusChip"), `status-chip ${state.state} ${state.reason}`);
-  setMarkup(byId("statusChip"), `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
+  const stateWords = `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`;
+  setMarkup(byId("statusChip"), stateWords);
+  paintInfoState(stateWords, row.stateDetail);
   // The chip's words are its title too, for a bar that cuts them short.
   setTitle(byId("statusChip"), `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   const meta = recordState.session === row.id ? (recordState.meta || {}) : {};
@@ -1211,7 +1228,7 @@ let heldRecords = null;
 // #s758: under a finger (`navHeld`, below) a records change and a piece of the head wait too, and
 // go in once the tap's click has been handled, or once the hold ends without one. A remount of the
 // transcript's window under the touch costs the tap its click on iOS, as a change to the panes does
-// (#s753): measured on iOS 27.0 (hd-replay, a live session filling by turn, a task moved every 0.5 s
+// (#s753): measured on iOS 27.0 (a live session filling by turn, a task moved every 0.5 s
 // to 1 s), all 12 lost taps of 100 on the dock had the window remounted between touchstart and
 // touchend, and at most 2 of the 88 that clicked had one there. A run of presses holds them no
 // longer than `TOUCH_HOLD_MAX` from the first one held: then what waits goes in on its own timer,
@@ -1517,7 +1534,7 @@ function keptAround() {
   const at = readerUnit(), span = 2 * Math.max(8, viewport.hi - viewport.lo);
   return [Math.min(at, viewport.lo) - span, Math.max(at, viewport.hi) + span, at];
 }
-/** #s285 (design/slow-links.md §6.6; Hong on #s290: "Read up to about 16 MB, then only what I
+/** #s285 (design/slow-links.md §6.6; the owner on #s290: "Read up to about 16 MB, then only what I
  *  visit"): once the turns read hold more than the page keeps, the farthest from the reader are let
  *  go. Their units become placeholders again under the same keys, at the heights they were measured
  *  at, so the sums do not move and nothing mounted is redrawn; a visit reads them again. Never a turn
@@ -2155,7 +2172,7 @@ function indexedTurn(t) {
 }
 /* #s753: the outline panes are never written under a finger. iOS WebKit withholds a tap's click when
  * what is shown changes just after the tap's synthetic mousemove: it takes the tap for a hover that
- * revealed something. Measured on iOS 27.0 (hd-replay, the AM walk iPhone, a touch synthesized at the
+ * revealed something. Measured on iOS 27.0 (the Simulator's iPhone, a touch synthesized at the
  * screen point): with the Turns sheet open over a session read by turn, whose head replaced a shown
  * row about every 39ms, the Turns glyph's tap got its touchend and two mousemoves and then no click,
  * every time. So from a touch's press until its click, or 400ms after the last finger lifts or is
@@ -2248,7 +2265,7 @@ function renderNavigator() {
     const tally = failureTally(calls), go = calls.length > 1 ? "go to each in turn" : "go to it";
     return `<span class="outline-fail" role="button" tabindex="0" data-fail-jump="${escapeText(calls.map(call => call.id).join(" "))}" title="${escapeText(`${tally} in turn ${unit.turn}: ${go}`)}" aria-label="${escapeText(`${tally} in turn ${unit.turn}, ${go}`)}"><span class="outline-fail-glyph" aria-hidden="true">✕</span>${calls.length}</span>`;
   };
-  // #s138, Hong: a turn another session opened is told from the person's own, and one sender from
+  // #s138, the owner: a turn another session opened is told from the person's own, and one sender from
   // another — its row carries the sender as a chip in the sender's own hue (the card's too).
   const peerRow = unit => {
     const from = unit.view.peer.from;
@@ -2317,7 +2334,7 @@ function renderNavigator() {
   // per ROW rather than out of `tasks`, because each row carries its index into that array and
   // `data-task-open` hands the index straight back to the popover.
   const titled = row => !!(row.task.subject || row.task.title);
-  // #s606, Hong: "there is no filter for top level tasks". Top-level only hides a task that follows
+  // #s606, the owner: "there is no filter for top level tasks". Top-level only hides a task that follows
   // another up (taskq's `follows_up`), so what stays is what a person asked for, and what no mark
   // places (a task filed before taskq had them). On a phone as on a desktop: the phone's way to it is
   // a row at the top of the list (`phoneTasksFilter`), as its Agents list has; a sheet hides the row
@@ -2436,7 +2453,7 @@ function phoneTasksFilter(topLevelOnly, hidden, followUps) {
   if (topLevelOnly) return hidden ? `<button class="tasks-filter-row" type="button" data-show-filtered="followups">Show ${what(hidden)}</button>` : "";
   return followUps ? `<button class="tasks-filter-row" type="button" data-hide-follow-ups aria-label="Hide the ${what(followUps)}">Hide follow-ups</button>` : "";
 }
-/** A phone's way to the Agents filter (#s358, Hong's choice on #s357): it has no Outline menu, so
+/** A phone's way to the Agents filter (#s358, the owner's choice on #s357): it has no Outline menu, so
  *  the list carries a row for whichever end applies, on the same remembered filter. Hide finished
  *  while the filter is off; while it is on, Show them, because with an agent still running the list
  *  is not empty and the emptied pane's control is not there. At the TOP of the list, which can run to
@@ -3350,11 +3367,15 @@ function revealHitsSideways() {
   }
 }
 function markSearch() {
-  if (recordState.search) { markRoots(viewport.window); revealHitsSideways(); return; }
   // The query gone: only the roots holding marks are written.
   const held = new Set();
-  viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
-  held.forEach(root => unmarkRoot(root));
+  if (!recordState.search) viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
+  // The marks can move the page at the session's end on an iPhone (`keepOffset`, #s1244). Inside a
+  // transaction the placement comes after them.
+  const top = !viewport.transacting && (recordState.search || held.size) ? viewport.frame.scrollTop() : null;
+  if (recordState.search) markRoots(viewport.window);
+  else held.forEach(root => unmarkRoot(root));
+  if (top != null) viewport.keepOffset(top);
   revealHitsSideways();
 }
 /** The outermost record root holding `node` in the window, or null. */
@@ -4513,7 +4534,7 @@ function openAttachment(id, path, fsig, action = "preview", sig = "", card = {})
   else if (action === "reveal") attachmentViewer.reveal(item);
   else preview.open(item);
 }
-/** An image as the right pane opens it (#s223, Hong: "if both are images, why not giving them a
+/** An image as the right pane opens it (#s223, the owner: "if both are images, why not giving them a
  *  similar experience?" — a delivered file's name already opened there, and an image took three
  *  steps: a thumbnail, the lightbox, then the pane). Two rules of the lightbox carry over. #324: a
  *  pasted image whose saved original is on disk opens FROM the file, the transcript's downscaled
@@ -4841,6 +4862,10 @@ panesMenu.onclick = event => {
   popover.id = "infoPopover";
   popover.setAttribute("role", "dialog");
   popover.setAttribute("aria-label", "Session details");
+  infoState = document.createElement("div"); // `paintInfoState` writes it
+  infoState.className = "info-state";
+  infoState.id = "infoState";
+  popover.append(infoState);
   if (infoBody) popover.append(infoBody);
   if (infoCard) infoCard.remove();
   uiState.navPanes.delete("session");
@@ -5853,7 +5878,7 @@ var phoneDock, placeDockJump;
   const jumps = menu.querySelector(".phone-pane-jumps");
   const headFilter = menu.querySelector(".phone-pane-filter");
   let openPane = null, home = null;
-  // #s1091 (Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
+  // #s1091 (the owner: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
   // turns, tasks, or agents to show as an overlay when we hover over or click individual glyphs. The
   // overlay stays open so that a user can select individual items, but automatically folds when mouse
   // leaves the area or finger clicks outside the overlay area"): where the glyphs have their own column
@@ -6118,7 +6143,7 @@ var phoneDock, placeDockJump;
     clearTimeout(catchTimer);
     catchTimer = setTimeout(() => paneScrim.classList.remove("catching"), after);
   };
-  // #s750 (Hong: a second tap of a pane's glyph should close its sheet, and on his phone it did not):
+  // #s750 (the owner: a second tap of a pane's glyph should close its sheet, and on a phone it did not):
   // a finger landing a pixel or two beside a glyph, on the pill itself or in the gap between two
   // glyphs, presses the PILL, which is outside the sheet, so the press closed it; then WebKit moved
   // the tap's click onto the nearest glyph (measured on the iOS 26.4 Simulator: the press on
@@ -6240,7 +6265,7 @@ var phoneDock, placeDockJump;
     const panelHome = arrangement && !arrangement.phone ? viewRoot.$(".workspace") : sessionView;
     if (panelHome && menu.parentElement !== panelHome) { closePane(); panelHome.append(menu); }
     const inBar = !!arrangement && !arrangement.phone && arrangement.outline === "bar";
-    // #s582 (Hong: "when the session view pane is really tight, I'd like to have the head row to show
+    // #s582 (the owner: "when the session view pane is really tight, I'd like to have the head row to show
     // from left to right: the three glyphs for the outline panes; search box, Aa, i, and the
     // right-drawer toggle"): the glyphs lead the bar, after its first controls (the app's own, shown
     // only while its list is folded away), and a sub-agent's way back to its parent before them.
@@ -6320,7 +6345,7 @@ var phoneDock, placeDockJump;
     if (getComputedStyle(dock).display !== "none" && rise > 0) writeStyle(viewRoot.styleRoot(), "--phone-bottom", `${rise}px`);
     placeDockJump();
   };
-  // #s751 (Hong, on the iOS app upright: "move the going to the end button to somewhere between the
+  // #s751 (the owner, on the iOS app upright: "move the going to the end button to somewhere between the
   // outline glyphs pill and the search pill"): the jump to the latest is centred in the room between
   // the pill and the control after it (the search circle), ON the dock's row where that room holds it
   // with 6px either side (the pill's own padding makes it 12 from the last glyph), and just above the

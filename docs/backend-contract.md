@@ -159,6 +159,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
 | `stateConfidence` | `"observed"` or `"inferred"` | |
 | `stateSince` | RFC 3339 string or null | |
+| `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
 | `activityTs` | number, epoch seconds | the last activity |
 | `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
 | `startTs` | number, optional | the first event |
@@ -186,6 +187,33 @@ Also sent, for the attention report rather than the parts: `conf`, `visited`,
 `ambig`, `pidSource`, `sock`, `turns`, `tools`, `subs`, `child`,
 `costSubsPartial` and `stateSource`. They are part of the contract all the same: removing one
 moves the version.
+
+**Whether a background wait still moves** (#s1269). A session that hangs inside its wait goes on
+reading `background-work`, as a healthy one does. `backgroundMovedAt` tells them apart, for a program
+that restarts frozen sessions, say. It is the latest of these:
+
+- the last dated record in the session's own transcript. The client's housekeeping records and a
+  compaction of an idle session aren't counted, as in `activityTs`;
+- the last dated record in the transcript of one of its helpers, a workflow's members among them;
+- the last time an output file of one of its background commands grew. The server compares sizes from
+  one read of the list to the next. The first time it sees a file, it takes the file's own time.
+  Only files under the session's own id are seen. A forked session's commands can print under the
+  id of the session it was forked from (7 of 10 forks did, Claude Code 2.1.346), and then only the
+  session's own records and its helpers' move the time.
+
+Two things don't count: a file time that moves with no byte written, and a child process that only
+lives. The time is in whole seconds and never later than the server's clock.
+
+- **The reader sets its own limit.** The server never says that a wait hangs. Of 8,352 finished waits
+  measured (Claude Code 2.1.356 to 2.1.358), the longest stretch with no record in the session's own
+  transcript was 28 minutes. A healthy wait on a command that prints nothing looks like one that hangs
+  until the session's next record, so a limit has to be well past that.
+- **It moves for any background command that prints.** A server or a watch that prints for ever keeps
+  it moving, also when the session itself hangs.
+- **It differs from the row's other times.** `activityTs` knows the session's own transcript alone.
+  `stateSince` is when the reason was last given, and starts again each time the wait is said anew.
+- **It is null for an agent whose waits the server can't tell.** Today only Claude Code's are told.
+  The monitor sends the field on every row; a server that doesn't know it leaves it out.
 
 ### `GET /api/scan`
 

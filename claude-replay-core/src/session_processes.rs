@@ -61,6 +61,21 @@ pub struct SessionProcess {
     pub start: String,
 }
 
+/// The session a process runs in, with the one at the top of it
+/// ([`SessionProcesses::current_session_with_root`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentSession {
+    pub agent: Agent,
+    /// Its own id, in lowercase: what [`SessionProcesses::current_session`] names. In a sub-agent
+    /// that is a session of its own, as Antigravity's are, the sub-agent's.
+    pub session: String,
+    /// The id of the session at the top, in lowercase, where the agent says it: `session` itself in
+    /// a top session, another in a sub-agent, and the same one however deep the sub-agent is. `None`
+    /// where the agent doesn't say, so it does not mean a top session: Claude Code and Codex never
+    /// do.
+    pub root: Option<String>,
+}
+
 /// Whether a session runs in a live process now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Liveness {
@@ -147,28 +162,45 @@ impl SessionProcesses {
         agent == Agent::CLAUDE
     }
 
-    /// The session this process runs in, as [`Self::liveness`] asks for it: the agent and its id,
-    /// in lowercase, from what that agent puts in the environment of every command it runs, Claude
-    /// Code its session's id (`CLAUDE_CODE_SESSION_ID`) and Codex its thread's (`CODEX_THREAD_ID`).
-    /// `None` where neither names a session id (a uuid): unset, empty, or something else.
+    /// The session this process runs in: the agent and its id, in lowercase, from what that agent
+    /// puts in the environment of every command it runs, Claude Code its session's id
+    /// (`CLAUDE_CODE_SESSION_ID`), Codex its thread's (`CODEX_THREAD_ID`) and Antigravity its
+    /// conversation's (`ANTIGRAVITY_CONVERSATION_ID`; in a sub-agent the sub-agent's own, and
+    /// [`Self::current_session_with_root`] says whose it is). `None` where none names a session id
+    /// (a uuid): unset, empty, or something else. Claude Code's and Codex's are what
+    /// [`Self::liveness`] is asked for; an Antigravity session it always answers unknown.
     ///
-    /// One agent started from the other's command inherits the other's variable, so where both
-    /// are set the nearest agent up this process's parent chain decides, read with one bounded
-    /// `ps`; where that `ps` gives no answer, or no agent is on the chain, it is `None`. That `ps`
-    /// blocks for as long as it takes, up to [`probe::SCAN_PROBE_LIMIT`], and one given up on
-    /// holds back the next `ps` of any look in this process while it still runs, as
+    /// One agent started from another's command inherits the other's variable, so where more than
+    /// one is set the nearest of those agents up this process's parent chain decides, read with one
+    /// bounded `ps`; where that `ps` gives no answer, or none of them is on the chain, it is `None`.
+    /// That `ps` blocks for as long as it takes, up to [`probe::SCAN_PROBE_LIMIT`], and one given up
+    /// on holds back the next `ps` of any look in this process while it still runs, as
     /// [`Self::scan`]'s does. Where one is set, no probe runs, which trusts every agent between
-    /// this process and that one to set its own: an agent that sets neither (one the look does
-    /// not read, or a Codex that does not export its thread) passes on its starter's, so a
-    /// command it runs is named as its starter's session. A process outlives the command that
-    /// started it, so a long-lived one names the session it was started in, whatever that agent
-    /// runs now.
+    /// this process and that one to set its own: an agent that sets none (one not named above, or a
+    /// Codex that does not export its thread) passes on its starter's, so a command it runs is
+    /// named as its starter's session. A process outlives the command that started it, so a
+    /// long-lived one names the session it was started in, whatever that agent runs now.
     ///
     /// Measured (#s898, Claude Code 2.1.337): in a Bash command the variable named the session the
     /// nearest `claude`'s own record names, after the session had been moved between accounts and
     /// compacted. Codex's half is unmeasured here: no Codex ran on the machines measured, so that
     /// its thread's id is what a rollout's head names is agent-metrics' reading, not a test of one.
+    ///
+    /// Measured for Antigravity (#s1276, its command-line program 1.6.4 on macOS, not its IDE): the
+    /// variable names the conversation's folder in its store, for a session, its sub-agent and that
+    /// one's own. It runs a command in a sandbox of its own unless it is told otherwise, and there no
+    /// `ps` can be run: so an Antigravity started from another agent's command gets `None` inside its
+    /// sandbox, and its own session outside it. So does a Claude Code or a Codex started from
+    /// Antigravity's command: `None` where it still runs in that sandbox.
     pub fn current_session() -> Option<(Agent, String)> {
+        Self::current_session_with_root().map(own_id)
+    }
+
+    /// [`Self::current_session`], with the session at the top of it where the agent says that one
+    /// too. Antigravity does (`ANTIGRAVITY_ROOT_CONVERSATION_ID`): in a sub-agent it names the
+    /// conversation the person has, however many sub-agents are between the two. Claude Code and
+    /// Codex don't.
+    pub fn current_session_with_root() -> Option<CurrentSession> {
         let run = |args: &[&str], env: &[(&str, &str)]| {
             probe::run_bounded_env(args, env, probe::SCAN_PROBE_LIMIT)
         };
@@ -400,35 +432,64 @@ fn codex_session(rollout: &Path) -> Option<String> {
 const CLAUDE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 /// The variable Codex puts in the environment of the commands it runs: its thread's id.
 const CODEX_THREAD_VAR: &str = "CODEX_THREAD_ID";
+/// The variables Antigravity puts in the environment of the commands it runs (#s1276): the id of the
+/// conversation the command runs in, a sub-agent's own in a sub-agent, and that of the one at the top.
+const ANTIGRAVITY_CONVERSATION_VAR: &str = "ANTIGRAVITY_CONVERSATION_ID";
+const ANTIGRAVITY_ROOT_VAR: &str = "ANTIGRAVITY_ROOT_CONVERSATION_ID";
 
-/// [`SessionProcesses::current_session`] with its reads given: an environment variable by name,
-/// the probes, which paths are files, and this process's pid.
+/// [`SessionProcesses::current_session_with_root`] with its reads given: an environment variable by
+/// name, the probes, which paths are files, and this process's pid.
 fn current_in(
     var: &dyn Fn(&str) -> Option<String>,
     run: &RunProbe<'_>,
     is_file: &dyn Fn(&str) -> bool,
     me: u32,
-) -> Option<(Agent, String)> {
+) -> Option<CurrentSession> {
     let set = |name: &str| {
         var(name)
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| crate::discover::is_uuid(value))
     };
-    let claude = set(CLAUDE_SESSION_VAR).map(|id| (Agent::CLAUDE, id));
-    let codex = set(CODEX_THREAD_VAR).map(|id| (Agent::CODEX, id));
-    match (claude, codex) {
-        (Some(claude), Some(codex)) => match nearest_agent(run, is_file, me)? {
-            agent if agent == Agent::CLAUDE => Some(claude),
-            agent if agent == Agent::CODEX => Some(codex),
-            _ => None,
-        },
-        (one, None) | (None, one) => one,
+    let mut named: Vec<CurrentSession> = [
+        (Agent::CLAUDE, CLAUDE_SESSION_VAR, None),
+        (Agent::CODEX, CODEX_THREAD_VAR, None),
+        (
+            Agent::ANTIGRAVITY,
+            ANTIGRAVITY_CONVERSATION_VAR,
+            Some(ANTIGRAVITY_ROOT_VAR),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(agent, own, root)| {
+        Some(CurrentSession {
+            agent,
+            session: set(own)?,
+            root: root.and_then(set),
+        })
+    })
+    .collect();
+    if named.len() > 1 {
+        let of_these = |agent| named.iter().any(|session| session.agent == agent);
+        let nearest = nearest_agent(run, is_file, me, &of_these)?;
+        named.retain(|session| session.agent == nearest);
     }
+    named.pop()
 }
 
-/// The agent nearest `me` up its parent chain, from one `ps`; `None` where the `ps` gives no
-/// answer, its table leaves `me` out, or no agent is on the chain.
-fn nearest_agent(run: &RunProbe<'_>, is_file: &dyn Fn(&str) -> bool, me: u32) -> Option<Agent> {
+/// What [`SessionProcesses::current_session`] says of the answer: the session's own id, never the
+/// top one's.
+fn own_id(current: CurrentSession) -> (Agent, String) {
+    (current.agent, current.session)
+}
+
+/// The agent nearest `me` up its parent chain, among `of_these`, from one `ps`; `None` where the
+/// `ps` gives no answer, its table leaves `me` out, or none of them is on the chain.
+fn nearest_agent(
+    run: &RunProbe<'_>,
+    is_file: &dyn Fn(&str) -> bool,
+    me: u32,
+    of_these: &dyn Fn(Agent) -> bool,
+) -> Option<Agent> {
     let table = run(&["ps", "-axo", "pid=,ppid=,command="], &[])?;
     let mut parents: HashMap<u32, (u32, &str)> = HashMap::new();
     for line in table.lines() {
@@ -448,7 +509,8 @@ fn nearest_agent(run: &RunProbe<'_>, is_file: &dyn Fn(&str) -> bool, me: u32) ->
     // A chain is short; a table caught mid-change could loop.
     for _ in 0..64 {
         let (parent, argv) = parents.get(&pid)?;
-        if let Some(agent) = agent_of(argv, is_file) {
+        let agent = agent_of(argv, is_file).or_else(|| antigravity(argv, is_file));
+        if let Some(agent) = agent.filter(|&agent| of_these(agent)) {
             return Some(agent);
         }
         if *parent == 0 || *parent == pid {
@@ -513,6 +575,15 @@ fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
     None
 }
 
+/// Antigravity, where a command line runs its command-line program: `agy`, or `antigravity`, the name
+/// of the program Homebrew's `agy` script runs in its place. Its IDE is not measured. Apart from
+/// [`agent_of`], whose agents are the ones a look ties to sessions: a look can't tie Antigravity's.
+fn antigravity(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
+    let exe = probe::exe_path(argv, is_file);
+    let base = exe.rsplit('/').next().unwrap_or("");
+    matches!(base, "agy" | "antigravity").then_some(Agent::ANTIGRAVITY)
+}
+
 /// The starts probe's rows by pid: the owner's UID and the start, or `None` for a row `ps` listed
 /// and the look could not read.
 fn start_rows(text: &str) -> HashMap<u32, Option<(u32, String)>> {
@@ -547,9 +618,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const SID: &str = "11111111-2222-4333-8444-555555555555";
-    const OTHER: &str = "22222222-2222-4333-8444-555555555555";
-    const NEW: &str = "33333333-2222-4333-8444-555555555555";
+    // Each holds letters: in digits alone an id in capitals is the same id, and a row about case checks
+    // nothing.
+    const SID: &str = "1111abcd-2222-4333-8444-555555555555";
+    const OTHER: &str = "2222abcd-2222-4333-8444-555555555555";
+    const NEW: &str = "3333abcd-2222-4333-8444-555555555555";
+    const ROOT: &str = "4444abcd-2222-4333-8444-555555555555";
     const START: &str = "Mon Dec  7 08:04:12 2026";
     /// [`START`] as the look reports it: its words joined by single spaces.
     const START_WORDS: &str = "Mon Dec 7 08:04:12 2026";
@@ -927,7 +1001,7 @@ mod tests {
             4242,
             SID,
             START,
-            &[("parkedJobId", "33333333")],
+            &[("parkedJobId", &NEW[..8])],
         );
         world.record_in(&world.home(), 4300, NEW, START, &[("kind", "bg")]);
         let found = world.look(&Probes::of(&[
@@ -1115,8 +1189,21 @@ mod tests {
         text
     }
 
-    /// `current_in` over these variables and this chain: its answer, and whether it ran the probe.
-    fn current(vars: &[(&str, &str)], table: Option<String>) -> (Option<(Agent, String)>, bool) {
+    /// `current_in` over these variables and this chain, no path with a space being a file: its answer,
+    /// and whether it ran the probe.
+    fn current_with_root(
+        vars: &[(&str, &str)],
+        table: Option<String>,
+    ) -> (Option<CurrentSession>, bool) {
+        current_where(vars, table, &|path| !path.contains(' '))
+    }
+
+    /// [`current_with_root`] with which paths are files.
+    fn current_where(
+        vars: &[(&str, &str)],
+        table: Option<String>,
+        is_file: &dyn Fn(&str) -> bool,
+    ) -> (Option<CurrentSession>, bool) {
         let asked = std::cell::Cell::new(false);
         let run = |args: &[&str], env: &[(&str, &str)]| {
             assert_eq!(args, ["ps", "-axo", "pid=,ppid=,command="]);
@@ -1129,8 +1216,18 @@ mod tests {
                 .find(|(n, _)| *n == name)
                 .map(|(_, v)| v.to_string())
         };
-        let answer = current_in(&var, &run, &|path| !path.contains(' '), ME);
+        let answer = current_in(&var, &run, is_file, ME);
         (answer, asked.get())
+    }
+
+    /// The agent and id alone, for the agents that say no root.
+    fn current(vars: &[(&str, &str)], table: Option<String>) -> (Option<(Agent, String)>, bool) {
+        let (answer, asked) = current_with_root(vars, table);
+        let answer = answer.map(|current| {
+            assert_eq!(current.root, None, "{:?} says no root", current.agent);
+            own_id(current)
+        });
+        (answer, asked)
     }
 
     /// #s898: the session a command runs in is what its agent put in its environment; where one
@@ -1211,6 +1308,202 @@ mod tests {
             (ME, 800, "x"),
         ]);
         assert_eq!(current(&both, Some(loop_)), (None, true));
+    }
+
+    /// Antigravity's program as `ps` shows it under Homebrew's `agy` script, which runs it in its place.
+    const AGY: &str = "/opt/homebrew/Caskroom/antigravity-cli/1.6.4,46/antigravity -p review";
+
+    /// #s1276: an Antigravity session is named by its own variable, a sub-agent's with the
+    /// conversation at the top, and no probe runs: in Antigravity's sandbox none could.
+    #[test]
+    fn an_antigravity_session_is_named_with_the_one_at_its_top() {
+        let own = "ANTIGRAVITY_CONVERSATION_ID";
+        let top = "ANTIGRAVITY_ROOT_CONVERSATION_ID";
+        let named = |session: &str, root: Option<&str>| {
+            Some(CurrentSession {
+                agent: Agent::ANTIGRAVITY,
+                session: session.to_string(),
+                root: root.map(str::to_string),
+            })
+        };
+        let (upper, upper_top) = (NEW.to_uppercase(), SID.to_uppercase());
+        for (vars, want) in [
+            // The session itself, then a sub-agent, whose own is the nearer one. A sub-agent's
+            // sub-agent has the same two: its own, and the one at the top.
+            (vec![(own, SID), (top, SID)], named(SID, Some(SID))),
+            (vec![(own, NEW), (top, SID)], named(NEW, Some(SID))),
+            (vec![(own, &upper), (top, SID)], named(NEW, Some(SID))),
+            (vec![(own, NEW), (top, &upper_top)], named(NEW, Some(SID))),
+            // Where it doesn't say the top one, neither do we.
+            (vec![(own, NEW)], named(NEW, None)),
+            (vec![(own, NEW), (top, "")], named(NEW, None)),
+            (vec![(own, NEW), (top, "main")], named(NEW, None)),
+            // The top one alone names no session: which one runs the command isn't said.
+            (vec![(top, SID)], None),
+            (vec![(own, "conversation-1"), (top, SID)], None),
+            (vec![("ANTIGRAVITY_AGENT", "1")], None),
+        ] {
+            assert_eq!(current_with_root(&vars, None), (want, false), "{vars:?}");
+        }
+        // Its own id is what the plain answer names, in a sub-agent too.
+        let (sub_agent, _) = current_with_root(&[(own, NEW), (top, SID)], None);
+        assert_eq!(
+            sub_agent.map(own_id),
+            Some((Agent::ANTIGRAVITY, NEW.to_string()))
+        );
+    }
+
+    /// #s1276: Antigravity started from Claude Code's or Codex's command, and either of them from
+    /// Antigravity's: the nearest one decides, and the root goes with Antigravity's own id alone.
+    #[test]
+    fn the_nearest_agent_decides_where_antigravity_is_one_of_them() {
+        let claude = ("/opt/homebrew/bin/claude --resume x", Agent::CLAUDE, SID);
+        let codex = ("/opt/homebrew/bin/codex exec review", Agent::CODEX, NEW);
+        let agy = |argv| (argv, Agent::ANTIGRAVITY, OTHER);
+        let vars = [
+            ("CLAUDE_CODE_SESSION_ID", SID),
+            ("CODEX_THREAD_ID", NEW),
+            ("ANTIGRAVITY_CONVERSATION_ID", OTHER),
+            ("ANTIGRAVITY_ROOT_CONVERSATION_ID", ROOT),
+        ];
+        let without = |name: &str| -> Vec<(&str, &str)> {
+            let left = vars.iter().filter(|(var, _)| !var.starts_with(name));
+            left.copied().collect()
+        };
+        let under = |outer: &str, inner: &str| {
+            chain(&[
+                (500, 1, outer),
+                (600, 500, "/bin/zsh -c agy -p 'ask claude and codex'"),
+                (650, 600, "timeout 280 agy -p review"),
+                (700, 650, inner),
+                (800, 700, "/bin/bash -c git commit -m x"),
+                (ME, 800, "/usr/local/bin/agent-metrics commit-hook"),
+            ])
+        };
+        for (outer, inner, set) in [
+            (claude, agy(AGY), without("CODEX")),
+            (claude, agy("/home/x/.local/bin/agy"), without("CODEX")),
+            (codex, agy(AGY), without("CLAUDE")),
+            (agy(AGY), claude, without("CODEX")),
+            (agy(AGY), codex, without("CLAUDE")),
+            // All three are set, the third by one that is on the chain no more.
+            (claude, agy(AGY), vars.to_vec()),
+            (codex, agy(AGY), vars.to_vec()),
+            (agy(AGY), claude, vars.to_vec()),
+            (agy(AGY), codex, vars.to_vec()),
+        ] {
+            let (argv, agent, id) = inner;
+            let root = (agent == Agent::ANTIGRAVITY).then(|| ROOT.to_string());
+            let session = id.to_string();
+            let want = Some(CurrentSession {
+                agent,
+                session,
+                root,
+            });
+            let table = under(outer.0, argv);
+            assert_eq!(
+                current_with_root(&set, Some(table)),
+                (want, true),
+                "{argv} under {}: {set:?}",
+                outer.0
+            );
+        }
+        // Where the chain can't say, nothing: no answer, as in Antigravity's sandbox, and none of
+        // them on the chain. A program that only bears its name in a path or an argument isn't it.
+        let set = without("CODEX");
+        assert_eq!(current_with_root(&set, None), (None, true));
+        for other in [
+            "/bin/zsh",
+            "/Applications/antigravity/bin/server --agy",
+            "/usr/bin/python3 /home/x/bin/antigravity",
+            // Its IDE, not measured.
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+        ] {
+            let table = under("/bin/zsh -l", other);
+            assert_eq!(
+                current_with_root(&set, Some(table)),
+                (None, true),
+                "{other}"
+            );
+        }
+        // Its program is known in a folder with a space in its name too.
+        let spaced = "/Volumes/My Disk/antigravity-cli/antigravity";
+        let table = under(claude.0, &format!("{spaced} -p review"));
+        let (answer, _) = current_where(&set, Some(table), &|path| path == spaced);
+        assert_eq!(
+            answer.map(own_id),
+            Some((Agent::ANTIGRAVITY, OTHER.to_string()))
+        );
+    }
+
+    /// #s1276: the public answers themselves, over a real environment: this test's binary run again with
+    /// Antigravity's variables alone, which asks no `ps`.
+    #[test]
+    fn the_public_answers_name_an_antigravity_sub_agent() {
+        if std::env::var_os("SAY_CURRENT_SESSION").is_some() {
+            let plain = SessionProcesses::current_session();
+            let with_root = SessionProcesses::current_session_with_root();
+            println!("said {plain:?} {with_root:?}");
+            return;
+        }
+        let name = "session_processes::tests::the_public_answers_name_an_antigravity_sub_agent";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("SAY_CURRENT_SESSION", "1")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env("ANTIGRAVITY_CONVERSATION_ID", NEW)
+            .env("ANTIGRAVITY_ROOT_CONVERSATION_ID", ROOT)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        let session = CurrentSession {
+            agent: Agent::ANTIGRAVITY,
+            session: NEW.to_string(),
+            root: Some(ROOT.to_string()),
+        };
+        let want = format!(
+            "said {:?} {:?}",
+            Some(own_id(session.clone())),
+            Some(session)
+        );
+        assert!(said.contains(&want), "{want}\n{said}");
+    }
+
+    /// An agent on the chain that set no variable passes on its starter's, whether one is set or
+    /// two (#s1276): Claude Code's and Codex's answers are what they were before Antigravity's
+    /// program was known.
+    #[test]
+    fn an_antigravity_that_names_no_session_is_passed_over() {
+        let both = [("CLAUDE_CODE_SESSION_ID", SID), ("CODEX_THREAD_ID", NEW)];
+        let table = chain(&[
+            (400, 1, "/opt/homebrew/bin/claude"),
+            (500, 400, "/opt/homebrew/bin/codex"),
+            (600, 500, AGY),
+            (ME, 600, "/usr/local/bin/agent-metrics commit-hook"),
+        ]);
+        let codex = Some((Agent::CODEX, NEW.to_string()));
+        assert_eq!(current(&both, Some(table)), (codex, true));
+    }
+
+    /// #s1276: a look ties no Antigravity process, and reads nobody's session by one: it is neither
+    /// a Codex nor an untied `claude`.
+    #[test]
+    fn an_antigravity_process_changes_nothing_a_look_answers() {
+        let world = World::new("antigravity");
+        world.record(4242, SID);
+        let rollout = world.rollout(NEW);
+        let mut probes = Probes::of(&[(4242, "claude"), (4250, AGY), (4251, "agy")]);
+        // Even one that reads a Codex rollout is no Codex.
+        let files = |pid: u32| format!("p{pid}\nf12\nn{}\n", rollout.display());
+        probes.lsof = Some(files(4250) + &files(4251));
+        let found = world.look(&probes);
+        assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]));
+        assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
+        for agent in [Agent::CODEX, Agent::ANTIGRAVITY] {
+            assert_eq!(found.liveness(agent, NEW), Liveness::Unknown, "{agent:?}");
+        }
+        assert_eq!(found.running().count(), 1);
     }
 
     /// Claude Code as Chrome's native messaging host (#s1159), as a binary and as an npm install.
@@ -1363,8 +1656,10 @@ mod tests {
             found.liveness(Agent::CLAUDE, "00000000-0000-4000-8000-000000000000"),
             Liveness::Alive(_)
         ));
-        // Run from an agent's command, the session that agent runs is alive.
-        if let Some((agent, id)) = SessionProcesses::current_session() {
+        // Run from an agent's command, the session that agent runs is alive. An Antigravity one is
+        // named and never tied.
+        let current = SessionProcesses::current_session();
+        if let Some((agent, id)) = current.filter(|(agent, _)| *agent != Agent::ANTIGRAVITY) {
             assert!(
                 matches!(found.liveness(agent, &id), Liveness::Alive(_)),
                 "{agent:?}"

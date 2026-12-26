@@ -20963,6 +20963,108 @@ fn the_app_shell_says_a_session_waits_on_its_background_work() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #s1229 (the iPhone walk before v1.701.0): on an upright phone a session's state was a dot of one of a few colours,
+/// its words nowhere: a view of 560px or less draws no chip, a finger has no hover, and Info didn't say it. Now Info's
+/// card says it where the bar doesn't, and only there. Held at six sizes, each with Info open: the words are drawn
+/// whole once, in the bar's chip or in the card. A question's own text comes under the words, as the chip's hover has
+/// it. The glyphs' bar moves the session's heading into the card, chip and all, so nothing is said twice there.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn info_says_a_session_s_state_where_the_bar_does_not() {
+    let _serial = serial();
+    let base = base("appshell-info-state");
+    let stores = Stores::new(&base);
+    let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
+    // A name long enough that a narrow bar cuts the chip to its dot. The question is the call's own (#s1231), not the
+    // words said before it.
+    let ask = "{\"questions\":[{\"question\":\"Which colour?\"}]}";
+    let sessions = [
+        (YIELD_Y, String::new(), "Yield", "{}"),
+        (
+            BUCKET_Q,
+            harness::assistant_at("I read both charts.", &t(1)),
+            "AskUserQuestion",
+            ask,
+        ),
+    ];
+    let _agents = sessions.map(|(sid, said, tool, input)| {
+        let path = stores.claude_session(
+            sid,
+            &format!(
+                "{}{said}{}{{\"type\":\"custom-title\",\"customTitle\":\"Harbour tide table notes for the spring survey of every station\"}}\n",
+                harness::user_at("count the terns", &t(0)),
+                harness::pending_call_at("toolu_y", tool, input, &t(2))
+            ),
+        );
+        fake_agent(sid, &path)
+    });
+    let monitor = Monitor::spawn(Kind::V1, 3933, &base, Some(&stores), false);
+    let (_browser, tab) = harness::chrome_tab();
+    // What is drawn of the state, and where: `none`, `dot` or its words, whole or cut.
+    let read = "(function () { \
+        var says = function (e) { if (!e || !e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') return 'none'; \
+          if (getComputedStyle(e).fontSize === '0px') return 'dot'; \
+          return e.innerText.replace(/\\s+/g, ' ').trim() + (e.scrollWidth > e.clientWidth + 1 ? ' (cut)' : ''); }; \
+        var chip = document.getElementById('statusChip'), pop = document.getElementById('infoPopover'), info = document.querySelector('.info-state'), v = document.getElementById('sessionView'); \
+        return JSON.stringify({ open: pop.classList.contains('open'), chip: says(chip), chipIn: pop.contains(chip) ? 'card' : 'bar', info: says(info), \
+          dot: info && info.getClientRects().length ? getComputedStyle(info.querySelector('.state-dot')).backgroundColor !== 'rgba(0, 0, 0, 0)' : null, \
+          width: Math.round(v.querySelector('.workspace').getBoundingClientRect().width) }); })()";
+    let mut wrong = Vec::new();
+    for (sid, words, detail) in [
+        (YIELD_Y, "Waiting on background work", ""),
+        (BUCKET_Q, "Awaiting an answer", " Which colour?"),
+    ] {
+        let cut = format!("{words} (cut)");
+        for (view, on, width, height, chip, chip_in, info) in [
+            ("upright", "phone", 390, 844, "none", "bar", true),
+            ("sideways", "phone", 844, 390, words, "bar", false),
+            ("a touch column", "touch", 900, 900, &cut, "bar", true),
+            ("a desktop", "mouse", 1440, 900, words, "bar", false),
+            ("a narrow column", "mouse", 950, 900, "dot", "bar", true),
+            ("the glyphs' bar", "mouse", 520, 900, words, "card", false),
+        ] {
+            harness::clear_metrics(&tab);
+            if on == "phone" {
+                harness::phone(&tab, width, height);
+            } else {
+                harness::touch_screen(&tab, on == "touch");
+                harness::resize(&tab, f64::from(width), f64::from(height));
+            }
+            tab.navigate_to(&format!(
+                "http://127.0.0.1:{}/?ui=app&session={sid}",
+                monitor.port
+            ))
+            .unwrap();
+            tab.wait_until_navigated().unwrap();
+            let want = serde_json::json!({
+                "open": true, "chip": chip, "chipIn": chip_in, "dot": if info { Some(true) } else { None },
+                "info": if info { format!("{words}{detail}") } else { "none".to_string() },
+            });
+            // Info is pressed once the state is known: the verdict takes one stable tick, the process probe up to 10 s
+            // and the shell polls every 5 s.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let mut seen = serde_json::Value::Null;
+            while Instant::now() < deadline {
+                eval(&tab, "(function () { if (document.getElementById('infoPopover').classList.contains('open')) return 0; var b = [document.getElementById('phoneInfo'), document.querySelector('.outline-footer-info')].filter(function (e) { return e && e.getClientRects().length; })[0]; if (b) b.click(); return 1; })()", false);
+                let raw = eval(&tab, read, false);
+                seen = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
+                if want.as_object().unwrap().iter().all(|(k, v)| seen[k] == *v) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if !want.as_object().unwrap().iter().all(|(k, v)| seen[k] == *v) {
+                wrong.push(format!("{words}, {view}: want {want}, seen {seen}"));
+            }
+        }
+    }
+    harness::clear_metrics(&tab);
+    drop(monitor);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 const FAILED_F: &str = "eeeeeeee-0000-4000-8000-0000000000f1"; // idle · failed
 const FAILED_D: &str = "eeeeeeee-0000-4000-8000-0000000000d2"; // idle · done
 const FAILED_OPEN: &str = "eeeeeeee-0000-4000-8000-0000000000a3"; // the session the page opens
@@ -34212,7 +34314,9 @@ fn the_app_grants_a_live_pane_through_its_own_confirm_layer_and_passcode_field()
 /// `window.__answers` what was answered; `window.__since` stands for a new wait. With
 /// `window.__closeOnAnswer` set, an answer closes the dialog, as the client's does: a case that
 /// closed it by hand before its tap raced the next sessions poll, which took the card away first.
-const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) return reply(window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null })); if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); if (window.__closeOnAnswer) { window.__dialog = null; window.__asking = false; } return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
+/// `window.__reads` counts the dialog's reads and `window.__polls` the session's rows handed out;
+/// `window.__detail`, when set, is the row's words, and a read waits for `window.__slow` (#s1234).
+const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__reads = 0; window.__polls = 0; window.__slow = null; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) { window.__reads++; var said = window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null }); return window.__slow ? window.__slow.then(function () { return reply(said); }) : reply(said); } if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); if (window.__closeOnAnswer) { window.__dialog = null; window.__asking = false; } return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; window.__polls++; if (window.__detail) v.stateDetail = window.__detail; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
 
 /// The dialogs the stub hands out, as `/api/dialog` gives them (the server offers a permission's
 /// Yes and No only, and no written answer to a question that takes several choices).
@@ -34388,6 +34492,160 @@ fn a_herdr_dialog_is_answered_from_the_compose_box() {
         "a desktop click to answer",
         Duration::from_secs(5),
         "JSON.stringify(window.__answers)",
+    );
+}
+
+/// #s1234: a question asked right after another is the same wait to the row (`stateSince` stands), and
+/// the client may keep both out of the transcript, so the row's words need not change either. The
+/// card shows the new one: it reads the pane again once the session has written something, as the
+/// answer between the two is, or once the row's words change. Read again, a dialog it shows already
+/// is left as it is, ticks and all; so it is while a read fails or cannot make the pane out, and the
+/// next poll tries again. One read at a time: one slower than a poll still counts.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_answer_card_shows_a_question_asked_right_after_another() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = phone_world_at(9466, "dialog-next-question", 390, 844, "");
+    harness::eval(
+        &tab,
+        &format!(
+            "window.__dialog = {DIALOG_TICKS}; window.__detail = 'The survey is ready.'; 'ok'"
+        ),
+    );
+    harness::eval(&tab, &STUB_DIALOG.replace("__SID__", PHONE_SID));
+    harness::eval(&tab, "document.getElementById('writeSwitch').click(); 'ok'");
+    harness::until(
+        &tab,
+        "document.getElementById('dockCompose').classList.contains('asks')",
+        "✎ to say Claude is asking",
+        Duration::from_secs(15),
+        "document.getElementById('dockCompose').className",
+    );
+    phone_tap(&tab, "#dockCompose");
+    let shown = "(function(){ var c = document.getElementById('composeDialog'), t = c.querySelector('.dialog-text'), b = c.querySelector('.dialog-body'); return (c.hidden ? 'hidden' : t ? t.textContent : c.textContent) + '|' + [...c.querySelectorAll('input[data-choice]')].map(function (i) { return i.dataset.choice + (i.checked ? '+' : '-'); }).join(',') + '|' + (!!b && b === window.__body); })()";
+    let says = |want: &str, what: &str| {
+        harness::until(
+            &tab,
+            &format!("{shown} === '{want}'"),
+            what,
+            Duration::from_secs(15),
+            &format!("{shown} + ' reads ' + window.__reads + ' polls ' + window.__polls"),
+        );
+    };
+    let count = |of: &str| harness::eval(&tab, of).as_u64().unwrap_or(0);
+    let reaches = |of: &str, n: u64, what: &str| {
+        harness::until(
+            &tab,
+            &format!("{of} >= {n}"),
+            what,
+            Duration::from_secs(15),
+            &format!("{shown} + ' reads ' + window.__reads + ' polls ' + window.__polls"),
+        );
+    };
+    says(
+        "Which plots should be counted today?|1-,2+,3-|false",
+        "the first question, its ticks as the pane has them",
+    );
+    phone_tap(&tab, "#composeDialog .dialog-tick:nth-child(1)");
+    harness::eval(
+        &tab,
+        "window.__body = document.querySelector('#composeDialog .dialog-body'); 'ok'",
+    );
+    let ticked = "Which plots should be counted today?|1+,2+,3-|true";
+    says(ticked, "Plot A ticked too");
+
+    // The session writes something, the same question still open: read again, nothing redrawn.
+    let reads = count("window.__reads");
+    harness::append(
+        &path,
+        &harness::assistant_at("a note while it waits", &harness::now_minus(60)),
+    );
+    reaches("window.__reads", reads + 1, "the pane to be read again");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls after it");
+    says(ticked, "the ticks to stand, in the same card");
+
+    // A read that fails takes no question away, and is tried again though nothing else is written.
+    harness::eval(
+        &tab,
+        "window.__dialogReply = { ok: false, code: 'held', error: 'the pane could not be read' }; 'ok'",
+    );
+    let reads = count("window.__reads");
+    harness::append(
+        &path,
+        &harness::assistant_at("another note", &harness::now_minus(50)),
+    );
+    reaches("window.__reads", reads + 2, "a failed read tried again");
+    says(ticked, "the ticks to stand through a failed read");
+
+    // Something is open that the monitor cannot make out: said once a second read in a row finds
+    // so, and the question is back once it can be read, though the session wrote nothing.
+    harness::eval(
+        &tab,
+        "window.__dialogReply = { ok: true, open: true, dialog: null }; 'ok'",
+    );
+    says(
+        "Claude is waiting on something the monitor cannot read here: answer it in the session.||false",
+        "that the pane cannot be read",
+    );
+    harness::eval(&tab, "window.__dialogReply = null; 'ok'");
+    says(
+        "Which plots should be counted today?|1-,2+,3-|false",
+        "the question again, nothing written since",
+    );
+
+    // The answer is written, and the next question is open before the row says anything else.
+    harness::eval(
+        &tab,
+        &format!("window.__dialogReply = null; window.__dialog = {DIALOG_ONE}; 'ok'"),
+    );
+    harness::append(
+        &path,
+        &harness::assistant_at("counted from the answer", &harness::now_minus(40)),
+    );
+    says(
+        "Which ridge should the survey start on?||false",
+        "the next question in the card, the wait's start as it was",
+    );
+
+    // The row's words alone change: read again. The read is slower than the polls that follow it.
+    let next = DIALOG_ONE.replace("\"q1\"", "\"q2\"").replace(
+        "Which ridge should the survey start on?",
+        "Which ridge is next?",
+    );
+    let reads = count("window.__reads");
+    harness::eval(
+        &tab,
+        &format!("window.__slow = new Promise(function (go) {{ window.__go = go; }}); window.__dialog = {next}; window.__detail = 'Which ridge is next?'; 'ok'"),
+    );
+    reaches("window.__reads", reads + 1, "a read once the words change");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls while it is out");
+    says(
+        "Which ridge should the survey start on?||false",
+        "the card as it is until the read is back",
+    );
+    harness::eval(&tab, "window.__go(); 'ok'");
+    says("Which ridge is next?||false", "the question the words name");
+
+    // A new wait on the same dialog, the row's words changing while its first read is out: no other
+    // read goes meanwhile, and the card shows the dialog again, not that it is being read.
+    let reads = count("window.__reads");
+    harness::eval(
+        &tab,
+        "window.__slow = new Promise(function (go) { window.__go = go; }); window.__since = '2'; 'ok'",
+    );
+    reaches("window.__reads", reads + 1, "a read for the new wait");
+    harness::eval(&tab, "window.__detail = 'Which ridge, then?'; 'ok'");
+    let polls = count("window.__polls");
+    reaches("window.__polls", polls + 2, "two polls while it is out");
+    assert_eq!(count("window.__reads"), reads + 1, "one read at a time");
+    harness::eval(&tab, "window.__go(); 'ok'");
+    says("Which ridge is next?||false", "the dialog of the new wait");
+    reaches(
+        "window.__reads",
+        reads + 2,
+        "a read for the words that changed",
     );
 }
 
@@ -40268,7 +40526,9 @@ fn a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page() {
 }
 
 /// The other half of #s731: a text change restyles what it touched, not the whole page, whatever
-/// else the page holds. Measured beside 120,000 plain elements, against a restyle of all of them
+/// else the page holds. Measured beside 120,000 plain elements, and beside 40,000 of each control
+/// (#s1245: four phone rules ended in a bare `button`, `input`, `textarea` and `select`; #s1250: shared-Codex mode's
+/// sheet had 28 such rules, for more tags), against a restyle of them all
 /// (a custom property on the root, which every element inherits). The search box's
 /// `.header-searchbox:has(.search-chips.has-chips) input::placeholder`, beside the app's own
 /// `:root:has(…)` rules, made the text change cost as much as the whole restyle; written as a
@@ -40297,39 +40557,157 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
         Duration::from_secs(30),
         "(document.getElementById('sessionTitle')||{}).textContent",
     );
-    let measured = harness::eval(
-        &tab,
-        r#"(function(){
+    // Each tag beside its own bulk, against a restyle of that bulk: a rule that restyles every button would be lost
+    // among 120,000 spans. Then again with shared-Codex mode's sheet in the page, as that mode adds it (#s1250), beside
+    // the other tags its rules end in too, and with one of each thing those rules style: Chrome asks about a rule's
+    // `:has()` only once an element has matched what comes after it, so in a page without them the old sheet cost nothing.
+    let app = [
+        ("span", 120_000),
+        ("button", 40_000),
+        ("input", 40_000),
+        ("textarea", 40_000),
+        ("select", 40_000),
+    ];
+    let shared = ["summary", "p", "pre", "strong", "small"].map(|tag| (tag, 40_000));
+    let rounds = [
+        (false, app.to_vec()),
+        (true, [&app[..], &shared[..]].concat()),
+    ];
+    let mut slow = Vec::new();
+    for (with_shared, tag, count) in rounds.iter().flat_map(|(with_shared, tags)| {
+        tags.iter().map(|(tag, count)| (*with_shared, *tag, *count))
+    }) {
+        if with_shared {
+            harness::eval(&tab, "document.getElementById('s1250') || (function(){ var link = document.createElement('link'); link.id = 's1250'; link.rel = 'stylesheet'; link.href = '/codex-workspace/monitor.css'; document.head.appendChild(link); var held = document.createElement('div'); held.className = 'shared-stop shared-queue shared-field shared-connection-help shared-session-conflict ws-approval'; held.style.cssText = 'display:block;position:absolute;left:-9999px;top:0'; held.innerHTML = '<span>x</span><button>x</button><select></select><input><summary>x</summary><p>x</p><pre>x</pre><strong>x</strong><small>x</small>'; document.body.appendChild(held); })()");
+            harness::until(
+                &tab,
+                "(function(){ var link = document.getElementById('s1250'); return !!link.sheet && link.sheet.cssRules.length > 100; })()",
+                "shared-Codex mode's sheet in the page",
+                Duration::from_secs(10),
+                "document.getElementById('s1250').outerHTML",
+            );
+        }
+        let page = if with_shared {
+            "with shared-Codex mode's sheet, "
+        } else {
+            ""
+        };
+        let measured = harness::eval(
+            &tab,
+            &format!(
+                r#"(function(){{
   var bulk = document.createElement('div');
   bulk.style.cssText = 'position:absolute;left:-99999px;top:0;width:200px';
-  var html = '';
-  for (var i = 0; i < 120000; i++) html += '<span>x</span>';
-  bulk.innerHTML = html;
+  bulk.innerHTML = '<{tag}>x</{tag}>'.repeat({count});
   document.body.appendChild(bulk);
   var stray = document.createElement('div'); stray.textContent = 'a'; document.body.appendChild(stray);
   document.body.offsetHeight;
-  function least(write){ var best = Infinity; for (var i = 0; i < 5; i++) { document.body.offsetHeight; write(i); var a = performance.now(); getComputedStyle(stray).color; best = Math.min(best, performance.now() - a); } return Math.round(best * 10) / 10; }
-  var text = least(function(i){ stray.textContent = 'b' + i; });
-  var all = least(function(i){ document.documentElement.style.setProperty('--s731-probe', String(i)); });
+  function least(write){{ var best = Infinity; for (var i = 0; i < 5; i++) {{ document.body.offsetHeight; write(i); var a = performance.now(); getComputedStyle(stray).color; best = Math.min(best, performance.now() - a); }} return best; }}
+  var text = least(function(i){{ stray.textContent = 'b' + i; }});
+  var all = least(function(i){{ document.documentElement.style.setProperty('--s731-probe', String(i)); }});
   document.documentElement.style.removeProperty('--s731-probe');
+  var held = bulk.getElementsByTagName('{tag}').length;
   bulk.remove(); stray.remove();
-  return JSON.stringify({text: text, all: all});
-})()"#,
-    );
-    let measured: serde_json::Value =
-        serde_json::from_str(measured.as_str().unwrap_or("{}")).unwrap_or_default();
-    let (text, all) = (
-        measured["text"].as_f64().unwrap_or(f64::NAN),
-        measured["all"].as_f64().unwrap_or(f64::NAN),
-    );
+  return JSON.stringify({{text: text, all: all, held: held}});
+}})()"#
+            ),
+        );
+        let measured: serde_json::Value =
+            serde_json::from_str(measured.as_str().unwrap_or("{}")).unwrap_or_default();
+        let (text, all) = (
+            measured["text"].as_f64().unwrap_or(f64::NAN),
+            measured["all"].as_f64().unwrap_or(f64::NAN),
+        );
+        assert_eq!(measured["held"], count, "the page held {tag}s: {measured}");
+        assert!(
+            all >= 10.0,
+            "restyling {count} {tag}s took {all}ms, too little to tell a whole restyle from none: {measured}"
+        );
+        eprintln!(
+            "{page}one text change beside {count} {tag}s: {text}ms; all of them restyled: {all}ms"
+        );
+        // With no such rule a change cost 1/28 of that or less, on a busy box too; with one, 0.18 to 1.5 of it.
+        if text * 10.0 >= all {
+            slow.push(format!(
+                "{page}beside {count} {tag}s one text change cost {text}ms, against {all}ms to restyle them all"
+            ));
+        }
+    }
     assert!(
-        all >= 10.0,
-        "restyling 120,000 elements took {all}ms, too little to tell a whole restyle from none: {measured}"
+        slow.is_empty(),
+        "some rule makes a text change restyle every element of a tag:\n{}",
+        slow.join("\n")
     );
-    eprintln!("one text change: {text}ms; the whole page restyled: {all}ms");
+}
+
+/// #s1245: the app's rules for a phone's controls hold exactly while the view is the phone reader, also in a page that
+/// grows past it and comes back, upright and sideways: a field is 16px (under it, iOS zooms the page at a tap), one that
+/// stands outside the app's element too, a long press selects no button's glyph, and the toast clears the dock.
+#[test]
+#[ignore = "browser: requires a local Chrome"]
+fn the_apps_phone_rules_come_and_go_with_the_phone_view() {
+    let _serial = harness::serial();
+    let base = harness::base("s1245-phone-rules");
+    let stores = harness::Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000001245";
+    let jsonl = [
+        harness::user_at("hello", &harness::rfc3339_secs_ago(90)),
+        harness::assistant_at("hi there", &harness::rfc3339_secs_ago(80)),
+    ]
+    .concat();
+    stores.claude_session(sid, &jsonl);
+    let monitor = Monitor::spawn(Kind::V1, 9528, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::phone(&tab, 390, 844);
+    monitor.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "!!document.getElementById('sessionView') && !!document.getElementById('searchInput') && document.getElementById('sessionTitle').textContent !== 'Agent Monitor'",
+        "the session open in the app",
+        Duration::from_secs(30),
+        "(document.getElementById('sessionTitle')||{}).textContent",
+    );
+    harness::eval(
+        &tab,
+        "(function(){ [document.body, document.querySelector('#app .sidebar')].forEach(function (place) { ['input','textarea','select'].forEach(function (t) { var e = document.createElement(t); e.className = 's1245'; e.style.cssText = 'position:absolute;left:-9999px;top:0'; place.appendChild(e); }); }); return 1; })()",
+    );
+    let read = "(function(){ var size = function (e) { return getComputedStyle(e).fontSize; }; return JSON.stringify({ w: innerWidth, h: innerHeight, phone: document.getElementById('sessionView').classList.contains('pl-phone'), planted: [].map.call(document.querySelectorAll('.s1245'), size), press: getComputedStyle(document.getElementById('searchBtn')).userSelect, toast: Math.round(parseFloat(getComputedStyle(document.getElementById('toast')).bottom)) }); })()";
+    let mut wrong = Vec::new();
+    for (width, height, phone) in [
+        (390, 844, true),
+        (1200, 900, false),
+        (844, 390, true),
+        (1200, 900, false),
+        (390, 844, true),
+    ] {
+        harness::phone(&tab, width, height);
+        harness::until(
+            &tab,
+            &format!("innerWidth === {width} && document.getElementById('sessionView').classList.contains('pl-phone') === {phone}"),
+            &format!("the view at {width}x{height}, a phone's: {phone}"),
+            Duration::from_secs(10),
+            read,
+        );
+        // The toast glides to its place in 200ms.
+        std::thread::sleep(Duration::from_millis(400));
+        let seen = harness::eval(&tab, read);
+        let seen: serde_json::Value =
+            serde_json::from_str(seen.as_str().unwrap_or("{}")).unwrap_or_default();
+        eprintln!("s1245 {seen}");
+        let planted = seen["planted"].as_array().cloned().unwrap_or_default();
+        let right = planted.len() == 6
+            && planted.iter().all(|size| (size == "16px") == phone)
+            && (seen["press"] == "none") == phone
+            && seen["toast"] == if phone { 74 } else { 28 };
+        if !right {
+            wrong.push(seen.to_string());
+        }
+    }
     assert!(
-        text * 5.0 < all,
-        "one text change cost {text}ms, against {all}ms to restyle the whole page: some rule makes a text change restyle everything"
+        wrong.is_empty(),
+        "a phone's rules for a control hold where the view is a phone's, and nowhere else:\n{}",
+        wrong.join("\n")
     );
 }
 

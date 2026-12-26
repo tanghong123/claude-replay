@@ -39,7 +39,7 @@ const element = html => {
   return root;
 };
 
-// An image is one click from the right pane (#s223, Hong: "if both are images, why not giving them
+// An image is one click from the right pane (#s223, the owner: "if both are images, why not giving them
 // a similar experience?" — a delivered file's name already opened there). Its thumbnail is drawn
 // only from bytes the page already holds (`att_datauri`, as every image a tool result carried
 // is), so nothing is fetched to show it; one known only by a path shows its name until it is
@@ -59,7 +59,7 @@ export function imageThumbHtml(view, index = null) {
   return `<button type="button" class="image-thumb"${anchor} data-attachment="${escapeText(view.id || "")}" data-attachment-action="image" data-name="${escapeText(h.att_name || "")}" data-path="${escapeText(h.att_path || "")}" data-fsig="${escapeText(h.att_fsig || "")}" data-sig="${escapeText(h.att_sig || "")}" title="${escapeText(label)}" aria-label="${escapeText(label)}">${picture}</button>`;
 }
 
-/** Consecutive images in a turn (#s221, Hong: "group consecutive image blocks as a single block
+/** Consecutive images in a turn (#s221, the owner: "group consecutive image blocks as a single block
  *  with counts (sendfiles already do that)"): one event saying how many, a strip of thumbnails,
  *  and Open all (#s222), which puts every one in the right pane as a tab. */
 export function imageRunHtml(items) {
@@ -198,13 +198,20 @@ function renderRenderer(view, index, state, inherited) {
   const noninteractive = !bodyMarkup && !children;
   const title = view.name || view.renderer || "Record";
   // An MCP tool's name is one word of up to 80 characters or so: past what any head holds, its column may wrap (#s1186).
-  const longTitle = title.length > 24 ? ' data-title="long"' : "";
+  // One of 18 to 24 may too, but only beside a failure's word, which the narrowest heads have no room for (#s1236), or
+  // with its target in full, which has a row of its own under it (#s1242, #s1246). Under a shorter one it has one only
+  // where the row is too narrow to hold both (#s1264); a run, whose state is a word never drawn, keeps its own layout.
+  const longTitle = title.length > 24 ? ' data-title="long"' : title.length > 17 && (view.word || state.fullTargets?.has(key)) ? ' data-title="mid"' : state.fullTargets?.has(key) && !view.children?.length ? ` data-title="${title.length > 12 ? "near" : title.length > 7 ? "short" : "tiny"}"` : "";
   // The state word and the pill are the shared head module's (#117): a failure names its word
   // and its exit code, anything else shows the chips' text.
   const status = view.error ? "failed" : view.running ? "running" : view.state || (view.renderer === "thinking" ? "reasoning" : "completed");
   // #s929: a sub-agent's report that it waits on its own background work has its own state
   // (`toolHead`), and its pill's hover says what the word means. The pill itself shows the word.
-  const stateTitle = view.word || (status === "waiting" ? "waiting on its own background work" : status);
+  // Beside a send's Open all the head has no column for the note that a call waited (#s1107): the state stood on a
+  // line below, over the chevron. It is drawn as one that did not wait, and the state's hover says it (#s1239).
+  const openAll = openFilesHtml(view), waited = openAll ? (view.change || []).filter(c => c.kind === "wait") : [];
+  const badges = changeBadgeHtml((view.change || []).filter(c => !waited.includes(c)));
+  const stateTitle = [view.word || (status === "waiting" ? "waiting on its own background work" : status), ...waited.map(c => c.text)].join(" · ");
   // The target is ONE string for both heads (#231). It used to be interpolated into the
   // interactive head and hard-coded EMPTY into the other, so any record whose body renders to
   // nothing lost the very thing it was about: a Read whose result is an image becomes a separate
@@ -218,8 +225,8 @@ function renderRenderer(view, index, state, inherited) {
     ? `<span class="renderer-target renderer-target-link" data-reference-path="${escapeText(view.path)}" data-reference-fsig="${escapeText(view.fileSig || "")}" data-reference-sig="${escapeText(view.revealSig || "")}" title="${REFERENCE_TITLES[referenceAction({ ...view, reveal: backend().local })]}"><bdi dir="ltr">${escapeText(view.summary || "")}</bdi></span>`
     : `<span class="renderer-target"><bdi dir="ltr">${escapeText(view.summary || "")}</bdi></span>`;
   const head = noninteractive
-    ? `<div class="renderer-head" aria-label="${escapeText(title)}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openFilesHtml(view)}${changeBadgeHtml(view.change)}<span class="renderer-state"></span></div>`
-    : `<button class="renderer-head" type="button" aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openFilesHtml(view)}${changeBadgeHtml(view.change)}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
+    ? `<div class="renderer-head" aria-label="${escapeText(title)}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state"></span></div>`
+    : `<button class="renderer-head" type="button" aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
   const toolName = view.t === "tool" ? ` data-tool-name="${escapeText(view.name)}"` : "";
   // The tool `o(…)` asks of this record (#367) — session-view.js `toolNameOf`'s reading, for marks and dimming.
   const searchTool = /^(bash|read|write|edit|skill|tool)$/.test(view.raw?.kind || "") ? ` data-search-tool="${escapeText(view.raw.tool || view.raw.head?.name || "")}"` : "";
@@ -292,24 +299,30 @@ export function failJumpHtml(cls, ids, text, where, tag = "span", short = false)
   const go = ids.length > 1 ? "go to each in turn" : "go to it";
   const role = tag === "button" ? ' type="button"' : ' role="button" tabindex="0"';
   // `short`: the words and a ✕ with the number, of which a narrow head shows the second (CSS), so a
-  // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card.
+  // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card. How
+  // many kinds of failure the words name (`data-kinds`) says how much room they need (#s1267).
   const inner = short
     ? `<span class="fail-words">${escapeText(text)}</span><span class="fail-sum" aria-hidden="true">✕${ids.length}</span>`
     : escapeText(text);
-  return `<${tag} class="${cls}"${role} data-fail-jump="${escapeText(ids.join(" "))}" title="${escapeText(`${text} in ${where}: ${go}`)}" aria-label="${escapeText(`${text} in ${where}, ${go}`)}">${inner}</${tag}>`;
+  const kinds = short ? ` data-kinds="${text.split(" · ").length}"` : "";
+  return `<${tag} class="${cls}"${role} data-fail-jump="${escapeText(ids.join(" "))}" title="${escapeText(`${text} in ${where}: ${go}`)}" aria-label="${escapeText(`${text} in ${where}, ${go}`)}"${kinds}>${inner}</${tag}>`;
 }
 
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart
  *  from the rest of its chips, which go in `renderer-state-more`, so a narrow row that keeps the
- *  word (a call stopped before it ran, settled on #s622 under Hong's #s599 ruling) shows the word
- *  alone, never "1 lines · blocked". The pill's text is what it always was. */
+ *  word (a call stopped before it ran, settled on #s622 under the owner's #s599 ruling) shows the word
+ *  alone, never "1 lines · blocked". The pill's text is what it always was.
+ *  Where the pill has no room for them all, `renderer-state-fit` keeps the word and drops whole
+ *  chips (#s1235): an ellipsis takes the end, and the word often stands there. */
 export function statePillHtml(pill, word) {
   const text = String(pill || "");
   const parts = text.split(" · ");
   const at = word ? parts.indexOf(word) : -1;
-  if (at < 0) return escapeText(text);
-  const before = parts.slice(0, at).join(" · "), after = parts.slice(at + 1).join(" · ");
-  return `${before ? `<span class="renderer-state-more">${escapeText(before)} · </span>` : ""}${escapeText(word)}${after ? `<span class="renderer-state-more"> · ${escapeText(after)}</span>` : ""}`;
+  if (at < 0 || parts.length === 1) return escapeText(text);
+  const more = chips => `<span class="renderer-state-more">${escapeText(chips)}</span>`;
+  const before = at ? more(`${parts.slice(0, at).join(" · ")} · `) : "";
+  const after = parts.slice(at + 1).map(chip => ` ${more(`· ${chip}`)}`).join("");
+  return `<span class="renderer-state-fit">${before}<span class="renderer-state-word">${escapeText(word)}${after}</span></span>`;
 }
 
 function renderProcess(unit, state) {
@@ -449,7 +462,7 @@ export function renderUnit(unit, state) {
     html = `<div class="turn user command" data-kind="user" data-record-kind="command" data-record-id="${escapeText(unit.view?.id || "")}" data-block-index="${unit.from}" data-turn="${unit.turn}"><div class="user-prompt command-card"><button class="command-head" type="button" data-prompt-toggle="${escapeText(unit.key)}" aria-expanded="${expanded}" title="${expanded ? "Fold this command" : "Show this command's arguments and output"}"><span class="command-badge">/${escapeText(cmd.name)}</span><span class="command-preview">${escapeText(cmd.preview)}</span>${cmd.lines ? `<span class="command-chip">${escapeText(cmd.lines)}</span>` : ""}<span class="command-chevron" aria-hidden="true">${expanded ? "⌃" : "⌄"}</span></button>${expanded ? `<div class="prompt-copy-shell expanded">${resultBodyHtml(body, APP_RESULT)}</div>` : ""}${renderPromptAttachments(unit.attachments)}</div>${turnTime(unit)}${spot}${rawToggle}${promptNoticesHtml(unit.attachments)}</div>`;
   }
   else if (unit.type === "user" && unit.view.peer) {
-    // Another session's message (#s79, Hong's choice: a card from the left). It counts as a turn,
+    // Another session's message (#s79, the owner's choice: a card from the left). It counts as a turn,
     // but it is not the person's: no right-hand bubble, no "exactly as typed" raw toggle.
     const peer = unit.view.peer;
     // #s890: a message agent-monitor relay typed is the same card, saying it was relayed, from
@@ -551,7 +564,7 @@ function inboxDoHtml(unit, state) {
 /** #s296: Claude Code's notice to the MODEL that a file it had read changed on disk
  *  (`edited_text_file`, `att_kind: "edited"`), written on the first turn after the change. It
  *  lands right after a prompt, so the projection puts it with the prompt's attachments, and it was
- *  drawn as a card under the person's bubble — "edited CLAUDE.md", a file nobody attached (Hong).
+ *  drawn as a card under the person's bubble — "edited CLAUDE.md", a file nobody attached (the owner).
  *  It is a line of its own below the turn, from the left, the file's name still opening it. */
 export function isChangedNotice(view) {
   return (view?.attachment?.att_kind || "") === "edited";

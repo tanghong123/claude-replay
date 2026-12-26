@@ -256,5 +256,13 @@ the session. A layout the parser does not know is no dialog, and the card says t
 session. The card sits in the compose box above its field (`dialog-card.js`), and held sideways
 rises over the top bar with its choices beside what is asked; ✎ and the compose button wear an
 amber dot while Claude asks
-(`a_herdr_dialog_is_answered_from_the_compose_box`). Hooks were measured and not used: a question's
+(`a_herdr_dialog_is_answered_from_the_compose_box`). A question asked right after another is the same
+wait to the row, its `stateSince` and often its words too, so the card also reads the pane again when
+the row's `activityTs` or `stateDetail` moves (#s1234: the answer between the two is written to the
+transcript); a dialog it shows already is left as it is, a person's ticks with it, and so it is while a
+read fails or finds a screen it cannot make out (the second such read in a row says so on the card).
+Such a read is made again at the next poll, though nothing was written, and one read is out at a time:
+overtaken by the next, a read slower than the polls would never land
+(`the_answer_card_shows_a_question_asked_right_after_another`, and the card's rows in
+`ui_contract.mjs`). Hooks were measured and not used: a question's
 PreToolUse hook holds the terminal while it waits.

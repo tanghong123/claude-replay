@@ -991,6 +991,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #101: per-scope hit counts in the scope rows, and the whole-words row. */
 .scope-option .scope-count{margin-left:auto;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--faint);min-width:2ch;text-align:right}
 .scope-option .scope-count:empty{display:none}
+/* #s1263: a transcript scope row holds four things once its count shows: the tick, the label, the count and the letter a
+   query can begin with. The demo gives it three columns, so the letter fell onto a line of its own. */
+.scope-option[data-scope]{grid-template-columns:18px minmax(0,1fr) auto minmax(15px,auto)}
+.scope-option[data-scope] .scope-key{grid-column:4}
 .scope-option.scope-whole{margin-top:4px;border-top:1px solid var(--line);padding-top:6px}
 /* #103: the process header's turn is the unit's own ordinal — the demo's CSS counter counts
    mounted user turns, which in a virtual window is whatever happens to be on screen. */
@@ -1356,7 +1360,23 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    shares. The classic page settled this long ago for its own path line: "A deep path is longer
    than any viewport; keep the tail (the file name) and clip the head" (export.css, `.lb-cap`).
    Same technique here, so the two shells clip the same way. */
-.renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}
+.renderer>.renderer-head{grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
+/* #s1235: the state fills that column and is cut inside it. Aligned to its end at a width of its own, one wider than
+   its column ran left over the title: beside the open pane on a phone held sideways, "failed · exit 3 · 1m 30s"
+   covered the last letters of "Background command". A column with room is the state's own width, so nothing else moves.
+   The heads with a badge or Open all, below, keep the state at the end of its column. */
+.renderer>.renderer-head>.renderer-state{justify-self:stretch;text-align:end}
+.renderer>.renderer-head:has(>:is(.renderer-change,.renderer-open-all))>.renderer-state{justify-self:end}
+/* An ellipsis takes the end, and a refused or failed call's word often stands there, after its line count: "1 lines ·
+   blocked" read "1 lines…", as a call that ran does. So a pill with a word drops whole chips (`statePillHtml`), and
+   its word is in its middle. The box is one line tall. The chips after the word wrap below it. Those before it share
+   a wrapping row with it, whose lines stack upwards, so where they don't fit theirs is the line cut off. */
+.renderer-state-fit{direction:ltr;display:flex;flex-wrap:wrap-reverse;align-content:flex-end;justify-content:center;height:20px;overflow:hidden;white-space:normal;overflow-wrap:normal}
+.renderer-state-fit>.renderer-state-more{margin-inline-end:1ch}
+.renderer-state-word{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center}
+/* A box of its own, so a chip wraps whole, and so the pill's least width is the word's and no chip's: "· 1m 30s" is
+   wider than "failed" (#s1236). `:where`, as a narrow view hides the chips below. */
+:where(.renderer-state-word)>.renderer-state-more{display:inline-block}
 /* #s23: what a change did rides its head as a badge — green `+N`, red `−N` — right after the
    target and in a column of its own, so the target ellipsizes before the badge ever does; at
    every width, because a phone hides the state pill the counts used to share. The target column
@@ -1376,7 +1396,28 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    was is at the end. A title past 24 characters (`data-title`, components.js) may give way and take lines instead,
    never under 110px. A shorter one keeps its column as it was, so that a full head never breaks "NotebookEdit". */
 .renderer[data-title="long"]>.renderer-head{--title-col:minmax(110px,max-content)}
-.renderer[data-title="long"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+/* #s1235: and beside such a title a failure's word keeps its room, as the title can take one more line. */
+.renderer[data-title="long"][data-state-word]>.renderer-head{--state-col:minmax(min-content,max-content)}
+/* #s1236: a title of 18 to 24 characters does so only beside such a word and where a row is narrowest
+   (`data-title="mid"`): on a phone upright, whose 24 characters left "blocked" 4px short on a nested row, and beside the
+   open pane on one held sideways, where a small phone had a "b…" and a nested row an empty pill. The title takes its
+   whole text first and the state what is left, never less than its word. A word alone needs no more than its own width.
+   With chips after it, only a row of 350px or less gives them the target's column, which had a letter or two there; in
+   a wider one the target keeps what it had. Not with a badge or Open all in the head, nor with the target in full,
+   which has its own row. A view of 620px or less held sideways takes the upright rule: it draws no other pill. */
+@media(max-width:620px){
+  .renderer[data-title="mid"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))){--title-col:minmax(110px,max-content);--state-col:max-content}
+  .renderer[data-title="mid"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+}
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"]){container:mid-row/inline-size}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):not(:has(>.renderer-state>.renderer-state-fit)){--title-col:minmax(110px,max-content);--state-col:max-content}
+}
+@container mid-row (max-width:350px){
+  #sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit){grid-template-columns:11px minmax(110px,max-content) 0 minmax(min-content,1fr)}
+  #sessionView .renderer[data-title="mid"]:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait))):has(>.renderer-state>.renderer-state-fit)>.renderer-state{justify-self:end}
+}
+.renderer:is([data-title="long"],[data-title="mid"]:not([data-target="full"]))>.renderer-head>.renderer-title{overflow-wrap:anywhere}
 .renderer-open-all{justify-self:start;white-space:nowrap;line-height:16px;direction:ltr}
 .renderer-change{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:600 10.5px/18px var(--mono);direction:ltr}
 .renderer-change>span{padding:0 5px;border-radius:5px}
@@ -1416,7 +1457,17 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* A narrow view (620px or less, #s628's) hides the state pill and its time, and the note, which
    qualifies the time, goes with them. A note alone goes with its column, and the head is drawn as
    one without it. */
-@media(max-width:620px){.renderer-change>.wait{display:none}.renderer-change:has(>.wait:only-child){display:none}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) minmax(0,max-content)}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}}
+@media(max-width:620px){.renderer-change>.wait{display:none}.renderer-change:has(>.wait:only-child){display:none}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}.renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}.renderer>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}}
+/* #s1238: nor is there a note on a phone held sideways beside the open pane, but where the target is shown in full and
+   the note has a line of its own. A head with a badge column keeps the pill's whole width and has only the title to
+   take it from, and beside a name of 17 characters or more the pill ended past the row. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change:has(>.wait:only-child),
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head>.renderer-change>.wait{display:none}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:0}
+  #sessionView:not(.preview-off) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-state{justify-self:stretch}
+}
 /* #s628 (settled on #s622 under Hong's #s599 ruling, "New word: blocked, reason kept"): a narrow
    view (620px or less: a phone, an iPad upright) hides every call's state word, as the design demo
    does, so a call a hook, a rule or auto mode stopped before it ran, or one the person declined
@@ -1428,16 +1479,97 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    a line of its own under it. Beside the badge the target had only what the badge left: at an
    iPhone's 402px, "outside the sandbox" (130px) left the whole of "Listed 1 directory, ran 1 shell
    command" a 55px column six lines tall (the iOS Simulator walk). */
-.renderer[data-target="full"]>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) max-content}
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-change){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content))}
 .renderer[data-target="full"]>.renderer-head>.renderer-change{grid-row:2;grid-column:3;justify-self:start}
+/* #s1238: with the badge below, the state gives way as in a head without one: at its whole width it ended past the row,
+   or lay over the name, beside the open pane on a phone held sideways. */
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-change)>.renderer-state{justify-self:stretch}
+.renderer[data-target="full"]>.renderer-head>.renderer-change:has(>.sandbox):not(:has(>.hiddenfail,>.failcount)){grid-column:3/-1;flex-wrap:wrap;row-gap:2px}
+/* #s1252: a send of several files has its target in full on a row of its own under the name, at every width, and
+   Open all on the row after it. Between the name, the button and the state it had nothing beside the open pane on a
+   phone held sideways: one letter per line, in a row 730px tall. The state is cut in what the name leaves it,
+   which holds a failure's word in any row this narrow a view has. */
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all){grid-template-columns:11px var(--title-col,max-content) minmax(0,1fr)}
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all)>.renderer-target{grid-row:2;grid-column:2/-1}
+.renderer[data-target="full"]>.renderer-head>.renderer-open-all{grid-row:3;grid-column:2/-1}
+.renderer[data-target="full"]>.renderer-head:has(>.renderer-open-all)>.renderer-state{grid-row:1;grid-column:3;max-width:100%}
 /* #s1191: beside a long title (`data-title`, #s1186) the target in full had what the title left, which on a phone
    was nothing: at 390px an 86-character one drew one letter per line, in a head 1,730px tall, and in a 1400px window
    it had 5px. There the target takes a row of its own under the title, the head's whole width, at every width, and
-   the badges the row after it. */
+   the badges the row after it.
+   #s1228: so does a background command's description (`TaskDelivery::NAME`). Its title is 128px and its pill, "failed ·
+   exit 3 · 1m 30s", longer still, so on a phone held sideways 125 characters had 71px between them: 17 lines of about
+   a word each, taller than the screen. */
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head,
 .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(0,1fr) max-content}
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-target,
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-target{grid-row:2;grid-column:2/-1}
 .renderer[data-title="long"][data-target="full"]>.renderer-head>:is(.renderer-change,.renderer-open-all){grid-row:auto;grid-column:2}
+[data-tool-name="Background command"]>.renderer[data-target="full"]>.renderer-head>.renderer-state,
 .renderer[data-title="long"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3}
+/* #s1270: the sandbox's badge kept #s381's place there, over the state's column, and widened it: with a change's counts it
+   left a name of 27 characters 41px on a phone upright, and in the narrowest row one letter a line. A failure's state said
+   in full left it as little, with a badge or without (#s1273): 20px in a row of 240px, and none beside "exit 3". So in a
+   row of 420px or less the name keeps 110px and the state is cut in what is left, never less than a failure's word
+   (`--state-col`, #s1235); and a call's badges go under the target from the name's own start. A wider row stays as it
+   was: the longest state ("1,200 lines · cancelled · exit 137 · 12m 30s", 291px) still leaves a name less than 110px
+   there, up to about 470px. */
+.renderer[data-title="long"][data-target="full"]{container:long-row/inline-size}
+@container long-row (max-width:420px){
+  #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,1fr) var(--state-col,minmax(0,max-content))}
+  #sessionView .renderer[data-title="long"][data-target="full"]>.renderer-head:has(>.renderer-change>:not(.wait))>.renderer-change{grid-column:2/-1}
+}
+/* #s1238, #s1242, #s1246: and so does a title of 18 to 24 characters (`data-title="mid"`), at every width.
+   Between the two the target had 0px beside the open pane on a phone held sideways, and with the pane shut, on a phone
+   upright or in a window's narrow column a strip down to one letter wide, 80 lines tall. The title takes its whole
+   text first and the state what is left, never less than its word. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head{grid-template-columns:11px minmax(110px,max-content) minmax(min-content,1fr)}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-title{overflow-wrap:anywhere}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-target{grid-row:2;grid-column:2/-1}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>:is(.renderer-change,.renderer-open-all){grid-row:auto;grid-column:2/-1}
+/* Badges take the width the row has and ask none of its columns for more: sized by them, the name's column cut the
+   failure's words in a wide row, and the state's took the last letter of the name in the narrowest. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-change{justify-self:stretch;contain:inline-size;flex-wrap:wrap;row-gap:2px}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]>.renderer-head>.renderer-state{grid-row:1;grid-column:3;justify-self:end}
+/* #s1246: a call that did not fail has no word to keep, so its state is cut in what the title leaves it. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head{grid-template-columns:11px minmax(110px,max-content) minmax(0,1fr)}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head>.renderer-state{max-width:100%}
+/* #s1270: with a badge under it, never to nothing: in the narrowest row a name of 24 characters left it no room at all. */
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head:has(>.renderer-change>:not(.wait)){grid-template-columns:11px minmax(110px,max-content) minmax(auto,1fr)}
+:not([data-tool-name="Background command"])>.renderer[data-title="mid"][data-target="full"]:not([data-state-word])>.renderer-head:has(>.renderer-change>:not(.wait))>.renderer-state:not(:empty){min-width:40px}
+/* #s1264: a name of up to 17 characters (`data-title` "tiny", "short" from 8, "near" from 13) leaves its target room in most rows, so
+   there the row decides. Where it is too narrow for the name, the state it draws and 110px of target, the target in
+   full has a row of its own as beside a middling name: beside the open pane on a phone held sideways "2 lines · failed ·
+   14s" left it 8px, or none, one letter a line in a row 1,708px tall. The widths are those of the widest such name with
+   the longest usual state: a failure's word with its chips, then any other. A view of 620px or less draws no state but
+   "blocked" and "declined", so its rows have a name and widths of their own. The head carries the layout in
+   properties, and each width only sets them. A name of up to 7 characters ("Bash", the commonest) needs less, so its
+   rows have a name of their own too. Open all has its target on a row of its own at every width (#s1252).
+   #s1268: badges go with the target: under it, from the name's own start, where it has that row, so the same widths hold
+   for a call with one. "outside the sandbox" left a failed "Bash" a target of 0px in a row 3,348px tall. Where the
+   target is beside the name they stand where they did, the sandbox's over the state's column too. */
+.renderer:is([data-title="short"],[data-title="near"])[data-target="full"]{container:full-row/inline-size}
+@media(max-width:620px){.renderer:is([data-title="short"],[data-title="near"])[data-target="full"]{container-name:narrow-full-row}}
+.renderer[data-title="tiny"][data-target="full"]{container:tiny-row/inline-size}
+@media(max-width:620px){.renderer[data-title="tiny"][data-target="full"]{container-name:narrow-tiny-row}}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all)){--own-title:max-content;--own-state:minmax(0,1fr);grid-template-columns:var(--own-cols,11px var(--title-col,max-content) minmax(0,1fr) var(--state-col,minmax(0,max-content)))}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"][data-state-word]>.renderer-head:not(:has(>.renderer-open-all)){--own-state:minmax(min-content,1fr)}
+.renderer[data-title="near"][data-target="full"]>.renderer-head:not(:has(>.renderer-open-all)){--own-title:minmax(110px,max-content)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-title{overflow-wrap:anywhere}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-target{grid-area:var(--own-target,auto)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-change{grid-area:var(--own-note,2/3)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-change:has(>.sandbox):not(:has(>.hiddenfail)){grid-area:var(--own-note,2/3/auto/-1)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-state{grid-area:var(--own-state-at,auto);justify-self:var(--own-state-side,stretch)}
+.renderer:is([data-title="tiny"],[data-title="short"],[data-title="near"])[data-target="full"][data-state="completed"]>.renderer-head:not(:has(>.renderer-open-all))>.renderer-state{max-width:var(--own-state-most,108px)}
+@container full-row (max-width:560px){#sessionView .renderer[data-target="full"]>.renderer-head:has(>.renderer-state>.renderer-state-fit){--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container full-row (max-width:430px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:380px){#sessionView .renderer[data-target="full"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:310px){#sessionView .renderer[data-title="near"][data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-full-row (max-width:270px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container tiny-row (max-width:470px){#sessionView .renderer[data-target="full"]>.renderer-head:has(>.renderer-state>.renderer-state-fit){--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container tiny-row (max-width:350px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-tiny-row (max-width:300px){#sessionView .renderer[data-target="full"]:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
+@container narrow-tiny-row (max-width:240px){#sessionView .renderer[data-target="full"]>.renderer-head{--own-cols:11px var(--own-title) var(--own-state);--own-target:2/2/auto/-1;--own-note:3/2/auto/-1;--own-state-at:1/3;--own-state-side:end;--own-state-most:100%}}
 /* #s827: a head whose hidden-failure mark sits beside another badge (the sandbox's, a change's
    counts) wraps its badges where a row cannot hold them, one above the other, its badge column no
    narrower than its widest badge: in one row "reported failed tests" (143px) and "outside the
@@ -1453,6 +1585,44 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    walk). Upright a phone's head never holds the two in one row, and held sideways stacking leaves
    the command more room than one row would. */
 #sessionView.pl-phone .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail,.wait)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) min-content minmax(max-content,1fr)}
+/* #s1239: beside the open pane on a phone held sideways, a call with a badge had its state past the row: the badge and
+   the state kept their whole width there, the command already had none, and "outside the sandbox" alone is 130px. No
+   grid can say which column gives way first, and a flex row can, by shares far apart: the command, down to nothing;
+   then the state, down to its failure's word (one with no such word goes, as a narrow view hides it); then the badge,
+   which ends in an ellipsis. A row with room for all of them is drawn as the grid drew it. A long badge beside a
+   change's counts goes under them where the command would be cut. A run's head that counts failed calls beside another
+   badge wraps them already (below), and has no state. The parts' own shares say nothing in a grid, so those rules name
+   no more. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait)){display:flex}
+  #sessionView .renderer>.renderer-head>.renderer-chevron{flex:0 0 11px}
+  #sessionView .renderer>.renderer-head>.renderer-title{flex:none}
+  #sessionView .renderer>.renderer-head>.renderer-target{flex:0 1000000000000 auto}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change{flex:0 1 auto;min-width:0;white-space:nowrap;--badge-min:0;--badge-over:hidden}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.sandbox~span:not(.wait),>span~.sandbox){flex:1 1 min-content;flex-wrap:wrap;row-gap:2px}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-change:has(>.hiddenfail~span:not(.wait),>span~.hiddenfail){flex:0 1 min-content}
+  /* Asked of every badge, and answered by the box above: with that box's `:has()` before a bare `span`, any text
+     that changed restyled every span of the page (#s731's case: 110ms for one word). */
+  #sessionView .renderer>.renderer-head>.renderer-change>span:not(.wait,.failcount){min-width:var(--badge-min,auto);overflow:var(--badge-over,visible);text-overflow:ellipsis}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{min-width:min-content}
+}
+/* #s1252: so is a send's row with Open all, which ended past itself there. The button stays whole, and in a row of
+   310px or less, which can't hold it beside the name and the longest word of a failure ("cancelled"), it goes
+   under them, after the target. */
+@media(pointer:coarse) and (max-height:500px){
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all){display:flex}
+  #sessionView .renderer>.renderer-head>.renderer-open-all{flex:none}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:has(>.renderer-open-all)>.renderer-state{min-width:min-content}
+  #sessionView:not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"]):has(>.renderer-head>.renderer-open-all){container:send-row/inline-size}
+}
+@container send-row (max-width:310px){
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all){display:grid;grid-template-columns:11px var(--title-col,max-content) minmax(min-content,1fr)}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-state{grid-row:1;grid-column:3;justify-self:end;max-width:100%}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-target{grid-row:2;grid-column:2;contain:inline-size}
+  #sessionView .renderer[data-state-word]:not([data-target="full"])>.renderer-head>.renderer-open-all{grid-row:2;grid-column:3}
+}
 /* #s1054: the failed calls a fold hides, counted where the fold shows. A failed call was red on its
    own row only, and a folded run or Agent process hides that row, so a session that read Done gave
    no sign a command inside it had failed. A run's head counts the failed calls nested in it, in the
@@ -1464,13 +1634,57 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer-change>.failcount{color:var(--red);background:var(--red-bg);font-weight:600;cursor:pointer}
 .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount):has(>.renderer-change>span:nth-child(2)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) minmax(min-content,max-content) minmax(max-content,1fr)}
 .renderer-change:has(>.failcount){flex-wrap:wrap;row-gap:2px}
-.process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}
+/* #s1244 (the iPhone walk of v1.704.0): a run's badges kept their whole width, so on a narrow row "2 failed · 1 declined"
+   and "outside the sandbox" ran on under the arrows of an open run. In a row of 380px or less a long badge beside others
+   stacks with them, their box no wider than the widest (#s827), and the target has the rest. A tally keeps to one line
+   while the target can give way, then breaks between its words; any other badge breaks only in a row of 285px or less,
+   which may not hold the widest whole. What a badge may do is asked of the box they stand in, and they inherit it: a `:has()`
+   before a bare `span` restyles every span of the page (#s1239). Beside the open pane on a phone held sideways,
+   badges with no tally ahead of them keep #s1239's layout, which goes by their whole width and ends one in an
+   ellipsis; a tally, and the badges beside it, follow the rules here. A Thinking run's state is a word that is never
+   drawn (`reasoning`), so in such a row it holds no room either. */
+.renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
+@container run-row (max-width:380px){
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-chevron{flex:0 0 11px}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-title{flex:none}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-target{flex:0 1000000 auto;min-width:0}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
+  #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
+}
+@container run-row (max-width:285px){
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
+}
+.process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) max-content minmax(0,max-content) 25px}
+.process-surface-summary:has(>.process-fail)>.process-surface-count{overflow:hidden;text-overflow:ellipsis}
 .process-fail>.fail-sum{display:none}
 @media(max-width:620px){.process-fail>.fail-words{display:none}.process-fail>.fail-sum{display:inline}}
-.process-fail{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
-/* The words are cut with an ellipsis, not the control: a control that clips clips its own 44px
-   on a phone (its `::after`), and a finger off its centre met nothing. */
-.process-fail>.fail-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* #s1267: on a phone held sideways beside the open pane the head is as narrow as an upright phone's, in a window that is
+   not, and the count was squeezed to an empty oval under the section's own. So the head's own width chooses the form
+   too, and neither is ever cut. A tally of more kinds needs more room: each width is the least that holds the
+   shortest tally of that many kinds (`data-kinds`) beside a short count of events, which gives way to a longer one. A
+   head too narrow for "1 failed" hides the events, as an upright phone does, and the narrowest says its turn alone. */
+.process-surface-headbar:has(>.process-surface-summary>.process-fail){container:process-head/inline-size}
+@container process-head (max-width:662px){.process-fail[data-kinds="5"]>.fail-words{display:none}.process-fail[data-kinds="5"]>.fail-sum{display:inline}}
+@container process-head (max-width:574px){.process-fail[data-kinds="4"]>.fail-words{display:none}.process-fail[data-kinds="4"]>.fail-sum{display:inline}}
+@container process-head (max-width:492px){.process-fail[data-kinds="3"]>.fail-words{display:none}.process-fail[data-kinds="3"]>.fail-sum{display:inline}}
+@container process-head (max-width:410px){.process-fail[data-kinds="2"]>.fail-words{display:none}.process-fail[data-kinds="2"]>.fail-sum{display:inline}}
+@container process-head (max-width:337px){
+  .process-fail>.fail-words{display:none}
+  .process-fail>.fail-sum{display:inline}
+  .process-surface-summary:has(>.process-fail)>.process-surface-count{display:none}
+}
+@container process-head (max-width:250px){
+  .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
+  .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
+}
+.process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
+/* The control clips nothing: it would clip its own 44px on a phone (its `::after`), and a finger off
+   its centre met nothing. */
 .process-fail:focus-visible,.renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){.process-fail:hover,.renderer-change>.failcount:hover,#sessionView .outline-fail:hover{background:color-mix(in srgb,var(--red) 18%,var(--bg))}}
 #sessionView .outline-fail{display:inline-flex;align-items:center;gap:3px;justify-self:end;padding:0 6px;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10px/18px var(--mono);white-space:nowrap;cursor:pointer}
@@ -1851,6 +2065,16 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView .info-popover>.session-heading>.crumb{display:block;flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:11px}
 #sessionView .info-popover>.session-heading>.status-chip{flex:none;max-width:none}
 #sessionView .info-popover>.session-heading>.session-copy-menu{left:0;right:0;width:auto;top:calc(100% + 2px)}
+/* #s1229: the state's words at the head of Info's card, where the bar draws no chip (a phone's view of 560px or less),
+   or cuts it or has only its dot (`chip-cut`, set by `fitHeading`). Not under the session's own heading (the glyphs'
+   bar), whose chip says it there. */
+.info-state{display:none}
+#sessionView .info-popover>.info-state.chip-cut:not(:empty){display:block}
+@media(max-width:560px){#sessionView .info-popover>.info-state:not(:empty){display:block}}
+#sessionView .info-popover>.session-heading~.info-state:not(:empty){display:none}
+.info-state{margin:0 0 6px;padding:4px 7px 9px;border-bottom:1px solid var(--line);color:var(--ink);font-size:12.5px;font-weight:570;line-height:1.4}
+.info-state>span{display:flex;align-items:center;gap:7px}
+.info-state>small{display:block;margin-top:2px;color:var(--sub);font-size:11.5px;font-weight:400;overflow-wrap:anywhere}
 @media(max-width:760px) and (hover:hover){.drawer-handle:hover{background:var(--hover)}}
 /* The list's rows are touch targets on a touch screen, wherever the list is drawn (#s431 stage 2,
    design/pane-layout.md): a finger needs 44px in an iPad's sidebar as in a phone's drawer, and a

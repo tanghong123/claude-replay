@@ -256,6 +256,65 @@ fn antigravity_file_tools_preserve_requested_changes() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// #s1275: the `response_id` agy 1.6.4 writes on every model step is bookkeeping. The same
+/// transcript with and without it folds to the same blocks, the same metrics (tokens, cost and
+/// per-model counts) and the same metrics events, whose ids are the usage ids the step indexes
+/// give.
+#[test]
+fn antigravity_response_id_changes_nothing_the_fold_produces() {
+    use claude_replay_core::metrics_fold;
+
+    let body = |ids: bool| {
+        let id = |value: &str| {
+            if ids {
+                format!(r#","response_id":"{value}""#)
+            } else {
+                String::new()
+            }
+        };
+        [
+            r#"{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-12-25T01:00:00Z","content":"Where am I?"}"#.to_string(),
+            format!(
+                r#"{{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-25T01:00:01Z","thinking":"Ask the shell","tool_calls":[{{"name":"run_command","args":{{"CommandLine":"pwd"}}}}],"model":"gemini-3.1-pro-high","input_tokens":700,"output_tokens":30,"cache_read_tokens":2000{}}}"#,
+                id("r0aB1cD2eF3gH4iJ5kL6mN7")
+            ),
+            r#"{"step_index":2,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-12-25T01:00:02Z","content":"Command exited with code 0.\n/workspace"}"#.to_string(),
+            format!(
+                r#"{{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-25T01:00:03Z","content":"In /workspace.","model":"gemini-3.1-pro-high","input_tokens":760,"output_tokens":8,"cache_read_tokens":2000{}}}"#,
+                id("s1bC2dE3fG4hI5jK6lM7nO8")
+            ),
+        ]
+        .join("\n")
+            + "\n"
+    };
+    let fold = |body: String| {
+        let path = tmp1(&body);
+        let batch = parse_session_as(Agent::ANTIGRAVITY, &path).unwrap();
+        let mut fold = metrics_fold(Agent::ANTIGRAVITY, &path, None).unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = fold.next_event().unwrap() {
+            events.push(event);
+        }
+        std::fs::remove_file(path).unwrap();
+        (batch.blocks(), batch.metrics, events)
+    };
+
+    let with = fold(body(true));
+    // The premise, so this cannot pass by folding nothing: both steps report priced usage, and
+    // each event is named by its step.
+    assert!(with.1.cost_usd.is_some(), "{:?}", with.1);
+    assert_eq!(with.1.input_tokens, 1460);
+    assert_eq!(
+        with.2.iter().map(|e| e.id.as_deref()).collect::<Vec<_>>(),
+        [Some("1"), Some("3")]
+    );
+    assert_eq!(
+        with,
+        fold(body(false)),
+        "response_id changes no block, token, cost or usage id"
+    );
+}
+
 /// The maintained [`SessionMeta`] (committed folded on drain + the open turn folded on top)
 /// must equal a batch `SessionMeta::build` over the whole current block stream — at **every**
 /// step of an incremental fold, including mid-open-turn, across a sub-agent spawn, and across a
@@ -1564,6 +1623,47 @@ fn a_rewritten_prefix_demotes_the_cursor_to_a_cold_fold() {
         cold,
         "the demoted fold is a full, correct cold one"
     );
+}
+
+/// #s1231: the tail names the question each call with no result puts to the person, in order, by the
+/// call's id.
+#[test]
+fn tail_pulse_names_the_question_an_open_call_asks() {
+    use claude_replay_engine::state::tail_pulse;
+    let ask = |id: &str, question: &str| {
+        format!(
+            r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"{id}","name":"AskUserQuestion","input":{{"questions":[{{"question":"{question}"}}]}}}}]}},"timestamp":"2026-08-14T10:00:05Z"}}"#
+        )
+    };
+    let result = |id: &str| {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"so"}}]}},"timestamp":"2026-08-14T10:00:09Z"}}"#
+        )
+    };
+    let earlier = r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"I read both charts."}]},"timestamp":"2026-08-14T10:00:01Z"}"#;
+    let mut lines = vec![
+        earlier.to_string(),
+        ask("toolu_1", "Which colour?"),
+        ask("toolu_2", "Which size?"),
+    ];
+    let asked = |lines: &[String]| tail_pulse(&ClaudeAdapter, &tmp1(&(lines.join("\n") + "\n")));
+    let of = |id: &str, question: &str| (id.to_string(), question.to_string());
+    let (colour, size) = (of("toolu_1", "Which colour?"), of("toolu_2", "Which size?"));
+    let p = asked(&lines);
+    assert_eq!(p.asked, [colour, size.clone()]);
+    assert_eq!(p.final_text.as_deref(), Some("I read both charts."));
+    lines.push(result("toolu_1"));
+    assert_eq!(asked(&lines).asked, std::slice::from_ref(&size));
+    lines.push(result("toolu_2"));
+    assert!(asked(&lines).asked.is_empty());
+
+    // One whose result was lost is over with its turn, by the person's next word or by the turn's end.
+    let word = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"blue"}]},"timestamp":"2026-08-14T10:01:00Z"}"#;
+    let lost = ask("toolu_1", "Which colour?");
+    let lines = [lost.clone(), word.to_string()];
+    assert!(asked(&lines).asked.is_empty());
+    let lines = [lost, earlier.to_string(), ask("toolu_2", "Which size?")];
+    assert_eq!(asked(&lines).asked, [size]);
 }
 
 /// #194: `tail_pulse` over a Claude-shaped tail through the adapter's own decoder —

@@ -1578,6 +1578,14 @@ impl Index {
         self
     }
 
+    /// Reads none of this machine's processes and takes the agents `ps` names (`pid command…` lines)
+    /// for the ones there are (#s1269), for a test of a live session's row.
+    #[cfg(test)]
+    pub(crate) fn with_processes(self, ps: &str) -> Self {
+        self.state.lock().unwrap().procs = parse_ps(ps);
+        self.without_process_probes()
+    }
+
     /// A scan's cost pass folds at most `bytes` of transcript (#s1111), for a test whose store
     /// is far smaller than the real allowance.
     #[cfg(test)]
@@ -3179,6 +3187,9 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
         };
         let by_herdr = tracker.by_herdr(sid);
         let herdr_seen = tracker.herdr_seen(sid);
+        let moved = tracker
+            .background_moved(sid)
+            .map(crate::state::rfc3339_from_epoch);
         if let Some((verdict, since)) = tracker.current(sid) {
             row["agentState"] = serde_json::to_value(verdict.state).unwrap_or(Value::Null);
             row["stateReason"] = json!(verdict.reason.as_str());
@@ -3186,6 +3197,8 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             row["stateConfidence"] =
                 serde_json::to_value(verdict.confidence).unwrap_or(Value::Null);
             row["stateSince"] = json!(since);
+            // #s1269: while it waits on its background work, when that last did something.
+            row["backgroundMovedAt"] = json!(moved);
             // #s238: herdr's own status decided it, or the monitor derived it.
             row["stateSource"] = json!(if by_herdr { "herdr" } else { "derived" });
             // #s1018: herdr reads the finished turn's pane as seen, or not yet; absent otherwise.
@@ -3230,6 +3243,7 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             row["stateDetail"] = json!("state derivation is stabilizing");
             row["stateConfidence"] = json!("inferred");
             row["stateSince"] = Value::Null;
+            row["backgroundMovedAt"] = Value::Null;
             row["stateSource"] = json!("derived");
         }
     }
@@ -4898,6 +4912,16 @@ fn last_event_ts(path: &Path, agent: Agent) -> Option<u64> {
             Activity::Nothing | Activity::Behind => None,
         },
     }
+}
+
+/// The last dated record of a transcript of `agent`'s, for whether a background wait still moves
+/// (#s1269): [`last_event_ts`], read as far back as the in-flight scan reads where its window holds
+/// no date at all. A record that ends in a long result has its date before it.
+pub(crate) fn last_record_ts(path: &Path, agent: Agent) -> Option<u64> {
+    last_event_ts(path, agent).or_else(|| match last_event_within(path, agent, 256 * 1024) {
+        Activity::At(secs) => Some(secs),
+        Activity::Nothing | Activity::Behind => None,
+    })
 }
 
 /// What one [`last_event_ts`] window says.

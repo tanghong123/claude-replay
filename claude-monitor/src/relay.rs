@@ -11,7 +11,8 @@
 //! stdout carries ONE line, its first word `delivered`, `waiting:`, `failed:` or `unknown:`,
 //! and the exit status says the same (0, 75, 1, 4; 2 for a usage error). Each delivery is kept in
 //! `<state dir>/relayed.jsonl`, written before the first byte is typed, so a repeat of an id types
-//! nothing and answers from the record.
+//! nothing and answers from the record, or, where that one never learned whether the message
+//! arrived, from the session's transcript (#s1215).
 
 use crate::control::{self, HerdrSendError, TypeHooks};
 use crate::index::{self, NamedRefusal, NamedTarget, PaneAddr, SendRefusal};
@@ -36,6 +37,13 @@ const RETRY_EVERY: Duration = Duration::from_secs(5);
 
 /// How long the transcript is read for the message after the Enter.
 const PROOF_WINDOW: Duration = Duration::from_secs(15);
+
+/// How much of a transcript's end a repeat reads for its message (#s1215): the largest here are near
+/// 700 MB, and a repeat comes soon after its first run. A message further back stays `unknown`.
+const LOOK_BACK: u64 = 256 * 1024 * 1024;
+
+/// What a repeat whose message was not found says on stderr (#s1215).
+const MAY_STAND_UNSENT: &str = "the text may still stand unsent in the session's input";
 
 /// The most stdin is read for a body: far past the limit, so an over-long body is told as one.
 const STDIN_LIMIT: u64 = 64 * 1024;
@@ -402,6 +410,15 @@ impl Key {
             id: a.id.clone(),
         }
     }
+    /// The key a ledger record stands under.
+    fn of_record(v: &Value) -> Key {
+        let text = |name: &str| v[name].as_str().unwrap_or_default().to_string();
+        Key {
+            from_box: text("fromBox"),
+            from_name: text("fromName"),
+            id: text("id"),
+        }
+    }
     fn matches(&self, v: &Value) -> bool {
         v.get("fromBox").and_then(Value::as_str) == Some(self.from_box.as_str())
             && v.get("fromName").and_then(Value::as_str) == Some(self.from_name.as_str())
@@ -456,6 +473,24 @@ impl Ledger {
             }
         }
         Ok(None)
+    }
+
+    /// Keep that `key`'s message arrived, as a repeat found it did (#s1215), and give the record that
+    /// now speaks. The last record is read again under the lock: another repeat may have kept it
+    /// already, or the first relay ended, and only a `typing` or an `unknown` is ever settled.
+    fn settle(&self, key: &Key, found: &Value) -> Result<Value, String> {
+        let mut record = found.clone();
+        let _lock = self.lock().map_err(|e| e.to_string())?;
+        if let Some(last) = self.find(key)? {
+            if !unsettled(&last) {
+                return Ok(last);
+            }
+            record = last;
+        }
+        record["status"] = json!("delivered");
+        record["updated"] = json!(crate::state::rfc3339_now());
+        self.append(&record).map_err(|e| e.to_string())?;
+        Ok(record)
     }
 
     /// Forget what is over [`REMEMBERED`] old, under the lock the caller holds. It looks at the first
@@ -568,18 +603,24 @@ impl Ledger {
         f.write_all(line.as_bytes())
     }
 
-    /// The last record of a relay, under a lock of its own, and then the trim. A trim that fails
-    /// is said on stderr and changes nothing: the old ledger still answers.
-    fn finish(&self, record: &Value) -> std::io::Result<()> {
+    /// The last record of a relay that typed, under a lock of its own, and then the trim. A repeat may have
+    /// found the message and kept `delivered` before this one ended (#s1215): that stands, no record is
+    /// written, and this gives `true`. A trim that fails is said on stderr and changes nothing: the old
+    /// ledger still answers.
+    fn finish(&self, record: &Value) -> std::io::Result<bool> {
         let _lock = self.lock()?;
-        self.append(record)?;
+        let last = self.find(&Key::of_record(record));
+        let stands = last.is_ok_and(|r| r.is_some_and(|r| r["status"] == "delivered"));
+        if !stands {
+            self.append(record)?;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         if let Err(e) = self.trim(now, TRIM_LEAST) {
             eprintln!("agent-monitor relay: the ledger could not be trimmed: {e}");
         }
-        Ok(())
+        Ok(stands)
     }
 }
 
@@ -608,6 +649,115 @@ pub fn answer_from(record: &Value) -> Outcome {
             "typed before at {at} and left in the input, not sent"
         )),
         _ => Outcome::Unknown(format!("typed before at {at}, not seen to start")),
+    }
+}
+
+/// Whether a record leaves open if its message arrived: `typing`, a relay that is typing now or was
+/// killed as it did, or `unknown`.
+fn unsettled(record: &Value) -> bool {
+    matches!(
+        record.get("status").and_then(Value::as_str),
+        Some("typing" | "unknown")
+    )
+}
+
+/// What a repeat of an id answers (#s1215), nothing typed: the record of the first, unless that one
+/// leaves open whether the message arrived. Then `arrived` looks for it in the session's transcript,
+/// with no lock held, and one found is kept as `delivered`. For one not found, stderr says where the
+/// text may be; the printed line stays the words callers know.
+fn repeat(
+    ledger: &Ledger,
+    key: &Key,
+    found: &Value,
+    arrived: impl FnOnce(&Key, &Value) -> bool,
+) -> Outcome {
+    if !unsettled(found) {
+        return answer_from(found);
+    }
+    if !arrived(key, found) {
+        eprintln!("agent-monitor relay: {MAY_STAND_UNSENT}");
+        return answer_from(found);
+    }
+    match ledger.settle(key, found) {
+        Ok(record) => answer_from(&record),
+        Err(e) => {
+            eprintln!("agent-monitor relay: the ledger could not be updated to delivered: {e}");
+            let mut record = found.clone();
+            record["status"] = json!("delivered");
+            answer_from(&record)
+        }
+    }
+}
+
+/// Whether the message of `key`, whose record is `found`, is in its session's transcript: every one
+/// the store lists under that session's id. One that is gone or can't be read shows nothing.
+fn arrived_in_store(key: &Key, found: &Value) -> bool {
+    let text = |name: &str| found.get(name).and_then(Value::as_str);
+    let (Some(sid), Some(since)) = (
+        text("sid"),
+        text("at").and_then(claude_replay_core::metrics::parse_ts),
+    ) else {
+        return false;
+    };
+    claude_replay_core::adapter(claude_replay_core::Agent::CLAUDE)
+        .store_transcripts()
+        .iter()
+        .filter(|t| t.file_stem().and_then(|s| s.to_str()) == Some(sid))
+        .any(|t| {
+            arrived_in(t, key, since, LOOK_BACK).unwrap_or_else(|e| {
+                eprintln!(
+                    "agent-monitor relay: the transcript {} could not be read: {e}",
+                    t.display()
+                );
+                false
+            })
+        })
+}
+
+/// Whether the last `look_back` bytes of `transcript` hold the message of `key` as a prompt of the
+/// session's, recorded at `since` or later (the ledger's times and the client's are one clock's; one
+/// from before the typing is not this relay's). It is read a line at a time, and only a line that
+/// holds the id is parsed. The message is the whole relay envelope with the key's id, box and name,
+/// where the fold makes it its sender's turn: a typed prompt or a queued one's pickup
+/// (`claude_relay::message_in_record`). One still in the client's queue has not arrived: the person
+/// may take it back, or the session end first. Its pickup, or its turn, is what a later repeat finds.
+fn arrived_in(transcript: &Path, key: &Key, since: i64, look_back: u64) -> std::io::Result<bool> {
+    use claude_replay_core::{claude_relay, metrics::parse_ts};
+    use std::io::{BufRead, Seek};
+    let ours = |message: Option<(String, claude_replay_core::model::Relay)>| {
+        message.is_some_and(|(from, relay)| {
+            from == key.from_name
+                && relay.from_box.as_deref() == Some(key.from_box.as_str())
+                && relay.id.as_deref() == Some(key.id.as_str())
+        })
+    };
+    let mut file = std::fs::File::open(transcript)?;
+    let start = file.metadata()?.len().saturating_sub(look_back);
+    file.seek(std::io::SeekFrom::Start(start))?;
+    let mut lines = std::io::BufReader::new(file.take(look_back));
+    let needle = id_in_transcript(&key.id);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if lines.read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        let line = String::from_utf8_lossy(&line);
+        if !line.contains(&needle) {
+            continue;
+        }
+        // The first line may be cut by the look back, and the last by a write still going on.
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let since_then = v
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_ts)
+            .is_some_and(|at| at >= since);
+        if since_then && ours(claude_relay::message_in_record(&line)) {
+            return Ok(true);
+        }
     }
 }
 
@@ -754,11 +904,16 @@ fn transport_found(addr: &PaneAddr) -> Result<(), Outcome> {
     )))
 }
 
+/// An envelope's id as the JSONL carries it, inside a JSON string.
+fn id_in_transcript(id: &str) -> String {
+    format!(" id=\\\"{id}\\\"")
+}
+
 /// Read what was appended to the transcript since `from`, for up to `window`, for the envelope's
 /// id as the JSONL carries it (`id=\"ID\"`, inside a JSON string).
 fn seen_in_transcript(transcript: &Path, from: u64, id: &str, window: Duration) -> bool {
     use std::io::Seek;
-    let needle = format!(" id=\\\"{id}\\\"");
+    let needle = id_in_transcript(id);
     let deadline = Instant::now() + window;
     loop {
         let mut appended = Vec::new();
@@ -815,17 +970,16 @@ pub fn run(args: &[String], stdin: impl Read, world: &World) -> Outcome {
     };
     let ledger = Ledger::in_state(&world.state);
     let key = Key::of(&a);
-    // A repeat types nothing and answers from the record, before any scan.
-    {
-        let _lock = match ledger.lock() {
-            Ok(lock) => lock,
-            Err(e) => return Outcome::Failed(format!("the relay ledger could not be locked: {e}")),
-        };
-        match ledger.find(&key) {
-            Ok(Some(r)) => return answer_from(&r),
-            Ok(None) => {}
-            Err(why) => return Outcome::Failed(why),
-        }
+    // A repeat types nothing and answers from the record, before any scan. The lock is let go
+    // before the transcript is read for one that record leaves open.
+    let found = match ledger.lock() {
+        Ok(_lock) => ledger.find(&key),
+        Err(e) => return Outcome::Failed(format!("the relay ledger could not be locked: {e}")),
+    };
+    match found {
+        Ok(Some(r)) => return repeat(&ledger, &key, &r, arrived_in_store),
+        Ok(None) => {}
+        Err(why) => return Outcome::Failed(why),
     }
     // A second scanner beside the monitor: Claude only, and nothing written under its root. Its
     // first scan says nothing on stderr (#s939): a relay's stderr is its reason when it fails, and
@@ -898,6 +1052,7 @@ fn attempt(
     let typed = Cell::new(false);
     let typed_at = RefCell::new(String::new());
     let answered: RefCell<Option<Outcome>> = RefCell::new(None);
+    let typed_before: RefCell<Option<Value>> = RefCell::new(None);
     let from_len = Cell::new(0u64);
     let gate = |herdr: Option<&str>| {
         let status = claude_replay_core::claude_registry::status_now(
@@ -908,7 +1063,7 @@ fn attempt(
         idle_verdict(status.as_deref(), herdr)
     };
     // The record goes in before the first byte; a relay of the same id that got here first
-    // stops this one, which then answers from its record.
+    // stops this one, which then answers as a repeat, once the ledger's lock is let go.
     let before_first_byte = || -> Result<(), String> {
         let refuse = |outcome: Outcome| {
             let line = outcome.line();
@@ -924,7 +1079,10 @@ fn attempt(
             }
         };
         match ledger.find(key) {
-            Ok(Some(r)) => return refuse(answer_from(&r)),
+            Ok(Some(r)) => {
+                *typed_before.borrow_mut() = Some(r);
+                return Err("this id was typed before".into());
+            }
             Ok(None) => {}
             Err(why) => return refuse(Outcome::Failed(why)),
         }
@@ -971,6 +1129,9 @@ fn attempt(
     if let Some(outcome) = answered.borrow_mut().take() {
         return outcome;
     }
+    if let Some(r) = typed_before.borrow_mut().take() {
+        return repeat(ledger, key, &r, arrived_in_store);
+    }
     if !typed.get() {
         return match sent {
             Ok(()) => {
@@ -989,10 +1150,14 @@ fn attempt(
         )
     });
     let at = typed_at.borrow().clone();
-    if let Err(e) = ledger.finish(&record(a, &at, status, &target, via)) {
-        eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+    match ledger.finish(&record(a, &at, status, &target, via)) {
+        Ok(true) => Outcome::Delivered(String::new()),
+        Ok(false) => outcome,
+        Err(e) => {
+            eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+            outcome
+        }
     }
-    outcome
 }
 
 /// `agent-monitor relay …`: run it, print its one line, and give its exit status. A panic is a
@@ -1710,6 +1875,201 @@ mod tests {
             "delivered: already, at 2026-12-03T10:00:01Z"
         );
         assert!(!dir.join("not-a-root").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1215: a repeat looks in the transcript only where the record leaves it open, with the
+    /// ledger's lock free, and keeps what it finds; what another relay recorded meanwhile stands.
+    #[test]
+    fn a_repeat_looks_only_for_an_open_record_and_holds_no_lock_as_it_does() {
+        let dir = scratch("open");
+        let ledger = Ledger::in_state(&dir);
+        let key = Key::of(&parse_args(&args(&[])).unwrap());
+        let record = |status: &str| {
+            json!({"fromBox": key.from_box, "fromName": key.from_name, "id": key.id, "sid": "s",
+                "at": "2026-12-03T10:00:01Z", "status": status, "updated": "2026-12-03T10:00:01Z"})
+        };
+        let said = |o: Outcome| o.line().split(':').next().unwrap().to_string();
+        let kept = || {
+            std::fs::read_to_string(dir.join("relayed.jsonl"))
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for status in ["delivered", "failed"] {
+            let o = repeat(&ledger, &key, &record(status), |_, _| {
+                panic!("{status} is settled: nothing to look for")
+            });
+            assert_eq!(said(o), status);
+        }
+        for status in ["typing", "unknown"] {
+            let _ = std::fs::remove_file(dir.join("relayed.jsonl"));
+            ledger.append(&record(status)).unwrap();
+            assert_eq!(
+                said(repeat(&ledger, &key, &record(status), |_, _| false)),
+                "unknown"
+            );
+            assert_eq!(kept().len(), 1, "nothing found, nothing kept");
+            let o = repeat(&ledger, &key, &record(status), |k, r| {
+                assert_eq!((k, r["sid"].as_str()), (&key, Some("s")));
+                let lock = std::fs::File::open(dir.join("relayed.jsonl.lock"));
+                assert!(
+                    lock.is_err() || lock.unwrap().try_lock().is_ok(),
+                    "another relay can take the ledger while this one reads"
+                );
+                true
+            });
+            assert_eq!(o.line(), "delivered: already, at 2026-12-03T10:00:01Z");
+            let all = kept();
+            assert_eq!(all.len(), 2);
+            assert_eq!(all[1]["status"], "delivered");
+            assert_ne!(all[1]["updated"], all[0]["updated"], "kept from now on");
+        }
+        // Another relay settled it while this one read.
+        for status in ["delivered", "failed"] {
+            let _ = std::fs::remove_file(dir.join("relayed.jsonl"));
+            ledger.append(&record("typing")).unwrap();
+            let o = repeat(&ledger, &key, &record("typing"), |_, _| {
+                ledger.finish(&record(status)).unwrap();
+                true
+            });
+            assert_eq!(said(o), status);
+            assert_eq!(kept().len(), 2, "its record is the last");
+        }
+        // Found, and the ledger can't keep it: it did arrive.
+        std::fs::remove_file(dir.join("relayed.jsonl")).unwrap();
+        std::fs::create_dir(dir.join("relayed.jsonl")).unwrap();
+        assert_eq!(
+            said(repeat(&ledger, &key, &record("typing"), |_, _| true)),
+            "delivered"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1215: a trim (#s1203) before the repeat, while it reads the transcript or after it kept what it
+    /// found changes nothing: it finds the open record, settles it, and the next one finds that. One old
+    /// enough to be forgotten, and dropped as the repeat reads, is kept again, whole.
+    #[test]
+    fn a_repeat_finds_its_record_whenever_a_trim_ran() {
+        let dir = scratch("open-trim");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let key = Key::of(&parse_args(&args(&[])).unwrap());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let at = crate::state::rfc3339_from_epoch(now);
+        let open = json!({"fromBox": key.from_box, "fromName": key.from_name, "id": key.id,
+            "sid": "s", "at": at, "status": "typing", "updated": at});
+        let old: String = (0..NEWEST_KEPT + TRIM_LEAST)
+            .map(|k| {
+                let r = json!({"fromBox": "hong", "fromName": "Aries", "id": format!("o{k}"),
+                    "status": "delivered", "updated": "2020-01-01T00:00:00Z"});
+                format!("{r}\n")
+            })
+            .collect();
+        for when in ["before", "as it reads", "after"] {
+            std::fs::write(&path, format!("{old}{open}\n")).unwrap();
+            let trim = |now_is: &str| {
+                if when == now_is {
+                    assert!(ledger.trim(now, TRIM_LEAST).unwrap(), "{when}: it ran");
+                }
+            };
+            trim("before");
+            let found = ledger.find(&key).unwrap().expect(when);
+            let said = repeat(&ledger, &key, &found, |_, _| {
+                trim("as it reads");
+                true
+            });
+            let already = format!("delivered: already, at {at}");
+            assert_eq!(said.line(), already, "{when}");
+            trim("after");
+            let kept = ledger.find(&key).unwrap().expect(when);
+            let next = repeat(&ledger, &key, &kept, |_, _| panic!("{when}: settled"));
+            assert_eq!(next.line(), already, "{when}");
+        }
+        let long_ago = "2020-01-01T00:00:00Z";
+        let mut oldest = open;
+        oldest["at"] = json!(long_ago);
+        oldest["updated"] = json!(long_ago);
+        std::fs::write(&path, format!("{oldest}\n{old}")).unwrap();
+        let said = repeat(&ledger, &key, &oldest, |_, _| {
+            assert!(ledger.trim(now, TRIM_LEAST).unwrap());
+            assert!(ledger.find(&key).unwrap().is_none(), "the trim took it");
+            true
+        });
+        let already = format!("delivered: already, at {long_ago}");
+        assert_eq!(said.line(), already);
+        let kept = ledger.find(&key).unwrap().expect("kept again");
+        assert_eq!(kept["sid"], "s");
+        let next = repeat(&ledger, &key, &kept, |_, _| panic!("settled"));
+        assert_eq!(next.line(), already);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1215: a relay's last record goes in after any other, but for a `delivered` of its own key,
+    /// which stands. A ledger that can't be read takes it too, as before.
+    #[test]
+    fn a_relays_last_record_lets_a_delivered_one_stand() {
+        let dir = scratch("finish");
+        let ledger = Ledger::in_state(&dir);
+        let path = dir.join("relayed.jsonl");
+        let record = |name: &str, status: &str| {
+            json!({"fromBox": "hong-devserver", "fromName": name, "id": "A1835.n3",
+                "at": "2026-12-03T10:00:01Z", "status": status})
+        };
+        for (before, stands) in [
+            (record("Aries", "typing").to_string(), false),
+            (record("Aries", "unknown").to_string(), false),
+            (record("Aries", "failed").to_string(), false),
+            (record("hd-steward", "delivered").to_string(), false),
+            ("{\"id\":\"A1835.n3\",\"status\":\"deliv".to_string(), false),
+            (record("Aries", "delivered").to_string(), true),
+        ] {
+            for status in ["delivered", "unknown", "failed"] {
+                std::fs::write(&path, format!("{before}\n")).unwrap();
+                let mine = record("Aries", status);
+                assert_eq!(
+                    ledger.finish(&mine).unwrap(),
+                    stands,
+                    "{status} on {before}"
+                );
+                let after = if stands {
+                    format!("{before}\n")
+                } else {
+                    format!("{before}\n{mine}\n")
+                };
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1215: no more of a transcript is read than the look back, and only what was recorded in the
+    /// second of the typing or later counts.
+    #[test]
+    fn a_message_is_looked_for_in_the_look_back_and_since_the_typing() {
+        let dir = scratch("back");
+        let path = dir.join("t.jsonl");
+        let a = parse_args(&args(&[])).unwrap();
+        let key = Key::of(&a);
+        let since = 1_797_940_800; // 2026-12-22T12:00:00Z
+        let turn = json!({"type": "user", "timestamp": "2026-12-22T12:00:00.250Z",
+            "message": {"role": "user", "content": envelope(&a, "herdr", "hello")}});
+        // The turn is the last line; a look back one byte short of it reads it cut.
+        std::fs::write(&path, format!("{{}}\n{turn}\n")).unwrap();
+        let whole = turn.to_string().len() as u64 + 1;
+        assert!(arrived_in(&path, &key, since, LOOK_BACK).unwrap());
+        assert!(arrived_in(&path, &key, since, whole).unwrap());
+        assert!(!arrived_in(&path, &key, since, whole - 1).unwrap());
+        // The second it was typed in counts, the one before does not.
+        assert!(!arrived_in(&path, &key, since + 1, whole).unwrap());
+        assert!(
+            arrived_in(&dir, &key, since, whole).is_err(),
+            "a folder can't be read"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

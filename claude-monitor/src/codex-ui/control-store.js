@@ -39,11 +39,11 @@ export function blockReason(row) {
 /** What the host's confirm is titled: a grant lets the monitor type into a live pane. */
 const GRANT_TITLE = "Allow typing into this pane?";
 
-// #s236 (Hong: the box said too much, and "writes to live tmux" for a herdr pane): ONE line says
+// #s236 (the owner: the box said too much, and "writes to live tmux" for a herdr pane): ONE line says
 // where a message goes — a live pane by its host's own name, or a resume of an idle session.
 function composeTargetLine(row, mode) {
   if (mode !== "tmux") return "Resumes this session";
-  // #s297 (Hong: "just show herdr is enough"): herdr's pane id is detail the box does not need.
+  // #s297 (the owner: "just show herdr is enough"): herdr's pane id is detail the box does not need.
   if (row?.term === "herdr") return "Types into herdr";
   return row?.target ? `Types into tmux pane ${row.target}` : "Types into its tmux pane";
 }
@@ -377,7 +377,7 @@ export class ControlStore {
       if (submittedMatches) owner?.accepted();
       // #s237: the images sent leave the strip; any added while the send was out stay.
       if (images.length) for (const item of images) this.removeImage(target, item.id);
-      // #s236 (Hong): the box stays open after a send, its field emptied for the next message;
+      // #s236 (the owner): the box stays open after a send, its field emptied for the next message;
       // only ✕ closes it. The field's height follows its (now empty) text, as typing would. A
       // reader who moved to another session while the send was out gets the box closed, as
       // before: left open it would still write to the session they left, under the new one.

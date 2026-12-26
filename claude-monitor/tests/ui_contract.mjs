@@ -398,7 +398,7 @@ let droppedAttention = "";
     assert.ok(kinds.drawer >= 20 && kinds.phone >= 6 && kinds.listed >= 3 && kinds.dropped >= 4, `the app's rules the order decides: ${JSON.stringify(kinds)}`);
     for (const { kind, sel } of derived.report.appArranged) {
       if (kind === "dropped") continue;
-      assert.ok(sel.includes(kind === "drawer" ? ".app-drawer" : kind === "listed" ? ":not(.app-drawer)" : "#sessionView.pl-phone"), `${kind}: ${sel}`);
+      assert.ok(sel.includes(kind === "drawer" ? ".app-drawer" : kind === "listed" ? ":not(.app-drawer)" : ":root.view-phone"), `${kind}: ${sel}`);
       if (/\.(?:drawer-handle|drawer-scrim|sidebar-mini|side-head|tree-row)(?![\w-])/.test(sel)) assert.equal(kind, "drawer", `the list's parts are the drawer's: ${sel}`);
       if (/\.toast(?![\w-])|#taskPopover/.test(sel)) assert.equal(kind, "phone", `the view's parts are the phone reader's: ${sel}`);
     }
@@ -408,7 +408,8 @@ let droppedAttention = "";
     assert.throws(() => styles.appGate(".mystery-part", "phone"), /DRAWER_PART or PHONE_VIEW_PART/, "a rule under the phone's query that neither table names stops the build");
     assert.equal(styles.appGate(".drawer-handle", "phone").written, ":where(#app.app-drawer) .drawer-handle", "the drawer's gate weighs nothing");
     assert.equal(styles.appGate("#app>.sidebar", "phone").written, "#app:where(.app-drawer)>.sidebar", "…on the app's element too");
-    assert.equal(styles.appGate(".toast", "phone").written, ":where(:root:has(#sessionView.pl-phone)) .toast", "and the phone reader's");
+    assert.equal(styles.appGate(".toast", "phone").written, ":where(:root.view-phone) .toast", "and the phone reader's");
+    assert.match(appSource, /classList\.toggle\("view-phone", saysPhone\(viewRoot\.element\(\)\)\)/, "which the app copies from the view's own class (#s1245)");
     assert.match(appSource, /^addEventListener\("resize", \(\) => arrangeList\(\)\);$/m, "the app arranges its list as the window changes");
     assert.match(appSource, /^  new ResizeObserver\(\(\) => \{\n    const width = page\.html\(\)\.clientWidth;\n    if \(width === rootWidth\) return;\n    rootWidth = width;\n    arrangeList\(\);\n  \}\)\.observe\(page\.html\(\)\);$/m, "…and as the root's width changes with no resize to say so, as Safari's page zoom does (#s593)");
     assert.match(appSource, /paneLayout: \(name, on\) => \{ app\.classList\.toggle\(name, on\); if \(name === "preview-off"\) arrangeList\(\{ remeasure: false \}\); \},/, "as the pane opens or shuts, before the view decides");
@@ -2151,7 +2152,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(appSource, /^  const top = Math\.min\(Math\.max\(scroller\.scrollTop, 0\), Math\.max\(room, 0\)\), seen = navSeen\.get\(scroller\);$/m, "#s701: iOS's bounce past either end reads as the end");
   assert.match(appSource, /^    if \(open\) navAway\(false\);$/m, "#s701: the rows come back as the drawer opens");
   assert.equal((appSource.match(/^    if \(open\) navAway\(false\);$/gm) || []).length, 2, "#s701: …and as a wide phone's column is shown again");
-  const navBlock = appSource.slice(appSource.indexOf("// #s701 (Hong"), appSource.indexOf("}).observe(listSheet, { attributes: true, attributeFilter: [\"hidden\"] });", appSource.indexOf("// #s701 (Hong")));
+  const navBlock = appSource.slice(appSource.indexOf("// #s701 (the owner"), appSource.indexOf("}).observe(listSheet, { attributes: true, attributeFilter: [\"hidden\"] });", appSource.indexOf("// #s701 (the owner")));
   assert.ok(navBlock.includes("function navAway(away, instant = false)") && navBlock.includes("const SHEET_ROOM = 240;"), "#s701: the quick return's block is found, the filter's sheet's part with it");
   assert.match(appSource, /^  if \(listSheet && !listSheet\.hidden\) return;\n  if \(scroller\.scrollTop <= 0\) return navAway\(false\);$/m, "#s705: while the filter's sheet is open the rows stay as they are, at the list's top too");
   assert.match(appSource, /^  navAway\(true, true\);$/m, "#s705: where the room below its row is short, the rows step aside at once as the sheet opens");
@@ -5441,6 +5442,43 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       top = 8501;
       assert.equal(jump.readTop(), 5000, "an instant write inside the window keeps the offset from before the clamp an echo, read as the latest write (#s1020)");
     }
+    // #s1244: a search's marks at the session's end left the page a line shorter for one layout, and the
+    // browser clamped the offset onto that end (an iPhone, 6495 to 6477 of a page 7158 tall before and
+    // after). The offset is put back by `place`, so no further than the end it can reach, and the write
+    // is the engine's own: neither its event nor one that reports the clamp again is the reader's.
+    {
+      let top = 0, height = 7158;
+      const H = 663, writes = [];
+      const frame = {
+        scrollTop: () => top, scrollHeight: () => height, clientHeight: () => H, viewportTop: () => 0,
+        scrollTo: y => { writes.push(y); top = y; }, // as iOS took a write past the end: kept as asked
+      };
+      const at = (now, fields = {}) => {
+        top = now; writes.length = 0;
+        return Object.assign(engineAt(), { frame, lastWrite: null, padDebt: 0, count: 2, prefix: [0, 4000, 7138], contentTop: () => 20 }, fields);
+      };
+      const vw = at(6477);
+      vw.keepOffset(6495);
+      assert.deepEqual(writes, [6495], "an offset the marks moved up is written back where it was (#s1244)");
+      assert.ok(vw.ownScroll(6495) && vw.clampEcho(6477) && !vw.clampEcho(6480), "…and its event is the engine's own, as is one more report of the clamp (#s1244)");
+      top = 6477;
+      vw.keepOffset(6495);
+      assert.deepEqual(writes, [6495, 6495], "…and again for a letter typed inside the echo window, where the clamp is no echo (#s1244)");
+      const quiet = (what, now, fields) => { const e = at(now, fields); e.keepOffset(6495); assert.deepEqual(writes, [], `nothing is written ${what} (#s1244)`); };
+      quiet("where nothing moved", 6495);
+      quiet("where the offset went down", 6600);
+      quiet("under a finger", 6477, { dragging: true });
+      quiet("in a glide", 6477, { glides: true, touchGlide: true });
+      quiet("while a smooth write travels", 6477, { wrote: { from: 6000, to: 6495, last: 6477 } });
+      quiet("inside a transaction", 6477, { transacting: true });
+      quiet("in a hidden box", 6477, { frame: { ...frame, laidOut: () => false } });
+      quiet("on an empty page", 6477, { count: 0 });
+      height = 7140;
+      quiet("where the page is really shorter and the offset is at its end", 6477);
+      height = 7150;
+      at(6477).keepOffset(6495);
+      assert.deepEqual(writes, [6487], "a page a little shorter is written to its end, never past it (#s767, #s1244)");
+    }
     assert.match(engine, /this\.ownOffset\(startTop, startTop - moved\);/, "the transaction gives the offset from before the clamp, where P was read (#s1013)");
     assert.match(engine, /return this\.echoOf\(top\) \|\| this\.clampEcho\(top\) \? this\.wrote : top;/, "…and a transaction that reads during the echo takes the clamp (#s1013)");
   }
@@ -6047,7 +6085,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(badge, /^<span class="renderer-change"><span class="add">\+158<\/span><span class="del">−0<\/span><\/span>$/);
   assert.equal(changeBadgeHtml([]), "", "no change, no badge");
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
-  assert.equal((comp.match(/\$\{targetHtml\}\$\{openFilesHtml\(view\)\}\$\{changeBadgeHtml\(view\.change\)\}/g) || []).length, 2, "both heads carry the badge, after the target (and a send's Open all, #s222)");
+  assert.equal((comp.match(/\$\{targetHtml\}\$\{openAll\}\$\{badges\}/g) || []).length, 2, "both heads carry the badge, after the target (and a send's Open all, #s222)");
   assert.match(comp, /const hidden = Math\.max\(0, groups\.length - visibleLimit\);/, "the cap counts every event again");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer>\.renderer-head:has\(>\.renderer-change\)\{grid-template-columns:11px var\(--title-col,max-content\) minmax\(0,max-content\) max-content minmax\(max-content,1fr\)\}/, "the badge has a column of its own, and the state keeps its width beside it (#s381)");
@@ -6056,7 +6094,63 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(css, /\.renderer\[data-title="long"\]>\.renderer-head\{--title-col:minmax\(110px,max-content\)\}/, "a long title's does");
   // #s1191: and its target in full has a row of its own, not what the title leaves.
   assert.match(css, /\.renderer\[data-title="long"\]\[data-target="full"\]>\.renderer-head>\.renderer-target\{grid-row:2;grid-column:2\/-1\}/, "a long title's full target has its own row");
+  // #s1228: so has a background command's description, whose row's name the engine gives (`TaskDelivery::NAME`).
+  const named = readFileSync(new URL("../../claude-replay-engine/src/model.rs", import.meta.url), "utf8").match(/impl TaskDelivery \{[^}]*?NAME: &'static str = "([^"]+)"/)?.[1];
+  assert.ok(named && css.includes(`[data-tool-name="${named}"]>.renderer[data-target="full"]>.renderer-head>.renderer-target,`), "a background command's full description has its own row, by the name the engine gives it");
   console.log("#s23 change badge cases passed");
+}
+
+// ── #s1239: a send's head has Open all or a wait note, never both; and which rules restyle a page ──
+{
+  const send = files => viewRecord({ t: "block", id: "s1", kind: "tool", tool: "SendUserFile", fold: true, open: 0, head: { name: "SendUserFile", target: "a.html +1", files, chips: [{ x: "2 files" }, { c: "wait", x: "waited 12s" }] }, body: [{ p: "text", text: "sent" }] });
+  const file = path => ({ path, sig: "s", fsig: "f" });
+  const draw = view => {
+    const saved = globalThis.document;
+    globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(html) { root.html = html; }, content: { firstElementChild: root } }; } };
+    const state = { processFolds: new Map([["process:s1", false]]), processExpanded: new Set(), processBulk: new Map(), processChosen: new Set(), folds: new Map(), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(), noLinks: true };
+    try { return renderUnit({ type: "process", key: "process:s1", turn: 1, from: 1, to: 1, owed: 0, views: [{ index: 1, view }] }, state).html; }
+    finally { globalThis.document = saved; }
+  };
+  const both = draw(send([file("/r/a.html"), file("/r/b.html")])), one = draw(send([file("/r/a.html")]));
+  assert.match(both, /class="renderer-open-all"/, "two files have Open all");
+  assert.doesNotMatch(both, /class="(?:wait|renderer-change)"/, "and no note beside it, which has no column there");
+  assert.match(both, /<span class="renderer-state" title="[^"]* · waited 12s">/, "the state's hover says it");
+  assert.match(one, /<span class="renderer-change"><span class="wait"><span>waited 12s<\/span><\/span><\/span>/, "one file keeps its note");
+  assert.match(one, /<span class="renderer-state" title="[^"·]*">/, "and its state's hover is as it was");
+  // A `:has()` before a last part that names no class, id or attribute: any text that changes then restyles every
+  // element of that tag, whatever the page holds (the search box's placeholder, #s731, then a badge's span, #s1239).
+  // `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it, in a real Chrome.
+  const cut = (text, at) => { const out = [""]; let depth = 0; for (const ch of text) { if ("([".includes(ch)) depth++; if (")]".includes(ch)) depth--; if (!depth && at.includes(ch)) out.push(""); else out[out.length - 1] += ch; } return out.filter(part => part.trim()); };
+  // A part's own text, and each `:name(…)` in it with what its brackets hold.
+  const read = part => { const calls = []; let text = "", depth = 0, from = 0; for (let i = 0; i < part.length; i++) { if (part[i] === "(") { if (!depth++) from = i + 1; } else if (part[i] === ")") { if (!--depth) { const name = text.match(/:([\w-]*)$/)?.[1]; if (name) { text = text.slice(0, -name.length - 1); calls.push([name, part.slice(from, i)]); } } } else if (!depth) text += part[i]; } return { text, calls }; };
+  const early = parts => parts.slice(0, -1).some(part => part.includes(":has("));
+  // A name of the part's own, outside any brackets, is enough to be fast (#s1243). With none, a tag of its own is slow
+  // whatever its `:is()` or `:where()` names, and each of those is slow where one alternative is, on its own; a `:has()`
+  // may stand before the last part of an alternative. What `:not()` and `:has()` hold names nothing.
+  const restyles = (last, after) => {
+    const { text, calls } = read(last), either = calls.filter(([name]) => name === "is" || name === "where");
+    if (/[.#[]/.test(text)) return false;
+    const tag = text.replace(/::?[\w-]+/g, "").trim() !== "";
+    if (after && (tag || !either.length)) return true;
+    return either.some(([, inside]) => cut(inside, ",").some(one => { const parts = cut(one.trim(), " >+~"); return restyles(parts.at(-1), after || early(parts)); }));
+  };
+  const slow = css => css.replace(/\/\*[\s\S]*?\*\//g, "").split(/[{}]/).filter(text => text.includes(":has(") && !text.trim().startsWith("@")).flatMap(text => cut(text, ",")).filter(selector => {
+    const parts = cut(selector.trim(), " >+~");
+    return restyles(parts.at(-1), early(parts));
+  });
+  assert.deepEqual(slow(".a:has(.b) input::placeholder{x:y}.a:has(>.b)>.c>span:not(.d,.e){x:y}.a:has(.b)>.c{x:y}.a>span:has(.b){x:y}"), [".a:has(.b) input::placeholder", ".a:has(>.b)>.c>span:not(.d,.e)"], "the check sees both shapes that were slow, and no other");
+  // #s1243: more spellings of the second, each measured as slow in the page by the case above, and four that were fast.
+  const spelt = [".a:has(.b)>.c>span:not(:is(.d,.e))", ".a:has(.b)>.c>:is(.d,span)", ".a:has(.b)>.c>:where(span,.d)", ":is(.a:has(.b)>.c>span,.d)", ".a:has(.b)>.c>span:is(.d,.e)", ".a:has(.b)>.c>:is(span,b):is(.d,.e)"];
+  assert.deepEqual(slow(spelt.map(selector => selector + "{x:y}").join("")), spelt, "in each of the brackets it was measured in");
+  assert.deepEqual(slow([".a:has(.b)>.c>:is(.d,.e)", ".a:has(.b)>.c>:is(span,b).d", ":is(.a:has(.b)>.c>.d,span)", ".a>:is(span:has(.b),b)", "@supports selector(:has(a))"].map(selector => selector + "{x:y}").join("")), [], "and not the ones that were fast, nor an at-rule");
+  assert.deepEqual(slow(productionCss), [], "production.css, as it is written, has none of this shape");
+  // The generator writes conditions of its own: a `:has()` before a phone's rule for every button of the page was one
+  // (#s1245), and shared-Codex mode's sheet had 28 of the shape while nothing read it (#s1250). So every sheet of ours is
+  // read as it is served, a new one too. mdrev's is a release of its own, and is not.
+  const sheets = ["codex-ui", "codex-workspace"].flatMap(folder => readdirSync(new URL(`../src/${folder}/`, import.meta.url)).filter(name => name.endsWith(".css")).map(name => `${folder}/${name}`));
+  for (const name of ["codex-ui/app-shell.css", "codex-ui/session-view.css", "codex-ui/session-list.css", "codex-ui/detached.css", "codex-ui/native-entry.css", "codex-workspace/monitor.css"]) assert.ok(sheets.includes(name), `${name} is read`);
+  for (const name of sheets) assert.deepEqual(slow(readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")), [], `${name} has none`);
+  console.log("#s1239 send head and slow rule cases passed");
 }
 
 // ── #s381: a Bash call that ran outside the sandbox wears its mark in the badge column ──────────
@@ -6102,12 +6196,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const done = tool("b4", [{ x: "exit 0" }]);
   assert.deepEqual([blocked.word, declined.word, failed.word, done.word], ["blocked", "declined", "failed", ""], "a failure carries its own word, a call that ran well none");
   assert.equal(blocked.pill, "1 lines · blocked", "the pill says what it always said");
-  assert.equal(statePillHtml(blocked.pill, blocked.word), '<span class="renderer-state-more">1 lines · </span>blocked', "the word stands apart from the chips before it");
-  assert.equal(statePillHtml(declined.pill, declined.word), 'declined<span class="renderer-state-more"> · 42ms</span>', "…and after it");
+  assert.equal(statePillHtml(blocked.pill, blocked.word), '<span class="renderer-state-fit"><span class="renderer-state-more">1 lines · </span><span class="renderer-state-word">blocked</span></span>', "the word stands apart from the chips before it, which give way to it (#s1235)");
+  assert.equal(statePillHtml(declined.pill, declined.word), '<span class="renderer-state-fit"><span class="renderer-state-word">declined <span class="renderer-state-more">· 42ms</span></span></span>', "…and after it");
+  assert.equal(statePillHtml("3 lines · failed · exit 1 · 2s", "failed"), '<span class="renderer-state-fit"><span class="renderer-state-more">3 lines · </span><span class="renderer-state-word">failed <span class="renderer-state-more">· exit 1</span> <span class="renderer-state-more">· 2s</span></span></span>', "…each of those apart, so it is dropped whole");
   assert.equal(statePillHtml("blocked", "blocked"), "blocked", "a word alone needs nothing apart");
   assert.equal(statePillHtml(done.pill, done.word), "exit 0", "a pill with no word is its text");
   assert.equal(statePillHtml("a<b", ""), "a&lt;b", "escaped as ever");
-  for (const pill of [blocked.pill, declined.pill, failed.pill]) {
+  for (const pill of [blocked.pill, declined.pill, failed.pill, "3 lines · failed · exit 1 · 2s"]) {
     const word = pill === blocked.pill ? "blocked" : pill === declined.pill ? "declined" : "failed";
     assert.equal(statePillHtml(pill, word).replace(/<[^>]+>/g, ""), pill, `the pill's text is unchanged: ${pill}`);
   }
@@ -7422,7 +7517,133 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   assert.match(unmount[0], /ordinaryControls\.destroy\(\);\n    attachmentViewer\.destroy\(\);/, "the unmount ends the compose box and the downloads");
   const card = readFileSync(new URL("../../claude-monitor/src/codex-ui/dialog-card.js", import.meta.url), "utf8");
-  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row !== row\) return;/, "the dialog card's read is fenced");
+  assert.match(card, /if \(this\.ended \|\| load !== this\.loads \|\| this\.row\?\.id !== row\.id\) return;/, "the dialog card's read is fenced");
+  {
+    // By the row's id (#s1234): a list of several machines makes a new object for the same row with
+    // every answer, and a read out across one still counts; one for a session left behind does not.
+    const { DialogCard } = await import("../src/codex-ui/dialog-card.js");
+    const realFetch = globalThis.fetch, realDocument = globalThis.document;
+    const drawn = async next => {
+      let go;
+      const gate = new Promise(done => { go = done; }), shown = [];
+      globalThis.fetch = async url => { await gate; return new Response(JSON.stringify({ ok: true, open: true, dialog: { fingerprint: String(url).split("target=")[1], choices: [] } })); };
+      const card = Object.assign(Object.create(DialogCard.prototype), { key: "", news: "", says: null, row: null, dialog: null, loads: 0, out: 0, unread: 0, show() {}, render(d) { shown.push(d.fingerprint); } });
+      const row = { id: "s1", dialog: "question", stateSince: "1", activityTs: 1 };
+      card.sync(row); card.sync({ ...row, ...next });
+      go();
+      await new Promise(done => setTimeout(done, 20));
+      return shown;
+    };
+    try {
+      globalThis.document = { createElement: () => ({}) };
+      assert.deepEqual(await drawn({}), ["s1"], "a new object for the same row keeps the read that is out");
+      assert.deepEqual(await drawn({ id: "s2" }), ["s2"], "another session's row takes its own read alone");
+
+      // The whole card over a stand-in for the page: `poll(reply, row)` is one poll whose read, if
+      // it makes one, answers `reply`; `held` keeps its answer until `go()`.
+      class Node0 {
+        constructor() { this.children = []; this.dataset = {}; this.own = ""; this.classList = { add() {}, remove() {} }; }
+        set textContent(t) { this.own = t; }
+        get textContent() { return [this.own, ...this.children.map(c => c.textContent)].filter(Boolean).join(" "); }
+        get firstChild() { return this.children[0]; }
+        setAttribute() {}
+        append(...c) { this.children.push(...c); }
+        replaceChildren(...c) { this.children = c; }
+        dispatchEvent() {}
+        querySelectorAll() { return []; }
+      }
+      globalThis.document = { createElement: () => new Node0() };
+      const settle = () => new Promise(done => setTimeout(done, 5));
+      const world = () => {
+        const w = { reads: 0, go: null, card: new DialogCard({ toast() {}, refreshIndex() {}, askGrant() {}, writeHere() {} }) };
+        const row = { id: "s1", dialog: "question", stateSince: "1", stateDetail: "", activityTs: 1 };
+        w.poll = async (reply, change = {}, held = false) => {
+          globalThis.fetch = async () => { w.reads++; if (held) await new Promise(done => { w.go = done; }); return new Response(JSON.stringify(reply)); };
+          w.card.sync(Object.assign(row, change));
+          await settle();
+          return w.card.box.hidden ? "hidden" : w.card.box.textContent;
+        };
+        return w;
+      };
+      const asks = n => ({ ok: true, open: true, dialog: { kind: "question", fingerprint: `q${n}`, text: `Question ${n}?`, choices: [] } });
+      const unread = { ok: true, open: true, dialog: null }, failed = { ok: false, code: "held", error: "the pane could not be read" };
+      const CANNOT = "Claude is waiting on something the monitor cannot read here: answer it in the session.", READING = "Reading the session's dialog…";
+      {
+        const w = world();
+        await w.poll(asks(1));
+        const drawnOnce = w.card.box.firstChild;
+        assert.equal(await w.poll(unread, { activityTs: 2 }), "Claude asks Question 1?", "a read that could not make the pane out leaves the question");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?", "and the next poll reads once more, nothing written since");
+        assert.ok(w.reads === 3 && w.card.box.firstChild === drawnOnce, "to find it as it was: the same card, a person's ticks in it");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?");
+        assert.equal(w.reads, 3, "a read that got it is the last until there is news");
+        await w.poll(unread, { activityTs: 3 });
+        assert.equal(await w.poll(unread), CANNOT, "the second in a row says so");
+        assert.equal(await w.poll(unread), CANNOT);
+        assert.equal(await w.poll(asks(2)), "Claude asks Question 2?", "and the question is shown once it can be read, nothing written since");
+        assert.equal(await w.poll(unread, { activityTs: 4 }), "Claude asks Question 2?", "two in a row are counted afresh after it");
+      }
+      {
+        const w = world();
+        assert.equal(await w.poll(failed), "the pane could not be read", "a first read that failed says why");
+        assert.equal(await w.poll(asks(1)), "Claude asks Question 1?", "and is made again at the next poll");
+      }
+      {
+        // A session that writes before every poll, its reads slower than the polls.
+        const w = world();
+        assert.equal(await w.poll(asks(1), {}, true), READING);
+        for (let at = 2; at < 6; at++) await w.poll(asks(2), { activityTs: at });
+        assert.equal(w.reads, 1, "one read at a time");
+        w.go(); await settle();
+        assert.equal(w.card.box.textContent, "Claude asks Question 1?", "which lands, however often the session wrote meanwhile");
+        assert.equal(await w.poll(asks(2)), "Claude asks Question 2?", "and the news that came with it out is read for next");
+        // A read that never comes back is given up.
+        const realNow = Date.now;
+        try {
+          await w.poll(asks(3), { activityTs: 7 }, true);
+          Date.now = () => realNow() + 60000;
+          assert.equal(await w.poll(asks(4), { activityTs: 8 }), "Claude asks Question 4?", "a read that hangs is not waited for");
+        } finally { Date.now = realNow; }
+        // Nor in a session that writes nothing meanwhile, as most that wait on a question.
+        const quiet = world();
+        try {
+          assert.equal(await quiet.poll(asks(1), {}, true), READING);
+          assert.equal(await quiet.poll(asks(1)), READING);
+          assert.equal(quiet.reads, 1, "waited for while it may still come");
+          Date.now = () => realNow() + 60000;
+          assert.equal(await quiet.poll(asks(1)), "Claude asks Question 1?", "then given up with no news");
+        } finally { Date.now = realNow; }
+      }
+      {
+        // A read that is out as the box closes opens nothing.
+        const w = world();
+        await w.poll(asks(1), {}, true);
+        w.card.sync(null); w.go(); await settle();
+        assert.ok(w.card.box.hidden && !w.card.box.firstChild, "a read back after the box has closed draws nothing");
+      }
+      {
+        // A new wait whose first read hangs and whose next fails says so, whatever the wait before it showed.
+        const w = world(), realNow = Date.now;
+        await w.poll(asks(1));
+        try {
+          assert.equal(await w.poll(asks(1), { stateSince: "2" }, true), READING);
+          Date.now = () => realNow() + 60000;
+          assert.equal(await w.poll(failed, { activityTs: 2 }), "the pane could not be read", "never the wait being read for ever");
+        } finally { Date.now = realNow; }
+      }
+      {
+        // An answer refused for want of the grant: once it is there, the same dialog is shown again.
+        const w = world();
+        await w.poll(asks(1));
+        await (globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, code: "no-consent" })), w.card.answer({ choice: 1 }));
+        assert.match(w.card.box.textContent, /allow this monitor to type/);
+        assert.equal(await w.poll(asks(1), { activityTs: 2 }), "Claude asks Question 1?", "the grant given elsewhere, the dialog is back");
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realDocument === undefined) delete globalThis.document; else globalThis.document = realDocument;
+    }
+  }
   assert.match(card, /setTimeout\(\(\) => \{ if \(this\.ended\) return;/, "and its read again after an answer");
   assert.match(body, /const current = \(\) => !unmounted && \(q\.lc \? remoteSearch : remoteFilter\) === mine;/, "a server search's answer settles in no unmounted view");
   assert.match(body, /if \(unmounted \|\| taskFind !== mine \|\| recordState\.session !== session\) return;/, "nor does a task's");
@@ -7903,6 +8124,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   finally { globalThis.document = saved; }
   assert.match(html, /<section class="process-surface process-failed closed"/, "a folded section");
   assert.match(html, /<span class="process-surface-preview">[^<]*<\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count">/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
+  const counted = html;
   const quiet = { ...unit, views: [{ index: 5, view: clean }] };
   globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
   try { html = renderUnit(quiet, state).html; }
@@ -7917,8 +8139,20 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
-  assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) minmax\(0,max-content\) auto 25px\}/, "the section's count has a column of its own, which gives way before the head's last control");
+  assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) max-content minmax\(0,max-content\) 25px\}/, "the section's count of failed calls has a column of its own, whole; the count of events gives way (#s1267)");
   assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
+
+  // #s1267: beside the open pane on a phone held sideways the head is narrow in a window that is not, so the head's own
+  // width chooses the form too, by how many kinds the words name; the narrowest head hides its count of events with them.
+  assert.match(counted, /<button class="process-fail"[^>]* data-kinds="2"><span class="fail-words">3 failed · 1 declined<\/span>/, "the count says how many kinds it names");
+  assert.doesNotMatch(badge, /data-kinds/, "a run's count has one form, so it says none");
+  assert.match(css, /\.process-surface-headbar:has\(>\.process-surface-summary>\.process-fail\)\{container:process-head\/inline-size\}/, "the head is what is asked for its width");
+  const asked = [...css.matchAll(/@container process-head \(max-width:(\d+)px\)\{\.process-fail\[data-kinds="(\d)"\]>\.fail-words\{display:none\}\.process-fail\[data-kinds="\2"\]>\.fail-sum\{display:inline\}\}/g)].map(m => [Number(m[2]), Number(m[1])]);
+  assert.deepEqual(asked.map(([kinds]) => kinds), [5, 4, 3, 2], "one width for each number of kinds past the first");
+  assert.ok(asked.every(([, px], i) => !i || px < asked[i - 1][1]), "more kinds, more room");
+  const words = readFileSync(new URL("../../claude-replay-html/src/html/shared/tool-head.js", import.meta.url), "utf8").match(/^const (?:FAILED|REFUSED)_WORDS = new Set\(\[[^\]]*\]\)/gm).flatMap(line => line.match(/"\w+"/g));
+  assert.equal(words.length, asked[0][0], `as many kinds as there are words for a failure: a new word needs a width of its own (${words})`);
+  assert.match(css, /@container process-head \(max-width:337px\)\{\n  \.process-fail>\.fail-words\{display:none\}\n  \.process-fail>\.fail-sum\{display:inline\}\n  \.process-surface-summary:has\(>\.process-fail\)>\.process-surface-count\{display:none\}\n/, "one kind too, and with it the count of events goes");
 
   // Review of 207046b9. (1) A group's head sticks BELOW the turn bar where one is drawn: both stuck
   // at the top, the bar covered the head, and a reader who landed inside the group could not press
@@ -7939,11 +8173,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(groupLandingAt("12px", "0px"), 52, "on a phone the head sticks at the top, as before");
   assert.match(view, /if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ stuckTop\(head\) \+ head\.getBoundingClientRect\(\)\.height\);/, "a search's landing keeps a match below the head where it sticks");
   assert.match(view, /function updateStickyHeaders\(\) \{ const top = transcript\.getBoundingClientRect\(\)\.top \+ stuckTop\(/, "a group is stuck once it crosses the head's own line");
-  // (2) The count's 44px on a phone is its `::after`, which the control itself must not clip: the
-  // words carry the ellipsis.
+  // (2) The count's 44px on a phone is its `::after`, which the control itself must not clip.
   const failRule = css.match(/\n\.process-fail\{[^}]*\}/)?.[0] || "";
   assert.ok(failRule && !/overflow:hidden|text-overflow/.test(failRule), `the section's count clips nothing: ${failRule}`);
-  assert.match(css, /\.process-fail>\.fail-words\{min-width:0;overflow:hidden;text-overflow:ellipsis\}/, "its words are cut, with an ellipsis");
+  assert.doesNotMatch(css, /\.fail-words\{[^}]*(overflow|ellipsis)/, "nor are its words cut: a head too narrow for them shows the ✕ and the number (#s1267)");
   // (3) A press that cannot land spends no step: the cursor moves after the landing, and the Turns
   // pane counts no turn still on its way, where `jumpToRecord` refuses to land.
   const landing = view.slice(view.indexOf("function landOnFailure(ids) {"), view.indexOf("/** The ids from `record` down to the record"));

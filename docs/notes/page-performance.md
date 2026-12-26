@@ -7,8 +7,17 @@ view of a 1,500-line file, 54,000 elements: about 280ms a time). Chrome does it 
 and at any element added, while some `:has()` rules are in the page: mdrev's eight on their own
 (mdviewer #s3149), and ours, `….header-searchbox:has(…) input::placeholder`, together with the
 app's `:root:has(…)` rules, while other `:has()` rules short of their subject cost nothing. Which
-ones do it is measured, never read off the selector: `a_text_change_beside_a_large_page_restyles_only_what_it_touched`
-holds the page's own stylesheets to it (ours is a sibling selector now). And a poll that changes
+ones do it is measured: `a_text_change_beside_a_large_page_restyles_only_what_it_touched`
+holds the page's own stylesheets to it (ours is a sibling selector now), and has the last word. One shape was slow each
+time it was measured: a `:has()` before a last part that names no class, id or attribute of its own
+(`.head:has(.badge)>.badges>span`, #s1239; `span:is(.add,.del)` too). `ui_contract.mjs` reads the selectors of
+`production.css` and of the sheets made from it, and refuses that shape in the spellings that were measured (#s1243).
+The generator had written four more, a phone's rules for every `button`, `input`, `textarea` and `select` of the page,
+which the case, with only spans, did not see (#s1245): it measures beside each of those tags now, and those rules hang
+on a class the app copies from the view to the page's root (`view-phone`). Shared-Codex mode's own sheet,
+`monitor.css`, had 28 selectors of the shape, unread by either check; its phone rules hang on the same class now, its
+rules for a phone held sideways on the view itself, which holds what they style, and both checks read it (#s1250):
+`ui_contract.mjs` reads every sheet of ours, and the case measures again with that sheet in the page. And a poll that changes
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,

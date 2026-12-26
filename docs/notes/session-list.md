@@ -12,7 +12,16 @@ out of the transcript until it resolves, so the pending-tool rules read such a s
 it records the wait in `<claude home>/sessions/<pid>.json` (`status: waiting`, `waitingFor`: `input
 needed` or `permission prompt`), which `client_wait` reads for a session with a live process, found
 by the `sessionId` it names (the newest file speaks), a permission prompt in plan mode being the
-plan's approval. **herdr's own status decides where herdr can see** (#s238, Hong: "herdr's status is very
+plan's approval. A row that waits on a question says the question (#s1231): the open call's own first
+one, which `tail_pulse` reads by the adapter's `tool_question` and `derive_state` finds by the call's id. A
+question whose result was lost is over with its turn: the tail holds its call unanswered for good. The published row takes each
+tick's detail while its state and reason stand, so a question asked right after another is the one it
+says; `events.jsonl` gets no line for that. An answered question leaves the row at the second tick in a
+row that finds the agent at work, whatever work each finds (#s1233: both had to find the same, and a row
+waited on through thinking, a tool and thinking again); a new reason inside the published state still
+needs the same one twice. While the client keeps the call out of
+the transcript it has only the agent's last words, which may be an earlier turn's; with neither, it
+says nothing more, never the tool's name. **herdr's own status decides where herdr can see** (#s238, Hong: "herdr's status is very
 reliable, since the agent's process runs inside it"): herdr reads each pane's agent off the screen
 it draws, by the rules of its detection manifest (the title's spinner is `working`, a dialog's form
 `blocked`; `herdr agent explain <pane>` names the rule that matched), and its Claude hook only names
@@ -24,8 +33,14 @@ screen). A wait the derivation OBSERVED (a pending question or plan, the client'
 stands whatever herdr says, so a dialog herdr's rules miss never hides a session that needs a
 person; `unknown`, no entry, or another session named there leaves the derivation alone. herdr is
 asked on a clock of its own (`HerdrReader`: one asker thread per server, an `agent list` every 2 s
-while a tick has wanted that server in the last 30 s, an answer standing for 10 s), so a tick never
-waits on herdr and an answer is never a page poll old; an answer asked BEFORE the transcript's last
+while a tick has looked in the last 30 s and every 4 s for an hour after, an answer standing for
+10 s), so a tick never waits on herdr and an answer is never a page poll old. The hour is for a
+program that reads the list every couple of minutes with no page open: at 30 s the asker was gone
+by its next read, and a session herdr read working showed as stalled until someone opened the page
+(#s1266). A stall or an inferred permission wait is not published before herdr's first word on a
+server the monitor has just met; an ask that failed counts as one. Until then such a session reads idle (inferred),
+which with a read every couple of minutes is one or two reads after a restart; and a list read less often than once
+an hour meets the server anew at every read, so there a session keeps the state it last had. Also, an answer asked BEFORE the transcript's last
 write is not used, since the newer evidence wins (a question answered, a prompt submitted after
 herdr looked). A wait herdr saw publishes at once, and the row's `stateSource` says `herdr` or
 `derived`. The app shell's session filter (a glyph in the sidebar's head-actions row,
@@ -117,6 +132,54 @@ reason, so it writes one event and the row's `stateSince` starts again at the wa
 (`a_yield_after_a_running_tool_publishes_the_wait_and_drops_the_tools_name`). A page older than the
 word reads such a row as "Running", still active. The monitor never reads its state files back; a
 program that parses them with an older `StateEvent` cannot read a line that carries the word.
+
+**A row says when such a wait last moved** (#s1269). A session that hangs inside its Yield went on
+reading `background-work`, and so did not look frozen to a program that restarts frozen sessions. Two
+things keep the wait said:
+- A child younger than the session's quiet and three minutes more (`CHILD_AGE_SLACK_SECS`), as a watch
+  armed just before the Yield is. The wait is then said for as long as that child lives, whatever it does.
+- A file time. `grew_lately` in `index.rs` calls a session with an open call growing for half an hour
+  after its file's time moves (`INFLIGHT_WINDOW`), and a hung session's file time was reported to move
+  about once an hour with nothing written (the task's report; not measured again here).
+
+When the wait is said, and for how long, is as it was. The row has a field beside it,
+`backgroundMovedAt`: when something was last written, by the session (a dated record), by a helper (a
+dated record) or by a background command (its output file grew). What counts is in
+`docs/backend-contract.md`; the looking is `claude-monitor/src/background.rs`. The row's other clocks
+don't say this. `activityTs` is the last dated record of the session's own transcript, so a moved file
+time leaves it alone, but it knows nothing of the helpers and the outputs, and falls back to the file
+time where there is no dated record. `stateSince` starts again whenever the wait is said anew,
+which a session that hangs does each time its file time moves after more than half an hour.
+
+- **Where the files are is the adapter's to say** (`TranscriptAdapter::background_work`, empty by
+  default). Claude Code's are the transcripts under the session's `subagents/`, each workflow run's
+  among them, and `<scratch>/<project>/<session>/tasks/<id>.output`. In 24 such folders (2026-12-24)
+  there were 5,429 entries, up to 703 in one. The 317 that were links all led to a helper's transcript,
+  so a link is left out: that transcript's records say more than its size.
+- **What a look costs.** Only a row that says `background-work` is looked at. A look lists the folders
+  and takes a `stat` of each file: about 1.7 ms for 500 output files, and 2.1 ms with 500 helpers'
+  transcripts beside them (a debug build on Linux; `what_a_look_costs` in `background.rs`). A
+  transcript's tail (32 KiB, or 256 KiB where that holds no date) is read only when its length changed
+  and its file was written after the time already known. A record is never later than its file's time,
+  so a folder of old helpers is never read.
+- **How long a healthy wait is silent.** Of 8,352 finished Yields in six days (2.1.356 to 2.1.358,
+  2026-12-24, by their records' times alone), 99 in 100 had a record in the session's own transcript
+  within 15 minutes, the longest silence was 28 minutes and the longest wait 31. A wait that hung has no
+  end, so it isn't among them. A reader's limit has to be longer than that.
+- **What it can't tell.** A background command that prints for ever keeps the time moving while the
+  session hangs. And a forked session's commands can print under the id of the session it was forked
+  from, where they aren't looked for: 7 of 10 forks on one Mac did (client 2.1.346, 2026-12-24), for up
+  to 18 hours after the fork. Its own records still move the time, so the limit above holds for it too.
+  That folder isn't read for the fork, since the other session's commands would then move its time.
+- **The memory** (sizes, and the lengths already read) is the monitor's own and is lost when it
+  restarts. The first look then takes each output file's time once.
+- **The cases.** Over `GET /api/sessions`, in `routes.rs`:
+  `a_session_that_hangs_in_its_wait_shows_no_move_when_its_file_time_does`,
+  `a_child_that_only_lives_shows_no_move`, `a_healthy_wait_moves_with_what_is_written`,
+  `a_session_not_in_the_wait_has_no_time` and `a_rows_time_goes_with_the_reason_it_gives`. In
+  `background.rs`, with the clock passed in, a file that goes, one cut short that grows again, a
+  folder that can't be read, a time in the future and a clock set back.
+  `a_session_s_background_work_is_its_own_outputs_and_helpers` in the adapter's `discover.rs`.
 
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened

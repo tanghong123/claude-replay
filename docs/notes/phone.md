@@ -35,7 +35,10 @@ a sibling of the drawer in `#app`, because the workspace is isolated under the s
 the top bar would sit under the drawer. **The top bar is ONE row and never hides** (#s37,
 `design/phone-landscape.md`, the owner): handle slot, the title with the current turn as its SUBTITLE
 (`#turnSubtitle`; the transcript's sticky strip is hidden on a phone but still updated, which
-`harness::sticky_turn` reads), Info, right pane. The title and its subtitle are ONE target — two
+`harness::sticky_turn` reads), Info, right pane. A view of 560px or less has no room for the status
+chip, so Info's card says the session's state at its head (#s1229, `paintInfoState`), as it does where a
+wider touch view cuts the chip's words or a tight bar has only its dot, and nowhere else, since the bar says
+it (#170). The title and its subtitle are ONE target — two
 stacked in a 48px row would each be half a finger — opening the session's menu; turns are chosen in
 the Turns pane. The menu's first row is "Go to the top" (#s967, the owner's decision s969): iOS's
 status-bar tap never reaches the transcript, an element's scroller and not the document's (viewport.md),
@@ -130,12 +133,57 @@ since the focus, a search of the browser's own or a script can still slide such 
 `Viewport.keepUpright` puts it back to 0 and notes it in the viewport history. What is meant to pan
 (a code block, a table) has a box of its own that does. A tool's long name (an MCP one can be 76
 characters, 222px past the edge) takes lines in its head: past 24 characters its column may give way
-(`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. Such a call's target, shown in full, takes a row of
+(`data-title="long"`), and a shorter name's never does, so it is not broken in a full head. The one exception is a name of
+18 to 24 characters (`data-title="mid"`): beside a failure's word (#s1236) it gives way on a phone upright,
+and beside the open pane on one held sideways, so that the word stays whole; and with its target shown in full, at
+every width (below). A long name's target, shown in full, takes a row of
 its own under the name, at every width (#s1191): beside the name it had 0px on a phone and 5px in a
-1400px window, one letter per line. Something too wide is now cut at the right
+1400px window, one letter per line. So does that of a name of 18 to 24 characters, whether the call failed (#s1242) or not
+(#s1246), and a background command's description (#s1228): "Background
+command" and its pill left it 71px on a phone held sideways. Under a name of up to 17 characters
+(`data-title="tiny"`, `"short"` from 8, `"near"` from 13, written only while the target is in full) it has that row only where the
+call's own row is too narrow for the name, the state and 110px of target (#s1264): a container query with one width for
+a failure's word with chips, one for any other state, and narrower ones for a view of 620px or less, which draws no
+state but "blocked" and "declined". Beside the open pane a name of 17 characters left it none, and "Bash" 70px or less.
+Badges (outside the sandbox, a hidden failure's words, a change's counts) go under the target there, from the name's own
+start, so a call with one follows the same widths (#s1268): left out of them, a failed Bash outside the sandbox had a target of
+0px in a row of 240 to 260px, 3,348px tall.
+`app_shell_a_name_of_up_to_17_characters_keeps_its_full_target_readable` holds both at every width. A name past 24
+characters has its badges there too in a row of 420px or less, and keeps 110px or one line (#s1270): the sandbox's badge
+stood in the state's column and widened it, so beside a change's counts 27 characters had 41px on a phone upright. Without a
+badge it keeps as much there (#s1273): a failure's state in full left 27 characters 20px or none in a row of 240px. The state
+is then cut in what the name leaves, down to a failure's word; a wider row is as it was.
+Beside a name of 18 to 24 characters with a badge, a state with no such word keeps 40px.
+`app_shell_a_name_of_18_to_40_characters_keeps_its_name_and_full_target_readable` holds it. A send of several files
+has its full target on a row of its own under the name too, at every width, with Open all on the row after it (#s1252): between the name, the button and the state it was a strip one letter wide
+beside the open pane. Folded there, such a row gives way in turn as one with a badge does (`app-shell.md`): the
+target, then the state down to a failure's word, never the button, which goes under them with the target in a
+row of 310px or less.
+`app_shell_a_send_of_several_files_gives_its_full_target_a_row` holds it. Beside the open pane there the session has half the
+screen, and the row's state is what gives way: it is cut inside its own column, never drawn over the name (#s1235).
+A failure keeps its word there, and the chips around it are dropped whole: "1 lines · blocked · 1s" reads "blocked".
+`app_shell_a_folded_rows_pill_covers_none_of_its_title` holds it. Something too wide is now cut at the right
 edge instead of reachable by a drag, so give anything new that can hold a long word
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
+
+A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
+badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
+count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
+breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
+narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges
+with no count of failed calls ahead of them keep #s1239's layout, which ends one in an ellipsis; a count, and the
+badges beside it, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a row it
+holds no room.
+
+The head of an Agent process does the same for its count of failed calls (#s1267): in words ("2 failed · 1 declined"),
+or as a ✕ and the number where the head is too narrow for them. A view of 620px or less always has the short form. In a
+wider one the head's own width chooses (the container `process-head`), by how many kinds of failure the words name
+(`data-kinds`), so beside the open pane on a small phone held sideways it is as on one held upright: the ✕ and the number, with
+the count of events hidden. Where the head is wider than 337px, as on a larger phone held sideways, one kind of failure
+still has room in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
+a head of 250px or less says "Turn 04" without "Agent process". A new word for a failure (`tool-head.js`) means
+measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
 words anywhere, so a phone drew 24 columns as columns of single letters before it let the table scroll.

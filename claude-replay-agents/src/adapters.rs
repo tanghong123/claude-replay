@@ -187,6 +187,9 @@ impl TranscriptAdapter for ClaudeAdapter {
     fn tool_is_interactive(&self, name: &str) -> bool {
         agents::claude::model::tool_is_interactive(name)
     }
+    fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+        agents::claude::model::tool_question(name, input)
+    }
     fn tool_waits_on_background(&self, name: &str) -> bool {
         agents::claude::model::tool_waits_on_background(name)
     }
@@ -234,6 +237,10 @@ impl TranscriptAdapter for ClaudeAdapter {
     // Claude Code 2.1.296 keeps a pending call out of the transcript until it resolves (#s76).
     fn client_wait(&self, path: &Path) -> Option<claude_replay_engine::seam::ClientWait> {
         agents::claude::discover::client_wait(path)
+    }
+    // What a session waiting in Claude Code's Yield waits for (#s1269).
+    fn background_work(&self, path: &Path) -> claude_replay_engine::seam::BackgroundWork {
+        agents::claude::discover::background_work(path)
     }
     // Claude Code 2.1.312 moves an interactive session into a background job (#s294).
     fn continued_in(&self, path: &Path) -> Option<claude_replay_engine::seam::Continuation> {
@@ -488,6 +495,9 @@ impl TranscriptAdapter for QoderAdapter {
     fn tool_is_interactive(&self, name: &str) -> bool {
         agents::claude::model::tool_is_interactive(name)
     }
+    fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+        agents::claude::model::tool_question(name, input)
+    }
     // …and Claude's turn-lifecycle vocabulary (#194), for the same reason.
     fn turn_ended(&self, raw_line: &str) -> Option<bool> {
         agents::claude::model::turn_ended(raw_line)
@@ -649,6 +659,9 @@ macro_rules! qwork_family_adapter {
             fn tool_is_interactive(&self, name: &str) -> bool {
                 agents::claude::model::tool_is_interactive(name)
             }
+            fn tool_question(&self, name: &str, input: &serde_json::Value) -> Option<String> {
+                agents::claude::model::tool_question(name, input)
+            }
             // …and Claude's turn-lifecycle vocabulary (#194), for the same reason.
             fn turn_ended(&self, raw_line: &str) -> Option<bool> {
                 agents::claude::model::turn_ended(raw_line)
@@ -784,6 +797,9 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn project_dir(&self, path: &Path) -> Option<PathBuf> {
         agents::antigravity::discover::project_dir(path)
     }
+    fn folder_beside_transcript(&self) -> bool {
+        true
+    }
     fn session_card(
         &self,
         path: &Path,
@@ -856,6 +872,58 @@ impl MetricsAccumulator for agents::antigravity::metrics::MetricsAcc {
         span: Option<(f64, f64)>,
     ) {
         Self::reseed(self, tokens, extra, span);
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use std::path::Path;
+
+    /// #s1241: an adapter that reads the folder outside the transcript says so by the agent alone,
+    /// which nothing else can hold it to: a trait can't tell a hook written from its default.
+    #[test]
+    fn an_adapter_with_a_project_dir_of_its_own_says_so_by_agent() {
+        // Every file of the crate, so an adapter that gets a file of its own is held to it too.
+        let mut files = Vec::new();
+        let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read the crate's source") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let (hook, answer) = (
+            concat!("fn project_", "dir("),
+            concat!("fn folder_beside_", "transcript(&self) -> bool { true }"),
+        );
+        let mut with_one = Vec::new();
+        for file in files {
+            let code = std::fs::read_to_string(&file)
+                .expect("read source")
+                .lines()
+                .map(|line| line.split("//").next().unwrap_or("").trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for block in code
+                .split(concat!("impl Transcript", "Adapter for "))
+                .skip(1)
+            {
+                let name = block.split_whitespace().next().unwrap().to_owned();
+                assert_eq!(
+                    block.contains(hook),
+                    block.contains(answer),
+                    "{name}: a project_dir of its own and folder_beside_transcript go together"
+                );
+                if block.contains(hook) {
+                    with_one.push(name);
+                }
+            }
+        }
+        assert_eq!(with_one, ["AntigravityAdapter"], "the scan reads the impls");
     }
 }
 
@@ -1357,6 +1425,23 @@ mod sniff_tests {
             );
             for tool in ["Bash", "Edit", "Read", "Agent", "run_command", ""] {
                 assert!(!a.tool_is_interactive(tool), "{:?} / {tool:?}", a.agent());
+            }
+            // #s1231: the call that asks gives its first question's text, and no other call one.
+            let ask =
+                serde_json::json!({"questions": [{"question": " "}, {"question": "Which one?"}]});
+            assert_eq!(
+                a.tool_question("AskUserQuestion", &ask).as_deref(),
+                expect_claude_family.then_some("Which one?"),
+                "{:?}",
+                a.agent()
+            );
+            for (tool, input) in [("Bash", &ask), ("AskUserQuestion", &serde_json::json!({}))] {
+                assert_eq!(
+                    a.tool_question(tool, input),
+                    None,
+                    "{:?} / {tool}",
+                    a.agent()
+                );
             }
         }
     }

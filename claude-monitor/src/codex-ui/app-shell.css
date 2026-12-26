@@ -359,6 +359,7 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 :where(#app.app-drawer) .sidebar-resizer{display:none}
 .scope-option .scope-count{margin-left:auto;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--faint);min-width:2ch;text-align:right}
 .scope-option .scope-count:empty{display:none}
+.scope-option[data-scope]{grid-template-columns:18px minmax(0,1fr) auto minmax(15px,auto)}
 :root{--kw:#6d4fa1;--str:#8f5a22;--fn:#28567e;--com:#a69e8e}
 :root[data-theme="dark"]{--kw:#b79ae8;--str:#d8a86a;--fn:#a5cdf0;--com:#6e675c}
 .side-head{position:relative}
@@ -423,11 +424,11 @@ button.tree-needs{width:44px;height:44px;margin:-13px 0 -13px auto}
 #app:where(.app-drawer) .section-view-menu.sheet{left:calc(8px + min(env(safe-area-inset-left,0px),var(--safe-cap-left,9999px)))!important;right:calc(8px + min(env(safe-area-inset-right,0px),var(--safe-cap-right,9999px)));top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:auto;max-height:calc(100dvh - 72px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));padding:12px 14px;border-radius:16px}
 #app:where(.app-drawer) .session-filter-options .scope-option.arrange-app{height:auto;min-height:44px;padding-top:6px;padding-bottom:6px}
 #app:where(.app-drawer) .section-view-menu .section-menu-name{max-width:60%;font-size:12px}
-:where(:root:has(#sessionView.pl-phone)) :is(#sessionView,#app) .navigator-options .scope-option{height:44px;font-size:14px}
-:where(:root:has(#sessionView.pl-phone)) :is(#sessionView,#app) .navigator-options .scope-menu-action{min-height:36px;padding:0 8px}
-:where(:root:has(#sessionView.pl-phone)) input:not([type=checkbox]):not([type=radio]):not([type=range]),:where(:root:has(#sessionView.pl-phone)) textarea,:where(:root:has(#sessionView.pl-phone)) select{font-size:16px!important}
-:where(:root:has(#sessionView.pl-phone)) :is(#sessionView,#app) button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-:where(:root:has(#sessionView.pl-phone)) .toast{bottom:calc(max(calc(64px + env(safe-area-inset-bottom,0px)),calc(var(--phone-kb,0px) + 64px)) + 10px)}
+:where(:root.view-phone) :is(#sessionView,#app) .navigator-options .scope-option{height:44px;font-size:14px}
+:where(:root.view-phone) :is(#sessionView,#app) .navigator-options .scope-menu-action{min-height:36px;padding:0 8px}
+:where(:root.view-phone) input:not([type=checkbox]):not([type=radio]):not([type=range]),:where(:root.view-phone) textarea,:where(:root.view-phone) select{font-size:16px!important}
+:where(:root.view-phone) :is(#sessionView,#app) button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+:where(:root.view-phone) .toast{bottom:calc(max(calc(64px + env(safe-area-inset-bottom,0px)),calc(var(--phone-kb,0px) + 64px)) + 10px)}
 @media(pointer:coarse) and (max-height:500px) and (min-width:900px){
 #app.phone-column-off .phone-dock:has(.header-searchbox:is(.phone-open,.has-query)){left:calc(12px + min(env(safe-area-inset-left,0px),var(--safe-cap-left,9999px)))}
 #app:not(.phone-column-off) .phone-dock:not(:has(.header-searchbox:is(.phone-open,.has-query))){left:auto}

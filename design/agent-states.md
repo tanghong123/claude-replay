@@ -150,7 +150,10 @@ Rules the old system's failures dictate:
 
 State transitions publish only after the derivation is stable for one tick (except
 into `wait`/`idle` from rule 1–2, which are immediate — they are the states someone is
-waiting to hear about). The existing one-minute `growing` hold already absorbs the
+waiting to hear about). A new STATE is stable once two ticks in a row give it, whatever
+their reasons, and is published with the newer one: an agent that thinks, runs a tool and
+thinks again is busy throughout, and the question it was asked before that is answered
+(#s1233). A tick is a poll or a dialog read, so the two can be moments apart. A new reason inside the published state needs the same reason twice. The existing one-minute `growing` hold already absorbs the
 model's think-pauses; `PERMISSION_QUIET` absorbs the pre-permission write burst.
 
 ## 5. The context payload (the "more context")
