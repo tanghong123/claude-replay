@@ -94,8 +94,8 @@ const CODEX_TOOL_PATTERNS: &[CodexToolPattern] = &[
 /// edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
 /// `tool_use` is itself unresolved in the ROOT tail. A `call-started` (#s1101) is the call it
 /// names, which may not be on disk yet while it runs.
-pub fn inflight_tool_in_tail(transcript: &Path) -> bool {
-    !inflight_tools_in_tail(transcript).is_empty()
+pub fn inflight_tool_in_tail(agent: crate::Agent, transcript: &Path) -> bool {
+    !inflight_tools_in_tail(agent, transcript).is_empty()
 }
 
 /// One unresolved call from the in-flight scan (#194): its pairing id and the tool's
@@ -114,8 +114,9 @@ pub struct InflightTool {
 /// [`inflight_tool_in_tail`], upgraded to say WHICH calls are unresolved — the S2
 /// carrier of design/agent-states.md: the consumer joins `name` against the adapter's
 /// `tool_is_interactive` (#21) to tell a modal wait from a running tool. Same window,
-/// same lossy-decode rationale, same pairing rules as the boolean form.
-pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
+/// same lossy-decode rationale, same pairing rules as the boolean form. `agent` is the one that wrote
+/// the transcript: its adapter says which ids its calls have (`calls_have_any_id`, #s1282).
+pub fn inflight_tools_in_tail(agent: crate::Agent, transcript: &Path) -> Vec<InflightTool> {
     use std::io::{Read, Seek, SeekFrom};
     // The JSONL's tail, a compressed rollout's decoded one (#s383).
     let Ok(mut f) = claude_replay_engine::source::open(transcript) else {
@@ -152,6 +153,7 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
     // That character now goes with the cut line; whatever else is bad costs one replacement
     // char in one field, not the whole check.
     let buf = String::from_utf8_lossy(whole);
+    let any_id = crate::adapter(agent).calls_have_any_id();
     // Insertion-ordered id → name (#194): the order calls were made is the order the
     // consumer wants to report them; a re-seen id keeps its first name.
     let mut uses: Vec<(String, String)> = Vec::new();
@@ -266,7 +268,15 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
             // The tool's name rides the same record as its id; take the line's first
             // `name` field as the best-effort label for every use on the line.
             let name = field_values(line, "name").next().unwrap_or("").to_string();
-            for id in field_values(line, "id").filter(|v| v.starts_with("toolu")) {
+            let mut anthropic = field_values(line, "id")
+                .filter(|v| v.starts_with("toolu"))
+                .peekable();
+            if any_id && anthropic.peek().is_none() {
+                for (id, name) in calls_of_another_form(line) {
+                    note_use(&mut uses, id, &name);
+                }
+            }
+            for id in anthropic {
                 note_use(&mut uses, id.to_string(), &name);
             }
         }
@@ -299,6 +309,35 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
         .collect()
 }
 
+/// The calls of an answer in Claude's format whose ids are not Anthropic's `toolu_…` (#s1282), for an
+/// agent whose adapter says so: the id is the model provider's, and Qoder's store holds `call_…` and
+/// `fc_…` for all but 44 of 17,370 calls (one machine, 2026-12-26), so by the prefix a Qoder session
+/// had no open call, question or plan. Parsed, so the message's own `id`, and a record that only
+/// quotes a call, are none.
+fn calls_of_another_form(line: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Vec::new();
+    };
+    if v.get("type").and_then(serde_json::Value::as_str) != Some("assistant") {
+        return Vec::new();
+    }
+    let text = |block: &serde_json::Value, key: &str| {
+        block
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    v.pointer("/message/content")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| text(block, "type") == "tool_use")
+        .map(|block| (text(block, "id"), text(block, "name")))
+        .filter(|(id, _)| !id.is_empty())
+        .collect()
+}
+
 /// Whether a raw line is a Claude answer that ENDED its turn: an `assistant` record whose own
 /// `message.stop_reason` is `end_turn` or `stop_sequence`, as the adapter's `turn_ended` reads it.
 /// Parsed, so text that only quotes such a record is none; only a line that names one of the two
@@ -323,6 +362,7 @@ fn claude_turn_end(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Agent;
 
     fn fixture(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("cr-liveness-{}-{}", name, std::process::id()))
@@ -330,6 +370,72 @@ mod tests {
 
     fn write_tail(path: &std::path::Path, lines: &str) {
         std::fs::write(path, lines).unwrap();
+    }
+
+    /// The scan of a transcript in a format that has nothing to do with whose it is.
+    fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
+        super::inflight_tools_in_tail(Agent::CLAUDE, transcript)
+    }
+
+    fn inflight_tool_in_tail(transcript: &Path) -> bool {
+        super::inflight_tool_in_tail(Agent::CLAUDE, transcript)
+    }
+
+    /// #s1282: a Qoder call is read whatever form its id has, by the answer that made it: a call quoted in
+    /// any other record is none. An agent whose adapter doesn't say so keeps the prefix, and its calls
+    /// under other ids stay unread.
+    #[test]
+    fn a_call_is_read_whatever_form_its_id_has() {
+        let path = fixture("other-ids");
+        let call = |id: &str, name: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"id":"msg_7","role":"assistant","content":[{{"type":"tool_use","id":"{id}","callId":"c9","name":"{name}","input":{{"name":"inner"}}}}],"stop_reason":"tool_use"}}}}"#
+            ) + "\n"
+        };
+        let result = |id: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"ok"}}]}}}}"#
+            ) + "\n"
+        };
+        // Records that aren't an answer, with a call quoted in them: as a value, and as a block.
+        let quoted = concat!(
+            r#"{"type":"attachment","attachment":{"type":"tool_use","id":"call_quoted","name":"Bash"}}"#,
+            "\n",
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_use","id":"call_pasted","name":"Bash"}]}}"#,
+        );
+        let open_of = |agent: Agent, lines: &str| {
+            write_tail(&path, lines);
+            super::inflight_tools_in_tail(agent, &path)
+                .into_iter()
+                .map(|t| (t.id, t.name))
+                .collect::<Vec<_>>()
+        };
+        let open = |lines: String| open_of(Agent::QODER, &lines);
+        let (bash, asks) = (
+            call("call_1_terns", "Bash"),
+            call("fc_2", "AskUserQuestion"),
+        );
+        let is = |id: &str, name: &str| (id.to_string(), name.to_string());
+        assert_eq!(
+            open(format!("{bash}{quoted}\n{asks}")),
+            [is("call_1_terns", "Bash"), is("fc_2", "AskUserQuestion")]
+        );
+        assert_eq!(
+            open(format!("{bash}{}{asks}", result("call_1_terns"))),
+            [is("fc_2", "AskUserQuestion")]
+        );
+        assert_eq!(open(format!("{asks}{}", result("fc_2"))), []);
+        for agent in [Agent::QODERWORK, Agent::QWENWORK, Agent::CLAUDE] {
+            for id in ["msg_3", "fc_4", "call_5"] {
+                assert_eq!(open_of(agent, &call(id, "Bash")), [], "{agent:?} {id}");
+            }
+            assert_eq!(
+                open_of(agent, &call("toolu_6", "Bash")),
+                [is("toolu_6", "Bash")],
+                "{agent:?}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     /// #194: the upgraded scan names what is pending — the S2 carrier the state

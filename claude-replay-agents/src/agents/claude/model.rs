@@ -3616,6 +3616,13 @@ const INTERRUPTED_BY_SYSTEM: &str = "interruptedBySystem";
 /// sub-agent's transcript, on a record that is one of the client's two interrupt lines and nothing
 /// else.
 fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
+    x.as_bool() == Some(true)
+        && record.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        && is_interrupt(record)
+}
+
+/// Whether a record is one of the client's two interrupt lines and nothing else.
+fn is_interrupt(record: &Value) -> bool {
     let text = match record
         .pointer("/message/content")
         .and_then(Value::as_array)
@@ -3624,12 +3631,10 @@ fn system_interrupt_as_measured(x: &Value, record: &Value) -> bool {
         Some([only]) => only.get("text").and_then(Value::as_str),
         _ => None,
     };
-    x.as_bool() == Some(true)
-        && record.get("isSidechain").and_then(Value::as_bool) == Some(true)
-        && matches!(
-            text,
-            Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
-        )
+    matches!(
+        text,
+        Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+    )
 }
 
 /// Which app a prompt was sent from, in the sending client's own word (#s1265).
@@ -6468,6 +6473,15 @@ pub(crate) fn turn_ended(raw_line: &str) -> Option<bool> {
     None
 }
 
+/// Whether this raw line is the person stopping the turn (#s1282): a `user` record that is one of the
+/// client's two interrupt lines.
+pub(crate) fn turn_stopped(raw_line: &str) -> bool {
+    raw_line.contains("[Request interrupted by user")
+        && serde_json::from_str::<Value>(raw_line).is_ok_and(|record| {
+            record.get("type").and_then(Value::as_str) == Some("user") && is_interrupt(&record)
+        })
+}
+
 /// What a reasoning block the API returned no text for is drawn as (#s135).
 const THINKING_NOT_RETURNED: &str = "[thinking not returned]";
 
@@ -6934,9 +6948,11 @@ pub fn subagent_file(session_path: &std::path::Path, agent_id: &str) -> Option<s
 /// Every helper's transcript of the session at `session_path` (#s1269): its agents at any depth, in
 /// the one flat `subagents/` dir, then each workflow run's members. By name alone: no file is opened.
 pub(crate) fn helper_transcripts(session_path: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let Some(sadir) = subagents_dir(session_path) else {
-        return Vec::new();
-    };
+    subagents_dir(session_path).map_or_else(Vec::new, helper_transcripts_in)
+}
+
+/// [`helper_transcripts`] under one `subagents/` dir.
+pub(crate) fn helper_transcripts_in(sadir: std::path::PathBuf) -> Vec<std::path::PathBuf> {
     let runs = std::fs::read_dir(sadir.join("workflows"))
         .into_iter()
         .flatten()

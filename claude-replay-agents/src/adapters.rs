@@ -499,11 +499,37 @@ impl TranscriptAdapter for QoderAdapter {
         agents::claude::model::tool_question(name, input)
     }
     // …and Claude's turn-lifecycle vocabulary (#194), for the same reason.
+    // An API error ends the turn here whatever its `stop_reason` says (#s1282).
     fn turn_ended(&self, raw_line: &str) -> Option<bool> {
-        agents::claude::model::turn_ended(raw_line)
+        agents::qoder::session::turn_ended(raw_line)
+    }
+    fn turn_stopped(&self, raw_line: &str) -> bool {
+        agents::claude::model::turn_stopped(raw_line)
     }
     fn turn_aside(&self, raw_lines: &[&str]) -> Vec<bool> {
         agents::claude::model::turn_aside(raw_lines)
+    }
+    // The desktop app runs all its sessions in processes of its own (#s1282); the CLI has one each.
+    fn desktop_app(&self) -> Option<&'static str> {
+        Some(agents::qoder::session::DESKTOP_APP)
+    }
+    fn written_by(&self, path: &Path) -> claude_replay_engine::seam::SessionWriter {
+        agents::qoder::session::written_by(path)
+    }
+    // Measured on this store alone (#s1282); the family's other two keep the prefix.
+    fn calls_have_any_id(&self) -> bool {
+        true
+    }
+    /// The session's sub-agents' transcripts, in every `subagents/` dir it may have (#s1282). What
+    /// its backgrounded commands print is not listed: no Qoder session waits on one.
+    fn background_work(&self, path: &Path) -> claude_replay_engine::seam::BackgroundWork {
+        claude_replay_engine::seam::BackgroundWork {
+            transcripts: agents::qoder::discover::subagents_dirs(path)
+                .into_iter()
+                .flat_map(agents::claude::model::helper_transcripts_in)
+                .collect(),
+            outputs: Vec::new(),
+        }
     }
     /// Judged against Claude's list rather than copied from it (#s851): this agent's money is
     /// `usage.credits`, read both on an answer's usage and on a compaction's `compactUsage`.

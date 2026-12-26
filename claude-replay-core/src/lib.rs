@@ -29,7 +29,8 @@ pub mod transcript; // the canonical `Transcript` source handle (parse/follow/at
 pub use adapter::{
     adapter, adapters, expand_spawn_rosters, metrics_fold, BackgroundWork, Continuation,
     CursorReject, FoldStart, LinePreprocessor, MetricsAccumulator, MetricsCursor, MetricsEvent,
-    MetricsFold, PreprocessedLine, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
+    MetricsFold, PreprocessedLine, SessionWriter, SniffClaim, SpawnRoster, StatusLineHook,
+    TranscriptAdapter,
 };
 pub use claude_replay_agents::{
     claude_discover, claude_inbox, claude_notice, claude_relay, codex_discover, qoderwork_discover,

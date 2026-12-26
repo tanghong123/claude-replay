@@ -7,7 +7,7 @@
 use crate::Agent;
 pub use claude_replay_engine::adapter::{
     expand_spawn_rosters, BackgroundWork, Continuation, LinePreprocessor, MetricsAccumulator,
-    PreprocessedLine, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
+    PreprocessedLine, SessionWriter, SniffClaim, SpawnRoster, StatusLineHook, TranscriptAdapter,
 };
 pub use claude_replay_engine::metrics_fold::{
     CursorReject, FoldStart, MetricsCursor, MetricsEvent, MetricsFold,
