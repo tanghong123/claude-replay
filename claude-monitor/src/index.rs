@@ -900,6 +900,11 @@ struct Row {
     /// only grower in its directory the pairing is banked and outlives the growth that
     /// proved it. Dropped as soon as the pid is gone or has moved.
     proved_pid: Option<(u32, String)>,
+    /// The agent's desktop app wrote this session last (#s1296), so none of the other processes in
+    /// its folder is its own, and the transcript's mtime and length that was read at
+    /// (`note_app_sessions`).
+    app_wrote: bool,
+    writer_read_at: Option<(Option<SystemTime>, Option<u64>)>,
     /// The validated transcript continuation, re-read whenever the transcript changes.
     continued_in: Option<claude_replay_core::Continuation>,
     /// When growth was last OBSERVED (scan clock) — drives the linger.
@@ -1970,6 +1975,8 @@ impl Index {
                         spawned_by: None,
                         spawn_probed: false,
                         proved_pid: None,
+                        app_wrote: false,
+                        writer_read_at: None,
                         continued_in: None,
                         grew_at: None,
                         invalidated_growth: None,
@@ -2296,6 +2303,7 @@ impl Index {
     }
 
     fn prove_by_growth(&self, st: &mut State) {
+        note_app_sessions(st);
         // A verified parked record still names the old session. Resolve its continuation before
         // native precedence, growth fences and pane routing consume that identity. Re-derive
         // from the recorded source even when process probing is cached; nothing is persisted.
@@ -2408,7 +2416,9 @@ impl Index {
             // idle (the daily review's run beside replay-HD), the lone candidate was that person's
             // process, and the banked proof linked the finished worker to their pane for good. A
             // one-shot is paired by TIME (`pair_one_shots`).
-            if row.one_shot {
+            // #s1296: nor does the growth of a session the agent's desktop app writes: the app wrote it, so
+            // the CLI's process in its folder didn't.
+            if row.one_shot || row.app_wrote {
                 continue;
             }
             if let Some(t) = row.grew_at.filter(|t| t.elapsed() < GROW_LINGER) {
@@ -2578,6 +2588,9 @@ impl Index {
         // #s50: a one-shot worker is paired with the session it created FIRST, and a paired
         // session is not the directory's to pick — so it is neither the newest nor a sibling, and
         // a coordinator keeps its own process however recently its workers wrote.
+        //
+        // #s1296: nor is a session the agent's desktop app wrote, for the same reason: the app's own
+        // processes run it, and the CLI's process in its folder is left to the CLI's session.
         let paired = pair_one_shots(
             &st.procs,
             st.rows
@@ -2661,16 +2674,19 @@ impl Index {
             .chain(proved_links.values().map(|link| link.pid))
             .collect();
         let shared_cwds = unclassified_agent_cwds(&st.procs);
-        let mut newest_by_cwd: HashMap<(Option<Agent>, &str), (&str, SystemTime)> = HashMap::new();
-        let mut siblings: HashMap<(Option<Agent>, &str), usize> = HashMap::new();
+        let mut newest_by_cwd: HashMap<Scope, (&str, SystemTime)> = HashMap::new();
+        let mut siblings: HashMap<Scope, usize> = HashMap::new();
+        let mut unowned: Vec<(&str, &Row)> = Vec::new();
         for (sid, row) in &st.rows {
-            if paired.contains_key(sid.as_str())
+            if row.app_wrote
+                || paired.contains_key(sid.as_str())
                 || explicit_links.contains_key(sid.as_str())
                 || proved_links.contains_key(sid.as_str())
                 || moves.0.contains_key(sid.as_str())
             {
                 continue;
             }
+            unowned.push((sid, row));
             if let Some(cwd) = row.cwd.as_deref() {
                 *siblings
                     .entry(matching_scope(row.agent, cwd, &shared_cwds))
@@ -2685,6 +2701,13 @@ impl Index {
                 }
             }
         }
+        let beside = beside_the_newest(
+            &st.procs,
+            &claimed_pids,
+            &shared_cwds,
+            unowned,
+            &newest_by_cwd,
+        );
         let mut groups: HashMap<String, Group> = HashMap::new();
         for (sid, row) in &st.rows {
             // The group key IS the persisted `p:`/`a:` hide key (#27, #113): compute it in ONE
@@ -2881,6 +2904,7 @@ impl Index {
                 parked: link.as_ref().is_some_and(|l| pid_parked(&st.procs, l.pid)),
                 tree_mtime: row.tree_mtime,
                 app_runs,
+                process_beside: link.is_none() && beside.contains(sid.as_str()),
                 wrote_lately: !moved_away && wrote_lately,
             });
             // #113: a row is hidden if its OWN key is on the list, or its whole group is.
@@ -3928,17 +3952,9 @@ fn link_in(
         return Some(mk(p, true));
     }
     if let (Some(cwd), DirectoryMatch::Unclaimed(claimed)) = (cwd, directory_match) {
-        let cands: Vec<&Proc> = procs
-            .iter()
-            .filter(|p| {
-                is_agent_exe(&p.exe_base, &p.argv)
-                    && serves(p, agent)
-                    && !is_helper(&p.argv)
-                    && !one_shot(p)
-                    && p.cwd.as_deref() == Some(cwd)
-                    && p.session_ref().is_none()
-                    && !claimed.contains(&p.pid)
-            })
+        let cands: Vec<&Proc> = growth_candidates(procs, agent, cwd)
+            .into_iter()
+            .filter(|p| names_nothing(p, claimed))
             .collect();
         if let Some(p) = cands.iter().copied().max_by_key(|p| host(p)) {
             return Some(mk(p, cands.len() == 1));
@@ -4437,6 +4453,107 @@ fn growth_candidates<'a>(procs: &'a [Proc], agent: Agent, cwd: &str) -> Vec<&'a 
         .collect()
 }
 
+/// Whether nothing says which session `p` runs, and no session has it already: what the directory
+/// heuristic picks from.
+fn names_nothing(p: &Proc, claimed: &HashSet<u32>) -> bool {
+    p.session_ref().is_none() && !claimed.contains(&p.pid)
+}
+
+/// Which sessions the agent's desktop app wrote last (#s1296). The app runs all its sessions in
+/// processes of its own, so another process that shares such a session's folder, the CLI's, isn't
+/// that session's: matched to it, the CLI's own session read as run by nothing, and a prompt for the
+/// one was typed at the other. Read only where a folder holds such a process, and once for each
+/// content of the transcript, since a session begun in one client can be taken up in the other.
+fn note_app_sessions(st: &mut State) {
+    let procs = &st.procs;
+    for row in st.rows.values_mut() {
+        let adapter = claude_replay_core::adapter(row.agent);
+        let beside_a_process = adapter.desktop_app().is_some()
+            && row
+                .cwd
+                .as_deref()
+                .is_some_and(|cwd| !growth_candidates(procs, row.agent, cwd).is_empty());
+        if !beside_a_process {
+            continue;
+        }
+        let now = Some((row.tree_mtime, row.transcript_len));
+        if row.writer_read_at != now {
+            row.app_wrote =
+                adapter.written_by(&row.path) == claude_replay_core::SessionWriter::DesktopApp;
+            row.writer_read_at = now;
+        }
+        if row.app_wrote {
+            row.proved_pid = None;
+        }
+    }
+}
+
+/// The sessions a process may be running though nothing says so and another session was matched
+/// (#s1296). The directory heuristic gives a folder's newest session a process and the others none,
+/// also where the folder holds a second process that names no session: a session at work in that one
+/// read as run by nothing. Which of the others it runs can't be known, so each process left over
+/// stands for one of them, the newest first, and only for one that wrote since the process started.
+/// `unowned` are the sessions nothing else accounts for.
+fn beside_the_newest<'a>(
+    procs: &[Proc],
+    claimed: &HashSet<u32>,
+    shared_cwds: &HashSet<&str>,
+    unowned: Vec<(&'a str, &'a Row)>,
+    newest_by_cwd: &HashMap<Scope<'_>, (&str, SystemTime)>,
+) -> HashSet<&'a str> {
+    let mut folders: HashMap<&str, Vec<&Proc>> = HashMap::new();
+    for p in procs {
+        let interactive = is_agent_exe(&p.exe_base, &p.argv) && !is_helper(&p.argv) && !one_shot(p);
+        if let Some(cwd) = p.cwd.as_deref() {
+            if interactive && names_nothing(p, claimed) {
+                folders.entry(cwd).or_default().push(p);
+            }
+        }
+    }
+    folders.retain(|_, held| held.len() > 1);
+    let mut sessions: HashMap<Scope, Vec<(&str, &Row)>> = HashMap::new();
+    for (sid, row) in unowned {
+        if let Some(cwd) = row.cwd.as_deref() {
+            if folders.contains_key(cwd) && !row.one_shot {
+                sessions
+                    .entry(matching_scope(row.agent, cwd, shared_cwds))
+                    .or_default()
+                    .push((sid, row));
+            }
+        }
+    }
+    let mut beside = HashSet::new();
+    for (scope, mut rows) in sessions {
+        let mut left = folders[scope.1].clone();
+        let newest = newest_by_cwd.get(&scope).map(|(sid, _)| *sid);
+        // The process started last first: the ones started before it can stand for older sessions too.
+        left.sort_by_key(|p| std::cmp::Reverse((p.started, p.pid)));
+        rows.sort_by_key(|(sid, row)| {
+            std::cmp::Reverse((newest == Some(*sid), row.tree_mtime, *sid))
+        });
+        for (sid, row) in rows {
+            let its = |p: &&Proc| {
+                let app = claude_replay_core::adapter(row.agent).desktop_app();
+                serves(p, row.agent) && !app.is_some_and(|app| p.runs(app))
+            };
+            let since = |p: &&Proc| match (p.started, row.last_event) {
+                (Some(started), Some(wrote)) => wrote >= started,
+                _ => true,
+            };
+            let held = left.iter().position(|p| its(p) && since(p));
+            if newest != Some(sid) && held.is_some() {
+                beside.insert(sid);
+            }
+            // The newest is matched to a process whenever that started.
+            let held = held.or_else(|| left.iter().position(|p| newest == Some(sid) && its(p)));
+            if let Some(at) = held {
+                left.remove(at);
+            }
+        }
+    }
+    beside
+}
+
 /// Use the same lexical path equality for selecting a link and reserving its process.
 /// `Path` treats redundant separators and dot components alike, without filesystem I/O.
 /// `ProcTable::holding` is its lookup form; this is what the tests hold that to.
@@ -4468,11 +4585,11 @@ fn unclassified_agent_cwds(procs: &[Proc]) -> HashSet<&str> {
         .collect()
 }
 
-fn matching_scope<'a>(
-    agent: Agent,
-    cwd: &'a str,
-    shared_cwds: &HashSet<&str>,
-) -> (Option<Agent>, &'a str) {
+/// Whose sessions and processes are matched to each other by folder: one agent's in that folder, or every
+/// agent's where a process there can't be told.
+type Scope<'a> = (Option<Agent>, &'a str);
+
+fn matching_scope<'a>(agent: Agent, cwd: &'a str, shared_cwds: &HashSet<&str>) -> Scope<'a> {
     ((!shared_cwds.contains(cwd)).then_some(agent), cwd)
 }
 
@@ -8250,6 +8367,8 @@ mod tests {
             spawned_by: None,
             spawn_probed: true,
             proved_pid: None,
+            app_wrote: false,
+            writer_read_at: None,
             continued_in: None,
             grew_at: growing.then(Instant::now),
             invalidated_growth: None,
@@ -11167,6 +11286,258 @@ n/Users/x/proj
                 "{sid}"
             );
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1296: the Qoder app and the Qoder CLI write into one store, and a folder can hold a session of
+    /// each. The CLI's process is the CLI session's, whichever wrote last, whichever is seen growing and
+    /// whether or not the app runs: matched to the app's, it made the CLI's live session read as run by
+    /// nothing, and a prompt for the app's session was typed at the CLI's.
+    #[test]
+    fn a_desktop_app_s_session_never_takes_the_process_beside_it() {
+        const APP: &str = "700 /Applications/Qoder.app/Contents/MacOS/Qoder\n";
+        const CLI: &str = "800 /Users/kit/.qoder/bin/qodercli\n";
+        let base = std::env::temp_dir().join(format!("cm-qoder-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _env = StateEnv::set(base.join("state"));
+        std::fs::create_dir_all(&base).unwrap();
+        let idx = Index::new(base.join("cache"), base.join("state"), Vec::new());
+        let now = SystemTime::now();
+        let prompt = |product: &str| {
+            format!(
+                r#"{{"type":"user","businessIdentity":{{"product":"{product}"}},"message":{{"role":"user","content":"count the terns"}}}}"#
+            ) + "\n"
+        };
+        for (ps, newer, grows) in [
+            (format!("{APP}{CLI}"), "app", "app"),
+            (format!("{APP}{CLI}"), "app", "both"),
+            (format!("{APP}{CLI}"), "cli", "none"),
+            (CLI.to_string(), "app", "app"),
+            (CLI.to_string(), "app", "none"),
+        ] {
+            let case = format!("{newer} newer, {grows} growing, {ps}");
+            let mut st = State {
+                procs: parse_ps(&ps),
+                ..State::default()
+            };
+            let cli = st.procs.len() - 1;
+            st.procs[cli].cwd = Some("/w/terns".into());
+            for sid in ["app", "cli"] {
+                let path = base.join(format!("{sid}.jsonl"));
+                std::fs::write(&path, prompt(sid)).unwrap();
+                let mut row = growth_row("/w/terns", grows == sid || grows == "both");
+                row.agent = Agent::QODER;
+                row.path = path;
+                row.tree_mtime = Some(now - Duration::from_secs(if newer == sid { 5 } else { 60 }));
+                st.rows.insert(sid.into(), row);
+            }
+            // A proof an earlier version banked, or one from before the app took the session up.
+            st.rows.get_mut("app").unwrap().proved_pid = Some((800, "/w/terns".into()));
+            let pids = |st: &mut State| {
+                idx.prove_by_growth(st);
+                let mut facts = Vec::new();
+                idx.assemble(st, &mut facts);
+                ["app", "cli"].map(|sid| {
+                    let f = facts.iter().find(|f| f.sid == sid).unwrap();
+                    (f.pid, f.confirmed)
+                })
+            };
+            assert_eq!(pids(&mut st), [(None, false), (Some(800), true)], "{case}");
+            assert!(st.rows["app"].proved_pid.is_none(), "{case}");
+            // Taken up in the CLI, by a prompt that says so, it is the CLI's from then on.
+            let row = st.rows.get_mut("app").unwrap();
+            let text = std::fs::read_to_string(&row.path).unwrap() + &prompt("cli");
+            row.transcript_len = Some(text.len() as u64);
+            std::fs::write(&row.path, text).unwrap();
+            row.tree_mtime = Some(now);
+            for row in st.rows.values_mut() {
+                (row.proved_pid, row.grew_at) = (None, None);
+            }
+            assert_eq!(pids(&mut st), [(Some(800), true), (None, false)], "{case}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1296: a folder with more processes that name no session than its newest session takes. Each one
+    /// left over may run the next session, if that wrote since the process started, and no more sessions
+    /// than there are such processes: any other is run by nothing, and a call it left open was cut off.
+    #[test]
+    fn a_process_left_over_in_a_folder_may_run_another_session_of_it() {
+        let scratch = std::env::temp_dir().join(format!("cm-beside-{}", std::process::id()));
+        let _env = StateEnv::set(scratch.join("state"));
+        let idx = Index::new(scratch.join("cache"), scratch.join("state"), Vec::new());
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        const NAMED: &str = "--resume 11111111-2222-4333-8444-555555555555";
+        // The processes (arguments, seconds since the start), what sets session `b` apart, and who may be run.
+        type Case<'a> = (&'a [(&'a str, Option<u64>)], &'a str, &'a [&'a str]);
+        let cases: &[Case] = &[
+            (&[("", Some(300))], "", &[]),
+            (&[("", Some(300)), ("", Some(600))], "", &["b"]),
+            (&[("", None), ("", None)], "", &["b"]),
+            (
+                &[("", Some(300)), ("", Some(400)), ("", Some(600))],
+                "",
+                &["b", "c"],
+            ),
+            // Started after `b` last wrote (20 s ago), then after `a` did too (10 s ago).
+            (&[("", Some(15)), ("", Some(600))], "", &["b"]),
+            (&[("", Some(15)), ("", Some(16))], "", &[]),
+            (&[("", Some(5)), ("", Some(600))], "", &[]),
+            (&[("", Some(5)), ("", Some(6))], "", &[]),
+            // Neither of these is a process nothing is known of.
+            (&[("", Some(300)), (NAMED, Some(600))], "", &[]),
+            (&[("", Some(300)), ("-p count", Some(600))], "", &[]),
+            // Nor is the next one always `b`.
+            (&[("", Some(300)), ("", Some(600))], "a worker", &["c"]),
+            (&[("", Some(300)), ("", Some(600))], "elsewhere", &["c"]),
+            (&[("", Some(300)), ("", Some(600))], "the app's", &["c"]),
+            // `a` is the newest by its file's time alone, last written long before either started: it is
+            // matched to one all the same, so only one is left.
+            (
+                &[("", Some(300)), ("", Some(600))],
+                "a is only touched",
+                &["b"],
+            ),
+        ];
+        for agent in [Agent::QODER, Agent::CLAUDE] {
+            let exe = if agent == Agent::QODER {
+                "/Users/kit/.qoder/bin/qodercli"
+            } else {
+                "/opt/homebrew/bin/claude"
+            };
+            for (held, b, may_run) in cases {
+                let ps: String = held
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (args, _))| format!("{} {exe} {args}\n", 800 + i))
+                    .collect();
+                let mut st = State {
+                    procs: parse_ps(&ps),
+                    ..State::default()
+                };
+                for (p, (_, age)) in st.procs.iter_mut().zip(*held) {
+                    p.cwd = Some("/w/terns".into());
+                    p.started = age.map(|age| now - age);
+                }
+                for (sid, age) in [("a", 10), ("b", 20), ("c", 30)] {
+                    let mut row = growth_row("/w/terns", false);
+                    row.agent = agent;
+                    row.last_event = Some(now - age);
+                    row.tree_mtime = Some(SystemTime::now() - Duration::from_secs(age));
+                    if sid == "a" && *b == "a is only touched" {
+                        row.last_event = Some(now - 5000);
+                    }
+                    if sid == "b" {
+                        row.one_shot = *b == "a worker";
+                        row.app_wrote = *b == "the app's";
+                        if *b == "elsewhere" {
+                            row.cwd = Some("/w/skuas".into());
+                        }
+                    }
+                    st.rows.insert(sid.into(), row);
+                }
+                let mut facts = Vec::new();
+                idx.assemble(&st, &mut facts);
+                let mut found: Vec<&str> = facts
+                    .iter()
+                    .filter(|f| f.process_beside)
+                    .map(|f| f.sid.as_str())
+                    .collect();
+                found.sort();
+                assert_eq!(found, *may_run, "{}: {held:?}, b {b}", agent.label());
+                let linked: Vec<&str> = facts
+                    .iter()
+                    .filter(|f| f.pid.is_some())
+                    .map(|f| f.sid.as_str())
+                    .collect();
+                assert_eq!(linked, ["a"], "{}: {held:?}, b {b}", agent.label());
+            }
+        }
+        // The app's own process, in that folder too, is no process of the CLI's.
+        let mut st = State {
+            procs: parse_ps(
+                "700 /Applications/Qoder.app/Contents/MacOS/Qoder\n800 /Users/kit/.qoder/bin/qodercli\n",
+            ),
+            ..State::default()
+        };
+        for p in &mut st.procs {
+            p.cwd = Some("/w/terns".into());
+        }
+        for (sid, age) in [("a", 10), ("b", 20)] {
+            let mut row = growth_row("/w/terns", false);
+            row.agent = Agent::QODER;
+            row.tree_mtime = Some(SystemTime::now() - Duration::from_secs(age));
+            st.rows.insert(sid.into(), row);
+        }
+        let mut facts = Vec::new();
+        idx.assemble(&st, &mut facts);
+        assert!(facts.iter().all(|f| !f.process_beside), "the app's own");
+        let _ = std::fs::remove_dir_all(scratch);
+    }
+
+    /// #s1296, from the store and the process list to the rows: two Qoder CLI sessions in one folder, each
+    /// at a command in a `qodercli` that doesn't say which it runs. Neither asks for a person, the older one
+    /// also once it is quiet; with its process gone its call was cut off, and it does.
+    #[test]
+    fn two_cli_sessions_at_work_in_one_folder_ask_for_nobody() {
+        let base = std::env::temp_dir().join(format!("cm-qoder-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _env = StateEnv::set(base.join("state"));
+        let store = base.join("projects");
+        let project = store.join("-w-terns");
+        std::fs::create_dir_all(&project).unwrap();
+        let reasons = |tag: &str, ps: &str, older: u64| {
+            let now = SystemTime::now();
+            for (sid, age) in [("newer", 20), ("older", older)] {
+                let wrote = now - Duration::from_secs(age);
+                let ts = iso_utc(wrote);
+                let path = project.join(format!("{sid}.jsonl"));
+                std::fs::write(&path, format!(
+                    "{}\n{}\n",
+                    format_args!(r#"{{"type":"user","cwd":"/w/terns","businessIdentity":{{"product":"cli"}},"message":{{"role":"user","content":"count the terns"}},"timestamp":"{ts}"}}"#),
+                    format_args!(r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"call_{sid}","name":"Bash","input":{{}}}}]}},"timestamp":"{ts}"}}"#),
+                )).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(wrote)
+                    .unwrap();
+            }
+            let idx = Index::new(base.join(tag), base.join("state"), vec![Agent::QODER])
+                .with_stores(vec![(Agent::QODER, store.clone())])
+                .with_processes(ps);
+            for p in &mut idx.state.lock().unwrap().procs {
+                p.cwd = Some("/w/terns".into());
+            }
+            idx.sessions_json(|_| {});
+            idx.native_sessions_changed();
+            let list: Value = serde_json::from_str(&idx.sessions_json(|_| {})).unwrap();
+            ["newer", "older"].map(|sid| {
+                let row = registry_row(&list, sid);
+                (
+                    row["agentState"].as_str().unwrap().to_string(),
+                    row["stateReason"].as_str().unwrap().to_string(),
+                )
+            })
+        };
+        const ONE: &str = "800 /Users/kit/.qoder/bin/qodercli\n";
+        const TWO: &str =
+            "800 /Users/kit/.qoder/bin/qodercli\n801 /Users/kit/.qoder/bin/qodercli\n";
+        let is = |state: &str, reason: &str| (state.to_string(), reason.to_string());
+        let tool = || is("busy", "tool");
+        assert_eq!(reasons("two", TWO, 40), [tool(), tool()]);
+        assert_eq!(
+            reasons("two-quiet", TWO, 900),
+            [tool(), is("idle", "quiet")]
+        );
+        assert_eq!(
+            reasons("one", ONE, 40),
+            [tool(), is("idle", "exited-mid-work")]
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

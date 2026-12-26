@@ -70,6 +70,10 @@ pub(crate) struct RowFacts {
     /// the scan matched it to no process but the app's own (#s1282): whether one runs it can't be known
     /// when that app wrote it.
     pub app_runs: bool,
+    /// Its folder holds a process that names no session, that no newer session accounts for and that
+    /// started before this one last wrote (#s1296, `index::beside_the_newest`): it may run this session,
+    /// and whether it does can't be known.
+    pub process_beside: bool,
     /// The transcript's own dated content moved within the linger: `growing` less what a file time
     /// alone says (#s1282).
     pub wrote_lately: bool,
@@ -242,8 +246,8 @@ impl StateTracker {
 
         for f in facts {
             let writer = self.writer(f);
-            let unmatched =
-                (writer == Some(SessionWriter::DesktopApp)).then(|| self.unmatched(f, now));
+            let unmatched = (writer == Some(SessionWriter::DesktopApp) || f.process_beside)
+                .then(|| self.unmatched(f, now));
             let quiet_secs = unmatched.map_or(f.quiet_secs, |u| u.quiet_secs);
             // #s1282: a process that can't be known has no children to ask about, no status file and no
             // fleet, and the app's own process says nothing of one session. Nor is it a CLI session's.
@@ -322,7 +326,7 @@ impl StateTracker {
                 // at work or one that was cut off, and nobody can tell which: it is not reported, and
                 // the session is over in the plain word.
                 let pending = match writer {
-                    Some(SessionWriter::NotSaid) => &[][..],
+                    Some(SessionWriter::NotSaid) if unmatched.is_none() => &[][..],
                     _ => &content.pending[..],
                 };
                 let needs_children =
@@ -1034,6 +1038,7 @@ mod tests {
             parked: false,
             tree_mtime: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
             app_runs: false,
+            process_beside: false,
             wrote_lately: false,
         }
     }
@@ -1373,6 +1378,46 @@ mod tests {
             q.verdict(&live),
             (AgentState::Wait, StateReason::Permission)
         );
+    }
+
+    /// #s1296: a session beside a process that may be its own is judged by its files as the app's are,
+    /// whichever client wrote it and whether or not the app runs: never cut off, never said to wait for a
+    /// permission, and quiet after ten minutes. With no such process it is what it was.
+    #[test]
+    fn a_session_a_process_beside_it_may_run_is_judged_by_its_files() {
+        use AgentState::{Busy, Idle, Wait};
+        let cases = [
+            (None, "Bash", 30, (Busy, StateReason::Tool), CUT_OFF),
+            (Some("cli"), "Bash", 30, (Busy, StateReason::Tool), CUT_OFF),
+            (Some("cli"), "Bash", 601, QUIET, CUT_OFF),
+            (Some("cli"), "Bash", 7200, QUIET, OVER),
+            (
+                Some("cli"),
+                "AskUserQuestion",
+                601,
+                (Wait, StateReason::Question),
+                CUT_OFF,
+            ),
+            (Some("cli"), "", 30, (Idle, StateReason::Done), OVER),
+        ];
+        for (i, (product, call, quiet, beside, alone)) in cases.into_iter().enumerate() {
+            let q = Qoder::new(&format!("beside-{i}"), product, quiet);
+            if call.is_empty() {
+                let text = r#"{"type":"text","text":"Forty terns."}"#;
+                q.says(r#""end_turn""#, text, quiet);
+            } else {
+                q.calls(call, quiet);
+            }
+            let case = format!("{product:?}, {call:?}, {quiet} s");
+            for app_runs in [false, true] {
+                let row = RowFacts {
+                    process_beside: true,
+                    ..q.row(quiet, app_runs)
+                };
+                assert_eq!(q.verdict(&row), beside, "{case}, app runs: {app_runs}");
+            }
+            assert_eq!(q.verdict(&q.row(quiet, false)), alone, "{case}, alone");
+        }
     }
 
     /// #s1282: a transcript that doesn't say which client wrote it reads as it did before its calls were

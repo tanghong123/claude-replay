@@ -652,7 +652,8 @@ pub trait TranscriptAdapter: Sync {
     }
     /// Which client wrote the session at `path` (#s1282), when this agent's
     /// [`desktop_app`](Self::desktop_app) and a client with a process for each session write into the
-    /// same store. Asked only while that app runs. Default: not said, no I/O.
+    /// same store. Asked only while that app runs, or another process of this agent is in the
+    /// session's folder (#s1296). Default: not said, no I/O.
     fn written_by(&self, _path: &Path) -> SessionWriter {
         SessionWriter::NotSaid
     }

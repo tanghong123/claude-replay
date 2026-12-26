@@ -23,6 +23,23 @@ process is a candidate only for sessions of its OWN agent (#s59, `serves`): a Cl
 pane in one repo had the Codex process (the lower pid) linked to the Claude session, unconfirmed and
 unwritable; an exe the monitor cannot place (an extra pattern) stays a candidate for any agent. The send
 gate's "another live session in this project" counts the same agent only, for the same reason.
+**A session its agent's desktop app wrote takes no process from its folder** (#s1296, `app_wrote`): the app's
+own processes run it. The Qoder app and the Qoder CLI write into one store, and a `qodercli` started plain
+names no session. By the folder alone, and by growth where the app's session was the one seen writing, that
+process went to the app's session whenever it was the newer one: the CLI's own session then read as run by
+nothing, and since a lone process is a confirmed match, a prompt sent to the app's session was typed at the
+CLI's. So such a session is no candidate in the directory and proves nothing by growing. Which client wrote
+last is read (`written_by`) only for a session whose folder holds a process of its agent, once for each content
+of the transcript. One taken up in the CLI is the CLI's from its first prompt there, and until then takes no
+process. A process that names the session in its argv is its own whoever wrote it.
+**Two processes that name no session, in one folder** (#s1296, `beside_the_newest`): the newest session takes
+one, as above, and each process left over may run one of the others. Which can't be known, so the next newest
+session it could be, one that wrote since the process started, is judged by its files (`process_beside`;
+`session-list.md`, "A desktop app's session is judged by its files"), and so on for as many sessions as there
+are such processes. It has no `pid` and no compose box. Before, it read as run by nothing: at a command, Exited
+abnormally. A session older than every process left over still does. This holds for any agent, but a Claude
+Code or a Codex process says which session it runs, so today it is Qoder's CLI that it is for. How often a
+`qodercli` runs plain beside another isn't measured: none of our machines runs one (2026-12-26).
 **A conversation MOVED to a new session keeps its pane** (#s294): Claude Code 2.1.312 moves an idle
 interactive session into a daemon background job under a new id with nothing typed, and ends the old
 transcript with `continued-in` (`continuedInSessionId`, read by the adapter's `continued_in` when no

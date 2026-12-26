@@ -191,16 +191,18 @@ moves the version.
 
 **A session whose process can't be known** (#s1282). A desktop app can run all its sessions in processes
 they share, so that no process is matched to one of them. While the Qoder desktop app runs, the server reads
-a session it wrote by the session's files, if the session wrote since the app started. The row has no `pid`,
-or the app's own when the session's folder happens to match it, which says nothing of the session:
+a session it wrote by the session's files, if the session wrote since the app started. So it does with a
+session of any agent whose folder holds a second process of that agent that doesn't say which session it runs,
+started before the session last wrote (#s1296): the first is matched to the folder's newest session, and the
+second may run this one. The row has no `pid`:
 
 - it is `wait` while a question or a plan it put to the person is open, however long ago;
 - it is `busy` while a call is open or the turn has not ended, until ten minutes after the last dated
   record of its transcript or its sub-agents'. It is never `permission`;
 - it is `idle` after that, with the reason `quiet` and the date in `lastRecordAt` (#s1286), for as long as
-  the app runs: it may be working, stopped or stuck, and nothing says which, so nobody is asked to act. A
-  turn the person stopped is `exited` at once, and a turn that ended has its own reason (`done`,
-  `ended-question`, `failed`, …) for an hour.
+  the app, or that process, runs: it may be working, stopped or stuck, and nothing says which, so nobody
+  is asked to act. A turn the person stopped is `exited` at once, and a turn that ended has its own reason
+  (`done`, `ended-question`, `failed`, …) for an hour.
 
 `state` can be `finished` on such a row while `agentState` is `busy` or `wait`: read `agentState`. With the
 app closed, or started since the session's last record, the session has no process, and reads as any other.
