@@ -1190,31 +1190,44 @@ fn phone_approval_controls(
 fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
     eval(
         tab,
-        &r#"window.heldCards = null; import('/codex-workspace/monitor-controls.js').then(({MonitorControls}) => {
+        &r#"window.heldCards = null; Promise.all([import('/codex-workspace/monitor-controls.js'),import('/codex-workspace/requests.js')]).then(async ([{MonitorControls},{markMore}]) => {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
-        ['item/permissions/requestApproval','Codex requests permissions','fileSystem',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
+        ['item/permissions/requestApproval','Codex requests permissions','Network · Write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
       try {
         for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
           document.documentElement.dataset.theme=shade;
           controller.state.pending=[{id:9,requestToken:shade+says+reason,method,canRespond:true,params:{threadId:'synthetic',reason,...asks}}];
           controller.paintPending();
-          const title=TITLE, pre=[...requests.querySelectorAll('pre')].at(-1), text=pre.firstChild, at=text.data.indexOf(starts), range=document.createRange(), panel=requests.closest('.shared-runtime').getBoundingClientRect(), session=document.querySelector('#sessionView>.workspace').getBoundingClientRect();
-          range.setStart(text,at);range.setEnd(text,at+starts.length);
-          const r=range.getBoundingClientRect(), p=pre.getBoundingClientRect(), shown=r.top>=p.top && r.bottom<=Math.min(p.bottom,panel.bottom) && pre.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+          const title=TITLE, pre=requests.querySelector('.ws-allows,pre'), range=document.createRange(), panel=requests.closest('.shared-runtime').getBoundingClientRect(), session=document.querySelector('#sessionView>.workspace').getBoundingClientRect();
+          // The permissions: the network, and the first path with what it allows. A command: its first word.
+          if(pre.matches('.ws-allows')){range.setStart(pre,0);range.setEnd(pre,2);}else{range.setStart(pre.firstChild,0);range.setEnd(pre.firstChild,starts.length);}
+          const said=[...range.cloneContents().childNodes].map(n=>n.textContent).join(' · '), p=pre.getBoundingClientRect(), rects=[...range.getClientRects()].filter(r=>r.width>0), shown=said===starts && rects.length>0 && rects.every(r=>r.top>=p.top-1 && r.bottom<=Math.min(p.bottom,panel.bottom)+1 && pre.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)));
+          // The mark: there while the text goes on, over none of its words, and gone at its end.
+          const mark=()=>[pre.hasAttribute('data-more'),getComputedStyle(pre,'::after').content.includes('\u25BE')], goes=pre.scrollHeight-pre.clientHeight>1, first=mark(), tall=pre.scrollHeight, edge=p.left+pre.clientWidth-20;
+          pre.scrollTop=pre.scrollHeight; markMore(requests); const last=mark(), same=pre.scrollHeight===tall; pre.scrollTop=0; const words=document.createRange(); words.selectNodeContents(pre);
+          const marked=first.every(x=>x===goes) && last.every(x=>!x) && same && [...words.getClientRects()].every(r=>r.right<=edge+1);
           const decisions=[...requests.querySelectorAll('[data-decision]')].map(b=>{const r=b.getBoundingClientRect();return r.width>=44 && r.height>=44 && [0.1,0.5,0.9].every(x=>[0.1,0.5,0.9].every(y=>b.contains(document.elementFromPoint(r.left+r.width*x,r.top+r.height*y))));});
-          const others=[...requests.querySelectorAll('pre')].slice(0,-1).every(o=>o.getBoundingClientRect().top>=p.bottom), inside=panel.left>=session.left && panel.right<=session.right;
-          cards.push({shade,reason,title,shown,decisions,others,inside,panel:[panel.left,panel.right],session:[session.left,session.right],
-            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && decisions.length===2 && decisions.every(Boolean) && others && inside});
+          const others=[...requests.querySelectorAll('pre')].filter(o=>o!==pre).every(o=>o.getBoundingClientRect().top>=p.bottom), inside=panel.left>=session.left && panel.right<=session.right;
+          cards.push({shade,reason,title,said,shown,goes,first,last,same,marked,decisions,others,inside,panel:[panel.left,panel.right],session:[session.left,session.right],
+            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && marked && decisions.length===2 && decisions.every(Boolean) && others && inside});
         }
+        // The page's own listeners: a card that fits is marked once it is narrow, and no more at its text's end.
+        const drawn=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(done,50))));
+        controller.state.pending=[{id:9,requestToken:'listeners',method:kinds[1][0],canRespond:true,params:{threadId:'synthetic',permissions:{fileSystem:{write:['/w']},network:{enabled:true}}}}];
+        controller.paintPending(); await drawn();
+        const box=requests.querySelector('.ws-allows'), marks=[box.hasAttribute('data-more')];
+        box.closest('article').style.width='92px'; box.style.maxHeight='16px'; await drawn(); marks.push(box.hasAttribute('data-more'));
+        box.scrollTop=box.scrollHeight; await drawn(); marks.push(box.hasAttribute('data-more'));
+        cards.push({marks,sizes:[box.clientHeight,box.scrollHeight],pass:JSON.stringify(marks)==='[false,true,false]'});
         window.heldCards=cards;
       } finally {requests.innerHTML=saved;if(theme===undefined)delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
     }).catch(error=>{window.heldCardsError=String(error)});true"#.replace("TITLE", CARD_TITLE),
     );
     until(
         tab,
-        "window.heldCards?.length===8 && window.heldCards.every(c=>c.pass)",
+        "window.heldCards?.length===9 && window.heldCards.every(c=>c.pass)",
         &format!("a card held sideways shows what it asks for and both decisions, the pane {pane}"),
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.heldCards?.filter(c=>!c.pass),error:window.heldCardsError})",
