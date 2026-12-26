@@ -21,7 +21,10 @@ them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI'
 day on main (the recurring task #s837), and for a change to macOS-specific code.
 **A script a case runs is written by `harness::write_script`**, never by `std::fs::write` (#s1287): Linux
 refuses to run a file any process still holds open for writing, and a child another case starts
-meanwhile holds a copy of the descriptor. `tests/written_scripts.rs` refuses the other shape everywhere.
+meanwhile holds a copy of the descriptor. `tests/written_scripts.rs` reads every crate for the usual spelling of that:
+a file written by `fs::write` or `File::create` and, at most 40 lines below, given a `0o7..` mode by `from_mode` in
+`set_permissions`. It doesn't see any other (a `chmod` child, `set_mode`, mode `0o555`, `OpenOptions`), so those are the
+author's to avoid.
 `tests/harness/mod.rs` is the kit
 every case uses: `Stores` (a hermetic world of agent stores under the case's scratch root —
 nothing a case measures comes from this machine's sessions), record builders and

@@ -7,11 +7,19 @@
 //! then, on Linux only. Renaming the file afterwards doesn't help: the descriptor belongs to the
 //! file, not to its name. Four files had learned this one at a time and a fifth had not
 //! (`taskq_journal.rs`, red twice on 2026-12-26), so this case reads every source file.
+//!
+//! It knows the spelling those five had, and only that: `fs::write(` or `File::create(`, then at most
+//! 40 lines below `set_permissions(` with the same first argument and `from_mode(0o7` in the call. It
+//! doesn't see a `chmod` child, `set_mode`, a mode of `0o555` or in a constant, `OpenOptions`, the
+//! same path spelled another way, or a mode set further down: none is in the tree today, and they are
+//! the author's to avoid. It can also refuse right code: a draft under another name than `draft`, or a
+//! data file written above a script of the same name.
 
 use std::path::{Path, PathBuf};
 
 const HOW: &str = "Write a draft, have a `cp` child put it in place, then set its mode: the \
-     `write_script` helper of that crate's tests, or a copy of it (claude-monitor/src/lib.rs).";
+     `write_script` helper of that crate's tests, or a copy of it (claude-monitor/src/lib.rs). Name \
+     the draft `draft`: this check takes any other name for the script itself.";
 
 /// The first argument of the call that opens at `at` (just after its bracket), its `&` dropped.
 fn first_argument(text: &str, at: usize) -> &str {

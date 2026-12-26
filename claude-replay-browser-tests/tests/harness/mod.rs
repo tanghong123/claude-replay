@@ -1271,7 +1271,8 @@ pub fn peer_record(from: &str, body: &str, ts: &str) -> String {
 /// An executable at `path`, `body` its text, for a test to run (#s1287). A `cp` child writes
 /// the file, never this process: on Linux a file that any process holds open for writing
 /// refuses to run, and a test that starts a child while another test writes hands that child
-/// a copy of the descriptor (#s241). `tests/written_scripts.rs` holds every test to it.
+/// a copy of the descriptor (#s241). `tests/written_scripts.rs` finds the usual spelling of the
+/// old way, in every crate; its head says which it reads, and any other is the author's to avoid.
 pub fn write_script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let draft = path.with_extension("draft");
