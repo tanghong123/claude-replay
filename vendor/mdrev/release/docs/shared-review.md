@@ -1324,7 +1324,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.101",
+  "mdrev": "1.1.104",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1422,6 +1422,34 @@ nothing about shared review. A pairing asked for while the tab is open
 reaches it within seconds. On a paired project the review bar is always
 there (draft 8): what is new in this document, the reader's subscriptions,
 and, after a push, who it told.
+
+#### When mdrev does not answer
+
+The bar, with Push, is drawn from the store's state as the host answers it. While the host does not answer (nothing at
+all, or a gateway's 502, 503 or 504), what was known stays: the count, and Push. From the second miss, or a read that has
+heard nothing for ten seconds, the bar says "Can't reach mdrev. Trying again."; where no answer has come since the page
+opened there is no count to keep, and it says how many waited at the last answer in this tab. A page that was answered asks
+again when another of its requests hears nothing, and when the browser says it is off the network. It goes on asking as
+long as it is in sight, after 3, 6, 9 and 12 seconds and then every 15, and at once when it comes into sight, when the
+browser is back on a network, and when any other of its requests is answered. A read that hears nothing is given up after
+30 seconds. So Push is back by itself, with the count as it is then. A refusal is an answer, and ends the asking; so is
+a page that is not mdrev's, as a company's or an airport's sign-in page answered in its place, and like after a refusal
+the next look at the page asks again. A sign-in page at another address is not told apart: the browser says only that the
+request failed, and the bar says it cannot reach mdrev. A page that knows it has no review store, or is not paired with
+it, says nothing and does not go on asking: it tries four times more, as long as a restart takes, and again at the next
+look. A host that answers and says it could not read the *store* is another line, "shared notes may be out of date"
+(#s6704).
+
+A press on that line writes why under it, and another puts it away; at a desk its tooltip says the same (#s6585). In
+local mdrev the reason is mdrev-cli's own words. On the team service, where a reader has no sign-in of their own to the
+store, it is one of these, in their language:
+
+- their access could not be confirmed just now, and mdrev tries again by itself: the only one that passes by waiting;
+- they have no read access to the store's repository (`host_role`): the only one that is about them;
+- the service's account can't see the group the store is in, which it names, or is not a Developer in the store's
+  repository, or no team that uses mdrev holds that repository. Each says whom to ask;
+- the service can't tell whether they may read that repository (`not_matched`);
+- the store is somewhere the service has no way into.
 
 ### On the command line
 
