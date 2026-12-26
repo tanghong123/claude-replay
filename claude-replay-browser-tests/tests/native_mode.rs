@@ -1213,15 +1213,16 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
           cards.push({shade,reason,title,said,shown,goes,first,last,same,marked,decisions,others,inside,panel:[panel.left,panel.right],session:[session.left,session.right],
             pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && marked && decisions.length===2 && decisions.every(Boolean) && others && inside});
         }
-        // The page's own listeners: a card that fits is marked once it is narrow, and no more at its text's end.
+        // The page's own listeners: a card that fits is marked once it is narrow, and no more at its text's end or with room for it again.
         const later=ms=>new Promise(done=>setTimeout(done,ms));
         controller.state.pending=[{id:9,requestToken:'listeners',method:kinds[1][0],canRespond:true,params:{threadId:'synthetic',permissions:{fileSystem:{write:['/w']},network:{enabled:true}}}}];
         controller.paintPending(); await later(150);
         const box=requests.querySelector('.ws-allows'), marks=[box.hasAttribute('data-more')];
         const says=async want=>{for(let k=0;k<100 && box.hasAttribute('data-more')!==want;k++)await later(50);marks.push(box.hasAttribute('data-more'));};
-        box.closest('article').style.width='92px'; box.style.maxHeight='16px'; await says(true);
-        box.scrollTop=box.scrollHeight; await says(false);
-        cards.push({marks,sizes:[box.clientHeight,box.scrollHeight],pass:JSON.stringify(marks)==='[false,true,false]'});
+        box.style.width='60px'; box.style.maxHeight='16px'; requests.style.width='300px'; await says(true);
+        box.scrollTop=box.scrollHeight; await says(false); box.scrollTop=0; await says(true);
+        box.style.width=''; requests.style.width=''; await says(false);
+        cards.push({marks,sizes:[box.clientHeight,box.scrollHeight],pass:JSON.stringify(marks)==='[false,true,false,true,false]'});
         window.heldCards=cards;
       } finally {requests.innerHTML=saved;if(theme===undefined)delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
     }).catch(error=>{window.heldCardsError=String(error)});true"#.replace("TITLE", CARD_TITLE),

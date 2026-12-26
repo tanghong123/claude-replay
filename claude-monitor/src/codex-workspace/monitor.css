@@ -217,5 +217,5 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
 /* A card's text that goes on past its foot says so with an arrow in a strip of its own at the right, so nothing is
    written over the text and the text's lines are the same with and without it (#s1301). */
 .ws-request :is(.ws-allows,pre){padding-inline-end:20px}
-.ws-request :is(.ws-allows,pre)[data-more]::after{content:"\25BE" / "More below";position:sticky;bottom:0;display:block;box-sizing:border-box;width:16px;height:16px;margin:-16px -20px 0 auto;font:700 18px/16px system-ui,sans-serif;text-align:center;color:var(--ink)}
+.ws-request :is(.ws-allows,pre)[data-more]::after{content:"\25BE" / "More below";position:sticky;bottom:0;display:block;box-sizing:border-box;width:16px;height:16px;overflow:hidden;margin:-16px -20px 0 auto;font:700 18px/16px system-ui,sans-serif;text-align:center;color:var(--ink)}
 
