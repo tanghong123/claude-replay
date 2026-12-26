@@ -11473,10 +11473,13 @@ n/Users/x/proj
         };
         for p in &mut st.procs {
             p.cwd = Some("/w/terns".into());
+            p.started = Some(now - 300);
         }
-        for (sid, age) in [("a", 10), ("b", 20)] {
+        // `a` is the newest by its file's time alone, and the CLI's one process is matched to it all the same.
+        for (sid, age, wrote) in [("a", 10, 5000), ("b", 20, 20)] {
             let mut row = growth_row("/w/terns", false);
             row.agent = Agent::QODER;
+            row.last_event = Some(now - wrote);
             row.tree_mtime = Some(SystemTime::now() - Duration::from_secs(age));
             st.rows.insert(sid.into(), row);
         }
