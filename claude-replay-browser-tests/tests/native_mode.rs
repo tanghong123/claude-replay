@@ -1095,6 +1095,16 @@ fn phone_approval_controls(
             .unwrap(),
         )
         .unwrap();
+        // And so must the title, which says what is asked for: whole, inside every box that scrolls it, over and under
+        // nothing (#s1271: held sideways it stood under the decisions, cut by the card's foot).
+        let title = r#"(()=>{const all=document.getElementById('sharedRequests'),panel=all.closest('.shared-runtime'),e=all.querySelector('strong'),r=document.createRange();r.selectNodeContents(e);
+          const boxes=[all,panel].map(b=>b.getBoundingClientRect()),lines=[...r.getClientRects()],decisions=[...all.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect());
+          return {title:e.textContent,scrolled:all.scrollTop+panel.scrollTop,foot:Math.min(...boxes.map(b=>b.bottom)),lines:lines.map(l=>[l.left,l.top,l.right,l.bottom]),
+            inside:lines.length>0&&lines.every(l=>boxes.every(b=>l.top>=b.top&&l.bottom<=b.bottom&&l.left>=b.left&&l.right<=b.right)),
+            clear:lines.every(l=>decisions.every(d=>l.right<=d.left||l.left>=d.right||l.bottom<=d.top||l.top>=d.bottom)),
+            seen:lines.every(l=>[0.02,0.5,0.98].every(x=>[0.1,0.5,0.9].every(y=>e.contains(document.elementFromPoint(l.left+l.width*x,l.top+l.height*y)))))};})()"#;
+        until(tab, &format!("(()=>{{const t={title};return t.title==='Approve command execution' && t.scrolled===0 && t.inside && t.clear && t.seen;}})()"),
+            "phone approval title is whole, and nothing lies over it", Duration::from_secs(10), &format!("JSON.stringify({title})"));
         // Both decisions must already be visible and hit-testable without scrolling.
         wait(
             tab,

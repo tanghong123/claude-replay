@@ -194,11 +194,12 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
 
 
 /* A short phone shows the command and both decisions before explanatory text.
-   Reserve 66px for card padding/borders, the 44px actions and their 4px gap. */
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval{display:grid;gap:4px;padding:8px 10px;margin:0}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>pre{grid-row:1;margin:0;line-height:16px;max-height:clamp(16px,calc(32dvh - 66px),80px)}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>.ws-request-actions{grid-row:2}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>strong{grid-row:3}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>p{grid-row:4;margin:0}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>small{grid-row:5;margin:0}
+   Reserve 66px for card padding/borders, the 44px actions and their 4px gap. The title says what is asked for and
+   stands beside the decisions, where it takes no height (#s1271): in a row under them the card's foot cut it. */
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:8px 10px;margin:0}
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>pre{grid-row:1;grid-column:1/-1;margin:0;line-height:16px;max-height:clamp(16px,calc(32dvh - 66px),80px)}
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>.ws-request-actions{grid-row:2;grid-column:2}
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>strong{grid-row:2;grid-column:1;align-self:center;line-height:16px}
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>p{grid-row:3;grid-column:1/-1;margin:0}
+ :where(#sessionView.pl-coarse.pl-max-h-500) .ws-approval>small{grid-row:4;grid-column:1/-1;margin:0}
 

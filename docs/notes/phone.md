@@ -167,6 +167,11 @@ edge instead of reachable by a drag, so give anything new that can hold a long w
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
 
+Held sideways in shared-Codex mode, the card that asks to run a command has the command on top, then its title and both
+decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's bars: one line of the command and one row
+of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
+`phone_approval_controls` (`native_mode.rs`) holds the command, the title and the decisions in sight with nothing scrolled.
+
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
