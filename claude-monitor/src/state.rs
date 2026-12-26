@@ -70,9 +70,9 @@ pub(crate) struct RowFacts {
     /// the scan matched it to no process but the app's own (#s1282): whether one runs it can't be known
     /// when that app wrote it.
     pub app_runs: bool,
-    /// Its folder holds a process that names no session, that no newer session accounts for and that
-    /// started before this one last wrote (#s1296, `index::beside_the_newest`): it may run this session,
-    /// and whether it does can't be known.
+    /// Its folder holds a process that names no session, beside the one its newest session is matched to,
+    /// that started before this one last wrote (#s1296, `index::beside_the_newest`): it may run this
+    /// session, and whether it does can't be known.
     pub process_beside: bool,
     /// The transcript's own dated content moved within the linger: `growing` less what a file time
     /// alone says (#s1282).
@@ -84,7 +84,8 @@ pub(crate) struct RowFacts {
 /// long-dead transcripts every tick would be the cold-start stall R7 exists to forbid.
 /// While an agent's desktop app runs (#s1282), its sessions that wrote since it started are read at any
 /// age, once for each change: one the app wrote keeps an open question and an unfinished turn's `quiet`
-/// (#s1286), and its sub-agents may still be writing.
+/// (#s1286), and its sub-agents may still be writing. So is a session a process beside it may run
+/// (#s1296), as long as that process does.
 const INTEREST_QUIET_SECS: u64 = 3600;
 
 /// Rotate `events.jsonl` past this size, keeping one previous generation.

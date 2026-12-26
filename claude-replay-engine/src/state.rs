@@ -191,7 +191,8 @@ pub enum SessionProcess {
     Alive,
     /// It can't be known (#s1282): the desktop app that wrote the session runs, and its processes
     /// serve all its sessions, so none names this one
-    /// ([`TranscriptAdapter::written_by`]). The session's files alone say what it does.
+    /// ([`TranscriptAdapter::written_by`]); or (#s1296) its folder holds a process that names no
+    /// session and may run this one. The session's files alone say what it does.
     ///
     /// [`TranscriptAdapter::written_by`]: crate::seam::TranscriptAdapter::written_by
     Unknown,

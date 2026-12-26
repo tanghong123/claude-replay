@@ -3956,7 +3956,12 @@ fn link_in(
             .into_iter()
             .filter(|p| names_nothing(p, claimed))
             .collect();
-        if let Some(p) = cands.iter().copied().max_by_key(|p| host(p)) {
+        // The app's own process last: beside it, a CLI's session is the CLI's (#s1296).
+        if let Some(p) = cands
+            .iter()
+            .copied()
+            .max_by_key(|p| (!runs_the_app(p, agent), host(p)))
+        {
             return Some(mk(p, cands.len() == 1));
         }
     }
@@ -4453,6 +4458,12 @@ fn growth_candidates<'a>(procs: &'a [Proc], agent: Agent, cwd: &str) -> Vec<&'a 
         .collect()
 }
 
+/// Whether `p` is `agent`'s desktop app, which runs its sessions in processes they share.
+fn runs_the_app(p: &Proc, agent: Agent) -> bool {
+    let app = claude_replay_core::adapter(agent).desktop_app();
+    app.is_some_and(|app| p.runs(app))
+}
+
 /// Whether nothing says which session `p` runs, and no session has it already: what the directory
 /// heuristic picks from.
 fn names_nothing(p: &Proc, claimed: &HashSet<u32>) -> bool {
@@ -4461,9 +4472,9 @@ fn names_nothing(p: &Proc, claimed: &HashSet<u32>) -> bool {
 
 /// Which sessions the agent's desktop app wrote last (#s1296). The app runs all its sessions in
 /// processes of its own, so another process that shares such a session's folder, the CLI's, isn't
-/// that session's: matched to it, the CLI's own session read as run by nothing, and a prompt for the
-/// one was typed at the other. Read only where a folder holds such a process, and once for each
-/// content of the transcript, since a session begun in one client can be taken up in the other.
+/// that session's: matched to it, the CLI's own session read as run by nothing. Read only where a
+/// folder holds such a process, and once for each content of the transcript, since a session begun in
+/// one client can be taken up in the other.
 fn note_app_sessions(st: &mut State) {
     let procs = &st.procs;
     for row in st.rows.values_mut() {
@@ -4491,9 +4502,9 @@ fn note_app_sessions(st: &mut State) {
 /// The sessions a process may be running though nothing says so and another session was matched
 /// (#s1296). The directory heuristic gives a folder's newest session a process and the others none,
 /// also where the folder holds a second process that names no session: a session at work in that one
-/// read as run by nothing. Which of the others it runs can't be known, so each process left over
-/// stands for one of them, the newest first, and only for one that wrote since the process started.
-/// `unowned` are the sessions nothing else accounts for.
+/// read as run by nothing. Which of the others it runs can't be known, a session whose turn has ended
+/// as well as one at work, so it may be any that wrote since the process started. `unowned` are the
+/// sessions nothing else accounts for.
 fn beside_the_newest<'a>(
     procs: &[Proc],
     claimed: &HashSet<u32>,
@@ -4523,33 +4534,27 @@ fn beside_the_newest<'a>(
         }
     }
     let mut beside = HashSet::new();
-    for (scope, mut rows) in sessions {
+    let its = |row: &Row, p: &Proc| serves(p, row.agent) && !runs_the_app(p, row.agent);
+    let since = |row: &Row, p: &Proc| match (p.started, row.last_event) {
+        (Some(started), Some(wrote)) => wrote >= started,
+        _ => true,
+    };
+    for (scope, rows) in sessions {
         let mut left = folders[scope.1].clone();
         let newest = newest_by_cwd.get(&scope).map(|(sid, _)| *sid);
-        // The process started last first: the ones started before it can stand for older sessions too.
+        // The newest is matched to one of them, whenever that started: the one started last of those it
+        // wrote since, so the ones started before stay for older sessions.
         left.sort_by_key(|p| std::cmp::Reverse((p.started, p.pid)));
-        rows.sort_by_key(|(sid, row)| {
-            std::cmp::Reverse((newest == Some(*sid), row.tree_mtime, *sid))
-        });
-        for (sid, row) in rows {
-            let its = |p: &&Proc| {
-                let app = claude_replay_core::adapter(row.agent).desktop_app();
-                serves(p, row.agent) && !app.is_some_and(|app| p.runs(app))
-            };
-            let since = |p: &&Proc| match (p.started, row.last_event) {
-                (Some(started), Some(wrote)) => wrote >= started,
-                _ => true,
-            };
-            let held = left.iter().position(|p| its(p) && since(p));
-            if newest != Some(sid) && held.is_some() {
-                beside.insert(sid);
-            }
-            // The newest is matched to a process whenever that started.
-            let held = held.or_else(|| left.iter().position(|p| newest == Some(sid) && its(p)));
-            if let Some(at) = held {
+        if let Some((_, row)) = rows.iter().find(|(sid, _)| newest == Some(*sid)) {
+            let its_own = left.iter().position(|p| its(row, p) && since(row, p));
+            if let Some(at) = its_own.or_else(|| left.iter().position(|p| its(row, p))) {
                 left.remove(at);
             }
         }
+        beside.extend(rows.iter().filter_map(|(sid, row)| {
+            let may_run = left.iter().any(|p| its(row, p) && since(row, p));
+            (newest != Some(*sid) && may_run).then_some(*sid)
+        }));
     }
     beside
 }
@@ -11359,8 +11364,9 @@ n/Users/x/proj
     }
 
     /// #s1296: a folder with more processes that name no session than its newest session takes. Each one
-    /// left over may run the next session, if that wrote since the process started, and no more sessions
-    /// than there are such processes: any other is run by nothing, and a call it left open was cut off.
+    /// left over may run any other session that wrote since the process started, and nobody can tell
+    /// which. One last written before every such process started is run by none of them, and a call it
+    /// left open was cut off.
     #[test]
     fn a_process_left_over_in_a_folder_may_run_another_session_of_it() {
         let scratch = std::env::temp_dir().join(format!("cm-beside-{}", std::process::id()));
@@ -11375,22 +11381,24 @@ n/Users/x/proj
         type Case<'a> = (&'a [(&'a str, Option<u64>)], &'a str, &'a [&'a str]);
         let cases: &[Case] = &[
             (&[("", Some(300))], "", &[]),
-            (&[("", Some(300)), ("", Some(600))], "", &["b"]),
-            (&[("", None), ("", None)], "", &["b"]),
+            (&[("", Some(300)), ("", Some(600))], "", &["b", "c"]),
+            (&[("", None), ("", None)], "", &["b", "c"]),
             (
                 &[("", Some(300)), ("", Some(400)), ("", Some(600))],
                 "",
                 &["b", "c"],
             ),
-            // Started after `b` last wrote (20 s ago), then after `a` did too (10 s ago).
-            (&[("", Some(15)), ("", Some(600))], "", &["b"]),
+            // Started after `c` last wrote (30 s ago), after `b` did (20 s ago), then after `a` did too
+            // (10 s ago).
+            (&[("", Some(15)), ("", Some(25))], "", &["b"]),
+            (&[("", Some(15)), ("", Some(600))], "", &["b", "c"]),
             (&[("", Some(15)), ("", Some(16))], "", &[]),
             (&[("", Some(5)), ("", Some(600))], "", &[]),
             (&[("", Some(5)), ("", Some(6))], "", &[]),
             // Neither of these is a process nothing is known of.
             (&[("", Some(300)), (NAMED, Some(600))], "", &[]),
             (&[("", Some(300)), ("-p count", Some(600))], "", &[]),
-            // Nor is the next one always `b`.
+            // `b` is one of them only where it may be.
             (&[("", Some(300)), ("", Some(600))], "a worker", &["c"]),
             (&[("", Some(300)), ("", Some(600))], "elsewhere", &["c"]),
             (&[("", Some(300)), ("", Some(600))], "the app's", &["c"]),
@@ -11399,7 +11407,7 @@ n/Users/x/proj
             (
                 &[("", Some(300)), ("", Some(600))],
                 "a is only touched",
-                &["b"],
+                &["b", "c"],
             ),
         ];
         for agent in [Agent::QODER, Agent::CLAUDE] {
@@ -11475,12 +11483,16 @@ n/Users/x/proj
         let mut facts = Vec::new();
         idx.assemble(&st, &mut facts);
         assert!(facts.iter().all(|f| !f.process_beside), "the app's own");
+        // Nor is it the newest session's, whose own process is there, though the app's has the lower pid.
+        let newest = facts.iter().find(|f| f.sid == "a").unwrap();
+        assert_eq!((newest.pid, newest.confirmed), (Some(800), false));
         let _ = std::fs::remove_dir_all(scratch);
     }
 
     /// #s1296, from the store and the process list to the rows: two Qoder CLI sessions in one folder, each
     /// at a command in a `qodercli` that doesn't say which it runs. Neither asks for a person, the older one
-    /// also once it is quiet; with its process gone its call was cut off, and it does.
+    /// also once it is quiet, and with a third session between them whose turn has ended and whose process
+    /// was quit; with its own process gone its call was cut off, and it does.
     #[test]
     fn two_cli_sessions_at_work_in_one_folder_ask_for_nobody() {
         let base = std::env::temp_dir().join(format!("cm-qoder-two-{}", std::process::id()));
@@ -11536,6 +11548,26 @@ n/Users/x/proj
         );
         assert_eq!(
             reasons("one", ONE, 40),
+            [tool(), is("idle", "exited-mid-work")]
+        );
+        // Its process may as well run the one that ended: nobody can tell.
+        let wrote = SystemTime::now() - Duration::from_secs(30);
+        let ts = iso_utc(wrote);
+        let ended = project.join("ended.jsonl");
+        std::fs::write(&ended, format!(
+            "{}\n{}\n",
+            format_args!(r#"{{"type":"user","cwd":"/w/terns","businessIdentity":{{"product":"cli"}},"message":{{"role":"user","content":"count the skuas"}},"timestamp":"{ts}"}}"#),
+            format_args!(r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{{"type":"text","text":"Four skuas."}}]}},"timestamp":"{ts}"}}"#),
+        )).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&ended)
+            .unwrap()
+            .set_modified(wrote)
+            .unwrap();
+        assert_eq!(reasons("ended-between", TWO, 40), [tool(), tool()]);
+        assert_eq!(
+            reasons("ended-between-one", ONE, 40),
             [tool(), is("idle", "exited-mid-work")]
         );
         let _ = std::fs::remove_dir_all(&base);

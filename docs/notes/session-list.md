@@ -320,7 +320,9 @@ cost an iPad that tap's click. `page-performance.md` has the hold, its window an
 **A desktop app's session is judged by its files while the app runs** (#s1282). The Qoder desktop app runs
 all its sessions in processes they share, so the scan matches none to a session, and "none matched" read as
 "none runs": a session at work said Done or Exited abnormally. The process is now one of three
-(`SessionProcess` in the engine's `state.rs`): alive, gone, or not to be known. The third holds only while
+(`SessionProcess` in the engine's `state.rs`): alive, gone, or not to be known. The third holds in two cases.
+One is a session beside a second process of its folder that names no session (#s1296, any agent's, with no
+app: `sessions-and-processes.md`, "Two processes that name no session, in one folder"). The other holds while
 the app runs, by its program's path (`desktop_app`), and only for a session the app wrote (`written_by`) and
 has written since it started: the Qoder CLI writes into the same store and has a process for each session,
 so its sessions keep rule 1 beside the running app. The newest prompt's `businessIdentity.product` tells
@@ -353,7 +355,8 @@ ago", as idle"). It may be working, stopped or stuck, and nobody can tell, so it
 the transcript or a sub-agent's (the read of #s1269, `StateTracker::last_record`), never from a file time.
 The page works out the minutes at each poll, so no event is written as they pass; a row with no such time
 says "a while ago". It holds past the hour after which any other session with no process is `exited` and
-not read, as long as the app that may run it does: Done is the word he chose against. The row has no mark:
+not read, as long as the app, or the process beside it (#s1296), that may run it does: Done is the word he
+chose against. The row has no mark:
 the green "New result" would promise one. Its `state` is never `growing`, whatever its files' times say, so
 its group doesn't count it at work and its family isn't said to have a running fork (`still_quiet_rows`: the
 scan calls any row with an open call `growing` for half an hour by those times).

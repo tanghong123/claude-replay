@@ -98,9 +98,9 @@ Decision procedure (first match wins):
 ```
 1. process dead (no attributed live process)
      → idle    · context: exited          (+ "mid-work" if S2 pending — needs attention)
-       (#s1296: nor is a session dead beside a process of its folder that names no session, that no newer
-       session accounts for and that started before it last wrote: it may be that process's. It is judged
-       as the app's are, below)
+       (#s1296: nor is a session dead beside a second process of its folder that names no session and
+       that started before it last wrote: it may be that process's, and so may any other such session of
+       the folder. It is judged as the app's are, below)
        A process that CAN'T BE KNOWN is not dead (#s1282): the desktop app that wrote the session
        runs, has run since before the session's last record, and its processes serve all its sessions.
        The adapter names the app and says which client wrote a session: the app, a CLI, or not said.

@@ -194,7 +194,7 @@ they share, so that no process is matched to one of them. While the Qoder deskto
 a session it wrote by the session's files, if the session wrote since the app started. So it does with a
 session of any agent whose folder holds a second process of that agent that doesn't say which session it runs,
 started before the session last wrote (#s1296): the first is matched to the folder's newest session, and the
-second may run this one. The row has no `pid`:
+second may run this one, or any other of the folder's that it could. The row has no `pid`:
 
 - it is `wait` while a question or a plan it put to the person is open, however long ago;
 - it is `busy` while a call is open or the turn has not ended, until ten minutes after the last dated
