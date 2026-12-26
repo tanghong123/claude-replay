@@ -335,7 +335,8 @@ For such a session `derive_state` has three rules of its own: the person's stop 
 permission, and after ten quiet minutes an open call or an unfinished turn is `quiet` (#s1286, below), never
 stalled or `exited-mid-work`, which ask for a person. Quiet is measured by
 records' own dates, the sub-agents' included (`StateTracker::unmatched`, reading them as a background wait's
-are read, #s1269): with a sub-agent at work the session's own transcript was still for 13 and 19 minutes. An
+are read, #s1269), whether or not a call is open (#s1300): with a sub-agent at work the session's own
+transcript was still for 13 and 19 minutes. An
 open question is still read after an hour, where any other session with no process is not read at all. What
 it can't tell: a command that runs for more than ten minutes and writes nothing reads as quiet until its
 result comes. The app keeps a table of its running turns in a database of its own; it is not read (#s1281).
