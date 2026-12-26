@@ -447,8 +447,9 @@ pub trait TranscriptAdapter: Sync {
         None
     }
     /// The files the background work of the session at `path` writes to (#s1269) — see
-    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, so it
-    /// lists folders and opens no file. Default: nothing, no I/O.
+    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, or has
+    /// a call open and a process that can't be known (#s1282), so it lists folders and opens no file.
+    /// Default: nothing, no I/O.
     fn background_work(&self, _path: &Path) -> BackgroundWork {
         BackgroundWork::default()
     }
@@ -621,6 +622,26 @@ pub trait TranscriptAdapter: Sync {
     /// signals, never to a wrong answer.
     fn turn_ended(&self, _raw_line: &str) -> Option<bool> {
         None
+    }
+    /// Whether this raw transcript line is the person STOPPING the turn (#s1282): the line the
+    /// client writes when they interrupt the agent. Asked of a line [`turn_ended`](Self::turn_ended)
+    /// has an opinion on. It ends the turn of a session whose process can't be known
+    /// ([`SessionProcess::Unknown`](crate::state::SessionProcess::Unknown)), and says nothing about
+    /// any other. Default: no line is.
+    fn turn_stopped(&self, _raw_line: &str) -> bool {
+        false
+    }
+    /// The desktop app that runs sessions of this agent in processes they all share (#s1282): how the
+    /// path of its program ends. While it runs, no process can be matched to a session it wrote
+    /// ([`written_by_desktop_app`](Self::written_by_desktop_app)). Default: none.
+    fn desktop_app(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether this agent's [`desktop_app`](Self::desktop_app) wrote the session at `path` (#s1282),
+    /// and not a client with a process of its own that writes into the same store. Asked only while
+    /// that app runs. Default: no, no I/O.
+    fn written_by_desktop_app(&self, _path: &Path) -> bool {
+        false
     }
     /// Which of a tail window's raw lines were written BESIDE the conversation (#s68, #s70) —
     /// a command the client ran itself and what it printed, which neither open a turn nor

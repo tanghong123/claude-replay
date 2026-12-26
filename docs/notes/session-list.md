@@ -316,3 +316,28 @@ rewrites (`the_session_list_says_which_agents_it_read_without_a_session` and
 
 **The list is not drawn under a finger** (#s1105): a refresh that rewrote the tree just after a tap
 cost an iPad that tap's click. `page-performance.md` has the hold, its window and cap, and its cases.
+
+**A desktop app's session is judged by its files while the app runs** (#s1282). The Qoder desktop app
+runs all its sessions in processes they share, so the scan matches none to a session, and "none matched"
+read as "none runs": a session at work said Done or Exited abnormally. The process is now one of three
+(`SessionProcess` in the engine's `state.rs`): alive, gone, or not to be known. The third holds only while
+the app runs, by its program's path (`desktop_app`), and only for a session the app wrote
+(`written_by_desktop_app`): the Qoder CLI writes into the same store and has a process for each session, so
+its sessions keep rule 1 beside the running app. The newest prompt's `businessIdentity.product` tells them
+apart, "app" or "cli" (counted over 72 sessions of both, 2026-12-26: 15 carry it, and it is right in all 15).
+Clients before 1.1.86 (the app's) and 1.1.88 (the CLI's) write none, and those sessions keep rule 1 too. The
+app's own process, when a session's folder happens to match it, counts as no match.
+For such a session `derive_state` has three rules of its own: the person's stop ends the turn
+(`turn_stopped`; a live session reads it as a new word), a quiet call is never guessed to wait for a
+permission, and ten quiet minutes end an open call or an unfinished turn in rule 1's words, never as
+stalled, since nobody knows whether a person has to act. Quiet is measured by records' own dates, the
+sub-agents' included (`StateTracker::unmatched`, reading them as a background wait's are read, #s1269): with
+a sub-agent at work the session's own transcript was still for 13 and 19 minutes. An open question is still
+read after an hour, where any other session with no process is not read at all. What it can't tell: a command
+that runs for more than ten minutes and writes nothing reads as over until its result comes, and a question
+left open when the app was closed waits again once the app is reopened. The app keeps a table of its running
+turns in a database of its own; it is not read (#s1281). A call is read whatever form its id has
+(`calls_of_another_form` in `liveness.rs`): the scan knew only Anthropic's `toolu_…`, and all but 44 of
+17,370 calls in Qoder's store are `call_…` or `fc_…`, so no Qoder session, the CLI's included, had an open
+call, question or plan. A Qoder API error ends its turn whatever its `stop_reason` says, for the CLI's
+sessions too: clients 1.1.86 and 1.1.87 write null there, and the turn read as starting.

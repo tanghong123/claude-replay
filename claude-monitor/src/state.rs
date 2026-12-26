@@ -29,8 +29,8 @@ use crate::background::BackgroundWatch;
 use claude_replay_core::adapter;
 use claude_replay_core::liveness::inflight_tools_in_tail;
 use claude_replay_core::state::{
-    derive_state, tail_pulse, AgentState, PendingTool, StateEvent, StateReason, StateSignals,
-    Verdict,
+    derive_state, tail_pulse, AgentState, PendingTool, SessionProcess, StateEvent, StateReason,
+    StateSignals, Verdict, STALL_AFTER_SECS,
 };
 use claude_replay_core::Agent;
 use std::collections::HashMap;
@@ -66,11 +66,19 @@ pub(crate) struct RowFacts {
     pub parked: bool,
     /// The tree mtime — the cache key for the content-derived facts.
     pub tree_mtime: Option<SystemTime>,
+    /// This agent's desktop app runs, and the scan matched the session to no process but the app's
+    /// own (#s1282): whether one runs it can't be known when that app wrote it.
+    pub app_runs: bool,
+    /// The transcript's own dated content moved within the linger: `growing` less what a file time
+    /// alone says (#s1282).
+    pub wrote_lately: bool,
 }
 
 /// A session with NO live process that has been quiet longer than this needs no
 /// content reads at all: it is `idle · exited` by rule 1, and re-reading hundreds of
 /// long-dead transcripts every tick would be the cold-start stall R7 exists to forbid.
+/// While an agent's desktop app runs (#s1282), its sessions of any age are read, once for each
+/// change: one the app wrote keeps an open question, and its sub-agents may still be writing.
 const INTEREST_QUIET_SECS: u64 = 3600;
 
 /// Rotate `events.jsonl` past this size, keeping one previous generation.
@@ -92,7 +100,8 @@ pub(crate) struct StateTracker {
     /// herdr's word on its panes' agents (#s238).
     herdr: HerdrReader,
     /// #s1269: for each session that has waited on its background work, what that work wrote. Kept
-    /// when the wait is said no more, so a wait said again goes on from what is known.
+    /// when the wait is said no more, so a wait said again goes on from what is known. #s1282: and for
+    /// one whose process can't be known, what its sub-agents wrote.
     background: HashMap<String, BackgroundWatch>,
 }
 
@@ -111,6 +120,8 @@ struct ContentFacts {
     /// The turn's last word was a failure note (#249) — see `StateSignals::last_failure`.
     last_failure: bool,
     ends_with_question: bool,
+    /// The agent's desktop app wrote the session (#s1282); asked only while that app runs.
+    by_app: Option<bool>,
 }
 
 struct Staged {
@@ -205,7 +216,14 @@ impl StateTracker {
         let mut herdr_answers: HashMap<String, Option<HerdrAnswer>> = HashMap::new();
 
         for f in facts {
-            let interesting = f.pid.is_some() || f.quiet_secs < INTEREST_QUIET_SECS;
+            let unmatched = self.unmatched(f, now);
+            let quiet_secs = unmatched.map_or(f.quiet_secs, |u| u.quiet_secs);
+            // #s1282: a process that can't be known has no children to ask about, no status file and no
+            // fleet, and the app's own process says nothing of one session.
+            let pid = f.pid.filter(|_| unmatched.is_none());
+            let interesting = pid.is_some()
+                || quiet_secs < INTEREST_QUIET_SECS
+                || unmatched.is_some_and(|u| u.asks);
             // herdr's status for this session, when it sits in a live herdr pane, herdr names it
             // as that pane's session, and herdr looked after the transcript last moved: a pane
             // whose agent was replaced or never reported, or an answer older than the newest
@@ -264,14 +282,17 @@ impl StateTracker {
                     false,
                 )
             } else {
+                let process = match (unmatched, pid) {
+                    (Some(_), _) => SessionProcess::Unknown,
+                    (None, Some(_)) => SessionProcess::Alive,
+                    (None, None) => SessionProcess::Gone,
+                };
                 let content = self.content_facts(f);
                 let needs_children =
-                    f.pid.is_some() && !f.growing && content.pending.iter().any(|t| !t.interactive);
+                    pid.is_some() && !f.growing && content.pending.iter().any(|t| !t.interactive);
                 let tool_children = if needs_children {
                     let table = children.get_or_insert_with(ps_children);
-                    f.pid.map(|pid| {
-                        has_recent_child(table, pid, f.quiet_secs + CHILD_AGE_SLACK_SECS)
-                    })
+                    pid.map(|pid| has_recent_child(table, pid, quiet_secs + CHILD_AGE_SLACK_SECS))
                 } else {
                     None
                 };
@@ -280,13 +301,13 @@ impl StateTracker {
                 // busy or already waiting — the fleet question only matters for one that would
                 // otherwise read idle. `spawn_rosters` short-circuits on an `is_dir` probe, so
                 // the sessions that never ran a workflow (42 of 53 measured here) pay one stat.
-                // `f.pid.is_some()` matters for CORRECTNESS, not just cost: a workflow's agents
+                // `pid.is_some()` matters for CORRECTNESS, not just cost: a workflow's agents
                 // run INSIDE the parent process, so if that process is gone the run is gone
                 // too — and its journal is frozen with members that never recorded a result,
                 // which would otherwise read as a live fleet forever. A dead process reaches
                 // the `Exited` rule before the fleet rule anyway; this stops us paying for the
                 // probe, and stops the signal being a lie.
-                let fleet_running = f.pid.is_some()
+                let fleet_running = pid.is_some()
                     && !f.growing
                     && content.pending.is_empty()
                     && adapter(f.agent)
@@ -295,10 +316,14 @@ impl StateTracker {
                         .flat_map(|r| &r.members)
                         .any(|m| !m.status.is_terminal());
                 let signals = StateSignals {
-                    process_alive: f.pid.is_some(),
+                    process,
                     tool_children,
-                    grew_recently: f.growing,
-                    quiet_secs: f.quiet_secs,
+                    // #s1282: a file time says nothing of a session judged by its files.
+                    grew_recently: match process {
+                        SessionProcess::Unknown => f.wrote_lately,
+                        _ => f.growing,
+                    },
+                    quiet_secs,
                     pending: content.pending.clone(),
                     queued_prompt: content.queued_prompt,
                     last: content.last,
@@ -314,7 +339,7 @@ impl StateTracker {
                     fleet_running,
                     // What the client says it waits on, outside its transcript (#s76): asked of
                     // a live process only, since a dead one's status file speaks for no one.
-                    client_wait: f.pid.and_then(|_| adapter(f.agent).client_wait(&f.path)),
+                    client_wait: pid.and_then(|_| adapter(f.agent).client_wait(&f.path)),
                 };
                 let derived = derive_state(&signals);
                 match herdr_status
@@ -471,6 +496,55 @@ impl StateTracker {
         write_current(&dir.join("current.json"), &now_ts, &snapshot);
     }
 
+    /// What the files say of a session whose process can't be known (#s1282); `None` for any other:
+    /// a process of its own is matched, its agent's desktop app isn't running, or that app didn't
+    /// write it.
+    fn unmatched(&mut self, f: &RowFacts, now: u64) -> Option<Unmatched> {
+        if !f.app_runs {
+            return None;
+        }
+        let content = self.content_facts(f);
+        let asks = content.pending.iter().any(|t| t.interactive);
+        let works = content.pending.iter().any(|t| !t.interactive);
+        // An hour's quiet with no process and no call open is over whoever wrote it, so nothing more
+        // is read.
+        if f.pid.is_none() && f.quiet_secs >= INTEREST_QUIET_SECS && !asks && !works {
+            return None;
+        }
+        let by_app = match content.by_app {
+            Some(known) => known,
+            None => {
+                let known = adapter(f.agent).written_by_desktop_app(&f.path);
+                if let Some(content) = self.content.get_mut(&f.sid) {
+                    content.by_app = Some(known);
+                }
+                known
+            }
+        };
+        if !by_app {
+            return None;
+        }
+        // While a sub-agent works, the call that started it is open and the session's own transcript
+        // is still: up to 19 minutes, measured, with the sub-agent's own never still for longer than
+        // 126 s. So the latest dated record of either says how long the work is quiet. It can change
+        // the verdict only once the transcript alone would end the work.
+        let quiet_secs = if works && f.quiet_secs >= STALL_AFTER_SECS {
+            self.background
+                .entry(f.sid.clone())
+                .or_default()
+                .look(
+                    f.agent,
+                    &f.path,
+                    &adapter(f.agent).background_work(&f.path),
+                    now,
+                )
+                .map_or(f.quiet_secs, |at| f.quiet_secs.min(now.saturating_sub(at)))
+        } else {
+            f.quiet_secs
+        };
+        Some(Unmatched { quiet_secs, asks })
+    }
+
     /// The content-derived facts, recomputed only when the tree mtime or the transcript's
     /// length moved.
     fn content_facts(&mut self, f: &RowFacts) -> &ContentFacts {
@@ -509,11 +583,21 @@ impl StateTracker {
                     last_tool_error: pulse.last_tool_error,
                     last_failure: pulse.last_failure,
                     ends_with_question,
+                    by_app: None,
                 },
             );
         }
         self.content.get(&f.sid).expect("just inserted")
     }
+}
+
+/// A session whose process can't be known (#s1282), by its files.
+#[derive(Clone, Copy)]
+struct Unmatched {
+    /// Seconds since the last dated record of its transcript or its sub-agents'.
+    quiet_secs: u64,
+    /// A question to the person is open.
+    asks: bool,
 }
 
 /// How often herdr is asked while a session sits in one of its panes and a tick looked within
@@ -908,7 +992,266 @@ mod tests {
             named: false,
             parked: false,
             tree_mtime: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+            app_runs: false,
+            wrote_lately: false,
         }
+    }
+
+    fn append(path: &Path, line: &str) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+
+    /// One session in Qoder's store, its records dated by their age in seconds.
+    struct Qoder {
+        root: PathBuf,
+        path: PathBuf,
+        now: u64,
+    }
+
+    impl Qoder {
+        /// A session of `product`'s whose prompt is `age` old.
+        fn new(tag: &str, product: &str, age: u64) -> Self {
+            let root = scratch(tag);
+            let q = Self {
+                path: root.join("s1.jsonl"),
+                root,
+                now: epoch_now(),
+            };
+            let at = q.at(age);
+            q.write(&format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"count the terns"}}]}},"businessIdentity":{{"product":"{product}"}},"timestamp":"{at}"}}"#
+            ));
+            q
+        }
+        fn at(&self, age: u64) -> String {
+            rfc3339_from_epoch(self.now - age)
+        }
+        fn write(&self, line: &str) {
+            append(&self.path, line);
+        }
+        /// The assistant's word, `age` old: a text, or a call of `name` left open.
+        fn says(&self, stop: &str, content: &str, age: u64) {
+            let at = self.at(age);
+            self.write(&format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":{stop},"content":[{content}]}},"timestamp":"{at}"}}"#
+            ));
+        }
+        fn calls(&self, name: &str, age: u64) {
+            let input = if name == "AskUserQuestion" {
+                r#"{"questions":[{"question":"Which cliff?"}]}"#
+            } else {
+                "{}"
+            };
+            let call = format!(
+                r#"{{"type":"tool_use","id":"call_1_terns","name":"{name}","input":{input}}}"#
+            );
+            self.says(r#""tool_use""#, &call, age);
+        }
+        fn sub_agent_says(&self, age: u64) {
+            let dir = self.root.join("s1/subagents");
+            std::fs::create_dir_all(&dir).unwrap();
+            let at = self.at(age);
+            let line = format!(
+                r#"{{"type":"assistant","isSidechain":true,"message":{{"role":"assistant","content":[{{"type":"text","text":"still counting"}}]}},"timestamp":"{at}"}}"#
+            );
+            append(&dir.join("agent-a1.jsonl"), &line);
+        }
+        fn row(&self, quiet: u64, app_runs: bool) -> RowFacts {
+            RowFacts {
+                agent: Agent::QODER,
+                app_runs,
+                ..facts("s1", &self.path, None, quiet)
+            }
+        }
+        /// What a row says once its verdict has held.
+        fn verdict(&self, row: &RowFacts) -> (AgentState, StateReason) {
+            let mut tr = StateTracker::default();
+            for _ in 0..2 {
+                tr.tick(&self.root, std::slice::from_ref(row));
+            }
+            let (verdict, _) = tr.current("s1").unwrap();
+            (verdict.state, verdict.reason)
+        }
+    }
+
+    impl Drop for Qoder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    const OVER: (AgentState, StateReason) = (AgentState::Idle, StateReason::Exited);
+    const CUT_OFF: (AgentState, StateReason) = (AgentState::Idle, StateReason::ExitedMidWork);
+
+    /// #s1282: a session the Qoder desktop app wrote, matched to no process while the app runs, is
+    /// judged by its files, and by rule 1 once the app is closed. Each case is one ending of the
+    /// transcript, how long it has been quiet, and what the row says with the app running and closed.
+    #[test]
+    fn a_desktop_app_s_session_is_judged_by_its_files_while_the_app_runs() {
+        use AgentState::{Busy, Idle, Wait};
+        type Ending = fn(&Qoder, u64);
+        let question: Ending = |q, age| q.calls("AskUserQuestion", age);
+        let command: Ending = |q, age| q.calls("Bash", age);
+        let mid_answer: Ending =
+            |q, age| q.says("null", r#"{"type":"text","text":"Counting."}"#, age);
+        let answer: Ending = |q, age| {
+            q.says(
+                r#""end_turn""#,
+                r#"{"type":"text","text":"Forty terns."}"#,
+                age,
+            )
+        };
+        let stop: Ending = |q, age| {
+            q.says("null", r#"{"type":"text","text":"Counting."}"#, age + 1);
+            let at = q.at(age);
+            q.write(&format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"[Request interrupted by user]"}}]}},"timestamp":"{at}"}}"#
+            ));
+        };
+        let error: Ending = |q, age| {
+            let at = q.at(age);
+            q.write(&format!(
+                r#"{{"type":"assistant","isApiErrorMessage":true,"error":"unknown","message":{{"role":"assistant","model":"<synthetic>","stop_reason":null,"content":[{{"type":"text","text":"API Error: no answer in this fixture."}}]}},"timestamp":"{at}"}}"#
+            ));
+        };
+        let prompt_only: Ending = |_, _| {};
+        let cases = [
+            (
+                "a question",
+                question,
+                30,
+                (Wait, StateReason::Question),
+                CUT_OFF,
+            ),
+            (
+                "a question over lunch",
+                question,
+                7200,
+                (Wait, StateReason::Question),
+                OVER,
+            ),
+            ("a command", command, 30, (Busy, StateReason::Tool), CUT_OFF),
+            (
+                "a long command",
+                command,
+                590,
+                (Busy, StateReason::Tool),
+                CUT_OFF,
+            ),
+            ("a command past ten minutes", command, 601, CUT_OFF, CUT_OFF),
+            ("a command hours ago", command, 7200, OVER, OVER),
+            (
+                "a prompt",
+                prompt_only,
+                30,
+                (Busy, StateReason::Starting),
+                OVER,
+            ),
+            (
+                "mid-answer",
+                mid_answer,
+                30,
+                (Busy, StateReason::Thinking),
+                OVER,
+            ),
+            ("mid-answer, past ten minutes", mid_answer, 601, OVER, OVER),
+            ("mid-answer hours ago", mid_answer, 7200, OVER, OVER),
+            ("an answer", answer, 30, (Idle, StateReason::Done), OVER),
+            (
+                "an answer, past ten minutes",
+                answer,
+                601,
+                (Idle, StateReason::Done),
+                OVER,
+            ),
+            ("a stop", stop, 5, OVER, OVER),
+            ("an error", error, 30, (Idle, StateReason::Failed), OVER),
+        ];
+        for (i, (what, end, quiet, running, closed)) in cases.into_iter().enumerate() {
+            let q = Qoder::new(&format!("app-{i}"), "app", quiet);
+            end(&q, quiet);
+            assert_eq!(
+                q.verdict(&q.row(quiet, true)),
+                running,
+                "{what}, app running"
+            );
+            assert_eq!(
+                q.verdict(&q.row(quiet, false)),
+                closed,
+                "{what}, app closed"
+            );
+            // The app's own process, matched by its folder alone, says nothing of the session.
+            let matched = RowFacts {
+                pid: Some(std::process::id()),
+                ..q.row(quiet, true)
+            };
+            assert_eq!(q.verdict(&matched), running, "{what}, its process matched");
+        }
+    }
+
+    /// #s1282: a sub-agent alone writing keeps its session working, by its records' dates: with the
+    /// session's own transcript still for 15 minutes, and for longer than an hour. Its records going
+    /// quiet end the work, whatever its file time says, and so does the call's result.
+    #[test]
+    fn a_sub_agent_alone_writing_keeps_a_desktop_app_s_session_working() {
+        let working = (AgentState::Busy, StateReason::Tool);
+        for (quiet, sub_agent, says) in [
+            (900, 20, working),
+            (5400, 20, working),
+            (900, 700, CUT_OFF),
+            (5400, 4000, OVER),
+        ] {
+            let q = Qoder::new("app-sub", "app", quiet);
+            q.calls("Agent", quiet);
+            q.sub_agent_says(sub_agent);
+            let row = q.row(quiet, true);
+            assert_eq!(
+                q.verdict(&row),
+                says,
+                "still {quiet} s, sub-agent {sub_agent} s"
+            );
+            assert_ne!(q.verdict(&q.row(quiet, false)), working, "app closed");
+        }
+        // The next tick reads what the sub-agent wrote since the last.
+        let q = Qoder::new("app-sub-next", "app", 900);
+        q.calls("Agent", 900);
+        q.sub_agent_says(700);
+        let mut tr = StateTracker::default();
+        tr.tick(&q.root, &[q.row(900, true)]);
+        assert_eq!(
+            tr.current("s1").unwrap().0.reason,
+            StateReason::ExitedMidWork
+        );
+        q.sub_agent_says(2);
+        for _ in 0..2 {
+            tr.tick(&q.root, &[q.row(900, true)]);
+        }
+        assert_eq!(tr.current("s1").unwrap().0.reason, StateReason::Tool);
+    }
+
+    /// #s1282: the Qoder CLI writes into the same store and has a process of its own for each session,
+    /// so with the app running beside it a session it wrote with no process is still over, and one
+    /// with a process is that process's: a quiet call with no child is a guessed permission wait.
+    #[test]
+    fn a_cli_session_beside_the_running_app_keeps_rule_1() {
+        let q = Qoder::new("app-cli", "cli", 30);
+        q.calls("Bash", 30);
+        assert_eq!(q.verdict(&q.row(30, true)), CUT_OFF);
+        // This process has no child of its own, so the call reads as waiting for a person.
+        let live = RowFacts {
+            pid: Some(u32::MAX),
+            ..q.row(30, false)
+        };
+        assert_eq!(
+            q.verdict(&live),
+            (AgentState::Wait, StateReason::Permission)
+        );
     }
 
     /// #252 end to end — a session whose workflow fleet is still running is BUSY, read off

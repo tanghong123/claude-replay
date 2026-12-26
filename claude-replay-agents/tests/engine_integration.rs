@@ -1765,6 +1765,50 @@ fn tail_pulse_reads_an_api_error_naming_a_stopped_reply_as_a_failure() {
     assert_eq!(p.last, TailLast::AssistantEnded);
 }
 
+/// #s1282: the end of a Qoder session's turn, as its files say it: the person's stop, by either of the
+/// client's two lines, until their next word, and an API error whose `stop_reason` is null (clients
+/// 1.1.86 and 1.1.87). A prompt that only quotes the line is a prompt, and Claude's own sessions keep
+/// their reading of both.
+#[test]
+fn tail_pulse_reads_a_qoder_stop_and_a_qoder_error_as_the_turn_s_end() {
+    use claude_replay_engine::seam::TranscriptAdapter;
+    use claude_replay_engine::state::{tail_pulse, TailLast};
+    let user = |text: &str| {
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"TEXT"}]},"timestamp":"2026-12-26T10:00:00Z"}"#
+            .replace("TEXT", text)
+    };
+    let qoder = claude_replay_core::adapter(Agent::QODER);
+    const MID: &str = r#"{"type":"assistant","message":{"role":"assistant","model":"m","stop_reason":null,"content":[{"type":"text","text":"Counting."}]},"timestamp":"2026-12-26T10:00:01Z"}"#;
+    const ERROR: &str = r#"{"type":"assistant","isApiErrorMessage":true,"error":"unknown","message":{"role":"assistant","model":"<synthetic>","stop_reason":null,"content":[{"type":"text","text":"API Error: no answer in this fixture."}]},"timestamp":"2026-12-26T10:00:02Z"}"#;
+    // What the client writes after a turn, whatever ended it.
+    const LEAF: &str = r#"{"type":"active-leaf","leafUuid":"u9"}"#;
+    let last = |adapter: &dyn TranscriptAdapter, lines: &[&str]| {
+        tail_pulse(adapter, &tmp1(&(lines.join("\n") + "\n")))
+    };
+    let go = user("count the terns");
+    for text in [
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ] {
+        let stop = user(text);
+        let ended = [go.as_str(), MID, stop.as_str(), LEAF];
+        assert_eq!(last(qoder, &ended).last, TailLast::Stopped);
+        assert_eq!(last(&ClaudeAdapter, &ended).last, TailLast::User);
+        let again = [go.as_str(), MID, stop.as_str(), LEAF, go.as_str()];
+        assert_eq!(last(qoder, &again).last, TailLast::User);
+    }
+    let quoted = user("why does it say [Request interrupted by user]?");
+    assert_eq!(
+        last(qoder, &[go.as_str(), MID, quoted.as_str()]).last,
+        TailLast::User
+    );
+    let failed = last(qoder, &[go.as_str(), ERROR, LEAF]);
+    assert_eq!(failed.last, TailLast::AssistantEnded);
+    assert!(failed.last_failure);
+    let again = last(qoder, &[go.as_str(), ERROR, LEAF, go.as_str()]);
+    assert_eq!(again.last, TailLast::User);
+}
+
 /// #s1025: a request that failed before the agent said a word. Claude Code writes its API error
 /// record in the reply's place, `stop_sequence`, right after the prompt: the turn is over, and it
 /// ended in that failure. Before, the prompt stayed the last word and the session read as

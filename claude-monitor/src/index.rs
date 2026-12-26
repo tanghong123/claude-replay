@@ -1139,6 +1139,14 @@ struct Parked {
 }
 
 impl Proc {
+    /// Whether this process runs `program`, given as its path ends (`TranscriptAdapter::desktop_app`).
+    fn runs(&self, program: &str) -> bool {
+        self.argv
+            .trim_start()
+            .strip_suffix(self.after_exe.as_str())
+            .is_some_and(|exe| exe.ends_with(program))
+    }
+
     /// The session this process runs: its verified record's, else what its argv names.
     fn session_ref(&self) -> Option<SessionRef> {
         self.native_session
@@ -2579,6 +2587,16 @@ impl Index {
         );
         let moves = &st.moves;
         let table = ProcTable::new(&st.procs);
+        // #s1282: the agents whose desktop app runs, whose processes serve all its sessions.
+        let running_apps: HashMap<Agent, &str> = st
+            .rows
+            .values()
+            .map(|row| row.agent)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter_map(|agent| Some((agent, claude_replay_core::adapter(agent).desktop_app()?)))
+            .filter(|(_, app)| st.procs.iter().any(|p| p.runs(app)))
+            .collect();
         let unresolved_cwds = unresolved_registry_cwds(&st.procs, &st.send_links);
         // Growth proofs have the same priority here as in link resolution. A newer idle
         // transcript must not reclaim their process through the directory heuristic.
@@ -2710,7 +2728,8 @@ impl Index {
                 }
             };
 
-            let grew_lately = row.grew_at.is_some_and(|t| t.elapsed() < GROW_LINGER)
+            let wrote_lately = row.grew_at.is_some_and(|t| t.elapsed() < GROW_LINGER);
+            let grew_lately = wrote_lately
                 || (row
                     .tree_mtime
                     .and_then(|m| now.duration_since(m).ok())
@@ -2836,6 +2855,13 @@ impl Index {
                 named: link.as_ref().is_some_and(|l| l.named),
                 parked: link.as_ref().is_some_and(|l| pid_parked(&st.procs, l.pid)),
                 tree_mtime: row.tree_mtime,
+                app_runs: !moved_away
+                    && running_apps.get(&row.agent).is_some_and(|app| {
+                        link.as_ref()
+                            .and_then(|l| table.by_pid.get(&l.pid))
+                            .is_none_or(|p| p.runs(app))
+                    }),
+                wrote_lately: !moved_away && wrote_lately,
             });
             // #113: a row is hidden if its OWN key is on the list, or its whole group is.
             let row_key = format!("s:{sid}");
@@ -10761,6 +10787,101 @@ n/Users/x/proj
         }
         idx.prove_by_growth(&mut st);
         assert!(st.rows.values().all(|row| row.proved_pid.is_none()));
+    }
+
+    /// #s1282, from the store and the process list to the rows: while the Qoder desktop app runs, a
+    /// session it wrote is working when a sub-agent alone writes, and over when only its file's time
+    /// moves; one the CLI wrote beside it is over with no `qodercli`. With the app closed all are.
+    #[test]
+    fn a_desktop_app_s_rows_follow_their_files_while_the_app_runs() {
+        const APP: &str = "700 /Applications/Qoder.app/Contents/MacOS/Qoder\n";
+        let base = std::env::temp_dir().join(format!("cm-qoder-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _env = StateEnv::set(base.join("state"));
+        let store = base.join("projects");
+        let project = store.join("-w-terns");
+        std::fs::create_dir_all(&project).unwrap();
+        let at = |age: u64| iso_utc(SystemTime::now() - Duration::from_secs(age));
+        let session = |sid: &str, product: &str, age: u64| {
+            let ts = at(age);
+            std::fs::write(project.join(format!("{sid}.jsonl")), format!(
+                "{}\n{}\n",
+                format_args!(r#"{{"type":"user","cwd":"/w/terns","businessIdentity":{{"product":"{product}"}},"message":{{"role":"user","content":"count the terns"}},"timestamp":"{ts}"}}"#),
+                format_args!(r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"call_{sid}","name":"Agent","input":{{}}}}]}},"timestamp":"{ts}"}}"#),
+            )).unwrap();
+        };
+        // Each file's time is now, whatever its records say.
+        session("helped", "app", 900);
+        session("touched", "app", 900);
+        session("cli", "cli", 30);
+        let helpers = project.join("helped/subagents");
+        std::fs::create_dir_all(&helpers).unwrap();
+        let ts = at(20);
+        std::fs::write(helpers.join("agent-a1.jsonl"), format!(
+            r#"{{"type":"assistant","isSidechain":true,"message":{{"role":"assistant","content":[{{"type":"text","text":"counting"}}]}},"timestamp":"{ts}"}}"#
+        ) + "\n").unwrap();
+
+        let reasons = |tag: &str, ps: &str| {
+            let idx = Index::new(base.join(tag), base.join("state"), vec![Agent::QODER])
+                .with_stores(vec![(Agent::QODER, store.clone())])
+                .with_processes(ps);
+            idx.sessions_json(|_| {});
+            // A verdict that has to hold is published on the next scan.
+            idx.native_sessions_changed();
+            let list: Value = serde_json::from_str(&idx.sessions_json(|_| {})).unwrap();
+            ["helped", "touched", "cli"].map(|sid| {
+                registry_row(&list, sid)["stateReason"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+        };
+        const OVER: &str = "exited-mid-work";
+        assert_eq!(reasons("runs", APP), ["tool", OVER, OVER]);
+        assert_eq!(reasons("closed", ""), [OVER, OVER, OVER]);
+        assert_eq!(
+            reasons(
+                "other",
+                "700 /Applications/QoderWork.app/Contents/MacOS/QoderWork\n"
+            ),
+            [OVER, OVER, OVER],
+            "another app is not this one"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1282: the app's program is known by its whole path, with or without arguments, and neither the
+    /// CLI, the app's helper programs, nor another app is it.
+    #[test]
+    fn a_desktop_app_is_known_by_its_program_s_path() {
+        let app = claude_replay_core::adapter(Agent::QODER)
+            .desktop_app()
+            .unwrap();
+        let contents = "/Applications/Qoder.app/Contents";
+        for (argv, runs) in [
+            (format!("{contents}/MacOS/Qoder"), true),
+            (
+                format!("{contents}/MacOS/Qoder --import file:///x/loader.js"),
+                true,
+            ),
+            (
+                "/Users/kit/Applications/Qoder.app/Contents/MacOS/Qoder".into(),
+                true,
+            ),
+            (format!("{contents}/Frameworks/Qoder"), false),
+            ("/Users/kit/.qoder/bin/qodercli -r s1".into(), false),
+            (
+                "qodercli /Applications/Qoder.app/Contents/MacOS/Qoder".into(),
+                false,
+            ),
+            (
+                "/Applications/QoderWork.app/Contents/MacOS/QoderWork".into(),
+                false,
+            ),
+        ] {
+            let procs = parse_ps(&format!("700 {argv}\n"));
+            assert_eq!(procs[0].runs(app), runs, "{argv}");
+        }
     }
 
     #[test]

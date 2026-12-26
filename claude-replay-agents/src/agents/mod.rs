@@ -32,6 +32,7 @@ pub mod qoderwork {
 }
 pub mod qoder {
     pub mod discover;
+    pub(crate) mod session;
 }
 pub mod antigravity {
     pub mod discover;

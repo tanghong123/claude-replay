@@ -98,12 +98,22 @@ Decision procedure (first match wins):
 ```
 1. process dead (no attributed live process)
      → idle    · context: exited          (+ "mid-work" if S2 pending — needs attention)
+       A process that CAN'T BE KNOWN is not dead (#s1282): the desktop app that wrote the session
+       runs, and its processes serve all its sessions. The adapter names the app and says which
+       sessions it wrote. Rules 1b to 7 judge such a session by its files alone; "quiet" is then
+       measured from the latest dated record of its transcript or its sub-agents', never from a file
+       time. With the app closed, rule 1 stands
+1b. (can't be known) S4 last record is the person's stop
+     → idle    · context: exited
 2. S2 has a pending INTERACTIVE tool (AskUserQuestion / ExitPlanMode / adapter-declared)
      → wait    · context: question | plan-approval   (+ the question text, first line)
 2b. the CLIENT says it waits on the reader, outside the transcript (#s76: Claude Code 2.1.296
     keeps the pending call out of S2 until it resolves; it writes <claude home>/sessions/<pid>.json
     with status "waiting" and waitingFor "input needed" | "permission prompt")
      → wait    · context: question | permission | plan-approval (a permission prompt in plan mode)
+2c. (can't be known) quiet for STALL_AFTER (10 min) with a call open, a prompt queued or the turn
+    not ended
+     → idle    · context: rule 1's words   (nobody knows whether a person has to act: never stalled)
 3. S4 shows a queued user prompt (QueueEvent unconsumed in tail)
      → busy    · context: queued-prompt   (the user already answered; progress resumes)
 4. S1 grew within GROWING_HOLD (60s, the existing hysteresis)
@@ -115,6 +125,7 @@ Decision procedure (first match wins):
      → if the agent process has live child processes → busy · context: tool:<name> running
        else after PERMISSION_QUIET (~20s of no growth)
             → wait · context: permission:<tool> (CONFIDENCE: inferred — see §6)
+              (never for a process that can't be known: the guess rests on its children)
        (a call the client wrote as started is past its permission gate: busy, whatever its children,
        until it has been quiet for STALL_AFTER_SECS with no live child; then the stall rule judges it)
 5a. S2 has only a call that waits on the session's OWN background work (#s1222: Claude Code's Yield,
@@ -139,7 +150,8 @@ Rules the old system's failures dictate:
   requires a stuck DERIVATION, and rule 5's child-process check plus rule 1's process
   check bound every hang: a tool that runs for an hour stays busy (its child is alive —
   correct, the old `waiting_stale` false-positive); a tool whose process DIED goes idle
-  with `exited mid-work`.
+  with `exited mid-work`. Where neither check can be made (#s1282), rule 2c's ten quiet minutes
+  bound it, so there a tool that runs for an hour without writing a line reads as over.
 - **Quiet ≠ done** (#82): rule 4's growth window never demotes past rules 5's pending
   accounting — a silent `cargo build` is busy via its live child even when the tree is
   untouched for ten minutes.
