@@ -171,7 +171,10 @@ Held sideways in shared-Codex mode, the card that asks to run a command has the 
 decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's bars: one line of the command and one row
 of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
 A card that asks for permissions is laid out the same way, its permissions run together on the command's lines (#s1298).
-`phone_approval_controls` (`native_mode.rs`) holds the command or the permissions, the title and the decisions in sight with nothing scrolled.
+Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
+right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
+`phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
+decisions in sight with nothing scrolled, the pane shut and open.
 
 Folded, a failed call beside the open pane shows the start of its target too (#s1272): its state took its whole width
 first, so a name of 17 characters with "2 lines · failed" left the target 4px on an iPhone 17 Pro. The state now gives
