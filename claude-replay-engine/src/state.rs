@@ -921,6 +921,12 @@ mod tests {
                 (Busy, StateReason::Thinking),
                 quiet,
             ),
+            // Nothing in the tail can be read as anybody's word.
+            (
+                ends(TailLast::Unknown, vec![], false),
+                (Busy, StateReason::Thinking),
+                quiet,
+            ),
             (
                 ends(TailLast::AssistantEnded, vec![], true),
                 (Busy, StateReason::QueuedPrompt),

@@ -354,8 +354,9 @@ the transcript or a sub-agent's (the read of #s1269, `StateTracker::last_record`
 The page works out the minutes at each poll, so no event is written as they pass; a row with no such time
 says "a while ago". It holds past the hour after which any other session with no process is `exited` and
 not read, as long as the app that may run it does: Done is the word he chose against. The row has no mark:
-the green "New result" would promise one. Its `state` is `growing` with a call open for the same ten
-minutes, where any other session's is for thirty, so a group doesn't count it at work.
+the green "New result" would promise one. Its `state` is never `growing`, whatever its files' times say, so
+its group doesn't count it at work and its family isn't said to have a running fork (`still_quiet_rows`: the
+scan calls any row with an open call `growing` for half an hour by those times).
 (`the_app_shell_says_when_a_quiet_session_last_wrote` holds the page's half in Chrome.)
 
 **A desktop app started again does not take its old sessions up** (#s1282), as far as the list knows: a

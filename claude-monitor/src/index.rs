@@ -2812,23 +2812,16 @@ impl Index {
                             .is_none_or(|p| p.runs(app))
                 });
             let wrote_lately = row.grew_at.is_some_and(|t| t.elapsed() < GROW_LINGER);
-            let still = row.tree_mtime.and_then(|m| now.duration_since(m).ok());
             let grew_lately = wrote_lately
-                || (still.is_some_and(|d| d < INFLIGHT_WINDOW)
+                || (row
+                    .tree_mtime
+                    .and_then(|m| now.duration_since(m).ok())
+                    .is_some_and(|d| d < INFLIGHT_WINDOW)
                     && inflight_tool_in_tail(row.agent, &row.path)
-                    && (!app_runs || {
-                        use claude_replay_core::SessionWriter;
-                        match claude_replay_core::adapter(row.agent).written_by(&row.path) {
-                            // #s1282: such a call says nothing where nobody can tell whose session it is.
-                            SessionWriter::NotSaid => false,
-                            // #s1286: an app's session is `quiet` after ten minutes, so its row and its
-                            // group's count agree.
-                            SessionWriter::DesktopApp => still.is_some_and(|d| {
-                                d.as_secs() < claude_replay_core::state::STALL_AFTER_SECS
-                            }),
-                            SessionWriter::Cli => true,
-                        }
-                    }));
+                    // #s1282: such a call says nothing where nobody can tell whose session it is.
+                    && !(app_runs
+                        && claude_replay_core::adapter(row.agent).written_by(&row.path)
+                            == claude_replay_core::SessionWriter::NotSaid));
             let growing = !moved_away && grew_lately;
             let (state, conf) = if growing {
                 ("growing", "")
@@ -3226,10 +3219,47 @@ fn annotate_send_blocks(root: &mut Value, st: &State) {
     }
 }
 
+/// #s1286: a `quiet` row isn't `growing`. The scan says so of any open call while its files' times are
+/// under half an hour old, and those can't tell a sub-agent at work from a file that was only touched: the
+/// state can, by the records' dates. The group's counts follow, as they do in `assemble`.
+fn still_quiet_rows(group: &mut Value, tracker: &crate::state::StateTracker) {
+    let Some(rows) = group.get_mut("rows").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let (mut stilled, mut idle) = (0, 0);
+    for row in rows.iter_mut().filter(|r| r["state"] == "growing") {
+        let quiet = row["id"]
+            .as_str()
+            .and_then(|sid| tracker.current(sid))
+            .is_some_and(|(v, _)| v.reason == claude_replay_core::state::StateReason::Quiet);
+        if !quiet {
+            continue;
+        }
+        stilled += 1;
+        // Its only process is the app's own, matched by the folder alone.
+        if row.get("pid").is_some() {
+            (row["state"], row["conf"]) = (json!("idle"), json!("unconfirmed"));
+            idle += 1;
+        } else {
+            row["state"] = json!("finished");
+        }
+    }
+    if stilled > 0 {
+        group["growing"] = json!(group["growing"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_sub(stilled));
+        group["idle"] = json!(group["idle"].as_u64().unwrap_or(0) + idle);
+    }
+}
+
 fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) {
     let Some(groups) = root.get_mut("groups").and_then(Value::as_array_mut) else {
         return;
     };
+    for group in groups.iter_mut() {
+        still_quiet_rows(group, tracker);
+    }
     for row in groups
         .iter_mut()
         .filter_map(|g| g.get_mut("rows").and_then(Value::as_array_mut))
@@ -10827,8 +10857,8 @@ n/Users/x/proj
 
     /// #s1282, from the store and the process list to the rows: while the Qoder desktop app runs, a
     /// session it wrote is working when a sub-agent alone writes, and quiet when only its file's time
-    /// moves (#s1286), with the time of its last record; one the CLI wrote beside it is over with no
-    /// `qodercli`. With the app closed all are.
+    /// moves (#s1286), with the time of its last record, and then neither its row nor its group says
+    /// `growing`; one the CLI wrote beside it is over with no `qodercli`. With the app closed all are.
     #[test]
     fn a_desktop_app_s_rows_follow_their_files_while_the_app_runs() {
         const APP: &str = "700 /Applications/Qoder.app/Contents/MacOS/Qoder\n";
@@ -10877,6 +10907,16 @@ n/Users/x/proj
                 };
                 assert_eq!(row["lastRecordAt"], last, "{tag}, {sid}");
                 assert_eq!(row["backgroundMovedAt"], Value::Null, "{tag}, {sid}");
+                if reason == "quiet" {
+                    assert_eq!(row["state"], "finished", "{tag}, {sid}");
+                }
+                // Its open call and its files' times, both of now, keep any other row `growing`.
+                let growing = ["helped", "touched", "cli"]
+                    .into_iter()
+                    .filter(|sid| registry_row(&list, sid)["state"] == "growing")
+                    .count();
+                assert_eq!(growing, if tag == "runs" { 2 } else { 3 }, "{tag}");
+                assert_eq!(list["groups"][0]["growing"], growing, "{tag}");
                 reason
             })
         };
@@ -10956,10 +10996,72 @@ n/Users/x/proj
         let _ = std::fs::remove_dir_all(scratch);
     }
 
-    /// #s1286 (the review of !32536296 found it held by nothing): a row with a call open is `growing`
-    /// though nothing was written for over a minute. One the running app wrote is so for ten minutes, when
-    /// its row says `quiet`, so a group counts no such row at work; one the CLI wrote for thirty, as any
-    /// agent's; one that doesn't say whose it is never.
+    /// #s1286: a quiet row the scan called `growing` is what it would be with no growth: `finished`, or
+    /// `idle` where the app's own process was matched by the folder; its group counts it so. Any other row
+    /// that grows is left alone.
+    #[test]
+    fn a_quiet_row_is_not_growing_nor_counted_so() {
+        use claude_replay_core::state::{AgentState, Confidence, StateReason, Verdict};
+        let mut tracker = crate::state::StateTracker::default();
+        for (sid, state, reason) in [
+            ("quiet", AgentState::Idle, StateReason::Quiet),
+            ("matched", AgentState::Idle, StateReason::Quiet),
+            ("still", AgentState::Idle, StateReason::Quiet),
+            ("works", AgentState::Busy, StateReason::Tool),
+            ("asks", AgentState::Wait, StateReason::Question),
+        ] {
+            let verdict = Verdict {
+                state,
+                reason,
+                detail: String::new(),
+                confidence: Confidence::Observed,
+            };
+            tracker.publish(sid, verdict, false);
+        }
+        let row = |sid: &str, state: &str| json!({"id": sid, "state": state, "conf": ""});
+        let mut matched = row("matched", "growing");
+        matched["pid"] = json!(700);
+        let mut root = json!({"groups": [
+            {"growing": 4, "idle": 1, "rows": [
+                row("quiet", "growing"), matched, row("works", "growing"), row("asks", "growing"),
+                row("still", "finished"),
+            ]},
+            {"growing": 1, "idle": 0, "rows": [row("unknown", "growing")]},
+        ]});
+        annotate_agent_state(&mut root, &tracker);
+        let says = |g: usize| -> Vec<String> {
+            root["groups"][g]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} {}",
+                        r["state"].as_str().unwrap(),
+                        r["conf"].as_str().unwrap()
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            says(0),
+            [
+                "finished ",
+                "idle unconfirmed",
+                "growing ",
+                "growing ",
+                "finished "
+            ]
+        );
+        assert_eq!(says(1), ["growing "]);
+        let counts = |g: usize| (&root["groups"][g]["growing"], &root["groups"][g]["idle"]);
+        assert_eq!(counts(0), (&json!(2), &json!(2)));
+        assert_eq!(counts(1), (&json!(1), &json!(0)));
+    }
+
+    /// #s1286 (the review of !32536296 found it held by nothing): beside the running app the scan calls a
+    /// row with a call open `growing` for half an hour though nothing was written for over a minute, as any
+    /// agent's; but one that doesn't say whose it is, never.
     #[test]
     fn an_open_call_keeps_a_row_growing_beside_the_running_app() {
         let base = std::env::temp_dir().join(format!("cm-qoder-growing-{}", std::process::id()));
@@ -11009,7 +11111,7 @@ n/Users/x/proj
             })
         };
         let all = vec![2, 9, 11, 29];
-        assert_eq!(growing(&st), [vec![2, 9], all.clone(), vec![]]);
+        assert_eq!(growing(&st), [all.clone(), all.clone(), vec![]]);
         st.procs.clear();
         assert_eq!(growing(&st), [all.clone(), all.clone(), all], "app closed");
         let _ = std::fs::remove_dir_all(&base);

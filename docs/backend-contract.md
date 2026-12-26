@@ -153,7 +153,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `id` | string | the session's id, the key every other route takes |
 | `name` | string | its title |
 | `agent` | string, open set | `claude`, `codex`, `qoderwork`, `qoder`, `qwenwork`, … |
-| `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows; `finished` also when no process could be matched to it |
+| `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows; `finished` also when no process could be matched to it; never `growing` while `stateReason` is `quiet` |
 | `agentState` | `"busy"`, `"wait"` or `"idle"` | what the agent is doing |
 | `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, `quiet` (no process can be matched to the session, its turn isn't finished, and nothing was written for ten minutes: it may be working, stopped or stuck, below), and `idle` |
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
