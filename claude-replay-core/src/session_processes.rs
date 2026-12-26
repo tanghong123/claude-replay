@@ -192,7 +192,7 @@ impl SessionProcesses {
     /// `ps` can be run: so an Antigravity started from another agent's command gets `None` inside its
     /// sandbox, and its own session outside it.
     pub fn current_session() -> Option<(Agent, String)> {
-        Self::current_session_with_root().map(|current| (current.agent, current.session))
+        Self::current_session_with_root().map(own_id)
     }
 
     /// [`Self::current_session`], with the session at the top of it where the agent says that one
@@ -473,6 +473,12 @@ fn current_in(
         named.retain(|session| session.agent == nearest);
     }
     named.pop()
+}
+
+/// What [`SessionProcesses::current_session`] says of the answer: the session's own id, never the
+/// top one's.
+fn own_id(current: CurrentSession) -> (Agent, String) {
+    (current.agent, current.session)
 }
 
 /// The agent nearest `me` up its parent chain, among `of_these`, from one `ps`; `None` where the
@@ -1206,7 +1212,7 @@ mod tests {
         let (answer, asked) = current_with_root(vars, table);
         let answer = answer.map(|current| {
             assert_eq!(current.root, None, "{:?} says no root", current.agent);
-            (current.agent, current.session)
+            own_id(current)
         });
         (answer, asked)
     }
@@ -1325,6 +1331,12 @@ mod tests {
         ] {
             assert_eq!(current_with_root(&vars, None), (want, false), "{vars:?}");
         }
+        // Its own id is what the plain answer names, in a sub-agent too.
+        let (sub_agent, _) = current_with_root(&[(own, NEW), (top, SID)], None);
+        assert_eq!(
+            sub_agent.map(own_id),
+            Some((Agent::ANTIGRAVITY, NEW.to_string()))
+        );
     }
 
     /// #s1276: Antigravity started from Claude Code's or Codex's command, and either of them from
