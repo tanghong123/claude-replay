@@ -170,7 +170,8 @@ names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_side
 Held sideways in shared-Codex mode, the card that asks to run a command has the command on top, then its title and both
 decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's bars: one line of the command and one row
 of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
-`phone_approval_controls` (`native_mode.rs`) holds the command, the title and the decisions in sight with nothing scrolled.
+A card that asks for permissions is laid out the same way, its permissions run together on the command's lines (#s1298).
+`phone_approval_controls` (`native_mode.rs`) holds the command or the permissions, the title and the decisions in sight with nothing scrolled.
 
 Folded, a failed call beside the open pane shows the start of its target too (#s1272): its state took its whole width
 first, so a name of 17 characters with "2 lines · failed" left the target 4px on an iPhone 17 Pro. The state now gives
