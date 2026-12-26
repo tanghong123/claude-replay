@@ -71,6 +71,10 @@ pub enum StateReason {
     /// idle — rule 7/fallback aged out: a prompt or mid-turn state with no progress
     /// for `STALL_AFTER_SECS` and no running tool child. Needs attention to unblock.
     Stalled,
+    /// idle — the turn isn't finished, nothing was written for `STALL_AFTER_SECS`, and no process can
+    /// be matched to the session though its desktop app runs (#s1286). It may be working, stopped or
+    /// stuck, and nobody can tell, so it says only that it is quiet and asks for no one.
+    Quiet,
 }
 
 impl StateReason {
@@ -92,6 +96,7 @@ impl StateReason {
             Self::Starting => "starting",
             Self::Fleet => "fleet",
             Self::Stalled => "stalled",
+            Self::Quiet => "quiet",
         }
     }
 }
@@ -305,15 +310,15 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         return Verdict::observed(Wait, reason, what);
     }
     // 2c. The process can't be known (#s1282): an open call, a queued prompt or an unfinished turn is
-    //     work only while the session's files go on. Ten quiet minutes end it, in the words of a
-    //     session with no process and never as `stalled`: `exited`, or `exited-mid-work` with a call
-    //     open, which is in the BLOCKED group as `stalled` is. A turn that ended is judged by rule 6
-    //     however long ago that was, and an open question by rule 2.
+    //     work only while the session's files go on. After ten quiet minutes it may be working, stopped
+    //     or stuck, and nobody can tell, so it is `quiet` (#s1286, Hong's choice on #s1283): neither
+    //     `exited`, which reads as done, nor `exited-mid-work` or `stalled`, which ask for a person. A
+    //     turn that ended is judged by rule 6 however long ago that was, and an open question by rule 2.
     if unknown
         && s.quiet_secs >= STALL_AFTER_SECS
         && (s.last != TailLast::AssistantEnded || s.queued_prompt || !s.pending.is_empty())
     {
-        return exited(&s.pending);
+        return Verdict::observed(Idle, StateReason::Quiet, "");
     }
     // 3. A queued prompt means the user already acted; progress resumes unattended.
     if s.queued_prompt {
@@ -863,7 +868,7 @@ mod tests {
 
     /// #s1282: with a process that can't be known the files decide. An open question waits however
     /// long; an open call, a queued prompt or an unfinished turn is busy for ten quiet minutes and
-    /// then over, never a guessed permission and never `stalled`; the person's stop ends the turn at
+    /// then `quiet` (#s1286), never a guessed permission and never `stalled`; the person's stop ends the turn at
     /// once, a call it left open included; a turn that ended keeps its own word. Gone, each is over.
     #[test]
     fn a_process_that_can_t_be_known_leaves_the_files_to_decide() {
@@ -880,7 +885,7 @@ mod tests {
         };
         let bash = || vec![pending("Bash", false)];
         let over = (Idle, StateReason::Exited);
-        let cut_off = (Idle, StateReason::ExitedMidWork);
+        let quiet = (Idle, StateReason::Quiet);
         let done = (Idle, StateReason::Done);
         let cases = [
             (
@@ -904,43 +909,49 @@ mod tests {
             (
                 ends(TailLast::AssistantMid, bash(), false),
                 (Busy, StateReason::Tool),
-                cut_off,
+                quiet,
             ),
             (
                 ends(TailLast::User, vec![], false),
                 (Busy, StateReason::Starting),
-                over,
+                quiet,
             ),
             (
                 ends(TailLast::AssistantMid, vec![], false),
                 (Busy, StateReason::Thinking),
-                over,
+                quiet,
+            ),
+            // Nothing in the tail can be read as anybody's word.
+            (
+                ends(TailLast::Unknown, vec![], false),
+                (Busy, StateReason::Thinking),
+                quiet,
             ),
             (
                 ends(TailLast::AssistantEnded, vec![], true),
                 (Busy, StateReason::QueuedPrompt),
-                over,
+                quiet,
             ),
             // An answer that says it ended the turn, with a call of its own still open.
             (
                 ends(TailLast::AssistantEnded, bash(), false),
                 (Busy, StateReason::Tool),
-                cut_off,
+                quiet,
             ),
             (ends(TailLast::AssistantEnded, vec![], false), done, done),
             (ends(TailLast::Stopped, vec![], false), over, over),
             (ends(TailLast::Stopped, bash(), false), over, over),
         ];
         for (mut s, soon, later) in cases {
-            for (quiet, says) in [
+            for (secs, says) in [
                 (PERMISSION_QUIET_SECS + 1, soon),
                 (STALL_AFTER_SECS - 1, soon),
                 (STALL_AFTER_SECS, later),
                 (LONG, later),
             ] {
-                s.quiet_secs = quiet;
+                s.quiet_secs = secs;
                 let v = derive_state(&s);
-                assert_eq!((v.state, v.reason), says, "quiet {quiet} s: {s:?}");
+                assert_eq!((v.state, v.reason), says, "quiet {secs} s: {s:?}");
             }
             s.process = SessionProcess::Gone;
             s.quiet_secs = 1;
@@ -952,7 +963,9 @@ mod tests {
         assert_eq!(derive_state(&s).reason, StateReason::Exited);
         let mut s = ends(TailLast::AssistantMid, bash(), false);
         (s.grew_recently, s.quiet_secs) = (true, LONG);
-        assert_eq!(derive_state(&s).reason, StateReason::ExitedMidWork);
+        let v = derive_state(&s);
+        assert_eq!((v.reason, v.reason.as_str()), (StateReason::Quiet, "quiet"));
+        assert_eq!(v.detail, "", "nothing is known to add");
     }
 
     /// #s1282: a stop says nothing new of a session with a process of its own: it reads as the

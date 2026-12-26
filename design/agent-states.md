@@ -115,8 +115,9 @@ Decision procedure (first match wins):
      → wait    · context: question | permission | plan-approval (a permission prompt in plan mode)
 2c. (can't be known) quiet for STALL_AFTER (10 min) with a call open, a prompt queued or the turn
     not ended
-     → idle    · context: rule 1's words   (never `stalled`; with a call open that is `exited-mid-work`,
-              which is in the BLOCKED group too)
+     → idle    · context: quiet, no detail   (#s1286, the owner's choice on #s1283: it may be working,
+              stopped or stuck, and nobody can tell. The row says when it last wrote: "Last updated
+              12 min ago". Never `stalled` or `exited-mid-work`, which ask for a person)
 3. S4 shows a queued user prompt (QueueEvent unconsumed in tail)
      → busy    · context: queued-prompt   (the user already answered; progress resumes)
 4. S1 grew within GROWING_HOLD (60s, the existing hysteresis)
@@ -154,7 +155,7 @@ Rules the old system's failures dictate:
   check bound every hang: a tool that runs for an hour stays busy (its child is alive —
   correct, the old `waiting_stale` false-positive); a tool whose process DIED goes idle
   with `exited mid-work`. Where neither check can be made (#s1282), rule 2c's ten quiet minutes
-  bound it, so there a tool that runs for an hour without writing a line reads as over.
+  bound it, so there a tool that runs for an hour without writing a line reads as `quiet` (#s1286).
 - **Quiet ≠ done** (#82): rule 4's growth window never demotes past rules 5's pending
   accounting — a silent `cargo build` is busy via its live child even when the tree is
   untouched for ten minutes.
@@ -289,7 +290,7 @@ in exactly one bucket, keyed by the reason it displays:
 |---|---|---|
 | **active** | busy: `thinking`, `tool`, `background-work`, `starting`, `queued-prompt` | None. |
 | **blocked** (= needs attention) | a `wait` state — `permission`, `question`, `plan-approval` — or an idle reason that cut the agent's work short: `ended-question`, `error`, `failed`, `stalled`, `exited-mid-work` | Act: answer, grant, approve, read the failure. |
-| **idle** | `done` (the turn ended with an answer), `exited` (no process) | Nothing owed. |
+| **idle** | `done` (the turn ended with an answer), `exited` (no process), `quiet` (an unfinished turn that stopped writing, and nobody can tell whether it runs) | Nothing owed. |
 
 **`failed` vs `error` (#249).** Two failures that mean different things, so they are two
 reasons and two words. `error` is a turn that ran a TOOL that failed and then ended anyway —

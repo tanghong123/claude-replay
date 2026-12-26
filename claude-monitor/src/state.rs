@@ -79,8 +79,8 @@ pub(crate) struct RowFacts {
 /// content reads at all: it is `idle · exited` by rule 1, and re-reading hundreds of
 /// long-dead transcripts every tick would be the cold-start stall R7 exists to forbid.
 /// While an agent's desktop app runs (#s1282), its sessions that wrote since it started are read at any
-/// age, once for each change: one the app wrote keeps an open question, and its sub-agents may still be
-/// writing.
+/// age, once for each change: one the app wrote keeps an open question and an unfinished turn's `quiet`
+/// (#s1286), and its sub-agents may still be writing.
 const INTEREST_QUIET_SECS: u64 = 3600;
 
 /// Rotate `events.jsonl` past this size, keeping one previous generation.
@@ -126,6 +126,17 @@ struct ContentFacts {
     writer: Option<SessionWriter>,
 }
 
+impl ContentFacts {
+    /// Whether the turn is still open as far as the transcript says: a call or a queued prompt is, or its
+    /// last word neither ended the turn nor stopped it.
+    fn unfinished(&self) -> bool {
+        use claude_replay_core::state::TailLast;
+        !self.pending.is_empty()
+            || self.queued_prompt
+            || !matches!(self.last, TailLast::AssistantEnded | TailLast::Stopped)
+    }
+}
+
 struct Staged {
     /// The last verdict written to the stream (with its publish timestamp).
     published: Option<(Verdict, String)>,
@@ -137,9 +148,9 @@ struct Staged {
     /// (the person has looked at it since it finished) against `done` (not yet). `None` for a
     /// session herdr did not decide, or one still working or waiting.
     herdr_seen: Option<bool>,
-    /// #s1269: while the published reason is `background-work`, when the session or that work last
-    /// did something, in epoch seconds, as this tick saw it.
-    background_moved: Option<u64>,
+    /// While the published reason is `background-work` (#s1269) or `quiet` (#s1286), when the session or
+    /// its background work last did something, in epoch seconds, as this tick saw it.
+    last_moved: Option<u64>,
 }
 
 impl StateTracker {
@@ -173,7 +184,19 @@ impl StateTracker {
     /// When `sid` or its background work last did something, in epoch seconds (#s1269): the row's
     /// `backgroundMovedAt`. `None` unless its published reason is `background-work`.
     pub(crate) fn background_moved(&self, sid: &str) -> Option<u64> {
-        self.staged.get(sid).and_then(|s| s.background_moved)
+        self.moved(sid, StateReason::BackgroundWork)
+    }
+
+    /// When the session or one of its sub-agents last wrote a dated record, in epoch seconds: the row's
+    /// `lastRecordAt` (#s1286). `None` unless its published reason is `quiet`.
+    pub(crate) fn last_record(&self, sid: &str) -> Option<u64> {
+        self.moved(sid, StateReason::Quiet)
+    }
+
+    fn moved(&self, sid: &str, reason: StateReason) -> Option<u64> {
+        let staged = self.staged.get(sid)?;
+        let (published, _) = staged.published.as_ref()?;
+        (published.reason == reason).then_some(staged.last_moved)?
     }
 
     /// A published verdict, for a test of what a row says about it.
@@ -186,7 +209,7 @@ impl StateTracker {
                 candidate: None,
                 by_herdr,
                 herdr_seen: None,
-                background_moved: None,
+                last_moved: None,
             },
         );
     }
@@ -230,7 +253,7 @@ impl StateTracker {
                 .filter(|_| matches!(writer, None | Some(SessionWriter::NotSaid)));
             let interesting = pid.is_some()
                 || quiet_secs < INTEREST_QUIET_SECS
-                || unmatched.is_some_and(|u| u.asks);
+                || unmatched.is_some_and(|u| u.unfinished);
             // herdr's status for this session, when it sits in a live herdr pane, herdr names it
             // as that pane's session, and herdr looked after the transcript last moved: a pane
             // whose agent was replaced or never reported, or an answer older than the newest
@@ -370,7 +393,7 @@ impl StateTracker {
                 candidate: None,
                 by_herdr: false,
                 herdr_seen: None,
-                background_moved: None,
+                last_moved: None,
             });
             let key = (verdict.state, verdict.reason);
             let differs = staged
@@ -380,7 +403,7 @@ impl StateTracker {
             // Wait and attention-idle transitions publish immediately — they are what a
             // consumer is waiting to hear. Everything else needs one stable tick, the
             // anti-flap the growth hold gives the rail. A wait herdr SAW is no inference to
-            // steady either (#s238).
+            // steady either (#s238), and ten quiet minutes have held already (#s1286).
             // What must hold is the state: an agent at work changes its kind of work from one
             // tick to the next, and a row that waited on both to hold went on saying it waited on
             // the reader after the answer (#s1233). A new reason inside the published state is
@@ -391,6 +414,7 @@ impl StateTracker {
                     | StateReason::PlanApproval
                     | StateReason::Exited
                     | StateReason::ExitedMidWork
+                    | StateReason::Quiet
             ) || (by_herdr && verdict.state == AgentState::Wait);
             let same_state = staged
                 .published
@@ -407,11 +431,12 @@ impl StateTracker {
                 .candidate
                 .is_some_and(|c| c == key || (!same_state && c.0 == verdict.state));
             if differs && !guess && (immediate || stable) {
-                // A first sighting that is merely idle·exited is bookkeeping, not news:
+                // A first sighting that is merely idle·exited, or idle·quiet, is bookkeeping, not news:
                 // publishing hundreds of them on every monitor restart would bury the
                 // signal consumers subscribe for.
                 let first = staged.published.is_none();
-                let newsworthy = !(first && verdict.reason == StateReason::Exited);
+                let newsworthy =
+                    !(first && matches!(verdict.reason, StateReason::Exited | StateReason::Quiet));
                 if newsworthy {
                     events.push(StateEvent {
                         v: 1,
@@ -468,12 +493,12 @@ impl StateTracker {
             if !guess {
                 staged.candidate = Some(key);
             }
-            // #s1269: only a row that says it waits on its background work is looked at.
-            let waits = staged
-                .published
-                .as_ref()
-                .is_some_and(|(p, _)| p.reason == StateReason::BackgroundWork);
-            staged.background_moved = waits
+            // #s1269, #s1286: only a row that says it waits on its background work, or that it is quiet,
+            // is looked at.
+            let dated = staged.published.as_ref().is_some_and(|(p, _)| {
+                matches!(p.reason, StateReason::BackgroundWork | StateReason::Quiet)
+            });
+            staged.last_moved = dated
                 .then(|| {
                     self.background.entry(f.sid.clone()).or_default().look(
                         f.agent,
@@ -519,9 +544,9 @@ impl StateTracker {
             return None;
         }
         let content = self.content_facts(f);
-        // An hour's quiet with no process and no call open is over whoever wrote it, so nothing more
-        // is read.
-        if f.pid.is_none() && f.quiet_secs >= INTEREST_QUIET_SECS && content.pending.is_empty() {
+        // An hour's quiet with no process and the turn finished is over whoever wrote it, so nothing
+        // more is read.
+        if f.pid.is_none() && f.quiet_secs >= INTEREST_QUIET_SECS && !content.unfinished() {
             return None;
         }
         if content.writer.is_none() {
@@ -534,7 +559,7 @@ impl StateTracker {
     /// What the files say of a session whose process can't be known (#s1282).
     fn unmatched(&mut self, f: &RowFacts, now: u64) -> Unmatched {
         let content = self.content_facts(f);
-        let asks = content.pending.iter().any(|t| t.interactive);
+        let unfinished = content.unfinished();
         let works = content.pending.iter().any(|t| !t.interactive);
         // While a sub-agent works, the call that started it is open and the session's own transcript
         // is still: up to 19 minutes, measured, with the sub-agent's own never still for longer than
@@ -554,7 +579,10 @@ impl StateTracker {
         } else {
             f.quiet_secs
         };
-        Unmatched { quiet_secs, asks }
+        Unmatched {
+            quiet_secs,
+            unfinished,
+        }
     }
 
     /// The content-derived facts, recomputed only when the tree mtime or the transcript's
@@ -608,8 +636,9 @@ impl StateTracker {
 struct Unmatched {
     /// Seconds since the last dated record of its transcript or its sub-agents'.
     quiet_secs: u64,
-    /// A question to the person is open.
-    asks: bool,
+    /// The turn is still open: a question to the person, a call or a queued prompt, or no word that ended
+    /// it. Such a session is judged at any age.
+    unfinished: bool,
 }
 
 /// How often herdr is asked while a session sits in one of its panes and a tick looked within
@@ -1113,6 +1142,7 @@ mod tests {
 
     const OVER: (AgentState, StateReason) = (AgentState::Idle, StateReason::Exited);
     const CUT_OFF: (AgentState, StateReason) = (AgentState::Idle, StateReason::ExitedMidWork);
+    const QUIET: (AgentState, StateReason) = (AgentState::Idle, StateReason::Quiet);
 
     /// #s1282: a session the Qoder desktop app wrote, matched to no process while the app runs, is
     /// judged by its files, and by rule 1 once the app is closed. Each case is one ending of the
@@ -1169,8 +1199,9 @@ mod tests {
                 (Busy, StateReason::Tool),
                 CUT_OFF,
             ),
-            ("a command past ten minutes", command, 601, CUT_OFF, CUT_OFF),
-            ("a command hours ago", command, 7200, OVER, OVER),
+            ("a command past ten minutes", command, 601, QUIET, CUT_OFF),
+            ("a command past the hour", command, 3660, QUIET, OVER),
+            ("a command hours ago", command, 7200, QUIET, OVER),
             (
                 "a prompt",
                 prompt_only,
@@ -1185,8 +1216,9 @@ mod tests {
                 (Busy, StateReason::Thinking),
                 OVER,
             ),
-            ("mid-answer, past ten minutes", mid_answer, 601, OVER, OVER),
-            ("mid-answer hours ago", mid_answer, 7200, OVER, OVER),
+            ("a prompt, past ten minutes", prompt_only, 601, QUIET, OVER),
+            ("mid-answer, past ten minutes", mid_answer, 601, QUIET, OVER),
+            ("mid-answer past the hour", mid_answer, 3660, QUIET, OVER),
             ("an answer", answer, 30, (Idle, StateReason::Done), OVER),
             (
                 "an answer, past ten minutes",
@@ -1195,8 +1227,17 @@ mod tests {
                 (Idle, StateReason::Done),
                 OVER,
             ),
+            ("an answer past the hour", answer, 3660, OVER, OVER),
             ("a stop", stop, 5, OVER, OVER),
+            ("a stop past the hour", stop, 3660, OVER, OVER),
             ("an error", error, 30, (Idle, StateReason::Failed), OVER),
+            (
+                "an error, past ten minutes",
+                error,
+                601,
+                (Idle, StateReason::Failed),
+                OVER,
+            ),
         ];
         for (i, (what, end, quiet, running, closed)) in cases.into_iter().enumerate() {
             let q = Qoder::new(&format!("app-{i}"), "app", quiet);
@@ -1221,16 +1262,17 @@ mod tests {
     }
 
     /// #s1282: a sub-agent alone writing keeps its session working, by its records' dates: with the
-    /// session's own transcript still for 15 minutes, and for longer than an hour. Its records going
-    /// quiet end the work, whatever its file time says, and so does the call's result.
+    /// session's own transcript still for 15 minutes, and for longer than an hour. Once its records go
+    /// quiet, whatever its file time says, so does the session (#s1286), and the row's time is the
+    /// sub-agent's last record.
     #[test]
     fn a_sub_agent_alone_writing_keeps_a_desktop_app_s_session_working() {
         let working = (AgentState::Busy, StateReason::Tool);
         for (quiet, sub_agent, says) in [
             (900, 20, working),
             (5400, 20, working),
-            (900, 700, CUT_OFF),
-            (5400, 4000, OVER),
+            (900, 700, QUIET),
+            (5400, 4000, QUIET),
         ] {
             let q = Qoder::new("app-sub", "app", quiet);
             q.calls("Agent", quiet);
@@ -1242,6 +1284,19 @@ mod tests {
                 "still {quiet} s, sub-agent {sub_agent} s"
             );
             assert_ne!(q.verdict(&q.row(quiet, false)), working, "app closed");
+            let mut tr = StateTracker::default();
+            q.verdict_in(&mut tr, &row);
+            let last = (says == QUIET).then(|| q.now - sub_agent);
+            assert_eq!(
+                tr.last_record("s1"),
+                last,
+                "still {quiet} s, sub-agent {sub_agent} s"
+            );
+            assert_eq!(
+                tr.background_moved("s1"),
+                None,
+                "it waits on no background work"
+            );
         }
         // The next tick reads what the sub-agent wrote since the last.
         let q = Qoder::new("app-sub-next", "app", 900);
@@ -1249,15 +1304,50 @@ mod tests {
         q.sub_agent_says(700);
         let mut tr = StateTracker::default();
         tr.tick(&q.root, &[q.row(900, true)]);
-        assert_eq!(
-            tr.current("s1").unwrap().0.reason,
-            StateReason::ExitedMidWork
-        );
+        assert_eq!(tr.current("s1").unwrap().0.reason, StateReason::Quiet);
         q.sub_agent_says(2);
         for _ in 0..2 {
             tr.tick(&q.root, &[q.row(900, true)]);
         }
         assert_eq!(tr.current("s1").unwrap().0.reason, StateReason::Tool);
+        assert_eq!(
+            tr.last_record("s1"),
+            None,
+            "at work again, it has no such time"
+        );
+    }
+
+    /// #s1286: a session goes quiet in one event, which says so to the programs that follow
+    /// `events.jsonl`, and none more is written while it stays quiet. A monitor that starts finds it so
+    /// and writes none, as for a session that is over.
+    #[test]
+    fn a_session_that_goes_quiet_is_told_once() {
+        let q = Qoder::new("app-quiet-events", "app", 601);
+        q.calls("Bash", 601);
+        let reasons = || -> Vec<String> {
+            std::fs::read_to_string(q.root.join("state/events.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| {
+                    serde_json::from_str::<serde_json::Value>(l).unwrap()["reason"].to_string()
+                })
+                .collect()
+        };
+        let mut started = StateTracker::default();
+        started.tick(&q.root, &[q.row(601, true)]);
+        assert_eq!(started.current("s1").unwrap().0.reason, StateReason::Quiet);
+        assert_eq!(reasons(), Vec::<String>::new());
+        let mut follows = StateTracker::default();
+        q.verdict_in(&mut follows, &q.row(500, true));
+        for quiet in [601, 660, 4000] {
+            follows.tick(&q.root, &[q.row(quiet, true)]);
+            assert_eq!(
+                follows.last_record("s1"),
+                Some(q.now - 601),
+                "quiet {quiet} s"
+            );
+        }
+        assert_eq!(reasons(), [r#""tool""#, r#""quiet""#]);
     }
 
     /// #s1282: the Qoder CLI writes into the same store and has a process of its own for each session,

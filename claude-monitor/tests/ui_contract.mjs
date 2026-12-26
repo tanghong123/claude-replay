@@ -2010,7 +2010,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 {
   // `failed` joined in #249: a turn the API killed, as against `error`, a turn that ran a tool
   // that failed and then ended anyway.
-  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "background-work", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet"];
+  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "background-work", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet", "quiet"];
   assert.deepEqual([...REASONS].sort(), [...engineReasons].sort(), "the table lists exactly the engine's reasons (StateReason::as_str)");
   for (const reason of engineReasons) {
     const { label } = displayState({ agentState: "idle", stateReason: reason });
@@ -2038,6 +2038,27 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(sessionBucket(backgroundWork), "active");
   assert.equal(needsPerson(backgroundWork), false);
   assert.deepEqual(denoteState(backgroundWork), { label: "Running", tone: "busy" });
+  // #s1286 (Hong's choice on #s1283): a session that may be working, stopped or stuck, and nobody can
+  // tell, says when it last wrote. It is idle, needs nobody and lights no head, and its unfinished turn
+  // is never marked as a new result, read or not.
+  {
+    const at = Date.parse("2026-12-26T12:00:00Z") / 1000;
+    const quiet = { agentState: "idle", stateReason: "quiet", stateDetail: "", lastRecordAt: "2026-12-26T12:00:00Z", activityTs: at };
+    const says = (minutes, row = quiet) => displayState(row, at + minutes * 60).label;
+    assert.deepEqual([12, 12.99, 59.99, 60, 119, 120, 1439, 1440, 2879, 2880].map(m => says(m)), [
+      "Last updated 12 min ago", "Last updated 12 min ago", "Last updated 59 min ago", "Last updated 1 hour ago", "Last updated 1 hour ago",
+      "Last updated 2 hours ago", "Last updated 23 hours ago", "Last updated 1 day ago", "Last updated 1 day ago", "Last updated 2 days ago"
+    ]);
+    for (const [why, minutes, row] of [
+      ["no time", 12, { ...quiet, lastRecordAt: null }],
+      ["a field that is absent", 12, { agentState: "idle", stateReason: "quiet" }],
+      ["a time that can't be read", 12, { ...quiet, lastRecordAt: "yesterday" }],
+      ["another machine's clock, ahead", -3, quiet]
+    ]) assert.equal(says(minutes, row), "Last updated a while ago", why);
+    assert.match(displayState({ ...quiet, lastRecordAt: new Date(Date.now() - 12.5 * 60000).toISOString() }).label, /^Last updated 12 min ago$/, "counted from the clock when no time is given");
+    assert.deepEqual([sessionBucket(quiet), needsPerson(quiet), needsYou([quiet])], ["idle", false, null]);
+    assert.deepEqual([denoteState(quiet, 0), denoteState(quiet, at + 1)], [null, null]);
+  }
   // #s1227: a row's hover joins only what is there. The list's own function, run over stubs of the
   // machine it asks about: a state with no detail ends in its words, and one with a detail, or on a
   // machine that does not answer, reads as it always did.
@@ -2092,7 +2113,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(needsPerson({ agentState: "idle", stateReason: reason }), bucket === "blocked", `${reason}: needs attention iff blocked`);
   }
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "blocked").sort(), ["ended-question", "error", "exited-mid-work", "failed", "permission", "plan-approval", "question", "stalled"], "blocked = the wait reasons and the idle reasons that cut the agent's work short");
-  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "idle").sort(), ["done", "exited"], "idle = finished with nothing owed — a turn that ended with an answer is idle, not blocked");
+  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "idle").sort(), ["done", "exited", "quiet"], "idle = finished with nothing owed — a turn that ended with an answer is idle, not blocked — or gone quiet, which asks for nobody");
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "active").sort(), ["background-work", "fleet", "queued-prompt", "starting", "thinking", "tool"], "active = busy");
   assert.equal(sessionBucket({ agentState: "wait", stateReason: "never-heard-of" }), "blocked", "an unknown wait reason still blocks");
   assert.equal(sessionBucket({ agentState: "busy", stateReason: "never-heard-of" }), "active");
