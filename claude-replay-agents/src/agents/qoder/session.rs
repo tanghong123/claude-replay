@@ -1,6 +1,7 @@
 //! **What a Qoder record says of its turn, and of the client that took it** — the vocabulary the
 //! Claude format lacks. Everything else about a Qoder transcript is Claude's (`QoderAdapter`).
 
+use claude_replay_engine::seam::SessionWriter;
 use serde_json::Value;
 use std::path::Path;
 
@@ -10,24 +11,24 @@ use std::path::Path;
 /// of a client that is not running.
 pub(crate) const DESKTOP_APP: &str = "/Qoder.app/Contents/MacOS/Qoder";
 
-/// How much of a transcript's end [`written_by_desktop_app`] reads, a longer read only when the one
+/// How much of a transcript's end [`written_by`] reads, a longer read only when the one
 /// before it held no prompt that names its client.
 const PROMPT_WINDOWS: [u64; 2] = [256 * 1024, 4 * 1024 * 1024];
 
 /// How much of its start is read when its end names no client: a turn longer than the last window.
 const HEAD_WINDOW: u64 = 256 * 1024;
 
-/// Whether the Qoder desktop app wrote the session at `path` (#s1282), by the newest prompt that says
-/// which client took it: a session begun in one client can be taken up in the other.
+/// Which client wrote the session at `path` (#s1282), by the newest prompt that says which took it: a
+/// session begun in one client can be taken up in the other.
 ///
 /// `businessIdentity.product` is on the prompts a person sent, "app" from the desktop app and "cli"
 /// from the Qoder CLI. Measured on one Mac, 2026-12-26, over 72 sessions of both: of 19 the app wrote,
 /// the 5 of client 1.1.86-hotfix.5.3 and later carry it on every prompt; of the CLI's 53, 10 do, and
-/// none says "app". Older clients write none, and their sessions are taken for the CLI's. The
+/// none says "app". Older clients write none, so nothing says who wrote their sessions: the
 /// `workspace-directories` record and `entrypoint` ("cli" in both) are the same from both clients.
-pub(crate) fn written_by_desktop_app(path: &Path) -> bool {
+pub(crate) fn written_by(path: &Path) -> SessionWriter {
     let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
-        return false;
+        return SessionWriter::NotSaid;
     };
     let newest = PROMPT_WINDOWS.iter().find_map(|&window| {
         let start = len.saturating_sub(window);
@@ -35,14 +36,17 @@ pub(crate) fn written_by_desktop_app(path: &Path) -> bool {
         let text = read_range(path, start, window)?;
         text.lines().rev().find_map(prompt_product)
     });
-    newest
-        .or_else(|| {
-            read_range(path, 0, HEAD_WINDOW)?
-                .lines()
-                .rev()
-                .find_map(prompt_product)
-        })
-        .is_some_and(|product| product == "app")
+    let product = newest.or_else(|| {
+        read_range(path, 0, HEAD_WINDOW)?
+            .lines()
+            .rev()
+            .find_map(prompt_product)
+    });
+    match product.as_deref() {
+        Some("app") => SessionWriter::DesktopApp,
+        Some("cli") => SessionWriter::Cli,
+        _ => SessionWriter::NotSaid,
+    }
 }
 
 /// The client a prompt names, `None` for any other record.
@@ -118,38 +122,48 @@ mod tests {
     }
 
     /// The newest prompt that names its client decides, wherever it lies: at the end, behind a turn
-    /// longer than a window, or at the start alone. No prompt that names one is the CLI's, and so is a
-    /// file that isn't there; a result that quotes the app's prompt names none.
+    /// longer than a window, or at the start alone. Where no prompt names one, or names one not known
+    /// here, nothing is said, and so with a file that isn't there; a result that quotes the app's prompt
+    /// names none, and neither does a record that isn't a prompt.
     #[test]
     fn the_newest_prompt_s_client_wrote_the_session() {
+        use SessionWriter::{Cli, DesktopApp, NotSaid};
         let workspace = r#"{"type":"workspace-directories","sessionId":"s1"}"#.to_string() + "\n";
         let long = quoting(300 * 1024);
         let longer = long.repeat(16);
+        let answer = r#"{"type":"assistant","businessIdentity":{"product":"app"},"message":{"role":"assistant","content":[]}}"#.to_string() + "\n";
         let cases = [
-            ("app", workspace.clone() + &prompt(Some("app")), true),
-            ("cli", workspace.clone() + &prompt(Some("cli")), false),
-            ("old", workspace.clone() + &prompt(None), false),
-            ("quoted", prompt(Some("cli")) + &quoting(0), false),
+            ("app", workspace.clone() + &prompt(Some("app")), DesktopApp),
+            ("cli", workspace.clone() + &prompt(Some("cli")), Cli),
+            ("old", workspace.clone() + &prompt(None), NotSaid),
+            ("another", prompt(Some("ide")), NotSaid),
+            ("quoted", prompt(Some("cli")) + &quoting(0), Cli),
+            ("quoted-alone", prompt(None) + &quoting(0), NotSaid),
+            ("not-a-prompt", prompt(Some("cli")) + &answer, Cli),
             (
                 "resumed-in-cli",
                 prompt(Some("app")) + &prompt(Some("cli")),
-                false,
+                Cli,
             ),
             (
                 "resumed-in-app",
                 prompt(Some("cli")) + &prompt(Some("app")),
-                true,
+                DesktopApp,
             ),
-            ("behind-one-window", prompt(Some("app")) + &long, true),
-            ("behind-every-window", prompt(Some("app")) + &longer, true),
-            ("empty", String::new(), false),
+            ("behind-one-window", prompt(Some("app")) + &long, DesktopApp),
+            (
+                "behind-every-window",
+                prompt(Some("app")) + &longer,
+                DesktopApp,
+            ),
+            ("empty", String::new(), NotSaid),
         ];
-        for (tag, text, app) in cases {
+        for (tag, text, writer) in cases {
             let path = written(tag, &text);
-            assert_eq!(written_by_desktop_app(&path), app, "{tag}");
+            assert_eq!(written_by(&path), writer, "{tag}");
             let _ = std::fs::remove_file(path);
         }
-        assert!(!written_by_desktop_app(Path::new("/no/such/session.jsonl")));
+        assert_eq!(written_by(Path::new("/no/such/session.jsonl")), NotSaid);
     }
 
     /// An API error ends the turn, `stop_reason` or none; an answer mid-turn, a call whose input

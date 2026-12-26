@@ -513,8 +513,12 @@ impl TranscriptAdapter for QoderAdapter {
     fn desktop_app(&self) -> Option<&'static str> {
         Some(agents::qoder::session::DESKTOP_APP)
     }
-    fn written_by_desktop_app(&self, path: &Path) -> bool {
-        agents::qoder::session::written_by_desktop_app(path)
+    fn written_by(&self, path: &Path) -> claude_replay_engine::seam::SessionWriter {
+        agents::qoder::session::written_by(path)
+    }
+    // Measured on this store alone (#s1282); the family's other two keep the prefix.
+    fn calls_have_any_id(&self) -> bool {
+        true
     }
     /// The session's sub-agents' transcripts, in every `subagents/` dir it may have (#s1282). What
     /// its backgrounded commands print is not listed: no Qoder session waits on one.

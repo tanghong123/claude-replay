@@ -9,9 +9,12 @@
 //! runs are directly `diff`-able. Sub-agent transcripts are included: they are transcripts in
 //! their own right and exercise the same tail scan.
 //!
+//! Each is read as the agent's whose store holds it, and one outside every store as Claude's: which
+//! ids a call may have is the adapter's word (#s1282).
+//!
 //! Run: `cargo run --release -p claude-replay-core --example inflight_scan -- <dir>...`
 
-use claude_replay_core::liveness::inflight_tool_in_tail;
+use claude_replay_core::{adapters, liveness::inflight_tool_in_tail, Agent};
 use std::path::{Path, PathBuf};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -40,7 +43,15 @@ fn main() {
     }
     files.sort();
     for f in &files {
-        println!("{}\t{}", u8::from(inflight_tool_in_tail(f)), f.display());
+        let agent = adapters()
+            .iter()
+            .find(|a| a.store_contains(f))
+            .map_or(Agent::CLAUDE, |a| a.agent());
+        println!(
+            "{}\t{}",
+            u8::from(inflight_tool_in_tail(agent, f)),
+            f.display()
+        );
     }
     eprintln!("scanned {} transcripts", files.len());
 }

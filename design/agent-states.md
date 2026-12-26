@@ -99,10 +99,12 @@ Decision procedure (first match wins):
 1. process dead (no attributed live process)
      → idle    · context: exited          (+ "mid-work" if S2 pending — needs attention)
        A process that CAN'T BE KNOWN is not dead (#s1282): the desktop app that wrote the session
-       runs, and its processes serve all its sessions. The adapter names the app and says which
-       sessions it wrote. Rules 1b to 7 judge such a session by its files alone; "quiet" is then
-       measured from the latest dated record of its transcript or its sub-agents', never from a file
-       time. With the app closed, rule 1 stands
+       runs, has run since before the session's last record, and its processes serve all its sessions.
+       The adapter names the app and says which client wrote a session: the app, a CLI, or not said.
+       Rules 1b to 7 judge a session the app wrote by its files alone; "quiet" is then measured from
+       the latest dated record of its transcript or its sub-agents', never from a file time. Where the
+       transcript doesn't say who wrote it, rule 1 stands and an open call is not reported (never
+       "mid-work"). With the app closed, or started after the last record, rule 1 stands
 1b. (can't be known) S4 last record is the person's stop
      → idle    · context: exited
 2. S2 has a pending INTERACTIVE tool (AskUserQuestion / ExitPlanMode / adapter-declared)
@@ -113,7 +115,8 @@ Decision procedure (first match wins):
      → wait    · context: question | permission | plan-approval (a permission prompt in plan mode)
 2c. (can't be known) quiet for STALL_AFTER (10 min) with a call open, a prompt queued or the turn
     not ended
-     → idle    · context: rule 1's words   (nobody knows whether a person has to act: never stalled)
+     → idle    · context: rule 1's words   (never `stalled`; with a call open that is `exited-mid-work`,
+              which is in the BLOCKED group too)
 3. S4 shows a queued user prompt (QueueEvent unconsumed in tail)
      → busy    · context: queued-prompt   (the user already answered; progress resumes)
 4. S1 grew within GROWING_HOLD (60s, the existing hysteresis)

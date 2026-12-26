@@ -186,9 +186,9 @@ pub enum SessionProcess {
     Alive,
     /// It can't be known (#s1282): the desktop app that wrote the session runs, and its processes
     /// serve all its sessions, so none names this one
-    /// ([`TranscriptAdapter::written_by_desktop_app`]). The session's files alone say what it does.
+    /// ([`TranscriptAdapter::written_by`]). The session's files alone say what it does.
     ///
-    /// [`TranscriptAdapter::written_by_desktop_app`]: crate::seam::TranscriptAdapter::written_by_desktop_app
+    /// [`TranscriptAdapter::written_by`]: crate::seam::TranscriptAdapter::written_by
     Unknown,
 }
 
@@ -305,10 +305,10 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         return Verdict::observed(Wait, reason, what);
     }
     // 2c. The process can't be known (#s1282): an open call, a queued prompt or an unfinished turn is
-    //     work only while the session's files go on. Ten quiet minutes end it. Nothing says whether
-    //     somebody has to act then, so it is never `stalled`, the BLOCKED bucket: it keeps the
-    //     words of a session with no process. A turn that ended is judged by rule 6 however long ago
-    //     that was, and an open question by rule 2.
+    //     work only while the session's files go on. Ten quiet minutes end it, in the words of a
+    //     session with no process and never as `stalled`: `exited`, or `exited-mid-work` with a call
+    //     open, which is in the BLOCKED group as `stalled` is. A turn that ended is judged by rule 6
+    //     however long ago that was, and an open question by rule 2.
     if unknown
         && s.quiet_secs >= STALL_AFTER_SECS
         && (s.last != TailLast::AssistantEnded || s.queued_prompt || !s.pending.is_empty())
@@ -920,6 +920,12 @@ mod tests {
                 ends(TailLast::AssistantEnded, vec![], true),
                 (Busy, StateReason::QueuedPrompt),
                 over,
+            ),
+            // An answer that says it ended the turn, with a call of its own still open.
+            (
+                ends(TailLast::AssistantEnded, bash(), false),
+                (Busy, StateReason::Tool),
+                cut_off,
             ),
             (ends(TailLast::AssistantEnded, vec![], false), done, done),
             (ends(TailLast::Stopped, vec![], false), over, over),

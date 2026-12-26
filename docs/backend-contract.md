@@ -190,7 +190,8 @@ moves the version.
 
 **A session whose process can't be known** (#s1282). A desktop app can run all its sessions in processes
 they share, so that no process is matched to one of them. While the Qoder desktop app runs, the server reads
-a session it wrote by the session's files, and the row has no `pid`:
+a session it wrote by the session's files, if the session wrote since the app started. The row has no `pid`,
+or the app's own when the session's folder happens to match it, which says nothing of the session:
 
 - it is `wait` while a question or a plan it put to the person is open, however long ago;
 - it is `busy` while a call is open or the turn has not ended, until ten minutes after the last dated
@@ -200,7 +201,9 @@ a session it wrote by the session's files, and the row has no `pid`:
   reason (`done`, `ended-question`, `failed`, …) for an hour.
 
 `state` can be `finished` on such a row while `agentState` is `busy` or `wait`: read `agentState`. With the
-app closed the session has no process, and reads as any other.
+app closed, or started since the session's last record, the session has no process, and reads as any other.
+A Qoder session of a client too old to write which client it is has no such reading: while the app runs it is
+`exited` with no process, whatever is open in it.
 
 **Whether a background wait still moves** (#s1269). A session that hangs inside its wait goes on
 reading `background-work`, as a healthy one does. `backgroundMovedAt` tells them apart, for a program
