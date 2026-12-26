@@ -19,6 +19,9 @@ binary's result and the failing cases' names, and an interrupt ends every binary
 them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
 --all` runs, holds that list to the cases that name a `target_os`, both ways); they run once a
 day on main (the recurring task #s837), and for a change to macOS-specific code.
+**A script a case runs is written by `harness::write_script`**, never by `std::fs::write` (#s1287): Linux
+refuses to run a file any process still holds open for writing, and a child another case starts
+meanwhile holds a copy of the descriptor. `tests/written_scripts.rs` refuses the other shape everywhere.
 `tests/harness/mod.rs` is the kit
 every case uses: `Stores` (a hermetic world of agent stores under the case's scratch root —
 nothing a case measures comes from this machine's sessions), record builders and
