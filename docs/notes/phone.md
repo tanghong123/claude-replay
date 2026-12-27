@@ -167,6 +167,24 @@ edge instead of reachable by a drag, so give anything new that can hold a long w
 `overflow-wrap:anywhere` or a box that pans. An export whose `scrollWidth` is past its `clientWidth`
 names a session that holds one. `app_shell_a_phone_s_transcript_never_moves_sideways` holds it.
 
+Held sideways in shared-Codex mode, the card that asks to run a command has the command on top, then its title and both
+decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's bars: one line of the command and one row
+of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
+A card that asks for permissions is laid out the same way, its permissions run together on the command's lines (#s1298).
+Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
+right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
+`phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
+decisions in sight with nothing scrolled, the pane shut and open.
+
+Folded, a failed call beside the open pane shows the start of its target too (#s1272): its state took its whole width
+first, so a name of 17 characters with "2 lines · failed" left the target 4px on an iPhone 17 Pro. The state now gives
+way down to its word until the target has 64px, about eight letters. Where a row can't hold that (an iPhone SE's, or a nested
+one), the target has what the name and the word leave, then nothing. A name of 18 characters or more keeps its chips in
+the target's place (#s1236), and a row with a badge its own order (#s1239). It is written as growth from the word
+(`flex:1000000 1 min-content` with `max-width:fit-content`), since a shrinking state could be held at its word only by
+leaving the row; Safari reads `max-content` there as the word's own width, which headless WebKit showed and Chrome didn't.
+`app_shell_a_folded_failed_call_shows_the_start_of_its_target` compares every row with how the grid alone draws it.
+
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge

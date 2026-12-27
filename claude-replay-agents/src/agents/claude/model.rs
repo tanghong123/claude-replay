@@ -2015,6 +2015,10 @@ const RECORD_KEYS_COMMON: &[&str] = &[
     // sub-agent's line, which carries none (measured 2026-11-24 on hong-devserver), nor on a line
     // of client 2.1.326 on, which tags its copies: there it may name the session this one
     // continues, on a reply of its own (agent-metrics#s2875).
+    // REVISIT: a copy that client 2.1.326 or later wrote WITHOUT the tag, which shows as the same
+    // message id in the session its `session_id` names. It would be counted in both, and the rule
+    // by version needs another look. None is known: not in the 17,511 transcripts of two machines
+    // read for #s1285, nor in the 587 sessions the rule was checked on.
     "session_id",
     "slug",
     "timestamp",

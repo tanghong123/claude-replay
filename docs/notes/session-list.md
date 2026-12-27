@@ -339,7 +339,7 @@ stalled or `exited-mid-work`, which ask for a person. Quiet is measured by
 records' own dates, the sub-agents' included (`StateTracker::unmatched`, reading them as a background wait's
 are read, #s1269): with a sub-agent at work the session's own transcript was still for 13 and 19 minutes. An
 open question is still read after an hour, where any other session with no process is not read at all. What
-it can't tell: a command that runs for more than ten minutes and writes nothing reads as over until its
+it can't tell: a command that runs for more than ten minutes and writes nothing reads as quiet until its
 result comes. The app keeps a table of its running turns in a database of its own; it is not read (#s1281).
 A Qoder call is read whatever form its id has (`calls_have_any_id`, `calls_of_another_form` in
 `liveness.rs`): the scan knew only Anthropic's `toolu_…`, and all but 44 of 17,370 calls in Qoder's store

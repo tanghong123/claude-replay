@@ -1011,6 +1011,14 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
         delivery_recovery(&browser, &tab, &monitor, &native, &root);
     }
 }
+/// How the title of the card that asks for something stands: whole, inside every box that scrolls it, clear of the
+/// decisions, and with nothing over it.
+const CARD_TITLE: &str = r#"(()=>{const all=document.getElementById('sharedRequests'),panel=all.closest('.shared-runtime'),e=all.querySelector('strong'),r=document.createRange();r.selectNodeContents(e);
+  const boxes=[all,panel].map(b=>b.getBoundingClientRect()),lines=[...r.getClientRects()],decisions=[...all.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect());
+  return {title:e.textContent,scrolled:all.scrollTop+panel.scrollTop,foot:Math.min(...boxes.map(b=>b.bottom)),lines:lines.map(l=>[l.left,l.top,l.right,l.bottom]),
+    inside:lines.length>0&&lines.every(l=>boxes.every(b=>l.top>=b.top&&l.bottom<=b.bottom&&l.left>=b.left&&l.right<=b.right)),
+    clear:lines.every(l=>decisions.every(d=>l.right<=d.left||l.left>=d.right||l.bottom<=d.top||l.top>=d.bottom)),
+    seen:lines.every(l=>[0.02,0.5,0.98].every(x=>[0.1,0.5,0.9].every(y=>e.contains(document.elementFromPoint(l.left+l.width*x,l.top+l.height*y)))))};})()"#;
 /// Render actual gateway requests inside the production shell, whose transcript
 /// also has an unrelated `.approval` class. Touch both advertised decisions.
 fn phone_approval_controls(
@@ -1065,6 +1073,28 @@ fn phone_approval_controls(
     let height = viewport["height"].as_u64().unwrap() as u32;
     if width > height {
         phone(tab, width, 292);
+        cards_held_sideways(tab, "shut");
+        // From 900px a column takes the list, and the pane covers the whole session beside it. Then a small phone with no
+        // cutout, whose half breaks the title and the decisions' labels into lines, and a phone with Display Zoom on, whose
+        // half is the narrowest: there the decisions leave the title the width of its longest word.
+        if width < 900 {
+            let half = "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2";
+            tap(tab, "#previewBtn");
+            for (wide, high, insets) in [
+                (width, 292, harness::SIDEWAYS_INSETS),
+                (667, 292, (0, 0, 0, 0)),
+                (693, 320, (0, 48, 16, 48)),
+            ] {
+                harness::safe_area(tab, insets);
+                phone(tab, wide, high);
+                wait(tab, &format!("innerWidth === {wide} && {half}"));
+                cards_held_sideways(tab, &format!("open, {wide}px"));
+            }
+            harness::safe_area(tab, harness::SIDEWAYS_INSETS);
+            tap(tab, "#previewBtn");
+            phone(tab, width, 292);
+            wait(tab, &format!("innerWidth === {width} && !({half})"));
+        }
     }
     for (theme, decision) in [("light", "decline"), ("dark", "accept")] {
         eval(tab, &format!("document.documentElement.dataset.theme={theme:?};document.getElementById('jumpToBottom').classList.add('show');true"));
@@ -1095,6 +1125,10 @@ fn phone_approval_controls(
             .unwrap(),
         )
         .unwrap();
+        // And so must the title, which says what is asked for: whole, inside every box that scrolls it, over and under
+        // nothing (#s1271: held sideways it stood under the decisions, cut by the card's foot).
+        until(tab, &format!("(()=>{{const t={CARD_TITLE};return t.title==='Approve command execution' && t.scrolled===0 && t.inside && t.clear && t.seen;}})()"),
+            "phone approval title is whole, and nothing lies over it", Duration::from_secs(10), &format!("JSON.stringify({CARD_TITLE})"));
         // Both decisions must already be visible and hit-testable without scrolling.
         wait(
             tab,
@@ -1148,6 +1182,43 @@ fn phone_approval_controls(
     if width > height {
         phone(tab, width, height);
     }
+}
+/// Held sideways, a card that asks for something shows the start of it, its title and both decisions with nothing
+/// scrolled, and all of it in the session's part of the screen (#s1271, #s1298): a card for permissions had its decisions
+/// below its foot, and beside the open pane a card's right half lay under the pane. Drawn by the page's own controls, a
+/// command and permissions, with the reason each quotes and without, in both themes, and put back before the page draws again.
+fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
+    eval(
+        tab,
+        &r#"window.heldCards = null; import('/codex-workspace/monitor-controls.js').then(({MonitorControls}) => {
+      const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
+      const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
+        ['item/permissions/requestApproval','Codex requests permissions','fileSystem',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
+      try {
+        for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
+          document.documentElement.dataset.theme=shade;
+          controller.state.pending=[{id:9,requestToken:shade+says+reason,method,canRespond:true,params:{threadId:'synthetic',reason,...asks}}];
+          controller.paintPending();
+          const title=TITLE, pre=[...requests.querySelectorAll('pre')].at(-1), text=pre.firstChild, at=text.data.indexOf(starts), range=document.createRange(), panel=requests.closest('.shared-runtime').getBoundingClientRect(), session=document.querySelector('#sessionView>.workspace').getBoundingClientRect();
+          range.setStart(text,at);range.setEnd(text,at+starts.length);
+          const r=range.getBoundingClientRect(), p=pre.getBoundingClientRect(), shown=r.top>=p.top && r.bottom<=Math.min(p.bottom,panel.bottom) && pre.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+          const decisions=[...requests.querySelectorAll('[data-decision]')].map(b=>{const r=b.getBoundingClientRect();return r.width>=44 && r.height>=44 && [0.1,0.5,0.9].every(x=>[0.1,0.5,0.9].every(y=>b.contains(document.elementFromPoint(r.left+r.width*x,r.top+r.height*y))));});
+          const others=[...requests.querySelectorAll('pre')].slice(0,-1).every(o=>o.getBoundingClientRect().top>=p.bottom), inside=panel.left>=session.left && panel.right<=session.right;
+          cards.push({shade,reason,title,shown,decisions,others,inside,panel:[panel.left,panel.right],session:[session.left,session.right],
+            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && decisions.length===2 && decisions.every(Boolean) && others && inside});
+        }
+        window.heldCards=cards;
+      } finally {requests.innerHTML=saved;if(theme===undefined)delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
+    }).catch(error=>{window.heldCardsError=String(error)});true"#.replace("TITLE", CARD_TITLE),
+    );
+    until(
+        tab,
+        "window.heldCards?.length===8 && window.heldCards.every(c=>c.pass)",
+        &format!("a card held sideways shows what it asks for and both decisions, the pane {pane}"),
+        Duration::from_secs(10),
+        "JSON.stringify({wrong:window.heldCards?.filter(c=>!c.pass),error:window.heldCardsError})",
+    );
 }
 /// Chrome models viewport geometry and touch events; iOS keyboard/hover acceptance
 /// still requires a device or simulator and is not inferred from these checks.

@@ -3115,7 +3115,14 @@ mod copied_reply_tests {
             assert!(from(Some(older)), "{older}: a copy");
         }
         assert!(from(None), "no version: a copy");
-        for tagging in ["2.1.326", "2.1.353", "2.2.0", "3.0.0-beta.1"] {
+        // A part's suffix is no part of its number: a pre-release of the first client that tags does too.
+        for tagging in [
+            "2.1.326",
+            "2.1.326-dev.1",
+            "2.1.353",
+            "2.2.0",
+            "3.0.0-beta.1",
+        ] {
             assert!(!from(Some(tagging)), "{tagging}: the session's own");
         }
     }
