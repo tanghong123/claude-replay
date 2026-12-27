@@ -1324,7 +1324,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.104",
+  "mdrev": "1.1.105",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1790,7 +1790,10 @@ the one message the old channels get when a project's switch turns to telling
 nobody, which says only that it moved (#s2945), nor H4's short message
 (#s6486). It exits 0 with nothing on stdout or
 `{"failed": [{"to": "…", "error": "…"}]}`; any other exit fails them all,
-with stderr's first line as the reason, cut at 200 characters. It sends as
+with stderr's first line as the reason, cut at 200 characters. What
+else it prints around that answer, a warning or word of an update, is passed
+over; stdout with no such answer, or more than one, fails them all too: it says
+nothing of who was reached (#s7147). It sends as
 the person it runs for — their own mailbox, their own chat account — never
 as a bot, and mdrev hands it no credentials. mdrev asks `lookup` when a
 subscription is made, when a mention is typed (once the typing stops), and

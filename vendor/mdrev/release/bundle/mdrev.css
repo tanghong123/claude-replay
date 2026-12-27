@@ -526,9 +526,12 @@
 .mdrev-host .find-step:hover:not(:disabled) {color:var(--ink);background:var(--bg-soft)}
 .mdrev-host .find-step:disabled {opacity:.4}
 .mdrev-host [data-mdv-lit]::highlight(mdv-find) {background:var(--find-bg,var(--mod-bg));-webkit-text-decoration:var(--find-line,none);text-decoration:var(--find-line,none);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-find) {background:var(--find-bg,var(--mod-bg));-webkit-text-decoration:var(--find-line,none);text-decoration:var(--find-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-find) {background:var(--find-bg,var(--mod-bg));-webkit-text-decoration:var(--find-line,none);text-decoration:var(--find-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-find) {background:var(--find-bg,var(--mod-bg));-webkit-text-decoration:var(--find-line,none);text-decoration:var(--find-line,none);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-find) {background:var(--find-bg,var(--mod-bg));-webkit-text-decoration:var(--find-line,none);text-decoration:var(--find-line,none);text-underline-offset:3px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-find-on) {background:var(--accent);color:var(--on-accent)}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-find-on) {background:var(--accent);color:var(--on-accent)}
+.mdrev-host [data-mdv-editing]::highlight(mdv-find-on) {background:var(--accent);color:var(--on-accent)}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-find-on) {background:var(--accent);color:var(--on-accent)}
 .mdrev-host .picker {flex-wrap:wrap;align-items:center;gap:7px;padding:7px 2px 1px;display:flex}
 .mdrev-host .history-wrap {display:inline-flex}
 .mdrev-host .pick-unit {align-items:center;gap:7px;display:inline-flex}
@@ -918,16 +921,26 @@
 .mdrev-host .file-status-D {color:var(--del-fg)}
 .mdrev-host .file-status-R {color:var(--accent)}
 .mdrev-host [data-mdv-lit]::highlight(mdv-ann) {background:var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-ann) {background:var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-ann) {background:var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-ann) {background:var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-ann) {background:var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-draft) {background:var(--draft-wash,var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent)));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-draft) {background:var(--draft-wash,var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent)));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-draft) {background:var(--draft-wash,var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent)));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-draft) {background:var(--draft-wash,var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent)));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-draft) {background:var(--draft-wash,var(--ann-bg,color-mix(in srgb, var(--accent) 22%, transparent)));-webkit-text-decoration:var(--ann-line,none);text-decoration:var(--ann-line,none);text-underline-offset:3px}
 .mdrev-host [data-mdv-selection-drawn] {--draft-wash:transparent}
 .mdrev-host [data-mdv-lit]::highlight(mdv-draft-waiting) {background:var(--ann-bg,color-mix(in srgb, var(--shared) 14%, transparent));-webkit-text-decoration:underline dashed 2px var(--shared);text-decoration:underline dashed 2px var(--shared);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-draft-waiting) {background:var(--ann-bg,color-mix(in srgb, var(--shared) 14%, transparent));-webkit-text-decoration:underline dashed 2px var(--shared);text-decoration:underline dashed 2px var(--shared);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-draft-waiting) {background:var(--ann-bg,color-mix(in srgb, var(--shared) 14%, transparent));-webkit-text-decoration:underline dashed 2px var(--shared);text-decoration:underline dashed 2px var(--shared);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-draft-waiting) {background:var(--ann-bg,color-mix(in srgb, var(--shared) 14%, transparent));-webkit-text-decoration:underline dashed 2px var(--shared);text-decoration:underline dashed 2px var(--shared);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-draft-waiting) {background:var(--ann-bg,color-mix(in srgb, var(--shared) 14%, transparent));-webkit-text-decoration:underline dashed 2px var(--shared);text-decoration:underline dashed 2px var(--shared);text-underline-offset:3px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-point) {background:color-mix(in srgb, var(--accent) var(--point-word,36%), var(--wash-on,transparent));color:var(--wash-ink,currentcolor);-webkit-text-decoration:underline 2px var(--accent);text-decoration:underline 2px var(--accent);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-point) {background:color-mix(in srgb, var(--accent) var(--point-word,36%), var(--wash-on,transparent));color:var(--wash-ink,currentcolor);-webkit-text-decoration:underline 2px var(--accent);text-decoration:underline 2px var(--accent);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-point) {background:color-mix(in srgb, var(--accent) var(--point-word,36%), var(--wash-on,transparent));color:var(--wash-ink,currentcolor);-webkit-text-decoration:underline 2px var(--accent);text-decoration:underline 2px var(--accent);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-point) {background:color-mix(in srgb, var(--accent) var(--point-word,36%), var(--wash-on,transparent));color:var(--wash-ink,currentcolor);-webkit-text-decoration:underline 2px var(--accent);text-decoration:underline 2px var(--accent);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-point) {background:color-mix(in srgb, var(--accent) var(--point-word,36%), var(--wash-on,transparent));color:var(--wash-ink,currentcolor);-webkit-text-decoration:underline 2px var(--accent);text-decoration:underline 2px var(--accent);text-underline-offset:3px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-point-block) {background:color-mix(in srgb, var(--accent) var(--point-block,20%), var(--wash-on,transparent))}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-point-block) {background:color-mix(in srgb, var(--accent) var(--point-block,20%), var(--wash-on,transparent))}
+.mdrev-host [data-mdv-editing]::highlight(mdv-point-block) {background:color-mix(in srgb, var(--accent) var(--point-block,20%), var(--wash-on,transparent))}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-point-block) {background:color-mix(in srgb, var(--accent) var(--point-block,20%), var(--wash-on,transparent))}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-point-block) {background:color-mix(in srgb, var(--accent) var(--point-block,20%), var(--wash-on,transparent))}
 .mdrev-host .doc [data-mdv-point], .mdrev-host .doc [data-mdv-pin] {--point-tint:color-mix(in srgb, var(--accent) var(--point-block,20%), transparent);background-image:linear-gradient(var(--point-tint), var(--point-tint))}
 .mdrev-host .doc [data-mdv-pin] {outline:2px solid var(--accent);outline-offset:-2px}
 .mdrev-host .doc p[data-mdv-point], .mdrev-host .doc li[data-mdv-point], .mdrev-host .doc h1[data-mdv-point], .mdrev-host .doc h2[data-mdv-point], .mdrev-host .doc h3[data-mdv-point], .mdrev-host .doc h4[data-mdv-point], .mdrev-host .doc h5[data-mdv-point], .mdrev-host .doc h6[data-mdv-point], .mdrev-host .doc dt[data-mdv-point], .mdrev-host .doc dd[data-mdv-point], .mdrev-host .doc figcaption[data-mdv-point], .mdrev-host .doc p[data-mdv-pin], .mdrev-host .doc li[data-mdv-pin], .mdrev-host .doc h1[data-mdv-pin], .mdrev-host .doc h2[data-mdv-pin], .mdrev-host .doc h3[data-mdv-pin], .mdrev-host .doc h4[data-mdv-pin], .mdrev-host .doc h5[data-mdv-pin], .mdrev-host .doc h6[data-mdv-pin], .mdrev-host .doc dt[data-mdv-pin], .mdrev-host .doc dd[data-mdv-pin], .mdrev-host .doc figcaption[data-mdv-pin], .mdrev-host .doc ul[data-mdv-pin], .mdrev-host .doc ol[data-mdv-pin], .mdrev-host .doc blockquote[data-mdv-pin], .mdrev-host .doc dl[data-mdv-pin], .mdrev-host .doc details[data-mdv-pin], .mdrev-host .doc figure[data-mdv-pin], .mdrev-host .doc table[data-mdv-pin], .mdrev-host .doc pre[data-mdv-pin] {box-shadow:0 0 0 5px var(--point-tint);outline-offset:5px;border-radius:4px}
@@ -1140,11 +1153,12 @@
 .mdrev-host .ann-loose .ann-composer-row, .mdrev-host .ann-held-words .ann-composer-row {gap:6px;margin-top:4px;display:flex}
 .mdrev-host .app.is-phone .ann-loose button {min-width:44px;min-height:44px}
 .mdrev-host .ann-save-failed {overflow-wrap:anywhere;margin:6px 0;line-height:1.45}
-.mdrev-host :is(.ann-chat-compose:has(>.ann-save-failed), .mdrev-host .ann-chat-compose:has(>.ann-kept)) {flex-wrap:wrap}
-.mdrev-host .ann-chat-compose>.ann-save-failed, .mdrev-host .ann-chat-compose>.ann-kept {flex:1 0 100%;margin:0}
-.mdrev-host :is(.ann-chat-compose:has(>.ann-save-failed) textarea, .mdrev-host .ann-chat-compose:has(>.ann-kept) textarea) {flex-basis:0}
-.mdrev-host .ann-kept {color:var(--ink-soft);overflow-wrap:anywhere;margin:6px 0;font-size:12.5px;line-height:1.45}
-.mdrev-host .ann-reply-box>.ann-kept {flex:1 0 100%;margin:0}
+.mdrev-host :is(.ann-chat-compose:has(>.ann-save-failed), .mdrev-host .ann-chat-compose:has(>.ann-kept), .mdrev-host .ann-chat-compose:has(>.ann-waiting)) {flex-wrap:wrap}
+.mdrev-host .ann-chat-compose>.ann-save-failed, .mdrev-host .ann-chat-compose>.ann-kept, .mdrev-host .ann-chat-compose>.ann-waiting {flex:1 0 100%;margin:0}
+.mdrev-host :is(.ann-chat-compose:has(>.ann-save-failed) textarea, .mdrev-host .ann-chat-compose:has(>.ann-kept) textarea, .mdrev-host .ann-chat-compose:has(>.ann-waiting) textarea) {flex-basis:0}
+.mdrev-host .ann-kept, .mdrev-host .ann-waiting {color:var(--ink-soft);overflow-wrap:anywhere;margin:6px 0;font-size:12.5px;line-height:1.45}
+.mdrev-host .ann-waiting>.ann-waiting-stop {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;padding:0;text-decoration:underline}
+.mdrev-host .ann-reply-box>.ann-kept, .mdrev-host .ann-reply-box>.ann-waiting {flex:1 0 100%;margin:0}
 .mdrev-host .ann-note-failed {overflow-wrap:anywhere;margin:4px 0;line-height:1.45}
 .mdrev-host .ann-reply-box>.ann-note-failed, .mdrev-host .ann-closed-line>.ann-note-failed {flex:1 0 100%;margin:0}
 .mdrev-host .ann-card.ann-shared {border-left-color:var(--shared)}
@@ -1388,7 +1402,7 @@
 .mdrev-host .gutter-margin {pointer-events:none;position:absolute;inset:0}
 .mdrev-host .gutter-bar {pointer-events:auto;cursor:default;border-radius:3px;width:6px;position:absolute}
 .mdrev-host .gutter-bar:hover {width:9px}
-.mdrev-host .gutter-margin[data-carried]>.gutter-bar:not([data-by]), .mdrev-host .ann-margin[data-carried]>.ann-marker:not([data-by]), .mdrev-host .ann-margin[data-carried]>.ann-float:not([data-by]), .mdrev-host .ann-margin[data-carried]>.ann-said {visibility:hidden}
+.mdrev-host .gutter-margin[data-carried]>.gutter-bar:not([data-by]), .mdrev-host .ann-margin[data-carried]>.ann-marker:not([data-by]):not(:focus-within), .mdrev-host .ann-margin[data-carried]>.ann-float:not([data-by]):not(:focus-within), .mdrev-host .ann-margin[data-carried]>.ann-said {visibility:hidden}
 .mdrev-host .gutter-margin[data-carried]>.gutter-bar {transform-origin:0 0}
 .mdrev-host .gutter-ins {background:var(--ins-fg)}
 .mdrev-host .gutter-del {background:var(--del-fg)}
@@ -1780,7 +1794,8 @@
 .mdrev-host .mdv-edit-status {display:none!important}
 }
 .mdrev-host [data-mdv-lit]::highlight(mdv-conflict) {background-color:#d68c1e47}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-conflict) {background-color:#d68c1e47}
+.mdrev-host [data-mdv-editing]::highlight(mdv-conflict) {background-color:#d68c1e47}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-conflict) {background-color:#d68c1e47}
 .mdrev-host .mdv-conflict-bar {pointer-events:none;z-index:5;background:#d68c1e;border-radius:2px;width:4px;position:absolute}
 .mdrev-host .mdv-conflict-stack {z-index:6;width:min(40rem, calc(var(--mdv-app-w,100vw) - 32px));pointer-events:auto;flex-direction:column;gap:8px;display:flex;position:absolute}
 .mdrev-host .mdv-conflict-panel {background:var(--bg);color:var(--ink);border:1px solid #d68c1e8c;border-left:4px solid #d68c1e;border-radius:8px;padding:10px 12px;font:13px/1.5 system-ui,-apple-system,PingFang SC,sans-serif;box-shadow:0 2px 10px #00000014}
@@ -2549,9 +2564,13 @@
 .mdrev-host .ann-entry-body button.ann-ref:hover {background:color-mix(in srgb, var(--accent) 20%, transparent)}
 .mdrev-host .ann-entry-body button.ann-ref:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-ann-pointed) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 32%, transparent));-webkit-text-decoration:var(--reading-line,none);text-decoration:var(--reading-line,none);text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-ann-pointed) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 32%, transparent));-webkit-text-decoration:var(--reading-line,none);text-decoration:var(--reading-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-ann-pointed) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 32%, transparent));-webkit-text-decoration:var(--reading-line,none);text-decoration:var(--reading-line,none);text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-ann-pointed) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 32%, transparent));-webkit-text-decoration:var(--reading-line,none);text-decoration:var(--reading-line,none);text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-ann-pointed) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 32%, transparent));-webkit-text-decoration:var(--reading-line,none);text-decoration:var(--reading-line,none);text-underline-offset:3px}
 .mdrev-host [data-mdv-lit]::highlight(mdv-ann-reading) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 34%, transparent));-webkit-text-decoration:var(--reading-line,underline 2px var(--accent));text-decoration:var(--reading-line,underline 2px var(--accent));text-underline-offset:3px}
-.mdrev-host [data-mdv-editing] ::highlight(mdv-ann-reading) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 34%, transparent));-webkit-text-decoration:var(--reading-line,underline 2px var(--accent));text-decoration:var(--reading-line,underline 2px var(--accent));text-underline-offset:3px}
+.mdrev-host [data-mdv-editing]::highlight(mdv-ann-reading) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 34%, transparent));-webkit-text-decoration:var(--reading-line,underline 2px var(--accent));text-decoration:var(--reading-line,underline 2px var(--accent));text-underline-offset:3px}
+.mdrev-host [data-mdv-editing] mark::highlight(mdv-ann-reading) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 34%, transparent));-webkit-text-decoration:var(--reading-line,underline 2px var(--accent));text-decoration:var(--reading-line,underline 2px var(--accent));text-underline-offset:3px}
+.mdrev-host:not([data-mdv-highlights=once]) [data-mdv-editing] ::highlight(mdv-ann-reading) {background:var(--reading-bg,color-mix(in srgb, var(--accent) 34%, transparent));-webkit-text-decoration:var(--reading-line,underline 2px var(--accent));text-decoration:var(--reading-line,underline 2px var(--accent));text-underline-offset:3px}
 .mdrev-host .app {--ann-card-w:320px;--ann-around-w:min(var(--ann-card-w), var(--ann-text-w,var(--mdv-app-w,100vw)), calc(var(--ann-view-w,var(--mdv-app-w,100vw)) - 30px))}
 .mdrev-host .app.is-phone {--ann-around-w:calc(var(--ann-view-w,var(--mdv-app-w,100vw)) - 16px)}
 .mdrev-host .app.is-phone.phone-measure {--ann-around-w:var(--ann-text-w,var(--mdv-app-w,100vw))}

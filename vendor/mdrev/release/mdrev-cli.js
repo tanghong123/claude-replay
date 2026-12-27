@@ -906,7 +906,7 @@ var GitBlobSource = class {
     if (graph && !cache.fetched.has(sha))
       this.prefetch(cache, graph, trunk, [sha], []);
     const gave = [];
-    const named2 = [];
+    const named3 = [];
     let unchanged = null;
     let unchangedOnTrunk = null;
     for (const parent of parents) {
@@ -937,13 +937,13 @@ var GitBlobSource = class {
         continue;
       }
       const held = entry === void 0 ? from.held : entry !== "";
-      named2.push({ parent, at: { name, held, ever: true }, touched: entry !== void 0 });
+      named3.push({ parent, at: { name, held, ever: true }, touched: entry !== void 0 });
     }
     if (unchanged)
       return unchangedOnTrunk ?? unchanged;
     let changed = null;
     let unheld = null;
-    for (const { parent, at: at2, touched } of named2) {
+    for (const { parent, at: at2, touched } of named3) {
       if (at2.held ? changed : unheld)
         continue;
       if (touched) {
@@ -2219,26 +2219,28 @@ var run2 = promisify2(execFile2);
 
 // packages/core/dist/notify.js
 import { spawn as spawn2 } from "node:child_process";
-import { mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, renameSync as renameSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, renameSync as renameSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 
 // packages/core/dist/project-file.js
 import { execFile as execFile3, execFileSync as execFileSync2 } from "node:child_process";
 import { readFileSync as readFileSync3 } from "node:fs";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // packages/core/dist/switch.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
 // packages/core/dist/file-lock.js
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { basename as basename2, dirname, join as join2 } from "node:path";
 var LEFT_MS = 1e4;
+var STALLED_MS = 2e3;
+var OLDER_MS = 3e3;
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -2257,15 +2259,34 @@ function said(lock) {
     throw e;
   }
 }
-function make(file, words2) {
+function make(file, words2, left = LEFT_MS) {
+  const at = Date.now();
+  let fd;
   try {
-    writeFileSync(file, words2, { flag: "wx" });
-    return true;
+    fd = openSync(file, "wx");
   } catch (e) {
     if (codeOf(e) === "EEXIST")
       return false;
     throw e;
   }
+  try {
+    writeFileSync(fd, words2);
+  } catch (e) {
+    try {
+      removeOwn(file, fd, at, left);
+    } catch {
+    }
+    throw e;
+  } finally {
+    closeSync(fd);
+  }
+  return true;
+}
+function removeOwn(file, fd, at, left) {
+  const made = fstatSync(fd, { bigint: true });
+  const there2 = statSync(file, { bigint: true, throwIfNoEntry: false });
+  if (Math.abs(Date.now() - at) < left / 2 && there2?.ino === made.ino && there2.dev === made.dev)
+    rmSync(file, { force: true });
 }
 function old(file, ms2 = LEFT_MS) {
   const made = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
@@ -2278,7 +2299,7 @@ function holderOf(words2) {
     return {};
   }
 }
-var lockWords = () => JSON.stringify({ pid: process.pid, host: hostname(), at: (/* @__PURE__ */ new Date()).toISOString(), id: randomBytes(6).toString("hex") });
+var lockWords = (v) => JSON.stringify({ pid: process.pid, host: hostname(), at: (/* @__PURE__ */ new Date()).toISOString(), id: randomBytes(6).toString("hex"), v });
 function startOf2(pid) {
   try {
     const said2 = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
@@ -2320,6 +2341,31 @@ function takeAway(lock, judged) {
   } finally {
     rmSync(guard2, { force: true });
   }
+}
+function takeOver(file, judged, me) {
+  const lock = `${file}.lock`;
+  const guard2 = `${lock}.left`;
+  if (!make(guard2, me)) {
+    if (old(guard2))
+      rmSync(guard2, { force: true });
+    return false;
+  }
+  if (said(lock) !== judged) {
+    rmSync(guard2, { force: true });
+    return false;
+  }
+  try {
+    renameSync(guard2, lock);
+  } catch (e) {
+    if (codeOf(e) === "ENOENT")
+      return false;
+    throw e;
+  }
+  const folder = dirname(file);
+  for (const f of readdirSync(folder))
+    if (f.startsWith(`${basename2(file)}.`) && f.endsWith(".next"))
+      rmSync(join2(folder, f), { force: true });
+  return true;
 }
 function tryLock(lock, me, keeps = "short") {
   if (make(lock, me))
@@ -2365,37 +2411,84 @@ function textOf(file) {
     return null;
   }
 }
+var letGo;
+function gone(words2) {
+  const { pid, host } = holderOf(words2);
+  return typeof pid === "number" && host === hostname() && !alive(pid);
+}
+function waitedFor(words2) {
+  const { pid, v } = holderOf(words2);
+  return pid === void 0 || v === 2 ? STALLED_MS : OLDER_MS;
+}
+var QUEUE_MS = 1e4;
+var TRIES = 5;
+function turn(file, me) {
+  const lock = `${file}.lock`;
+  if (letGo?.lock === lock && Math.abs(Date.now() - letGo.at) < 10)
+    pause(2 + Math.random() * 8);
+  let holder = null;
+  let kept2 = 0;
+  for (let waited = 0; !make(lock, me, STALLED_MS); ) {
+    const words2 = said(lock);
+    if (words2 === me)
+      return true;
+    if (words2 !== holder)
+      [holder, kept2] = [words2, 0];
+    if (words2 !== null && (kept2 >= waitedFor(words2) || gone(words2)) && takeOver(file, words2, me))
+      return true;
+    if (waited >= QUEUE_MS)
+      return false;
+    const from = Date.now();
+    pause(2 + Math.random() * 8);
+    const step = Math.min(Math.max(Date.now() - from, 2), 1e3);
+    kept2 += step;
+    waited += step;
+  }
+  return true;
+}
 function changeFile(file, change, o = {}) {
-  const once = (held) => {
-    const next2 = change(textOf(file));
+  const lock = `${file}.lock`;
+  const once = (me) => {
+    const was = textOf(file);
+    const held = () => me === null || said(lock) === me && textOf(file) === was;
+    const next2 = change(was);
     if (next2 === void 0)
       return true;
-    if (!held())
-      return false;
     if (next2 === null) {
+      if (!held())
+        return false;
       rmSync(file, { force: true });
       return true;
     }
-    const aside = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.partial`;
+    const aside = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.${me === null ? "alone" : "next"}`;
     try {
       writeFileSync(aside, next2, { encoding: "utf8", ...o.mode === void 0 ? {} : { mode: o.mode } });
-      renameSync(aside, file);
+      if (held()) {
+        renameSync(aside, file);
+        return true;
+      }
     } catch (e) {
-      rmSync(aside, { force: true });
-      throw e;
+      if (me === null || codeOf(e) !== "ENOENT") {
+        rmSync(aside, { force: true });
+        throw e;
+      }
     }
-    return true;
+    rmSync(aside, { force: true });
+    return false;
   };
   mkdirSync(dirname(file), { recursive: true, mode: 448 });
-  for (; ; ) {
-    try {
-      if (holdingFile(file, once))
-        return;
-    } catch (e) {
-      if (!(e instanceof FileHeld))
-        throw e;
-      once(() => true);
+  for (let tries = 0; ; tries++) {
+    const me = lockWords(2);
+    if (tries === TRIES || !turn(file, me)) {
+      once(null);
       return;
+    }
+    try {
+      if (once(me))
+        return;
+    } finally {
+      unlock(lock, me);
+      letGo = { lock, at: Date.now() };
     }
   }
 }
@@ -2443,8 +2536,8 @@ function switchText(branch, state2, notify) {
   return `${JSON.stringify({ v: 1, review: { branch, state: state2 }, ...notify !== void 0 ? { notify } : {} }, null, 2)}
 `;
 }
-var stateHome = () => process.env.MDREV_STATE_DIR ?? join2(homedir(), ".mdrev");
-var switchFilePath = () => join2(stateHome(), "switch.json");
+var stateHome = () => process.env.MDREV_STATE_DIR ?? join3(homedir(), ".mdrev");
+var switchFilePath = () => join3(stateHome(), "switch.json");
 function switchesIn(text9) {
   try {
     const doc = JSON.parse(text9 ?? "");
@@ -2507,12 +2600,12 @@ function useCopyPointer(dir, ref) {
 var isCopy = (root5) => copies.has(root5);
 function projectFileName(root5, name) {
   const ref = copies.get(root5);
-  return ref ? `${name} on ${ref.replace(/^refs\/heads\//, "")} in ${root5}` : join3(root5, name);
+  return ref ? `${name} on ${ref.replace(/^refs\/heads\//, "")} in ${root5}` : join4(root5, name);
 }
 function readProjectFile(root5, name) {
   const ref = copies.get(root5);
   try {
-    return ref ? execFileSync2("git", [`--git-dir=${root5}`, "show", `${ref}:${name}`], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 }).toString("utf8") : readFileSync3(join3(root5, name), "utf8");
+    return ref ? execFileSync2("git", [`--git-dir=${root5}`, "show", `${ref}:${name}`], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 }).toString("utf8") : readFileSync3(join4(root5, name), "utf8");
   } catch {
     return null;
   }
@@ -2577,7 +2670,7 @@ function copyRemote(dir) {
 }
 
 // packages/core/dist/notify.js
-import { delimiter, dirname as dirname2, isAbsolute, join as join4 } from "node:path";
+import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 function usableLink(link3, o = {}) {
@@ -2597,15 +2690,15 @@ function readNotify(root5) {
   }
   if (doc?.notify !== void 0)
     return notifyFrom(doc.notify);
-  const named2 = doc?.review && typeof doc.review === "object" && !switchShaped(doc.review);
-  if (!named2 && isCopy(root5)) {
+  const named3 = doc?.review && typeof doc.review === "object" && !switchShaped(doc.review);
+  if (!named3 && isCopy(root5)) {
     const c = copySwitch(root5);
     if (c && "read" in c && c.read.notify !== void 0)
       return { ...notifyFrom(c.read.notify, "the switch's notify"), bySwitch: true };
     if (c && "read" in c)
       return { channels: [], refused: [], switchNamesNone: true };
   }
-  if (!named2 && !isCopy(root5)) {
+  if (!named3 && !isCopy(root5)) {
     const sw = rememberedSwitch(root5);
     if (sw && (sw.state === "on" || sw.state === "off") && sw.text) {
       try {
@@ -2658,7 +2751,7 @@ function channelsFor(root5, file = process.env.MDREV_NOTIFY_FILE) {
     return { ...project2, refused: [...project2.refused, machine.error] };
   return machine.channels?.length ? { ...project2, channels: machine.channels, byMachine: true } : project2;
 }
-var machineNotifyPath = () => join4(process.env.MDREV_STATE_DIR ?? join4(homedir2(), ".mdrev"), "notify.json");
+var machineNotifyPath = () => join5(process.env.MDREV_STATE_DIR ?? join5(homedir2(), ".mdrev"), "notify.json");
 var readMachineFile = () => {
   let text9;
   try {
@@ -2783,7 +2876,7 @@ function launcherDirs(script = process.argv[1] ?? "") {
   const dirs = [];
   const brew = /^(.*)\/Cellar\/[^/]+\/[^/]+\/libexec\//.exec(script);
   if (brew)
-    dirs.push(join4(brew[1], "bin"));
+    dirs.push(join5(brew[1], "bin"));
   dirs.push(dirname2(script));
   return dirs;
 }
@@ -2800,7 +2893,7 @@ function toolFor(name, path2 = process.env.PATH ?? "", script) {
   if (!CHANNEL_NAME.test(name))
     return null;
   for (const dir of toolDirs(path2, script)) {
-    const at = join4(dir, `mdrev-notify-${name}`);
+    const at = join5(dir, `mdrev-notify-${name}`);
     if (executable(at))
       return at;
   }
@@ -2811,13 +2904,13 @@ function channelsHere(path2 = process.env.PATH ?? "", script) {
   for (const dir of toolDirs(path2, script)) {
     let names;
     try {
-      names = readdirSync(dir);
+      names = readdirSync2(dir);
     } catch {
       continue;
     }
     for (const n of names) {
       const name = n.startsWith("mdrev-notify-") ? n.slice("mdrev-notify-".length) : "";
-      if (CHANNEL_NAME.test(name) && name !== "none" && executable(join4(dir, n)))
+      if (CHANNEL_NAME.test(name) && name !== "none" && executable(join5(dir, n)))
         found.add(name);
     }
   }
@@ -2898,22 +2991,61 @@ async function sendWith(channel, tool, from, messages2, timeoutMs) {
   if (messages2.length === 0)
     return [];
   const r = await runTool(tool, { v: 1, channel, from, messages: messages2 }, timeoutMs);
+  const nobody = (error) => messages2.map((m) => ({ to: m.to, error }));
   if (r.code !== 0)
-    return messages2.map((m) => ({ to: m.to, error: reason(r, tool) }));
+    return nobody(reason(r, tool));
   if (!r.out.trim())
     return [];
-  try {
-    const answer = JSON.parse(r.out);
-    return (answer.failed ?? []).filter((f) => typeof f.to === "string").map((f) => ({ to: String(f.to), error: String(f.error ?? "not sent").slice(0, 200) }));
-  } catch {
-    return [];
+  const failed = failedIn(r.out);
+  if (!failed)
+    return nobody(`${tool} answered a send with something mdrev cannot read, so nobody is known to be told`);
+  return failed.map((f) => ({ to: f.to, error: String(f.error ?? "not sent").slice(0, 200) }));
+}
+function objectsIn(text9) {
+  const found = [];
+  let [start, depth, quoted] = [0, 0, false];
+  for (let i = 0; i < text9.length; i++) {
+    const c = text9[i];
+    if (quoted) {
+      if (c === "\\")
+        i++;
+      else if (c === '"')
+        quoted = false;
+    } else if (c === '"') {
+      quoted = depth > 0;
+    } else if (c === "{") {
+      if (depth++ === 0)
+        start = i;
+    } else if (c === "}" && depth > 0 && --depth === 0) {
+      try {
+        found.push(JSON.parse(text9.slice(start, i + 1)));
+      } catch {
+      }
+    }
   }
+  return found;
+}
+function failedIn(out) {
+  let answer;
+  try {
+    answer = JSON.parse(out);
+  } catch {
+    const answers = objectsIn(out).filter((o) => "failed" in o);
+    if (answers.length !== 1)
+      return null;
+    answer = answers[0];
+  }
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+    return null;
+  const { failed = [] } = answer;
+  const named3 = (f) => typeof f === "object" && f !== null && typeof f.to === "string";
+  return Array.isArray(failed) && failed.every(named3) ? failed : null;
 }
 
 // packages/core/dist/annotations.js
 import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync5, renameSync as renameSync3, rmSync as rmSync2, statSync as statSync3 } from "node:fs";
 import { mkdir, readFile as readFile3, readdir as readdir2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname3, join as join5, relative as relative2 } from "node:path";
+import { dirname as dirname3, join as join6, relative as relative2 } from "node:path";
 
 // packages/core/dist/sidecar-lock.js
 var WAIT_MS = 2e4;
@@ -2948,15 +3080,15 @@ async function lockSidecars(sidecars, waitMs = WAIT_MS) {
 }
 
 // packages/core/dist/annotations.js
-var notesBase = (home) => typeof home === "string" ? join5(home, ".mdrev", "annotations") : home.dir;
+var notesBase = (home) => typeof home === "string" ? join6(home, ".mdrev", "annotations") : home.dir;
 function sidecarPath(home, relPath) {
-  return join5(notesBase(home), `${relPath}.jsonl`);
+  return join6(notesBase(home), `${relPath}.jsonl`);
 }
 var NOTES_IGNORED = ["# mdrev keeps review local; delete this file to commit notes", "*"];
 async function ensureNotesIgnored(home) {
   if (typeof home !== "string")
     return;
-  const marker = join5(home, ".mdrev", ".gitignore");
+  const marker = join6(home, ".mdrev", ".gitignore");
   try {
     await writeFile2(marker, `${NOTES_IGNORED.join("\n")}
 `, { flag: "wx" });
@@ -3097,7 +3229,7 @@ async function listAllAnnotations(home) {
       return;
     }
     for (const e of entries) {
-      const full = join5(dir, e.name);
+      const full = join6(dir, e.name);
       if (e.isDirectory()) {
         await walk(full);
       } else if (e.name.endsWith(".jsonl")) {
@@ -3141,8 +3273,8 @@ async function deleteReply(home, relPath, id, at) {
 }
 async function deleteAnnotation(home, relPath, id) {
   return changeSidecar(home, relPath, (all4) => {
-    const gone = all4.find((a) => a.id === id);
-    return gone ? { records: all4.filter((a) => a.id !== id), answer: gone } : { answer: null };
+    const gone2 = all4.find((a) => a.id === id);
+    return gone2 ? { records: all4.filter((a) => a.id !== id), answer: gone2 } : { answer: null };
   });
 }
 async function updateAnnotation(home, relPath, id, patch4, waitMs) {
@@ -3533,10 +3665,10 @@ var VFile = class {
    * @returns {undefined}
    *   Nothing.
    */
-  set basename(basename4) {
-    assertNonEmpty(basename4, "basename");
-    assertPart(basename4, "basename");
-    this.path = default2.join(this.dirname || "", basename4);
+  set basename(basename5) {
+    assertNonEmpty(basename5, "basename");
+    assertPart(basename5, "basename");
+    this.path = default2.join(this.dirname || "", basename5);
   }
   /**
    * Get the parent path (example: `'~'`).
@@ -17767,22 +17899,22 @@ function toNamed(code4, next2, omit, attribute) {
 // node_modules/stringify-entities/lib/util/format-smart.js
 function formatSmart(code4, next2, options) {
   let numeric = toHexadecimal(code4, next2, options.omitOptionalSemicolons);
-  let named2;
+  let named3;
   if (options.useNamedReferences || options.useShortestReferences) {
-    named2 = toNamed(
+    named3 = toNamed(
       code4,
       next2,
       options.omitOptionalSemicolons,
       options.attribute
     );
   }
-  if ((options.useShortestReferences || !named2) && options.useShortestReferences) {
+  if ((options.useShortestReferences || !named3) && options.useShortestReferences) {
     const decimal = toDecimal(code4, next2, options.omitOptionalSemicolons);
     if (decimal.length < numeric.length) {
       numeric = decimal;
     }
   }
-  return named2 && (!options.useShortestReferences || named2.length < numeric.length) ? named2 : numeric;
+  return named3 && (!options.useShortestReferences || named3.length < numeric.length) ? named3 : numeric;
 }
 
 // node_modules/stringify-entities/lib/util/format-basic.js
@@ -19974,11 +20106,9 @@ function remarkLatexMath() {
 }
 
 // packages/engine/dist/parse.js
-var processor;
-var noAutolinks;
-var noAutolinksOrTables;
-function installGfmWithoutAutolinks(processor2, options, tables) {
-  const data = processor2.data();
+var parsers = /* @__PURE__ */ new Map();
+function installGfmWithoutAutolinks(processor, options, tables) {
+  const data = processor.data();
   (data.micromarkExtensions ??= []).push(combineExtensions([gfmFootnote(), gfmStrikethrough(options), ...tables ? [gfmTable()] : [], gfmTaskListItem()]));
   (data.fromMarkdownExtensions ??= []).push([gfmFootnoteFromMarkdown(), gfmStrikethroughFromMarkdown(), ...tables ? [gfmTableFromMarkdown()] : [], gfmTaskListItemFromMarkdown()]);
 }
@@ -19989,8 +20119,21 @@ function gfmWithoutAutolinksOrTables(options) {
   installGfmWithoutAutolinks(this, options, false);
 }
 var mayHoldAutolink = (src) => /@|www|http|&(?:#|[a-z][a-z\d]*;)/i.test(src);
-function build(autolinks, tables = true) {
-  return unified().use(remarkParse).use(autolinks ? remarkGfm : tables ? gfmWithoutAutolinks : gfmWithoutAutolinksOrTables, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkLatexMath).use(remarkDirective).use(directiveText2).freeze();
+function opensFrontMatter(src) {
+  const open = /^\uFEFF?(?:(---)|\+\+\+)[ \t]*(?=[\r\n])/.exec(src);
+  return !!open && (open[1] ? /[\r\n]---[ \t]*(?:[\r\n]|$)/ : /[\r\n]\+\+\+[ \t]*(?:[\r\n]|$)/).test(src.slice(open[0].length));
+}
+function parserFor(src, autolinks) {
+  const tables = autolinks || src.includes("|") || src.includes(":");
+  const front = opensFrontMatter(src);
+  const key2 = `${autolinks} ${tables} ${front}`;
+  let parser = parsers.get(key2);
+  if (!parser)
+    parsers.set(key2, parser = build(autolinks, tables, front));
+  return parser;
+}
+function build(autolinks, tables, front) {
+  return unified().use(remarkParse).use(autolinks ? remarkGfm : tables ? gfmWithoutAutolinks : gfmWithoutAutolinksOrTables, { singleTilde: false }).use(src_default).use(remarkFrontmatter, front ? ["yaml", "toml"] : []).use(remarkMath, { singleDollarTextMath: false }).use(remarkLatexMath).use(remarkDirective).use(directiveText2).freeze();
 }
 function directiveText2() {
   const data = this.data();
@@ -20033,8 +20176,7 @@ function plainTail(src, parser) {
 function plainTailForRender(src) {
   if (src.length < 16384 || mayHoldAutolink(src))
     return;
-  const parser = src.includes("|") || src.includes(":") ? noAutolinks ??= build(false) : noAutolinksOrTables ??= build(false, false);
-  const tail = plainTail(src, parser);
+  const tail = plainTail(src, parserFor(src, false));
   if (tail)
     mdvExtensions(src)(tail.tree);
   return tail;
@@ -20058,7 +20200,7 @@ function parsePlainTail(src, parser) {
   return tree;
 }
 function parseMd(src, autolinks = mayHoldAutolink(src)) {
-  const parser = autolinks ? processor ??= build(true) : src.includes("|") || src.includes(":") ? noAutolinks ??= build(false) : noAutolinksOrTables ??= build(false, false);
+  const parser = parserFor(src, autolinks);
   const tree = !autolinks && parsePlainTail(src, parser) || parser.parse(src);
   mdvExtensions(src)(tree);
   return tree;
@@ -24798,9 +24940,9 @@ function movedParagraphs(parts) {
     }
     return seen;
   };
-  const gone = count("removed");
+  const gone2 = count("removed");
   const come = count("added");
-  return new Set([...gone].filter(([text9, n]) => n === 1 && come.get(text9) === 1).map(([text9]) => text9));
+  return new Set([...gone2].filter(([text9, n]) => n === 1 && come.get(text9) === 1).map(([text9]) => text9));
 }
 function textHunks(before, after) {
   const out = [];
@@ -24928,7 +25070,7 @@ function mergeDiagramLabels(before, after) {
       return null;
     let k = 0;
     let tooLong = false;
-    const join16 = (from, to) => {
+    const join17 = (from, to) => {
       const body3 = markChangedWords(from.trim(), to.trim());
       if (body3.split(LABEL_SEAM).join("").length > MAX_MERGED_LABEL)
         tooLong = true;
@@ -24941,7 +25083,7 @@ function mergeDiagramLabels(before, after) {
       }
       changed++;
       const i2 = colonAt(lineB);
-      const body3 = join16(was[0], now[0]);
+      const body3 = join17(was[0], now[0]);
       const line2 = `${lineB.slice(0, i2 + 1)} ${grammar === "quoted-colon" ? `"${body3.replace(/"/g, "'")}"` : body3}`;
       if (tooLong)
         return null;
@@ -24960,7 +25102,7 @@ function mergeDiagramLabels(before, after) {
         if (id)
           nodes.add(id[1]);
       }
-      return `${open}"${join16(from, to).replace(/"/g, "'")}"${close2}`;
+      return `${open}"${join17(from, to).replace(/"/g, "'")}"${close2}`;
     });
     if (tooLong)
       return null;
@@ -35667,6 +35809,30 @@ function renderPlain(src, opts = {}) {
 // packages/core/dist/notes.js
 import { hostname as hostname4, userInfo as userInfo2 } from "node:os";
 
+// packages/core/dist/close-history.js
+function closeIntoThread(note, kind) {
+  const c = note.resolvedBy;
+  if (!c || !(c.note || c.commit || c.by))
+    return null;
+  const replies = note.replies ?? [];
+  if (closeInThread(note))
+    return { replies };
+  const after = Math.max(Date.now(), ...replies.map((r) => Date.parse(r.at) + 1).filter(Number.isFinite));
+  let at = c.at && Number.isFinite(Date.parse(c.at)) ? c.at : new Date(after).toISOString();
+  while (replies.some((r) => r.at === at))
+    at = new Date(Date.parse(at) + 1).toISOString();
+  const entry = {
+    author: c.by ?? note.author,
+    at,
+    body: c.note ?? "",
+    event: kind,
+    ...c.commit ? { commit: c.commit } : {},
+    ...c.agent ? { agent: c.agent } : {},
+    ...c.device ? { device: c.device } : {}
+  };
+  return { replies: [...replies, entry].sort((a, b) => a.at.localeCompare(b.at)) };
+}
+
 // packages/core/dist/agents.js
 import { hostname as hostname2 } from "node:os";
 var HARNESSES = [
@@ -35677,9 +35843,9 @@ var HARNESSES = [
   { name: "claude", vars: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"] }
 ];
 function harnessHere(env2 = process.env) {
-  const named2 = env2.MDREV_AGENT?.trim();
-  if (named2)
-    return named2;
+  const named3 = env2.MDREV_AGENT?.trim();
+  if (named3)
+    return named3;
   for (const h2 of HARNESSES)
     if (h2.vars.some((v) => env2[v]))
       return h2.name;
@@ -35752,14 +35918,14 @@ function noteWhere(src, at) {
 
 // packages/core/dist/shared.js
 import { spawn as spawn5 } from "node:child_process";
-import { createHash as createHash2, randomBytes as randomBytes3, randomInt } from "node:crypto";
-import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync8, readdirSync as readdirSync4, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync6, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import { createHash as createHash3, randomBytes as randomBytes3, randomInt } from "node:crypto";
+import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync8, readdirSync as readdirSync5, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync6, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir4, hostname as hostname3, userInfo } from "node:os";
-import { basename as basename3, dirname as dirname5, join as join9 } from "node:path";
+import { basename as basename4, dirname as dirname5, join as join10 } from "node:path";
 
 // packages/core/dist/events.js
-import { appendFileSync as appendFileSync2, existsSync as existsSync3, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync6, renameSync as renameSync4, statSync as statSync4, unlinkSync } from "node:fs";
-import { join as join6 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync3, mkdirSync as mkdirSync3, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync4, statSync as statSync4, unlinkSync } from "node:fs";
+import { join as join7 } from "node:path";
 var EVENTS_FILE = "events.jsonl";
 var EVENTS_MAX_BYTES = 1e6;
 var EVENTS_KEEP = 2;
@@ -35802,17 +35968,17 @@ function rotate(stateDir, file) {
       if (sizeOf(file) < EVENTS_MAX_BYTES)
         return;
       let at = Date.now();
-      while (existsSync3(join6(stateDir, `events.${at}.jsonl`)))
+      while (existsSync3(join7(stateDir, `events.${at}.jsonl`)))
         at++;
-      renameSync4(file, join6(stateDir, `events.${at}.jsonl`));
+      renameSync4(file, join7(stateDir, `events.${at}.jsonl`));
     }, 0);
   } catch {
     return;
   }
-  const archives = readdirSync2(stateDir).filter((f) => ARCHIVE.test(f)).sort((a, b) => Number(ARCHIVE.exec(b)[1]) - Number(ARCHIVE.exec(a)[1]));
+  const archives = readdirSync3(stateDir).filter((f) => ARCHIVE.test(f)).sort((a, b) => Number(ARCHIVE.exec(b)[1]) - Number(ARCHIVE.exec(a)[1]));
   for (const old2 of archives.slice(EVENTS_KEEP)) {
     try {
-      unlinkSync(join6(stateDir, old2));
+      unlinkSync(join7(stateDir, old2));
     } catch {
     }
   }
@@ -35825,7 +35991,7 @@ function appendEvent(stateDir, line) {
       text9 = JSON.stringify({ at, from, v, pid, via, was, kind, cut: true });
     }
     mkdirSync3(stateDir, { recursive: true, mode: 448 });
-    const file = join6(stateDir, EVENTS_FILE);
+    const file = join7(stateDir, EVENTS_FILE);
     rotate(stateDir, file);
     appendFileSync2(file, `${text9}
 `, { encoding: "utf8", mode: 384 });
@@ -35836,7 +36002,7 @@ var happened = (line) => line.was ?? line.at;
 function readEvents(stateDir, opts = {}) {
   let names;
   try {
-    names = readdirSync2(stateDir);
+    names = readdirSync3(stateDir);
   } catch {
     return [];
   }
@@ -35846,7 +36012,7 @@ function readEvents(stateDir, opts = {}) {
   for (const f of files) {
     let text9;
     try {
-      text9 = readFileSync6(join6(stateDir, f), "utf8");
+      text9 = readFileSync6(join7(stateDir, f), "utf8");
     } catch {
       continue;
     }
@@ -36185,7 +36351,7 @@ function shellWord(s2) {
 import { spawn as spawn4 } from "node:child_process";
 import { mkdtempSync, rmSync as rmSync3 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 function anonymousUrl(url) {
   const u = url.trim();
   let m = /^(https?):\/\/(?:[^@/]*@)?([^/]+)(\/.+)$/i.exec(u);
@@ -36251,7 +36417,7 @@ async function anonymousRead(url, cwd) {
     if (sp > 0 && REPLAY.test(line.slice(0, sp)))
       keep.push([line.slice(0, sp), line.slice(sp + 1)]);
   }
-  const home = mkdtempSync(join7(tmpdir(), "mdrev-public-"));
+  const home = mkdtempSync(join8(tmpdir(), "mdrev-public-"));
   try {
     const env2 = {};
     for (const [k, v] of Object.entries(process.env))
@@ -36369,14 +36535,14 @@ function notifyWords(locale) {
 
 // packages/core/dist/service-mode.js
 import { execFile as execFile4 } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync3, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { createHash as createHash2 } from "node:crypto";
+import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { stat as stat2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename2, dirname as dirname4, join as join8 } from "node:path";
+import { basename as basename3, dirname as dirname4, join as join9 } from "node:path";
 
 // packages/core/dist/note-ops.js
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { createHash, randomBytes as randomBytes2 } from "node:crypto";
 var opId = () => `op-${Date.now().toString(36)}-${randomBytes2(5).toString("hex")}`;
 var same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function opsFor(path2, before, after) {
@@ -36393,18 +36559,18 @@ function opsFor(path2, before, after) {
   const has = new Set((after.replies ?? []).map((r) => r.at));
   for (const r of before.replies ?? [])
     if (!has.has(r.at))
-      out.push({ ...base3, op: opId(), kind: "delete-reply", at: r.at });
+      out.push({ ...base3, op: opId(), kind: "delete-reply", at: r.at, of: replyKey(r) });
   for (const r of after.replies ?? [])
     if (!had.has(r.at))
       out.push({ ...base3, op: opId(), kind: "reply", reply: r });
   for (const r of after.replies ?? []) {
     const was2 = (before.replies ?? []).find((b) => b.at === r.at);
     if (was2?.draft && !was2.draft.shared && r.draft?.shared)
-      out.push({ ...base3, op: opId(), kind: "draft-shared", at: r.at, shared: r.draft.shared, ...after.answered ? { answered: after.answered } : {} });
+      out.push({ ...base3, op: opId(), kind: "draft-shared", at: r.at, of: replyKey(r), shared: r.draft.shared, ...after.answered ? { answered: after.answered } : {} });
   }
   const was = { status: before.status, body: before.body };
   if (after.body !== before.body) {
-    const edit = (after.edits ?? []).find((e) => !(before.edits ?? []).some((b) => b.at === e.at));
+    const edit = (after.edits ?? []).find((e) => !hasEdit(before.edits, e));
     out.push({ ...base3, op: opId(), kind: "edit", body: after.body, ...edit ? { edit } : {}, was });
   }
   if (after.status !== before.status || !same(after.resolvedBy, before.resolvedBy)) {
@@ -36412,21 +36578,66 @@ function opsFor(path2, before, after) {
   }
   return out;
 }
-async function applyOp(home, op) {
+async function applyOp(home, op, moved = /* @__PURE__ */ new Map()) {
   if (op.kind === "add") {
     await placeAnnotation(home, op.path, { ...op.record, id: op.id });
     return { op: op.op, applied: true };
   }
   return changeSidecar(home, op.path, (all4) => {
-    const answer = applied(all4, op);
+    const answer = applied(all4, op, moved);
     return "records" in answer ? { records: answer.records, answer: { op: op.op, applied: true } } : { answer };
   });
 }
-function applied(all4, op) {
+var sameReply = (a, b) => a.draft?.id || b.draft?.id ? a.draft?.id === b.draft?.id : a.author === b.author && a.body === b.body && a.event === b.event && same(a.agent, b.agent);
+var replyKey = (r) => createHash("sha256").update(JSON.stringify(r.draft?.id ? [r.draft.id] : [r.author, r.body, r.event ?? null, r.agent ?? null])).digest("base64url").slice(0, 16);
+var hasEdit = (edits, e) => (edits ?? []).some((x) => x.at === e.at && x.body === e.body);
+var sameClose = (a, b) => a?.at === b?.at && a?.by === b?.by && a?.note === b?.note && a?.commit === b?.commit;
+function threadAfter(note, op) {
+  const c = note.resolvedBy;
+  if (!c || sameClose(c, op.resolvedBy) || note.status !== "open" && op.status !== "open")
+    return null;
+  if (!c.at && (note.replies ?? []).some((r) => closeInThread({ ...note, resolvedBy: { ...c, at: r.at } })))
+    return null;
+  return closeIntoThread(note, note.status === "wontfix" ? "wontfix" : "resolved");
+}
+function timeIn(replies, reply) {
+  let at = reply.at;
+  for (; ; ) {
+    const has = replies.find((r) => r.at === at);
+    if (!has || sameReply(has, reply))
+      return { at, there: has !== void 0 };
+    const next2 = new Date(Date.parse(at) + 1);
+    at = (Number.isNaN(next2.getTime()) ? /* @__PURE__ */ new Date() : next2).toISOString();
+  }
+}
+function inThread(replies, reply) {
+  const time = timeIn(replies ?? [], reply);
+  return time.there ? replies.find((r) => r.at === time.at) : void 0;
+}
+function named(replies, at, of) {
+  for (let when = at; ; ) {
+    const has = replies?.find((r) => r.at === when);
+    if (!has || of === void 0 || replyKey(has) === of)
+      return has;
+    const next2 = Date.parse(when) + 1;
+    if (Number.isNaN(next2))
+      return replies.find((r) => replyKey(r) === of);
+    when = new Date(next2).toISOString();
+  }
+}
+var timeTaken = (note, reply) => (note.replies ?? []).some((r) => r.at === reply.at && !sameReply(r, reply));
+var withoutReplies = (copy, gone2) => {
+  const not = new Set(gone2.map((r) => inThread(copy.replies, r)));
+  return not.size === 0 || !copy.replies ? copy : { ...copy, replies: copy.replies.filter((r) => !not.has(r)) };
+};
+var movedKey = (id, at) => `${id}
+${at}`;
+function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
   const at = all4.findIndex((a) => a.id === op.id);
   if (at === -1)
     return op.kind === "delete" ? { op: op.op, applied: true } : { op: op.op, dropped: `${op.id} was deleted on another device` };
   const note = all4[at];
+  const here = (when) => moved.get(movedKey(op.id, when)) ?? when;
   if ((op.kind === "status" || op.kind === "edit") && op.was) {
     const done = op.kind === "status" ? note.status === op.status && same(note.resolvedBy, op.resolvedBy) : note.body === op.body;
     if (done)
@@ -36442,27 +36653,33 @@ function applied(all4, op) {
       break;
     case "reply": {
       const replies = note.replies ?? [];
-      if (replies.some((r) => r.at === op.reply.at))
+      const time = timeIn(replies, op.reply);
+      if (time.at !== op.reply.at)
+        moved.set(movedKey(op.id, op.reply.at), time.at);
+      if (time.there)
         return { op: op.op, applied: true };
-      all4[at] = { ...note, replies: [...replies, op.reply].sort((a, b) => a.at.localeCompare(b.at)) };
+      all4[at] = { ...note, replies: [...replies, { ...op.reply, at: time.at }].sort((a, b) => a.at.localeCompare(b.at)) };
       break;
     }
-    case "delete-reply":
-      all4[at] = { ...note, replies: (note.replies ?? []).filter((r) => r.at !== op.at) };
+    case "delete-reply": {
+      const gone2 = named(note.replies, here(op.at), op.of);
+      all4[at] = { ...note, replies: (note.replies ?? []).filter((r) => r !== gone2) };
       break;
+    }
     case "draft-shared": {
-      const replies = (note.replies ?? []).map((r) => r.at === op.at && r.draft && !r.draft.shared ? { ...r, draft: { ...r.draft, shared: op.shared } } : r);
+      const drafted = named(note.replies, here(op.at), op.of);
+      const replies = (note.replies ?? []).map((r) => r === drafted && r.draft && !r.draft.shared ? { ...r, draft: { ...r.draft, shared: op.shared } } : r);
       all4[at] = { ...note, replies, ...op.answered ? { answered: { ...note.answered ?? {}, ...op.answered } } : {} };
       break;
     }
     case "edit": {
       const edits = note.edits ?? [];
-      all4[at] = { ...note, body: op.body, ...op.edit && !edits.some((e) => e.at === op.edit.at) ? { edits: [...edits, op.edit] } : {} };
+      all4[at] = { ...note, body: op.body, ...op.edit && !hasEdit(edits, op.edit) ? { edits: [...edits, op.edit] } : {} };
       break;
     }
     case "status": {
       const { resolvedBy: _was, ...rest } = note;
-      all4[at] = { ...rest, status: op.status, ...op.resolvedBy ? { resolvedBy: op.resolvedBy } : {} };
+      all4[at] = { ...rest, status: op.status, ...op.resolvedBy ? { resolvedBy: op.resolvedBy } : {}, ...threadAfter(note, op) };
       break;
     }
   }
@@ -36470,28 +36687,28 @@ function applied(all4, op) {
 }
 function withOps(record, ops) {
   let all4 = [record];
+  const moved = /* @__PURE__ */ new Map();
   for (const op of ops) {
     if (op.kind === "add")
       continue;
-    const answer = applied([...all4], op);
+    const answer = applied([...all4], op, moved);
     if ("records" in answer)
       all4 = answer.records;
   }
   return all4[0] ?? null;
 }
 function shows(note, op) {
-  const reply = (at) => note.replies?.find((r) => r.at === at);
   switch (op.kind) {
     case "reply":
-      return reply(op.reply.at) !== void 0;
+      return inThread(note.replies, op.reply) !== void 0;
     case "delete-reply":
-      return reply(op.at) === void 0;
+      return named(note.replies, op.at, op.of) === void 0;
     case "draft-shared":
-      return reply(op.at)?.draft?.shared === op.shared;
+      return (note.replies ?? []).some((r) => r.draft?.shared === op.shared);
     case "edit":
-      return note.body === op.body || op.edit !== void 0 && (note.edits ?? []).some((e) => e.at === op.edit.at);
+      return note.body === op.body || op.edit !== void 0 && hasEdit(note.edits, op.edit);
     case "status":
-      return note.status === op.status && note.resolvedBy?.at === op.resolvedBy?.at;
+      return note.status === op.status && sameClose(note.resolvedBy, op.resolvedBy);
     default:
       return false;
   }
@@ -36510,14 +36727,17 @@ function carried2(p2, copy, left, again) {
   if (!note || ops.length === 0)
     return null;
   const edits = copy.edits ?? [];
-  const behind = edits.some((e) => e.body === note.body) && (note.edits ?? []).every((e) => edits.some((x) => x.at === e.at));
+  const behind = edits.some((e) => e.body === note.body) && (note.edits ?? []).every((e) => hasEdit(edits, e));
   if (note.body !== copy.body && behind && ops.some((op) => op.kind === "edit")) {
     const since = opsFor(ops[0].path, note, { ...note, body: copy.body, edits });
     ops.push(...since);
     note = withOps(note, since);
   }
   note = withOps(note, again);
-  const agrees = note !== null && note.body === copy.body && note.status === copy.status && note.resolvedBy?.at === copy.resolvedBy?.at && (copy.replies ?? []).every((r) => note.replies?.some((x) => x.at === r.at && x.draft?.shared === r.draft?.shared));
+  const agrees = note !== null && note.body === copy.body && note.status === copy.status && sameClose(note.resolvedBy, copy.resolvedBy) && (copy.replies ?? []).every((r) => {
+    const has = inThread(note.replies, r);
+    return has !== void 0 && has.draft?.shared === r.draft?.shared;
+  });
   return agrees ? { ops, note } : null;
 }
 function onTop(waiting, copy, copies3 = []) {
@@ -36532,15 +36752,15 @@ function onTop(waiting, copy, copies3 = []) {
   const made = add ? withOps(add.record, waiting) : { ...copy, body: edit.body, edits: (copy.edits ?? []).filter((e) => e.at <= (edit.edit?.at ?? "")), ...turned ? { status: state2.status, resolvedBy: state2.resolvedBy } : {} };
   const edits = copy.edits ?? [];
   const next2 = { ...made };
-  if (copy.body !== made.body && edits.some((e) => e.body === made.body) && (made.edits ?? []).every((e) => edits.some((x) => x.at === e.at)))
+  if (copy.body !== made.body && edits.some((e) => e.body === made.body) && (made.edits ?? []).every((e) => hasEdit(edits, e)))
     Object.assign(next2, { body: copy.body, edits });
   if (add) {
-    const has = new Set((made.replies ?? []).map((r) => r.at));
-    const back = new Set(waiting.flatMap((op) => op.kind === "delete-reply" ? [op.at] : []));
-    const more = (copy.replies ?? []).filter((r) => !has.has(r.at) && !back.has(r.at));
-    const there2 = (made.replies ?? []).filter((r) => copies3.length === 0 || copies3.some((c) => c.replies?.some((x) => x.at === r.at)));
-    if (more.length > 0 || there2.length < has.size)
-      next2.replies = [...there2, ...more];
+    const has = made.replies ?? [];
+    const back = new Set(waiting.flatMap((op) => op.kind === "delete-reply" ? [named(copy.replies, op.at, op.of)] : []));
+    const more = (copy.replies ?? []).filter((r) => !inThread(has, r) && !back.has(r));
+    const there2 = has.filter((r) => copies3.length === 0 || copies3.some((c) => inThread(c.replies, r)));
+    if (more.length > 0 || there2.length < has.length)
+      next2.replies = more.reduce((all4, r) => [...all4, { ...r, at: timeIn([...has, ...all4], r).at }], there2);
     const closed = [add.record.resolvedBy?.at, ...waiting.map((op) => op.kind === "status" ? op.resolvedBy?.at : void 0)].reduce((last, at) => at && at > last ? at : last, "");
     if (copy.resolvedBy?.at && copy.resolvedBy.at > closed && next2.body === copy.body)
       Object.assign(next2, { status: copy.status, resolvedBy: copy.resolvedBy });
@@ -36567,9 +36787,9 @@ function isNoteOp(v) {
     case "delete":
       return true;
     case "delete-reply":
-      return typeof o.at === "string";
+      return typeof o.at === "string" && ["string", "undefined"].includes(typeof o.of);
     case "draft-shared":
-      return typeof o.at === "string" && /^shr-[\w-]+$/.test(String(o.shared ?? ""));
+      return typeof o.at === "string" && ["string", "undefined"].includes(typeof o.of) && /^shr-[\w-]+$/.test(String(o.shared ?? ""));
     default:
       return false;
   }
@@ -36579,9 +36799,9 @@ function isNoteOp(v) {
 var ASK_MS = 2e3;
 var QUIET_MS = 6e4;
 var REPOS_MAX_AGE_MS = 10 * 6e4;
-var joinedFile = () => join8(homedir3(), ".config", "mdrev", "service");
-var serviceDir = () => join8(process.env.MDREV_STATE_DIR ?? join8(homedir3(), ".mdrev"), "service");
-var repoDir = (id) => join8(serviceDir(), String(id));
+var joinedFile = () => join9(homedir3(), ".config", "mdrev", "service");
+var serviceDir = () => join9(process.env.MDREV_STATE_DIR ?? join9(homedir3(), ".mdrev"), "service");
+var repoDir = (id) => join9(serviceDir(), String(id));
 function readJoined() {
   try {
     const j = JSON.parse(readFileSync7(joinedFile(), "utf8"));
@@ -36617,7 +36837,7 @@ function writeJson(file, value2) {
   }
 }
 async function withLock(id, fn, waitMs = 5e3) {
-  const file = join8(repoDir(id), "lock");
+  const file = join9(repoDir(id), "lock");
   mkdirSync4(dirname4(file), { recursive: true });
   const me = lockWords();
   const until = Date.now() + waitMs;
@@ -36688,8 +36908,8 @@ async function ask(joined, method, path2, body3, timeoutMs = ASK_MS) {
   return parsed;
 }
 async function registeredRepos(joined, o = {}) {
-  const file = join8(serviceDir(), "repos.json");
-  const quiet = join8(serviceDir(), "quiet.json");
+  const file = join9(serviceDir(), "repos.json");
+  const quiet = join9(serviceDir(), "quiet.json");
   const kept2 = readJson(file);
   const usable = kept2 && kept2.url === joined.url ? kept2 : null;
   if (usable && !o.refresh && Date.now() - usable.at < REPOS_MAX_AGE_MS)
@@ -36759,12 +36979,12 @@ async function serviceRemote(root5, repos) {
 async function notesOutOfGit(root5, o = {}) {
   let unwritten = false;
   try {
-    statSync5(join8(root5, ".mdrev"));
+    statSync5(join9(root5, ".mdrev"));
   } catch {
     if (o.write === false)
       unwritten = true;
     else {
-      mkdirSync4(join8(root5, ".mdrev"), { recursive: true });
+      mkdirSync4(join9(root5, ".mdrev"), { recursive: true });
       await ensureNotesIgnored(root5);
     }
   }
@@ -36802,7 +37022,7 @@ function modeLine(a) {
     return `service mode: ${a.mode.joined.url}; end the round with \`mdrev --push\``;
   return `not in service mode: ${a.not}`;
 }
-var keptMark = (id) => join8(repoDir(id), "notify-kept");
+var keptMark = (id) => join9(repoDir(id), "notify-kept");
 function markKept(id, any) {
   if (!any)
     return void rmSync4(keptMark(id), { force: true });
@@ -36816,15 +37036,15 @@ function keptDue(id, gapMs = 15e3) {
     return false;
   }
 }
-var queueDir = (id) => join8(repoDir(id), "queue");
-var againDir = (id) => join8(queueDir(id), "again");
-var refusedDir = (id) => join8(queueDir(id), "refused");
+var queueDir = (id) => join9(repoDir(id), "queue");
+var againDir = (id) => join9(queueDir(id), "again");
+var refusedDir = (id) => join9(queueDir(id), "refused");
 var notTaken = (d) => `${d.op.id}: ${d.why}; ${d.kept ? "the change is kept on this computer and tried again later" : `this change was not kept${d.words ? `; what was written is in ${d.words}` : ""}`}`;
 var hasWords = (op) => op.kind === "add" || op.kind === "reply" && !!op.reply.body.trim() || op.kind === "edit" || op.kind === "status" && !!op.resolvedBy?.note;
 function keepWords(id, w) {
   if (!hasWords(w.op))
     return void 0;
-  const file = join8(repoDir(id), "dropped", basename2(w.file));
+  const file = join9(repoDir(id), "dropped", basename3(w.file));
   const beside = `${w.file}.dropped`;
   const holds = (f) => readJson(f)?.op === w.op.op;
   try {
@@ -36851,9 +37071,9 @@ function takeOut(w, words2) {
     return false;
   }
 }
-var named = 0;
+var named2 = 0;
 var stamp = (at) => at.toString(36).padStart(10, "0");
-var madeAt = (w) => parseInt(basename2(w.file).split("-")[0], 36) || 0;
+var madeAt = (w) => parseInt(basename3(w.file).split("-")[0], 36) || 0;
 function triedAt(w) {
   try {
     return statSync5(w.file).mtimeMs;
@@ -36875,16 +37095,16 @@ function inOrder2(ws) {
 function kept(dir, tries = 5) {
   let names;
   try {
-    names = readdirSync3(dir).filter((n) => n.endsWith(".json")).sort();
+    names = readdirSync4(dir).filter((n) => n.endsWith(".json")).sort();
   } catch {
     return [];
   }
   const out = [];
   for (const n of names) {
     try {
-      const op = JSON.parse(readFileSync7(join8(dir, n), "utf8"));
+      const op = JSON.parse(readFileSync7(join9(dir, n), "utf8"));
       if (op)
-        out.push({ file: join8(dir, n), op });
+        out.push({ file: join9(dir, n), op });
     } catch (e) {
       if (tries > 0 && e.code === "ENOENT")
         return kept(dir, tries - 1);
@@ -36899,16 +37119,16 @@ function enqueue(id, ops) {
   let after = 0;
   const now = stamp(Date.now());
   for (const dir of [queueDir(id), againDir(id), refusedDir(id)]) {
-    if (!existsSync4(dir) || !readdirSync3(dir).some((n) => n.endsWith(".json") && n > now))
+    if (!existsSync4(dir) || !readdirSync4(dir).some((n) => n.endsWith(".json") && n > now))
       continue;
     for (const w of kept(dir))
       if (w.op.id === ops[0].id)
         after = Math.max(after, madeAt(w));
   }
   for (const op of ops) {
-    named = Math.max(Date.now(), named + 1);
-    after = Math.max(after + 1, named);
-    writeJson(join8(queueDir(id), `${stamp(after)}-${op.op}.json`), op);
+    named2 = Math.max(Date.now(), named2 + 1);
+    after = Math.max(after + 1, named2);
+    writeJson(join9(queueDir(id), `${stamp(after)}-${op.op}.json`), op);
   }
 }
 var queued = (id) => kept(queueDir(id));
@@ -36932,26 +37152,27 @@ async function toSend(mode) {
   return again.length > 0 ? waiting.filter((w) => !again.some((a) => undoes(a.op, w.op) && madeBefore(w, a))) : waiting;
 }
 function copiesIn(mode) {
-  const dir = join8(repoDir(mode.repo.id), "checkouts");
+  const dir = join9(repoDir(mode.repo.id), "checkouts");
   let records = [];
   try {
-    records = readdirSync3(dir).filter((n) => n.endsWith(".json"));
+    records = readdirSync4(dir).filter((n) => n.endsWith(".json"));
   } catch {
   }
-  const roots = /* @__PURE__ */ new Set([mode.root, ...records.map((n) => readJson(join8(dir, n))?.root).filter((r) => typeof r === "string")]);
+  const roots = /* @__PURE__ */ new Set([mode.root, ...records.map((n) => readJson(join9(dir, n))?.root).filter((r) => typeof r === "string")]);
   const files = /* @__PURE__ */ new Map();
   const ours = /* @__PURE__ */ new Map([[mode.root, Promise.resolve(true)]]);
   const once = (answers, key2, ask2) => answers.get(key2) ?? answers.set(key2, ask2()).get(key2);
   return async (op) => {
     const out = [];
     for (const root5 of roots) {
-      const note = (await once(files, join8(root5, op.path), () => readSidecar(root5, op.path)))?.find((a) => a.id === op.id && a.personal);
+      const note = (await once(files, join9(root5, op.path), () => readSidecar(root5, op.path)))?.find((a) => a.id === op.id && a.personal);
       if (note && await once(ours, root5, async () => await serviceRemote(root5, [mode.repo]) !== null))
         out.push(note);
     }
     return out;
   };
 }
+var WAITED_MS = 5e3;
 var BATCH = 200;
 var BODY_MAX = 64 * 1024;
 var REST_MS = 60 * 6e4;
@@ -36959,7 +37180,7 @@ var restMs = (times) => Math.min(REST_MS * 2 ** Math.max(0, times - 1), 24 * RES
 var passed = (at, ms2) => Date.now() - at >= ms2 || at > Date.now() + 6e4;
 var refusals = (w) => Number(/\.(\d+)\.json$/.exec(w.file)?.[1] ?? 0);
 function setAside(id, w, times, at) {
-  const to = join8(againDir(id), `${basename2(w.file).replace(/(\.\d+)?\.json$/, "")}.${times}.json`);
+  const to = join9(againDir(id), `${basename3(w.file).replace(/(\.\d+)?\.json$/, "")}.${times}.json`);
   try {
     mkdirSync4(againDir(id), { recursive: true });
     if (to !== w.file)
@@ -37064,7 +37285,7 @@ async function deliver(mode, waiting, until, o) {
         o.dropped.push({ op: w.op, why: r.dropped, ...words2 ? { words: words2 } : {} });
       forgetUndone(mode.repo.id, w);
       if (!takeOut(w, words2))
-        o.stays?.();
+        o.stays?.(w);
       o.doubt.delete(w);
       rest = rest.slice(1);
     }
@@ -37074,6 +37295,9 @@ async function deliver(mode, waiting, until, o) {
 async function flush(mode, until, dropped) {
   const id = mode.repo.id;
   let stay = 0;
+  for (const w of await toSend(mode))
+    if (w.op.kind === "delete" && passed(madeAt(w), WAITED_MS))
+      setAside(id, w, 0, 0);
   for (let waiting = await toSend(mode); waiting.length > 0; ) {
     const again = (await mine(mode, kept(againDir(id)))).map((w) => w.op);
     const left = (await mine(mode, kept(refusedDir(id)))).filter(undecided).map((w) => w.op);
@@ -37119,7 +37343,7 @@ function overtaken(id, w, now, dropped) {
 }
 async function takeUp(mode, until, dropped) {
   const id = mode.repo.id;
-  const looked = join8(refusedDir(id), "looked");
+  const looked = join9(refusedDir(id), "looked");
   if (until - Date.now() < 300 || !kept(refusedDir(id)).some((w) => passed(triedAt(w), REST_MS)) || !passed(timeOf(looked), REST_MS))
     return;
   const copies3 = copiesIn(mode);
@@ -37180,7 +37404,8 @@ async function takeUp(mode, until, dropped) {
         setAside(id, w, 0, 0);
       continue;
     }
-    const there3 = left.filter((w) => w === add || shows(p2, w.op));
+    const never = (op) => op.kind === "delete-reply" && undone.some((u) => u.op.kind === "reply" && undoes(op, u.op) && !shows(p2, u.op));
+    const there3 = left.filter((w) => w === add || shows(p2, w.op) || never(w.op));
     forget(there3);
     left = left.filter((w) => !there3.includes(w));
     if (deletion && !overtaken(id, deletion, newest([p2, ...shown]), dropped)) {
@@ -37188,8 +37413,9 @@ async function takeUp(mode, until, dropped) {
       continue;
     }
     left = left.filter((w) => w.op.kind !== "delete");
+    const met = left.flatMap((w) => w.op.kind === "reply" && timeTaken(p2, w.op.reply) ? [w.op] : []);
     for (const copy of shown) {
-      const goes = carried2(p2, copy, left.map((w) => w.op), later.map((w) => w.op));
+      const goes = carried2(p2, withoutReplies(copy, met.map((op) => op.reply)), left.map((w) => w.op), later.map((w) => w.op));
       if (!goes)
         continue;
       const files = left.filter((w) => goes.ops.includes(w.op));
@@ -37206,7 +37432,7 @@ async function leave(id, ws, until) {
   if (ws.length === 0)
     return;
   await withLock(id, async () => {
-    const all4 = ws.filter((w) => existsSync4(w.file)).map((w) => ({ w, to: join8(refusedDir(id), basename2(w.file).replace(/(\.\d+)?\.json$/, ".json")) }));
+    const all4 = ws.filter((w) => existsSync4(w.file)).map((w) => ({ w, to: join9(refusedDir(id), basename3(w.file).replace(/(\.\d+)?\.json$/, ".json")) }));
     const news = all4.filter(({ w, to }) => (to !== w.file || undecided(w)) && ["reply", "edit", "status"].includes(w.op.kind));
     if (news.length > 0) {
       try {
@@ -37227,7 +37453,7 @@ async function leave(id, ws, until) {
     }
   }, Math.max(0, until - Date.now()));
 }
-async function letGo(mode, until) {
+async function letGo2(mode, until) {
   const id = mode.repo.id;
   const notes = /* @__PURE__ */ new Map();
   for (const w of await mine(mode, kept(againDir(id))))
@@ -37242,16 +37468,16 @@ async function letGo(mode, until) {
       continue;
     const stands = standing(waiting.map((w) => w.op), held);
     const undone = takenBack(waiting);
-    const gone = waiting.filter((w) => !stands.includes(w.op) && !undone.has(w));
-    for (const w of gone)
+    const gone2 = waiting.filter((w) => !stands.includes(w.op) && !undone.has(w));
+    for (const w of gone2)
       off.add(w.op.op);
-    await leave(id, gone, until);
+    await leave(id, gone2, until);
   }
   return off;
 }
 function sendAfter(id, last, ops) {
   ops.forEach((op, i) => {
-    const file = join8(againDir(id), `${stamp(madeAt(last) + 1 + i)}-${op.op}.0.json`);
+    const file = join9(againDir(id), `${stamp(madeAt(last) + 1 + i)}-${op.op}.0.json`);
     writeJson(file, op);
     utimesSync(file, 0, 0);
   });
@@ -37263,7 +37489,7 @@ function timeOf(file) {
     return 0;
   }
 }
-var leftFile = (id) => join8(repoDir(id), "left.json");
+var leftFile = (id) => join9(repoDir(id), "left.json");
 var toTell = (id) => readJson(leftFile(id))?.ops ?? [];
 function leftBehind2(id) {
   const ops = new Set(toTell(id));
@@ -37320,7 +37546,7 @@ async function besideAnOlder(mode, until, rested, off, dropped) {
     throw e;
   }
 }
-async function sendAgain(mode, until, dropped, off) {
+async function sendAgain(mode, until, dropped, off, stay) {
   const id = mode.repo.id;
   const rested = (w) => passed(triedAt(w), restMs(refusals(w)));
   if (until - Date.now() < 300 || !kept(againDir(id)).some(rested))
@@ -37366,6 +37592,10 @@ async function sendAgain(mode, until, dropped, off) {
         setAside(id, w, refusals(w) + 1, Date.now());
       },
       dropped,
+      stays: (w) => {
+        stay.push(w);
+        setAside(id, w, refusals(w), Date.now());
+      },
       doubt: /* @__PURE__ */ new Set(),
       sending: (batch2) => {
         sending = batch2;
@@ -37379,12 +37609,12 @@ async function sendAgain(mode, until, dropped, off) {
     throw e;
   }
 }
-var checkoutFile = (id, root5) => join8(repoDir(id), "checkouts", `${createHash("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
+var checkoutFile = (id, root5) => join9(repoDir(id), "checkouts", `${createHash2("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
 function checkoutState(mode) {
   const s2 = readJson(checkoutFile(mode.repo.id, mode.root));
   return s2 && (s2.answered ?? 0) >= joinedSince() ? s2 : null;
 }
-var effectiveFile = (id) => join8(repoDir(id), "effective.json");
+var effectiveFile = (id) => join9(repoDir(id), "effective.json");
 function effectiveBranches(id) {
   const kept2 = readJson(effectiveFile(id));
   const out = /* @__PURE__ */ new Map();
@@ -37408,7 +37638,7 @@ function keepEffective(id, got) {
   }
   writeJson(effectiveFile(id), { effectiveAt: typeof got.effectiveAt === "number" ? got.effectiveAt : kept2?.effectiveAt ?? 0, notes });
 }
-var heldFile = (id) => join8(repoDir(id), "held.json");
+var heldFile = (id) => join9(repoDir(id), "held.json");
 function heldLooks(id) {
   const kept2 = readJson(heldFile(id));
   const out = /* @__PURE__ */ new Map();
@@ -37432,20 +37662,20 @@ function goneOnce(root5) {
   return pending;
 }
 async function dropGoneCheckouts(id, keep) {
-  const dir = join8(repoDir(id), "checkouts");
+  const dir = join9(repoDir(id), "checkouts");
   let names;
   try {
-    names = readdirSync3(dir);
+    names = readdirSync4(dir);
   } catch {
     return;
   }
-  const gone = (root5) => Promise.race([goneOnce(root5), new Promise((done) => setTimeout(done, 250, false).unref())]);
+  const gone2 = (root5) => Promise.race([goneOnce(root5), new Promise((done) => setTimeout(done, 250, false).unref())]);
   await Promise.all(names.map(async (name) => {
-    const file = join8(dir, name);
+    const file = join9(dir, name);
     if (file === keep || !name.endsWith(".json"))
       return;
     const root5 = readJson(file)?.root;
-    if (typeof root5 === "string" && await gone(root5))
+    if (typeof root5 === "string" && await gone2(root5))
       rmSync4(file, { force: true });
   }));
 }
@@ -37473,6 +37703,7 @@ async function pull(mode, timeoutMs = ASK_MS) {
       const replies = was ? of2(left).filter((op) => op.kind === "reply" && shows(was, op)) : [];
       return { ...goes ? goes.note : withOps(p2, [...replies, ...shown, ...more]) ?? p2, personal: true };
     };
+    const deleted = (p2) => again.some((w) => w.op.kind === "delete" && w.op.id === p2.id && lastWritten(p2) <= madeAt(w));
     const byPath = /* @__PURE__ */ new Map();
     const of = (p2) => byPath.get(p2) ?? (byPath.set(p2, { put: [], gone: /* @__PURE__ */ new Set() }), byPath.get(p2));
     for (const n of got.notes)
@@ -37488,12 +37719,12 @@ async function pull(mode, timeoutMs = ASK_MS) {
           enqueue(mode.repo.id, opsFor(s2.path, null, s2.note));
     }
     let changed = 0;
-    for (const [path2, { put, gone }] of byPath) {
+    for (const [path2, { put, gone: gone2 }] of byPath) {
       const wrote = await changeSidecar(mode.root, path2, (all4) => {
-        const next2 = all4.filter((a) => !(a.personal && (gone.has(a.id) || put.some((p2) => p2.id === a.id))));
+        const next2 = all4.filter((a) => !(a.personal && (gone2.has(a.id) || put.some((p2) => p2.id === a.id))));
         const stay = all4.filter((a) => !a.personal && put.some((p2) => p2.id === a.id)).map((a) => a.id);
         for (const p2 of put)
-          if (!stay.includes(p2.id))
+          if (!stay.includes(p2.id) && !deleted(p2))
             next2.push(here(p2, all4.find((a) => a.id === p2.id && a.personal)));
         return JSON.stringify(next2) === JSON.stringify(all4) ? { answer: false } : { records: next2, answer: true };
       });
@@ -37510,7 +37741,7 @@ function answeredAt(mode) {
   const s2 = checkoutState(mode);
   return s2?.answered ? new Date(s2.answered).toISOString().replace(/\.\d+Z$/, "Z") : "never";
 }
-var quietFile = (id) => join8(repoDir(id), "quiet.json");
+var quietFile = (id) => join9(repoDir(id), "quiet.json");
 function silence(mode) {
   const quiet = readJson(quietFile(mode.repo.id));
   if (!quiet || Date.now() - quiet.at >= QUIET_MS)
@@ -37527,14 +37758,15 @@ async function sync(mode, o = {}) {
   const until = Date.now() + (o.timeoutMs ?? ASK_MS);
   const dropped = [];
   let stuck2;
+  const answered = [];
   try {
     const stay = await flush(mode, until, dropped);
     if (o.pull !== false) {
-      const off = await letGo(mode, until);
+      const off = await letGo2(mode, until);
       await pull(mode, until - Date.now());
       for (const next2 of [takeUp, sendAgain]) {
         try {
-          await next2(mode, until, dropped, off);
+          await next2(mode, until, dropped, off, answered);
         } catch (e) {
           if (e instanceof ServiceError)
             continue;
@@ -37544,6 +37776,8 @@ async function sync(mode, o = {}) {
           break;
         }
       }
+      if (answered.length > 0)
+        stuck2 ??= `${answered.length} change${answered.length === 1 ? "" : "s"} the service answered could not be taken out of ${againDir(mode.repo.id)}: sent again later, which changes nothing there`;
     }
     rmSync4(quietFile(mode.repo.id), { force: true });
     const said2 = stay ? `as of ${answeredAt(mode)}: ${stay} change${stay === 1 ? "" : "s"} the service answered could not be taken out of ${queueDir(mode.repo.id)}, and what other devices changed is not read until then` : null;
@@ -37810,12 +38044,12 @@ function setSharedStamp(s2) {
   if (s2.from)
     stamp2.from = s2.from;
 }
-var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join9(homedir4(), ".mdrev");
+var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join10(homedir4(), ".mdrev");
 function logEvent(kind, fields) {
   appendEvent(stateHome2(), eventLine({ from: stamp2.from, v: stamp2.version, pid: process.pid }, kind, fields));
 }
 function machineId() {
-  const file = join9(stateHome2(), "machine-id");
+  const file = join10(stateHome2(), "machine-id");
   try {
     const id2 = readFileSync8(file, "utf8").trim();
     if (/^[0-9a-f]{12}$/.test(id2))
@@ -37913,7 +38147,7 @@ function serverMove(said2, remote) {
 function storeKey(p2) {
   const same2 = sameRepository(p2.remote);
   const readable2 = same2.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60);
-  const hash = createHash2("sha1").update(`${same2}\0${p2.branch}`).digest("hex").slice(0, 8);
+  const hash = createHash3("sha1").update(`${same2}\0${p2.branch}`).digest("hex").slice(0, 8);
   return `${readable2}-${p2.branch.replace(/[^A-Za-z0-9._-]+/g, "-")}-${hash}`;
 }
 var SCRUB = [
@@ -38116,14 +38350,14 @@ function clearGitLocks(dir) {
   const walk = (d) => {
     let names;
     try {
-      names = readdirSync4(d);
+      names = readdirSync5(d);
     } catch {
       return;
     }
     for (const n of names) {
       if (n === "objects")
         continue;
-      const p2 = join9(d, n);
+      const p2 = join10(d, n);
       if (n.endsWith(".lock")) {
         if (Date.now() - (statSync6(p2, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 6e4)
           rmSync5(p2, { force: true });
@@ -38134,7 +38368,7 @@ function clearGitLocks(dir) {
   walk(dir);
 }
 async function withLock2(dir, fn, waitMs = 75e3) {
-  const file = join9(dir, "lock");
+  const file = join10(dir, "lock");
   const me = JSON.stringify({ pid: process.pid, host: hostname3(), at: (/* @__PURE__ */ new Date()).toISOString() });
   const until = Date.now() + waitMs;
   for (; ; ) {
@@ -38154,7 +38388,7 @@ async function withLock2(dir, fn, waitMs = 75e3) {
     const dead = age > 5 * 6e4 || typeof holder.pid === "number" && holder.host === hostname3() && !alive(holder.pid);
     if (dead) {
       rmSync5(file, { force: true });
-      clearGitLocks(join9(dir, "store.git"));
+      clearGitLocks(join10(dir, "store.git"));
       logEvent("review.lock-taken", { store: dir, holder: holder.pid ?? "unknown", since: holder.at ?? "" });
       continue;
     }
@@ -38242,22 +38476,22 @@ var SharedStore = class {
   restoredSwitch = false;
   constructor(pointer, stateDir = stateHome2()) {
     this.pointer = pointer;
-    this.dir = join9(stateDir, "review", storeKey(pointer));
-    this.gitDir = join9(this.dir, "store.git");
+    this.dir = join10(stateDir, "review", storeKey(pointer));
+    this.gitDir = join10(this.dir, "store.git");
   }
   get outboxDir() {
-    return join9(this.dir, "outbox");
+    return join10(this.dir, "outbox");
   }
   get cacheFile() {
-    return join9(this.dir, "cache.json");
+    return join10(this.dir, "cache.json");
   }
   /** Subscriptions and read marks waiting to go (H7): a directory no older mdrev reads, and nothing that lists the push reads either. */
   get quietDir() {
-    return join9(this.outboxDir, "quiet");
+    return join10(this.outboxDir, "quiet");
   }
   ensureDirs() {
-    mkdirSync5(join9(this.outboxDir, "deleted"), { recursive: true, mode: 448 });
-    mkdirSync5(join9(this.outboxDir, "sent"), { recursive: true, mode: 448 });
+    mkdirSync5(join10(this.outboxDir, "deleted"), { recursive: true, mode: 448 });
+    mkdirSync5(join10(this.outboxDir, "sent"), { recursive: true, mode: 448 });
     mkdirSync5(this.quietDir, { recursive: true, mode: 448 });
   }
   /**
@@ -38267,7 +38501,7 @@ var SharedStore = class {
    */
   keepSent(id) {
     try {
-      renameSync6(join9(this.outboxDir, `${id}.json`), join9(this.outboxDir, "sent", `${id}.json`));
+      renameSync6(join10(this.outboxDir, `${id}.json`), join10(this.outboxDir, "sent", `${id}.json`));
     } catch {
     }
   }
@@ -38279,16 +38513,16 @@ var SharedStore = class {
    */
   savedAs(saveId, path2, reply) {
     const since = Date.now() - 24 * 36e5;
-    for (const dir of [this.outboxDir, join9(this.outboxDir, "sent")]) {
+    for (const dir of [this.outboxDir, join10(this.outboxDir, "sent")]) {
       let names;
       try {
-        names = readdirSync4(dir).filter((n) => n.endsWith(".json"));
+        names = readdirSync5(dir).filter((n) => n.endsWith(".json"));
       } catch {
         continue;
       }
       for (const n of names) {
         try {
-          const file = join9(dir, n);
+          const file = join10(dir, n);
           if (statSync6(file).mtimeMs < since)
             continue;
           const e = JSON.parse(readFileSync8(file, "utf8"));
@@ -38307,7 +38541,7 @@ var SharedStore = class {
   /** The ids taken back before a push (not edits that came too late), newest last. */
   takenBack() {
     try {
-      return readdirSync4(join9(this.outboxDir, "deleted")).filter((n) => n.endsWith(".json") && !n.endsWith(".diverged.json")).map((n) => n.replace(/\.\d+\.json$/, ""));
+      return readdirSync5(join10(this.outboxDir, "deleted")).filter((n) => n.endsWith(".json") && !n.endsWith(".diverged.json")).map((n) => n.replace(/\.\d+\.json$/, ""));
     } catch {
       return [];
     }
@@ -38328,14 +38562,14 @@ var SharedStore = class {
   outbox() {
     let names;
     try {
-      names = readdirSync4(this.outboxDir).filter((n) => n.endsWith(".json"));
+      names = readdirSync5(this.outboxDir).filter((n) => n.endsWith(".json"));
     } catch {
       return [];
     }
     const out = [];
     for (const n of names) {
       try {
-        const e = JSON.parse(readFileSync8(join9(this.outboxDir, n), "utf8"));
+        const e = JSON.parse(readFileSync8(join10(this.outboxDir, n), "utf8"));
         if (e?.record?.id)
           out.push(e);
       } catch {
@@ -38347,14 +38581,14 @@ var SharedStore = class {
   quietOutbox() {
     let names;
     try {
-      names = readdirSync4(this.quietDir).filter((n) => n.endsWith(".json") && n !== "failed.json");
+      names = readdirSync5(this.quietDir).filter((n) => n.endsWith(".json") && n !== "failed.json");
     } catch {
       return [];
     }
     const out = [];
     for (const n of names) {
       try {
-        const e = JSON.parse(readFileSync8(join9(this.quietDir, n), "utf8"));
+        const e = JSON.parse(readFileSync8(join10(this.quietDir, n), "utf8"));
         if (e?.record?.id)
           out.push(e);
       } catch {
@@ -38365,8 +38599,8 @@ var SharedStore = class {
   /** Save a subscription or a read mark: it counts here at once, and goes with the next send (H7). */
   writeQuiet(record, local2) {
     this.ensureDirs();
-    writeAtomic(join9(this.dir, "store.json"), JSON.stringify(this.pointer));
-    writeAtomic(join9(this.quietDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
+    writeAtomic(join10(this.dir, "store.json"), JSON.stringify(this.pointer));
+    writeAtomic(join10(this.quietDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
     if (record.kind !== "read")
       logEvent(`review.${record.kind}`, { store: this.pointer.remote, id: record.id, path: record.path ?? "(project)", email: record.email ?? "", entry: local2.via, ...local2.for ? { asked: local2.for } : {} });
   }
@@ -38456,7 +38690,7 @@ var SharedStore = class {
           writeAtomic(this.cacheFile, JSON.stringify({ ...cache, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), quiet }, null, 2));
           for (const e2 of send)
             this.keepQuietSent(e2.record.id);
-          rmSync5(join9(this.quietDir, "failed.json"), { force: true });
+          rmSync5(join10(this.quietDir, "failed.json"), { force: true });
           const kinds = [...new Set(send.map((e2) => e2.record.kind))].join(" ");
           logEvent("review.quiet-sent", { store: this.pointer.remote, commit, records: send.length, kinds, entry: who.via });
           return { sent: send.length };
@@ -38476,14 +38710,14 @@ var SharedStore = class {
    * laptop's, which a service tells people of) has only this.
    */
   get notifiedDir() {
-    return join9(this.dir, "notified");
+    return join10(this.dir, "notified");
   }
   /** A record already announced (H2): told once, whichever push — or whichever request to tell — found it in the store. */
   wasNotified(id) {
-    if (SAFE_ID.test(id) && existsSync5(join9(this.notifiedDir, id)))
+    if (SAFE_ID.test(id) && existsSync5(join10(this.notifiedDir, id)))
       return true;
     try {
-      return JSON.parse(readFileSync8(join9(this.outboxDir, "sent", `${id}.json`), "utf8")).notified === true;
+      return JSON.parse(readFileSync8(join10(this.outboxDir, "sent", `${id}.json`), "utf8")).notified === true;
     } catch {
       return false;
     }
@@ -38491,22 +38725,22 @@ var SharedStore = class {
   /** The channel move this machine has told people of (#s1566, guard 1(b)): its commit, told once, by the first push that tells anyone. */
   moveTold(commit) {
     try {
-      return readFileSync8(join9(this.dir, "move-told"), "utf8").trim() === commit;
+      return readFileSync8(join10(this.dir, "move-told"), "utf8").trim() === commit;
     } catch {
       return false;
     }
   }
   markMoveTold(commit) {
     mkdirSync5(this.dir, { recursive: true, mode: 448 });
-    writeFileSync4(join9(this.dir, "move-told"), `${commit}
+    writeFileSync4(join10(this.dir, "move-told"), `${commit}
 `, { mode: 384 });
   }
   markNotified(id) {
     if (SAFE_ID.test(id)) {
       mkdirSync5(this.notifiedDir, { recursive: true, mode: 448 });
-      writeFileSync4(join9(this.notifiedDir, id), "", { mode: 384 });
+      writeFileSync4(join10(this.notifiedDir, id), "", { mode: 384 });
     }
-    const file = join9(this.outboxDir, "sent", `${id}.json`);
+    const file = join10(this.outboxDir, "sent", `${id}.json`);
     try {
       const e = JSON.parse(readFileSync8(file, "utf8"));
       writeAtomic(file, JSON.stringify({ ...e, notified: true }, null, 2));
@@ -38520,7 +38754,7 @@ var SharedStore = class {
    * while the service is asked.
    */
   get serviceNotifyFile() {
-    return join9(this.dir, "service-notify.json");
+    return join10(this.dir, "service-notify.json");
   }
   serviceKept() {
     try {
@@ -38545,20 +38779,20 @@ var SharedStore = class {
   }
   keepQuietSent(id) {
     try {
-      renameSync6(join9(this.quietDir, `${id}.json`), join9(this.outboxDir, "sent", `${id}.json`));
+      renameSync6(join10(this.quietDir, `${id}.json`), join10(this.outboxDir, "sent", `${id}.json`));
     } catch {
     }
   }
   quietFailedAt() {
     try {
-      return Date.parse(JSON.parse(readFileSync8(join9(this.quietDir, "failed.json"), "utf8")).at) || null;
+      return Date.parse(JSON.parse(readFileSync8(join10(this.quietDir, "failed.json"), "utf8")).at) || null;
     } catch {
       return null;
     }
   }
   quietFailed(e) {
     try {
-      writeAtomic(join9(this.quietDir, "failed.json"), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), message: e.message }));
+      writeAtomic(join10(this.quietDir, "failed.json"), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), message: e.message }));
     } catch {
     }
     logEvent("review.quiet-failed", { store: this.pointer.remote, failure: e instanceof StoreError ? e.kind : "other", message: e.message });
@@ -38587,7 +38821,7 @@ var SharedStore = class {
    */
   pairing() {
     try {
-      const p2 = JSON.parse(readFileSync8(join9(this.dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join10(this.dir, "pairing.json"), "utf8"));
       return sameRepository(p2.remote) === sameRepository(this.pointer.remote) && p2.branch === this.pointer.branch && typeof p2.email === "string" && p2.email ? p2 : null;
     } catch {
       return null;
@@ -38598,14 +38832,14 @@ var SharedStore = class {
     const p2 = this.pairing();
     if (!p2 || p2.root === root5)
       return;
-    writeAtomic(join9(this.dir, "pairing.json"), JSON.stringify({ ...p2, root: root5 }, null, 2));
+    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify({ ...p2, root: root5 }, null, 2));
   }
   /** Keep the project's first commit with this machine's pairing (#s610). */
   rememberSource(source) {
     const p2 = this.pairing();
     if (!p2 || p2.source === source)
       return;
-    writeAtomic(join9(this.dir, "pairing.json"), JSON.stringify({ ...p2, source }, null, 2));
+    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify({ ...p2, source }, null, 2));
   }
   /** Pair this machine with the store, as this person (E3). The CLI asks; this records. */
   pair(identity, extra = {}) {
@@ -38625,19 +38859,19 @@ var SharedStore = class {
       ...extra.by === "agent" ? { by: "agent" } : {},
       ...this.cache().root ? { root: this.cache().root } : {}
     };
-    writeAtomic(join9(this.dir, "pairing.json"), JSON.stringify(pairing, null, 2));
-    rmSync5(join9(this.dir, "pairing.moved.json"), { force: true });
+    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify(pairing, null, 2));
+    rmSync5(join10(this.dir, "pairing.moved.json"), { force: true });
     this.dropPairRequest();
     let restamped = 0;
     for (const e of this.outbox()) {
       if (e.record.author.email === pairing.email && e.record.author.name === pairing.name)
         continue;
-      writeAtomic(join9(this.outboxDir, `${e.record.id}.json`), JSON.stringify({ ...e, record: { ...e.record, author: { name: pairing.name, email: pairing.email } } }, null, 2));
+      writeAtomic(join10(this.outboxDir, `${e.record.id}.json`), JSON.stringify({ ...e, record: { ...e.record, author: { name: pairing.name, email: pairing.email } } }, null, 2));
       restamped++;
     }
     if (restamped > 0)
       logEvent("review.restamp", { store: this.pointer.remote, records: restamped, email: pairing.email, name: pairing.name });
-    writeAtomic(join9(this.dir, "store.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch }));
+    writeAtomic(join10(this.dir, "store.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch }));
     logEvent("review.pair", { store: this.pointer.remote, branch: this.pointer.branch, email: pairing.email, name: pairing.name, machine: pairing.machine, check: pairing.server?.check ?? "unconfirmed", ...pairing.server?.user ? { serverUser: pairing.server.user } : {}, ...pairing.by ? { by: pairing.by } : {} });
     return pairing;
   }
@@ -38647,7 +38881,7 @@ var SharedStore = class {
    */
   pairRequest() {
     try {
-      const r = JSON.parse(readFileSync8(join9(this.dir, "pair-request.json"), "utf8"));
+      const r = JSON.parse(readFileSync8(join10(this.dir, "pair-request.json"), "utf8"));
       if (Date.now() - Date.parse(r.at) > 24 * 36e5)
         return null;
       return sameRepository(r.remote) === sameRepository(this.pointer.remote) && r.branch === this.pointer.branch ? { email: r.email, name: r.name, at: r.at, ...r.check ? { check: r.check } : {} } : null;
@@ -38658,11 +38892,11 @@ var SharedStore = class {
   /** Record the requested identity with the server's check for the viewer to show; confirming checks again. */
   requestPairing(identity, check) {
     this.ensureDirs();
-    writeAtomic(join9(this.dir, "pair-request.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch, email: identity.email.trim().toLowerCase(), name: identity.name.trim(), at: (/* @__PURE__ */ new Date()).toISOString(), ...check ? { check } : {} }, null, 2));
+    writeAtomic(join10(this.dir, "pair-request.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch, email: identity.email.trim().toLowerCase(), name: identity.name.trim(), at: (/* @__PURE__ */ new Date()).toISOString(), ...check ? { check } : {} }, null, 2));
     logEvent("review.pair-requested", { store: this.pointer.remote, email: identity.email, name: identity.name, check: check?.result ?? "unknown" });
   }
   dropPairRequest() {
-    rmSync5(join9(this.dir, "pair-request.json"), { force: true });
+    rmSync5(join10(this.dir, "pair-request.json"), { force: true });
   }
   /**
    * Edit an unpushed record's words (C5), keeping the earlier ones on this
@@ -38672,7 +38906,7 @@ var SharedStore = class {
   async edit(id, body3, by = { agent: false }) {
     this.ensureDirs();
     return withLock2(this.dir, async () => {
-      const file = join9(this.outboxDir, `${id}.json`);
+      const file = join10(this.outboxDir, `${id}.json`);
       let entry;
       try {
         entry = JSON.parse(readFileSync8(file, "utf8"));
@@ -38697,8 +38931,8 @@ var SharedStore = class {
   /** Save a record to the outbox: one new file, so no two writers can collide. */
   write(record, local2) {
     this.ensureDirs();
-    writeAtomic(join9(this.dir, "store.json"), JSON.stringify(this.pointer));
-    writeAtomic(join9(this.outboxDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
+    writeAtomic(join10(this.dir, "store.json"), JSON.stringify(this.pointer));
+    writeAtomic(join10(this.outboxDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
     logEvent("review.write", { store: this.pointer.remote, id: record.id, recordKind: record.kind, thread: record.thread, entry: local2.via, ...local2.for ? { asked: local2.for } : {} });
   }
   /**
@@ -38712,7 +38946,7 @@ var SharedStore = class {
       const moved = [];
       for (const id of ids) {
         try {
-          renameSync6(join9(this.outboxDir, `${id}.json`), join9(this.outboxDir, "deleted", `${id}.${Date.now()}.json`));
+          renameSync6(join10(this.outboxDir, `${id}.json`), join10(this.outboxDir, "deleted", `${id}.${Date.now()}.json`));
           moved.push(id);
         } catch {
         }
@@ -38724,7 +38958,7 @@ var SharedStore = class {
   }
   async ensureRepo() {
     this.ensureDirs();
-    if (statSync6(join9(this.gitDir, "HEAD"), { throwIfNoEntry: false })) {
+    if (statSync6(join10(this.gitDir, "HEAD"), { throwIfNoEntry: false })) {
       const now = await git(["remote", "get-url", "origin"], { gitDir: this.gitDir });
       if (now.code === 0 && now.out.trim() !== this.pointer.remote)
         await gitOk(["remote", "set-url", "--", "origin", this.pointer.remote], { gitDir: this.gitDir });
@@ -38735,7 +38969,7 @@ var SharedStore = class {
   }
   /** The URL git will really use, after any `insteadOf` in the person's config (E3). */
   async destination() {
-    if (!statSync6(join9(this.gitDir, "HEAD"), { throwIfNoEntry: false }))
+    if (!statSync6(join10(this.gitDir, "HEAD"), { throwIfNoEntry: false }))
       return `${this.pointer.remote} (${this.pointer.branch.startsWith("refs/") ? "ref" : "branch"} ${this.pointer.branch})`;
     const r = await git(["ls-remote", "--get-url", "origin"], { gitDir: this.gitDir });
     const url = r.code === 0 ? r.out.trim() : this.pointer.remote;
@@ -38812,7 +39046,7 @@ var SharedStore = class {
     }
     let rewritten = before.rewritten;
     if (before.tip && (tip === null || (await git(["merge-base", "--is-ancestor", before.tip, tip], { gitDir: this.gitDir })).code !== 0)) {
-      const aside = join9(this.dir, `cache.${before.tip.slice(0, 12)}.json`);
+      const aside = join10(this.dir, `cache.${before.tip.slice(0, 12)}.json`);
       writeAtomic(aside, JSON.stringify(before, null, 2));
       rewritten = { from: before.tip, to: tip, aside, at: (/* @__PURE__ */ new Date()).toISOString() };
       logEvent("review.rewritten", { store: this.pointer.remote, from: before.tip, to: tip ?? "nothing", aside });
@@ -38839,9 +39073,9 @@ var SharedStore = class {
       logEvent("review.fetch", { store: this.pointer.remote, records: records.length, was: fresh });
     const newly = (now, was) => now.filter((id) => !(was ?? []).includes(id));
     const edited = newly(read.changed, before.changed);
-    const gone = newly(read.removed, before.removed);
-    if (edited.length || gone.length)
-      logEvent("review.store-edited", { store: this.pointer.remote, changed: edited.join(" "), removed: gone.join(" ") });
+    const gone2 = newly(read.removed, before.removed);
+    if (edited.length || gone2.length)
+      logEvent("review.store-edited", { store: this.pointer.remote, changed: edited.join(" "), removed: gone2.join(" ") });
     return cache;
   }
   /**
@@ -39196,7 +39430,7 @@ var SharedStore = class {
             continue;
           }
           try {
-            renameSync6(join9(this.outboxDir, `${e2.record.id}.json`), join9(this.outboxDir, "deleted", `${e2.record.id}.${Date.now()}.diverged.json`));
+            renameSync6(join10(this.outboxDir, `${e2.record.id}.json`), join10(this.outboxDir, "deleted", `${e2.record.id}.${Date.now()}.diverged.json`));
           } catch {
           }
           diverged.push(e2.record.id);
@@ -39207,7 +39441,7 @@ var SharedStore = class {
           logEvent("review.push-diverged", { store: this.pointer.remote, ids: diverged.join(" "), entry });
           result.warnings = [
             ...stranded,
-            ...diverged.map((id) => `${id} had already arrived when you changed it: the reviewers have the earlier words \u2014 reply to correct it (your change is kept in ${join9(this.outboxDir, "deleted")})`)
+            ...diverged.map((id) => `${id} had already arrived when you changed it: the reviewers have the earlier words \u2014 reply to correct it (your change is kept in ${join10(this.outboxDir, "deleted")})`)
           ];
         }
         const send = entries.filter((e2) => !known.has(e2.record.id));
@@ -39241,10 +39475,10 @@ var SharedStore = class {
   }
   /** One commit on `tip` adding these records, built through a temporary index. */
   async commitOn(tip, records) {
-    const tmp = join9(this.dir, `push.${process.pid}.${randomBytes3(3).toString("hex")}`);
+    const tmp = join10(this.dir, `push.${process.pid}.${randomBytes3(3).toString("hex")}`);
     mkdirSync5(tmp, { recursive: true });
     try {
-      const env2 = { GIT_INDEX_FILE: join9(tmp, "index") };
+      const env2 = { GIT_INDEX_FILE: join10(tmp, "index") };
       await gitOk(tip ? ["read-tree", tip] : ["read-tree", "--empty"], { gitDir: this.gitDir, env: env2 });
       this.restoredSwitch = false;
       const kept2 = this.pointer.source === "switch" && tip ? this.cache().switch : void 0;
@@ -39255,7 +39489,7 @@ var SharedStore = class {
         logEvent("review.switch-restored", { store: this.pointer.remote, ref: refOf(this.pointer.branch), tip });
       }
       const paths = records.map((r) => {
-        const p2 = join9(tmp, `${r.id}.json`);
+        const p2 = join10(tmp, `${r.id}.json`);
         writeFileSync4(p2, canonical(r), "utf8");
         return p2;
       });
@@ -39318,11 +39552,11 @@ var SharedStore = class {
         const text9 = await make2(now);
         if (text9 === now)
           return { commit: null, already: true };
-        const tmp = join9(this.dir, `switch.${process.pid}.${randomBytes3(3).toString("hex")}`);
+        const tmp = join10(this.dir, `switch.${process.pid}.${randomBytes3(3).toString("hex")}`);
         mkdirSync5(tmp, { recursive: true });
         let commit;
         try {
-          const env2 = { GIT_INDEX_FILE: join9(tmp, "index") };
+          const env2 = { GIT_INDEX_FILE: join10(tmp, "index") };
           await gitOk(base3 ? ["read-tree", base3] : ["read-tree", "--empty"], { gitDir: this.gitDir, env: env2 });
           const sha = (await gitOk(["hash-object", "-w", "--stdin"], { gitDir: this.gitDir, input: text9 })).trim();
           await gitOk(["update-index", "--add", "--cacheinfo", `100644,${sha},.mdrev.json`], { gitDir: this.gitDir, env: env2 });
@@ -39525,9 +39759,9 @@ async function repositoryOf(root5) {
   return repositoryNamed(hostNotify().host?.project ?? await remoteUrl(root5, "origin") ?? root5);
 }
 async function pointerFor(root5) {
-  const named2 = readPointer(root5);
-  if (named2)
-    return { ...named2, source: "pointer" };
+  const named3 = readPointer(root5);
+  if (named3)
+    return { ...named3, source: "pointer" };
   return switchPointer(root5);
 }
 function switchPointer(root5) {
@@ -39571,18 +39805,18 @@ function followedMove(root5, upstream) {
 async function writePointer(root5, storeUrl, change, who, confirm) {
   if (isCopy(root5))
     throw new StoreError("a bare copy has no working tree to commit .mdrev.json in: name the store from a checkout of the project, and push it", "other");
-  const file = join9(root5, ".mdrev.json");
-  const named2 = readPointer(root5);
+  const file = join10(root5, ".mdrev.json");
+  const named3 = readPointer(root5);
   const asked2 = storeUrl?.trim() ? storeAddressRefused(storeUrl.trim(), DEFAULT_BRANCH) : null;
   if (asked2)
     throw new StoreError(`--store: ${asked2}`, "other");
-  const p2 = storeUrl?.trim() ? { remote: storeUrl.trim(), branch: DEFAULT_BRANCH } : named2 ?? await suggestedPointer(root5);
+  const p2 = storeUrl?.trim() ? { remote: storeUrl.trim(), branch: DEFAULT_BRANCH } : named3 ?? await suggestedPointer(root5);
   if (!p2)
     throw new StoreError("this checkout has no remote to suggest a review store from: name one with mdrev --review-pointer --store <URL>", "other");
-  const suggested = !storeUrl?.trim() && !named2 ? storeAddressRefused(p2.remote, p2.branch) : null;
+  const suggested = !storeUrl?.trim() && !named3 ? storeAddressRefused(p2.remote, p2.branch) : null;
   if (suggested)
     throw new StoreError(`${"remoteName" in p2 && p2.remoteName ? `your ${p2.remoteName} remote` : "the suggested store"}: ${suggested} \u2014 name the store with mdrev --review-pointer --store <URL>`, "other");
-  if (who.via === "cli" && (change || storeUrl?.trim() || !named2))
+  if (who.via === "cli" && (change || storeUrl?.trim() || !named3))
     await agentMayName(root5, p2.remote, change);
   let doc = {};
   try {
@@ -39590,7 +39824,7 @@ async function writePointer(root5, storeUrl, change, who, confirm) {
   } catch {
   }
   const was = JSON.stringify(doc);
-  if (storeUrl?.trim() || !named2)
+  if (storeUrl?.trim() || !named3)
     doc.review = { remote: p2.remote, branch: p2.branch };
   const reviewChanged = JSON.stringify(doc.review) !== JSON.stringify(JSON.parse(was).review);
   const result = { file, remote: p2.remote, branch: p2.branch, ..."skipped" in p2 && p2.skipped ? { skipped: p2.skipped } : {} };
@@ -39687,14 +39921,14 @@ async function sshCommandOf(cwd) {
   const env2 = process.env.GIT_SSH_COMMAND?.trim();
   if (env2)
     return env2;
-  const named2 = await git(["config", "--get", "core.sshCommand"], { ...cwd ? { cwd } : {}, timeoutMs: 5e3 });
-  if (named2.code === 0 && named2.out.trim())
-    return named2.out.trim();
+  const named3 = await git(["config", "--get", "core.sshCommand"], { ...cwd ? { cwd } : {}, timeoutMs: 5e3 });
+  if (named3.code === 0 && named3.out.trim())
+    return named3.out.trim();
   const program = process.env.GIT_SSH?.trim();
   return program ? `'${program.replace(/'/g, `'\\''`)}'` : "ssh";
 }
 async function switchBlob(remote, ref, env2) {
-  const dir = join9(stateHome2(), `.switch-probe-${randomBytes3(4).toString("hex")}`);
+  const dir = join10(stateHome2(), `.switch-probe-${randomBytes3(4).toString("hex")}`);
   const o = (t) => ({ gitDir: dir, timeoutMs: t, ...env2 ? { env: env2 } : {} });
   try {
     await gitOk(["init", "--bare", "--quiet", dir]);
@@ -39736,7 +39970,7 @@ async function discoverSwitch(root5, opts = {}) {
   }
   const repo = sameRepository(own12.remote);
   const known = was && (was.repo === repo || own12.followedFrom !== void 0 && was.repo === sameRepository(own12.followedFrom)) ? was : null;
-  const lockDir = join9(stateHome2(), "discover", createHash2("sha1").update(root5).digest("hex").slice(0, 16));
+  const lockDir = join10(stateHome2(), "discover", createHash3("sha1").update(root5).digest("hex").slice(0, 16));
   mkdirSync5(lockDir, { recursive: true, mode: 448 });
   const run6 = async () => {
     const found = await switchLookup(own12.remote, { background, cwd: root5 });
@@ -39863,7 +40097,7 @@ var SwitchTipMoved = class extends Error {
 async function writeSwitch(root5, o, who) {
   if (isCopy(root5))
     return writeSwitchInCopy(root5, o, who);
-  if (statSync6(join9(root5, ".mdrev.json"), { throwIfNoEntry: false })) {
+  if (statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false })) {
     throw new StoreError("this project has a .mdrev.json, and mdrev never writes the switch where one is: its store and channels are named there \u2014 mdrev --review-pointer --in-file changes it", "other");
   }
   const own12 = await suggestedPointer(root5);
@@ -40132,10 +40366,10 @@ async function storeVsOrigin(root5, p2) {
   return { kind: "elsewhere", origin };
 }
 async function pairedElsewhere(root5, now) {
-  const home = join9(stateHome2(), "review");
+  const home = join10(stateHome2(), "review");
   let names;
   try {
-    names = readdirSync4(home);
+    names = readdirSync5(home);
   } catch {
     return null;
   }
@@ -40147,11 +40381,11 @@ async function pairedElsewhere(root5, now) {
       remotes.add(sameRepository(u));
   }
   for (const n of names) {
-    const dir = join9(home, n);
+    const dir = join10(home, n);
     if (dir === now.dir)
       continue;
     try {
-      const p2 = JSON.parse(readFileSync8(join9(dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join10(dir, "pairing.json"), "utf8"));
       if (p2.project && p2.project === project2 || !p2.project && remotes.has(sameRepository(p2.remote)))
         return { remote: p2.remote, branch: p2.branch };
     } catch {
@@ -40172,7 +40406,7 @@ async function probeStore(p2) {
     return { kind: "unreachable" };
   if (!ls.out.trim())
     return { kind: "absent" };
-  const dir = join9(stateHome2(), "review", `.probe-${randomBytes3(4).toString("hex")}`);
+  const dir = join10(stateHome2(), "review", `.probe-${randomBytes3(4).toString("hex")}`);
   try {
     await gitOk(["init", "--bare", "--quiet", dir]);
     const r = await git(["fetch", "--no-tags", "--quiet", "--", p2.remote, `+${ref}:refs/probe`], { gitDir: dir, timeoutMs: 15e3 });
@@ -40208,10 +40442,10 @@ function checkoutGone(path2, drives = mountsDrives) {
   return !drives(dir);
 }
 async function projectPairings(root5, except) {
-  const home = join9(stateHome2(), "review");
+  const home = join10(stateHome2(), "review");
   let names;
   try {
-    names = readdirSync4(home).filter((n) => !n.startsWith("."));
+    names = readdirSync5(home).filter((n) => !n.startsWith("."));
   } catch {
     return [];
   }
@@ -40220,17 +40454,17 @@ async function projectPairings(root5, except) {
     return [];
   const out = [];
   for (const n of names) {
-    const dir = join9(home, n);
+    const dir = join10(home, n);
     if (dir === except)
       continue;
     try {
-      const p2 = JSON.parse(readFileSync8(join9(dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join10(dir, "pairing.json"), "utf8"));
       if (!p2.email || !p2.project)
         continue;
       const adopted = p2.project !== project2;
       if (adopted && !checkoutGone(p2.project))
         continue;
-      const storeRoot = p2.root ?? await rootOf(join9(dir, "store.git"), TIP);
+      const storeRoot = p2.root ?? await rootOf(join10(dir, "store.git"), TIP);
       if (adopted && !storeRoot)
         continue;
       out.push({ dir, pairing: p2, root: storeRoot, adopted });
@@ -40282,7 +40516,7 @@ async function claimed(root5, store, p2) {
   const source = p2.source ?? await sourceOf(root5);
   const next2 = { ...p2, project: project2, ...source ? { source } : {} };
   try {
-    writeAtomic(join9(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
+    writeAtomic(join10(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
   } catch {
     return p2;
   }
@@ -40315,7 +40549,7 @@ function gitHasNoCredential() {
   return cleared;
 }
 async function probeKept(p2, fresh) {
-  const file = join9(stateHome2(), "review", ".probes.json");
+  const file = join10(stateHome2(), "review", ".probes.json");
   let memo = {};
   try {
     memo = JSON.parse(readFileSync8(file, "utf8"));
@@ -40364,7 +40598,7 @@ async function carryMoved(root5, store, fresh) {
     if (!c) {
       const had = own12.find((x) => x.root !== null);
       if (had)
-        return { pairing: null, leftBehind: { from: had.pairing.remote, branch: had.pairing.branch, copy: join9(had.dir, "store.git") } };
+        return { pairing: null, leftBehind: { from: had.pairing.remote, branch: had.pairing.branch, copy: join10(had.dir, "store.git") } };
       return { pairing: null };
     }
   }
@@ -40392,14 +40626,14 @@ async function carryMoved(root5, store, fresh) {
   }
   const { root: _was, ...kept2 } = old2;
   const next2 = { ...kept2, ...project2 ? { project: project2 } : {}, remote: now.remote, branch: now.branch, ...probe.kind === "root" ? { root: probe.root } : {}, moved: [...old2.moved ?? [], { from: old2.remote, branch: old2.branch, at: (/* @__PURE__ */ new Date()).toISOString() }], ...server ? { server } : {} };
-  writeAtomic(join9(store.dir, "store.json"), JSON.stringify({ remote: now.remote, branch: now.branch }));
+  writeAtomic(join10(store.dir, "store.json"), JSON.stringify({ remote: now.remote, branch: now.branch }));
   if (why) {
-    writeAtomic(join9(store.dir, "pairing.moved.json"), JSON.stringify({ ...next2, why }, null, 2));
-    rmSync5(join9(store.dir, "pairing.json"), { force: true });
+    writeAtomic(join10(store.dir, "pairing.moved.json"), JSON.stringify({ ...next2, why }, null, 2));
+    rmSync5(join10(store.dir, "pairing.json"), { force: true });
     logEvent("review.moved", { from: old2.remote, to: now.remote, carried: "records only", why });
     return { pairing: null };
   }
-  writeAtomic(join9(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
+  writeAtomic(join10(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
   logEvent("review.moved", { from: old2.remote, to: now.remote, carried: "pairing", by: probe.kind === "root" ? "root commit" : "checkout remote", check: next2.server?.check ?? "unconfirmed" });
   return { pairing: next2 };
 }
@@ -40415,7 +40649,7 @@ function formatFollowed(p2) {
 }
 function movedAwaitingPairing(store) {
   try {
-    const p2 = JSON.parse(readFileSync8(join9(store.dir, "pairing.moved.json"), "utf8"));
+    const p2 = JSON.parse(readFileSync8(join10(store.dir, "pairing.moved.json"), "utf8"));
     const last = p2.moved?.at(-1);
     return last ? { from: last.from, why: p2.why ?? "" } : null;
   } catch {
@@ -40568,7 +40802,7 @@ function defaultDisplayName(gitName) {
   return `${gitName.trim() || userInfo().username}-on-${hostname3().split(".")[0]}`;
 }
 function machineConfigPath() {
-  return join9(process.env.XDG_CONFIG_HOME || join9(homedir4(), ".config"), "taskq", "config.json");
+  return join10(process.env.XDG_CONFIG_HOME || join10(homedir4(), ".config"), "taskq", "config.json");
 }
 function machineConfig() {
   try {
@@ -40594,7 +40828,7 @@ function setMachineDisplayName(name) {
     delete cfg.display_name;
   const sorted = Object.fromEntries(Object.keys(cfg).sort().map((k) => [k, cfg[k]]));
   const file = machineConfigPath();
-  mkdirSync5(join9(file, ".."), { recursive: true });
+  mkdirSync5(join10(file, ".."), { recursive: true });
   writeAtomic(file, `${JSON.stringify(sorted, null, 1)}
 `);
   logEvent("review.display-name", { name: name.trim() || "(cleared)", file });
@@ -40626,7 +40860,7 @@ async function pairAtTerminal(root5, io, given = {}) {
     const offer = await suggestedPointer(root5);
     if (!offer)
       throw new StoreError(NO_POINTER, "other");
-    const inFile = Boolean(statSync6(join9(root5, ".mdrev.json"), { throwIfNoEntry: false }));
+    const inFile = Boolean(statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false }));
     const sw = rememberedSwitch(root5);
     const off = sw?.state === "off" && sw.repo === sameRepository(offer.remote);
     if (inFile) {
@@ -40758,7 +40992,7 @@ async function headOf(root5) {
   return r.code === 0 ? r.out.trim() : void 0;
 }
 function sharedReviewInPlay(root5) {
-  if (isCopy(root5) ? readPointerOrNull(root5) !== null : statSync6(join9(root5, ".mdrev.json"), { throwIfNoEntry: false }))
+  if (isCopy(root5) ? readPointerOrNull(root5) !== null : statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false }))
     return true;
   if (isCopy(root5)) {
     const c = copySwitch(root5);
@@ -40769,7 +41003,7 @@ function sharedReviewInPlay(root5) {
   if (sw && (sw.state === "on" || sw.state === "off"))
     return true;
   try {
-    return readdirSync4(join9(stateHome2(), "review")).length > 0;
+    return readdirSync5(join10(stateHome2(), "review")).length > 0;
   } catch {
     return false;
   }
@@ -40847,9 +41081,9 @@ async function checkAsked(source, store, who, thread, act) {
     throw new StoreError(`--for ${who.for}: no such local note here \u2014 ${ask2}`, "other");
   const local2 = found.annotation;
   const ids = /* @__PURE__ */ new Set([thread.id, ...(thread.replies ?? []).map((r) => r.id).filter((x) => !!x)]);
-  const named2 = [...local2.about ? [local2.about] : [], ...local2.body.match(SHARED_ID) ?? []];
-  if (!named2.some((id) => ids.has(id))) {
-    throw new StoreError(`--for ${who.for}: that local note does not point at ${thread.id} \u2014 it names ${named2.length ? named2.join(", ") : "no shared record"} \u2014 ${ask2}`, "other");
+  const named3 = [...local2.about ? [local2.about] : [], ...local2.body.match(SHARED_ID) ?? []];
+  if (!named3.some((id) => ids.has(id))) {
+    throw new StoreError(`--for ${who.for}: that local note does not point at ${thread.id} \u2014 it names ${named3.length ? named3.join(", ") : "no shared record"} \u2014 ${ask2}`, "other");
   }
   if (act === "read")
     return { path: found.path, note: local2 };
@@ -40974,8 +41208,8 @@ async function ownSnapshots(source, store, records) {
   if (notes.length === 0 || !source.isGit)
     return kept2;
   const at = (r) => (r.anchor?.side === "from" && r.fromRev ? r.fromRev : r.commit) ?? "";
-  const named2 = (r) => [r.commit, r.fromRev].every((v) => v === void 0 || typeof v === "string" && !unreadable(v));
-  const asks = notes.map((r) => named2(r) ? { commit: at(r), path: typeof r.path === "string" ? r.path : "" } : { commit: "", path: "" });
+  const named3 = (r) => [r.commit, r.fromRev].every((v) => v === void 0 || typeof v === "string" && !unreadable(v));
+  const asks = notes.map((r) => named3(r) ? { commit: at(r), path: typeof r.path === "string" ? r.path : "" } : { commit: "", path: "" });
   const copies3 = await committedCopies(source.repoRoot, asks);
   const dropped = [];
   notes.forEach((r, i) => {
@@ -41149,8 +41383,8 @@ async function draftShared(source, kind, target, body3, author, who) {
     if (kind === "reply" && !body3.trim())
       throw new StoreError("a reply needs a body", "other");
     const fresh = await findAnnotation(source.notesHome, asked2.note.id);
-    const inThread = /* @__PURE__ */ new Set([found.thread.id, ...(found.thread.replies ?? []).map((r) => r.id).filter((x) => !!x)]);
-    const before = draftsOn(fresh?.annotation ?? asked2.note).find((d) => d.draft.re && inThread.has(d.draft.re) && (!d.draft.shared || store.records().some((r) => r.id === d.draft.shared)));
+    const inThread2 = /* @__PURE__ */ new Set([found.thread.id, ...(found.thread.replies ?? []).map((r) => r.id).filter((x) => !!x)]);
+    const before = draftsOn(fresh?.annotation ?? asked2.note).find((d) => d.draft.re && inThread2.has(d.draft.re) && (!d.draft.shared || store.records().some((r) => r.id === d.draft.shared)));
     if (before)
       throw new StoreError(`--for ${who.for}: that note has its answer in ${found.thread.id} already (${before.draft.id}) \u2014 take it back (mdrev --delete ${before.draft.id}) and draft again, or ask your person`, "other");
     re2 = target;
@@ -41298,8 +41532,8 @@ async function checkRevise(source, who, recordId) {
   const found = await findAnnotation(source.notesHome, who.for);
   if (!found || found.annotation.status !== "open")
     throw new StoreError(`--for ${who.for}: no open local note by that id \u2014 ${ask2}`, "other");
-  const named2 = [...found.annotation.about ? [found.annotation.about] : [], ...found.annotation.body.match(SHARED_ID) ?? []];
-  if (!named2.includes(recordId))
+  const named3 = [...found.annotation.about ? [found.annotation.about] : [], ...found.annotation.body.match(SHARED_ID) ?? []];
+  if (!named3.includes(recordId))
     throw new StoreError(`--for ${who.for}: that note does not name ${recordId} \u2014 ${ask2}`, "other");
 }
 async function takeBackShared(source, id, who = { via: "cli" }) {
@@ -41324,8 +41558,8 @@ async function takeBackShared(source, id, who = { via: "cli" }) {
       throw new StoreError(`taking back ${id} from the command line needs --for the local note it answered${target.local.for ? ` (${target.local.for})` : ""}`, "other");
     }
   }
-  const gone = [id, ...target.record.kind === "note" ? pending.filter((e) => e.record.thread === id && e.record.id !== id).map((e) => e.record.id) : []];
-  const taken = await store.takeBack(gone);
+  const gone2 = [id, ...target.record.kind === "note" ? pending.filter((e) => e.record.thread === id && e.record.id !== id).map((e) => e.record.id) : []];
+  const taken = await store.takeBack(gone2);
   if (!taken.includes(id)) {
     logEvent("review.delete-too-late", { store: store.pointer.remote, id });
     throw new StoreError(`${id} was pushed while it was being taken back: the reviewers have it now \u2014 reply to correct it, or hide it (C6)`, "other");
@@ -41553,10 +41787,10 @@ async function commonDir(root5) {
   return r.code === 0 ? r.out.trim() : null;
 }
 async function otherOutboxes(root5, except) {
-  const home = join9(stateHome2(), "review");
+  const home = join10(stateHome2(), "review");
   let names;
   try {
-    names = readdirSync4(home);
+    names = readdirSync5(home);
   } catch {
     return [];
   }
@@ -41565,12 +41799,12 @@ async function otherOutboxes(root5, except) {
     return [];
   const out = [];
   for (const n of names) {
-    const dir = join9(home, n);
+    const dir = join10(home, n);
     if (dir === except)
       continue;
     let files;
     try {
-      files = readdirSync4(join9(dir, "outbox")).filter((f) => f.endsWith(".json"));
+      files = readdirSync5(join10(dir, "outbox")).filter((f) => f.endsWith(".json"));
     } catch {
       continue;
     }
@@ -41578,7 +41812,7 @@ async function otherOutboxes(root5, except) {
       continue;
     let theirs = null;
     try {
-      const e = JSON.parse(readFileSync8(join9(dir, "outbox", files[0]), "utf8"));
+      const e = JSON.parse(readFileSync8(join10(dir, "outbox", files[0]), "utf8"));
       theirs = await commonDir(e.local.root);
     } catch {
       continue;
@@ -41587,7 +41821,7 @@ async function otherOutboxes(root5, except) {
       continue;
     let store = n;
     try {
-      store = JSON.parse(readFileSync8(join9(dir, "store.json"), "utf8")).remote ?? n;
+      store = JSON.parse(readFileSync8(join10(dir, "store.json"), "utf8")).remote ?? n;
     } catch {
     }
     out.push({ store, count: files.length });
@@ -41744,9 +41978,9 @@ async function tellThroughService(mode, store, add, branch) {
         fallback.push(r.id);
       delete k.ids[r.id];
     }
-    const named2 = /* @__PURE__ */ new Set([...telling, ...told, ...pending, ...refused.map((r) => r.id)]);
+    const named3 = /* @__PURE__ */ new Set([...telling, ...told, ...pending, ...refused.map((r) => r.id)]);
     for (const id of batch2.ids)
-      if (!named2.has(id))
+      if (!named3.has(id))
         delete k.ids[id];
     return Object.keys(k.ids).length;
   });
@@ -41853,7 +42087,7 @@ async function subscribers(source, path2) {
 }
 var codeChannel = (channels) => channels.includes("email") ? "email" : channels[0];
 var CODE_LIFE_MS = 10 * 6e4;
-var codeHash = (code4) => createHash2("sha256").update(code4).digest("hex");
+var codeHash = (code4) => createHash3("sha256").update(code4).digest("hex");
 async function subscribe(source, opts, who) {
   const { store, me } = await pairedStore(source.repoRoot);
   const person = who.via === "viewer" || who.via === "person";
@@ -41878,7 +42112,7 @@ async function subscribe(source, opts, who) {
   return { subscribed: { author: me.email.toLowerCase(), name: me.name, email, ...opts.path ? { path: opts.path } : {}, at: record.at } };
 }
 async function sendCode(source, store, me, want) {
-  const file = join9(store.dir, "subscribe-request.json");
+  const file = join10(store.dir, "subscribe-request.json");
   try {
     const was = JSON.parse(readFileSync8(file, "utf8"));
     if (was.email === want.email && Date.now() - Date.parse(was.at) < CODE_LIFE_MS) {
@@ -41896,7 +42130,7 @@ async function sendCode(source, store, me, want) {
   if (!tool)
     throw new StoreError(`no tool for ${channel} on this machine to send the code \u2014 install your organisation's plugin`, "other");
   const code4 = String(randomInt(1e6)).padStart(6, "0");
-  const project2 = basename3(source.repoRoot);
+  const project2 = basename4(source.repoRoot);
   const from = { name: await senderName(source.repoRoot, me, hostNotify().host), email: me.email };
   const text9 = `${from.name} <${from.email}> asked mdrev to send review notifications for ${project2} to this address. The code is ${code4}; it lasts ten minutes. If you did not ask, ignore this.`;
   const failed = await sendWith(channel, tool, from, [{ to: want.email, why: "confirm", subject: `mdrev: your code is ${code4}`, text: text9 }], 3e4);
@@ -41910,7 +42144,7 @@ async function confirmSubscription(source, code4, who) {
   if (who.via !== "viewer" && who.via !== "person")
     throw new StoreError("a code is typed back by its person, in the viewer or at their terminal", "other");
   const { store, me } = await pairedStore(source.repoRoot);
-  const file = join9(store.dir, "subscribe-request.json");
+  const file = join10(store.dir, "subscribe-request.json");
   let want;
   try {
     want = JSON.parse(readFileSync8(file, "utf8"));
@@ -42037,7 +42271,7 @@ async function notifyPush(source, store, me, landed, readers = {}) {
       people.set(email, { why: "mentioned", docs: new Set(note?.path ? [note.path] : []), snippet: mentionSnippet(r.body, email), ...r.agent ? { agent: true } : {}, ...note?.path ? { on: note.path } : {}, thread: r.thread, ...note?.ref ? { ref: note.ref } : {} });
     }
   }
-  const inThread = /* @__PURE__ */ new Map();
+  const inThread2 = /* @__PURE__ */ new Map();
   for (const r of records) {
     if (r.kind !== "note" && r.kind !== "reply")
       continue;
@@ -42045,10 +42279,10 @@ async function notifyPush(source, store, me, landed, readers = {}) {
     if (!email)
       continue;
     const thread = r.kind === "note" ? r.id : r.thread;
-    const all4 = inThread.get(thread) ?? [];
+    const all4 = inThread2.get(thread) ?? [];
     if (!all4.includes(email))
       all4.push(email);
-    inThread.set(thread, all4);
+    inThread2.set(thread, all4);
   }
   for (const r of fresh) {
     if (r.kind !== "reply")
@@ -42056,7 +42290,7 @@ async function notifyPush(source, store, me, landed, readers = {}) {
     const note = byId.get(r.thread);
     if (!note?.path)
       continue;
-    for (const email of inThread.get(r.thread) ?? []) {
+    for (const email of inThread2.get(r.thread) ?? []) {
       if (mine2.has(email) || quietMentions.has(email))
         continue;
       const p2 = people.get(email);
@@ -42091,10 +42325,10 @@ async function notifyPush(source, store, me, landed, readers = {}) {
         owners.set(s2.email, [...owners.get(s2.email) ?? [], s2.author]);
     return { sent: [], failed: [], would: [...people.keys()], ...owners.size ? { owners: Object.fromEntries(owners) } : {} };
   }
-  const named2 = (emails) => new Set(emails.map((e) => e.trim().toLowerCase()));
-  const tell = readers.tell && named2(readers.tell);
-  const brief = named2(readers.brief ?? []);
-  const unread = named2(readers.unread ?? []);
+  const named3 = (emails) => new Set(emails.map((e) => e.trim().toLowerCase()));
+  const tell = readers.tell && named3(readers.tell);
+  const brief = named3(readers.brief ?? []);
+  const unread = named3(readers.unread ?? []);
   const untold = [...people.keys()].filter((to) => unread.has(to) || tell && !tell.has(to) && !brief.has(to)).map((to) => {
     people.delete(to);
     const why = unread.has(to) ? "cannot-read" : "unconfirmed";
@@ -42316,8 +42550,8 @@ function movedAdvice(m, branch, from) {
     const follow2 = m.command ? `${m.command} follows it` : "point this checkout's remote for it there (git remote set-url <remote> <address>)";
     return `the server says this repository moved to ${m.to}: ${follow2}, and the switch, which names no repository, moves with it${elsewhere2}`;
   }
-  const named2 = m.command ? `${m.command} names it there in .mdrev.json` : `name it there in .mdrev.json: change "remote" to that address and keep "branch" as it is, ${branch} (mdrev --review-pointer --store would name the default ref instead)`;
-  return `the server says the review store's repository moved to ${m.to}: ${named2} \u2014 commit that and push it with your code, so every clone follows${elsewhere2}`;
+  const named3 = m.command ? `${m.command} names it there in .mdrev.json` : `name it there in .mdrev.json: change "remote" to that address and keep "branch" as it is, ${branch} (mdrev --review-pointer --store would name the default ref instead)`;
+  return `the server says the review store's repository moved to ${m.to}: ${named3} \u2014 commit that and push it with your code, so every clone follows${elsewhere2}`;
 }
 function formatStatus(s2) {
   if (!s2.configured) {
@@ -42687,28 +42921,6 @@ async function closingSubjectOf(source, annotation, subjects) {
 function anchoredIn(text9, anchor) {
   return text9.slice(anchor.start, anchor.end) === anchor.exact;
 }
-function closeIntoThread(note, kind) {
-  const c = note.resolvedBy;
-  if (!c || !(c.note || c.commit || c.by))
-    return null;
-  const replies = note.replies ?? [];
-  if (closeInThread(note))
-    return { replies };
-  const after = Math.max(Date.now(), ...replies.map((r) => Date.parse(r.at) + 1).filter(Number.isFinite));
-  let at = c.at && Number.isFinite(Date.parse(c.at)) ? c.at : new Date(after).toISOString();
-  while (replies.some((r) => r.at === at))
-    at = new Date(Date.parse(at) + 1).toISOString();
-  const entry = {
-    author: c.by ?? note.author,
-    at,
-    body: c.note ?? "",
-    event: kind,
-    ...c.commit ? { commit: c.commit } : {},
-    ...c.agent ? { agent: c.agent } : {},
-    ...c.device ? { device: c.device } : {}
-  };
-  return { replies: [...replies, entry].sort((a, b) => a.at.localeCompare(b.at)) };
-}
 async function closeNote(source, id, status, note, by, who = CLI) {
   if (isSharedId(id)) {
     if (status === "wontfix")
@@ -42795,8 +43007,8 @@ async function dropNote(source, id, who = CLI) {
   const found = await findAnnotation(source.notesHome, id);
   if (!found)
     return null;
-  const gone = await deleteAnnotation(source.notesHome, found.path, id);
-  return gone ? { path: found.path, annotation: gone } : null;
+  const gone2 = await deleteAnnotation(source.notesHome, found.path, id);
+  return gone2 ? { path: found.path, annotation: gone2 } : null;
 }
 async function editNote(source, id, body3, who = CLI) {
   if (isSharedId(id)) {
@@ -42928,7 +43140,7 @@ function linesOf4(src, start, end) {
 
 // packages/core/dist/agent-read.js
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync7, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname6, join as join10 } from "node:path";
+import { dirname as dirname6, join as join11 } from "node:path";
 var ms = (at) => {
   const t = Date.parse(at);
   return Number.isNaN(t) ? 0 : t;
@@ -42949,7 +43161,7 @@ function instructionOf(a) {
   const said2 = personWords(a).filter((w) => w.kind !== "edit");
   return [a.body, ...said2.map((r) => `[${r.author.split("@")[0]} ${r.kind === "reopen" ? "reopened it" : "replied"}, ${r.at}] ${r.body}`)].join("\n\n");
 }
-var fileOf = (home) => join10(dirname6(sidecarPath(home, "x")), ".agent-read.json");
+var fileOf = (home) => join11(dirname6(sidecarPath(home, "x")), ".agent-read.json");
 var KEEP = 5e3;
 function readMarks(home) {
   try {
@@ -43226,10 +43438,10 @@ var Review = class {
       await takeBackShared(source, args.id, { via: "viewer" });
       return { deleted: args.id };
     }
-    const gone = await deleteAnnotation(source.notesHome, args.path, args.id);
-    if (!gone)
+    const gone2 = await deleteAnnotation(source.notesHome, args.path, args.id);
+    if (!gone2)
       throw new GitError(`no annotation '${args.id}' on ${args.path}`);
-    return { deleted: gone.id };
+    return { deleted: gone2.id };
   }
   /** One reply out of a thread, by the note's id and the reply's `at`; the note as it now is. */
   async removeReply(args) {
@@ -43261,7 +43473,7 @@ async function baseRevFor(source, path2, asked2) {
   try {
     head2 = (await source.resolve("HEAD")).rev;
   } catch {
-    return { rev: EMPTY, ...snap };
+    return { rev: WORKTREE2, ...snap, uncommitted: true };
   }
   try {
     const [committed, working] = await Promise.all([
@@ -43553,6 +43765,7 @@ var CLONE_MS = 30 * 6e4;
 var DAY2 = 24 * 36e5;
 var PAIRING_STALE_MS = 14 * DAY2;
 var REMOVED_KEEP_MS = 30 * DAY2;
+var REMOVAL_MS = 10 * 6e4;
 
 // packages/core/dist/env-proxy.js
 import * as http from "node:http";
@@ -43601,7 +43814,7 @@ function choose(env2, api) {
 // packages/cli/dist/cli.js
 import { homedir as homedir6, hostname as hostname6, userInfo as userInfo4 } from "node:os";
 import { existsSync as existsSync6, readFileSync as readFileSync12 } from "node:fs";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { timingSafeEqual } from "node:crypto";
 import { resolve as resolvePath2 } from "node:path";
@@ -44009,13 +44222,13 @@ async function conform(opts, fetchImpl = fetch) {
         if (typeof at2 !== "string")
           fail("POST /annotations/{id}/replies", "the response should carry the record with its replies, each with an at");
         else {
-          const gone = await send(`annotations/${id}/replies/${encodeURIComponent(at2)}`, { path: path2 }, "DELETE");
-          if (gone.status === 501 || gone.status === 405 || gone.status === 404)
-            skip("DELETE /annotations/{id}/replies/{at}", `${gone.status}: removing a reply is not supported; the conformance reply is left in place`);
-          else if (gone.status !== 200)
-            fail("DELETE /annotations/{id}/replies/{at}", `expected 200, got ${gone.status}`);
+          const gone2 = await send(`annotations/${id}/replies/${encodeURIComponent(at2)}`, { path: path2 }, "DELETE");
+          if (gone2.status === 501 || gone2.status === 405 || gone2.status === 404)
+            skip("DELETE /annotations/{id}/replies/{at}", `${gone2.status}: removing a reply is not supported; the conformance reply is left in place`);
+          else if (gone2.status !== 200)
+            fail("DELETE /annotations/{id}/replies/{at}", `expected 200, got ${gone2.status}`);
           else {
-            const now = await gone.json();
+            const now = await gone2.json();
             const left = now.replies ?? [];
             if (left.some((r) => r.at === at2))
               fail("DELETE /annotations/{id}/replies/{at}", "the reply is still in the record");
@@ -44098,13 +44311,13 @@ function formatChecks(checks2, opts) {
 
 // packages/cli/dist/notes-follow.js
 import { readFile as readFile4, readdir as readdir3, stat as stat4 } from "node:fs/promises";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 var FOLLOW_INTERVAL_MS = 1e3;
 function isAgentReply(reply) {
   return Boolean(reply.agent);
 }
-var replyKey = (reply) => JSON.stringify([reply.at, reply.author, reply.body, reply.agent ?? null]);
-var sidecarBase = (home) => typeof home === "string" ? join11(home, ".mdrev", "annotations") : home.dir;
+var replyKey2 = (reply) => JSON.stringify([reply.at, reply.author, reply.body, reply.agent ?? null]);
+var sidecarBase = (home) => typeof home === "string" ? join12(home, ".mdrev", "annotations") : home.dir;
 async function sidecarFingerprint(source) {
   let home;
   try {
@@ -44124,10 +44337,10 @@ async function sidecarFingerprint(source) {
     }
     for (const e of entries) {
       if (e.isDirectory())
-        await walk(join11(dir, e.name), `${rel}${e.name}/`);
+        await walk(join12(dir, e.name), `${rel}${e.name}/`);
       else if (e.name.endsWith(".jsonl")) {
         try {
-          const s2 = await stat4(join11(dir, e.name), { bigint: true });
+          const s2 = await stat4(join12(dir, e.name), { bigint: true });
           parts.push(`${rel}${e.name} ${s2.size} ${s2.mtimeNs} ${s2.ctimeNs}`);
         } catch (e2) {
           if (e2.code !== "ENOENT")
@@ -44164,15 +44377,15 @@ function createFollower(source, query) {
       }
       const emitted = [];
       for (const v of views) {
-        const replies = (v.annotation.replies ?? []).map(replyKey);
+        const replies = (v.annotation.replies ?? []).map(replyKey2);
         const prev = state2.get(v.annotation.id);
         const had = new Set(prev?.replies);
         const twice = closeInThread(v.annotation);
-        const backBeside = Boolean(twice && had.has(replyKey(twice)));
+        const backBeside = Boolean(twice && had.has(replyKey2(twice)));
         if (!prev || prev.phase === "closed" || prev.closedAt !== v.annotation.resolvedBy?.at && !backBeside) {
           emitted.push(v);
         } else {
-          const fresh = (v.annotation.replies ?? []).filter((r) => !had.has(replyKey(r)));
+          const fresh = (v.annotation.replies ?? []).filter((r) => !had.has(replyKey2(r)));
           if (fresh.some((r) => isMovedClose(r) ? r !== twice : !isAgentReply(r)))
             emitted.push(v);
         }
@@ -44309,17 +44522,17 @@ function sleep(ms2, signal) {
 import { execFile as execFile5 } from "node:child_process";
 import { readFile as readFile5 } from "node:fs/promises";
 import { homedir as homedir5 } from "node:os";
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 
 // packages/cli/dist/language.js
 import { readFileSync as readFileSync10 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var langOf = (s2) => !s2 ? null : /^zh/i.test(s2) ? "zh-Hans" : /^en/i.test(s2) || /^(C|POSIX)(\.|$)/.test(s2) ? "en" : null;
 function languageOf(env2, chosen) {
   return langOf(env2.MDREV_LANG) ?? langOf(chosen) ?? langOf(env2.LC_ALL) ?? langOf(env2.LC_MESSAGES) ?? langOf(env2.LANG) ?? "en";
 }
-var configDir = (home) => join12(home, ".config", "mdrev");
-var accessPath = (home) => join12(configDir(home), "service-access.json");
+var configDir = (home) => join13(home, ".config", "mdrev");
+var accessPath = (home) => join13(configDir(home), "service-access.json");
 function keptLanguage(home) {
   try {
     const { language } = JSON.parse(readFileSync10(accessPath(home), "utf8"));
@@ -44584,7 +44797,7 @@ var InService = class _InService {
     if (!note.blob || !note.anchor)
       return false;
     const seen = await this.source.readSnapshot(note.blob);
-    const now = await readFile5(join13(this.mode.root, path2), "utf8").catch(() => void 0);
+    const now = await readFile5(join14(this.mode.root, path2), "utf8").catch(() => void 0);
     return seen !== void 0 && now !== void 0 && anchorOnCommitted(seen, now, note.anchor) !== null;
   }
   /** Whether any note is held here for its words to be committed: read without the lock, so a poll with none takes none. */
@@ -44773,11 +44986,11 @@ var InService = class _InService {
 
 // packages/cli/dist/version.js
 import { readFileSync as readFileSync11 } from "node:fs";
-import { dirname as dirname8, join as join14 } from "node:path";
+import { dirname as dirname8, join as join15 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function mdrevVersion() {
   const here = dirname8(fileURLToPath2(import.meta.url));
-  for (const candidate of [join14(here, "package.json"), join14(here, "..", "package.json")]) {
+  for (const candidate of [join15(here, "package.json"), join15(here, "..", "package.json")]) {
     try {
       const { version } = JSON.parse(readFileSync11(candidate, "utf8"));
       if (typeof version === "string" && version)
@@ -45573,13 +45786,13 @@ act on them first, then close it \u2014 mdrev --notes shows the whole thread; --
             const which = need(id, "the note id");
             if (side && agentHere && !isSharedId(which) && (await side.note(which))?.annotation.personal)
               throw new UsageError("in service mode an agent does not delete its person's note: close it, with --wontfix and why");
-            const gone = side ? await side.changing(which, () => dropNote(source, which, who)) : await dropNote(source, which, who);
-            if (!gone)
+            const gone2 = side ? await side.changing(which, () => dropNote(source, which, who)) : await dropNote(source, which, who);
+            if (!gone2)
               throw new NotFound(side ? side.missing(which) : `no note '${which}'`);
             if (o.text)
-              said2(`${which} deleted`, gone.path, gone.annotation.body);
+              said2(`${which} deleted`, gone2.path, gone2.annotation.body);
             else
-              emit({ deleted: which, path: gone.path });
+              emit({ deleted: which, path: gone2.path });
             return 0;
           }
           case "share": {
@@ -45615,8 +45828,9 @@ act on them first, then close it \u2014 mdrev --notes shows the whole thread; --
             if (!Array.isArray(ops))
               throw new UsageError("notes apply reads a JSON array of operations");
             const results = [];
+            const moved = /* @__PURE__ */ new Map();
             for (const op of ops)
-              results.push(isNoteOp(op) ? await applyOp(source.notesHome, op) : { op: String(op?.op ?? ""), dropped: "not an operation this mdrev applies" });
+              results.push(isNoteOp(op) ? await applyOp(source.notesHome, op, moved) : { op: String(op?.op ?? ""), dropped: "not an operation this mdrev applies" });
             emit(results);
             return 0;
           }
@@ -45817,7 +46031,7 @@ Write this? [y/N] `)).trim().toLowerCase();
           } : void 0;
           const own12 = await suggestedPointer(root5);
           const elsewhere2 = Boolean(o.store?.trim() && (!own12 || sameRepository(o.store.trim()) !== sameRepository(own12.remote)));
-          const hasFile = existsSync6(join15(root5, ".mdrev.json"));
+          const hasFile = existsSync6(join16(root5, ".mdrev.json"));
           if (o.inFile || hasFile || elsewhere2) {
             if (o.off)
               throw new UsageError(hasFile ? `this project names its store in .mdrev.json: --off turns off the switch in the store's ref, which is not read here \u2014 remove "review" from .mdrev.json and commit that to stop naming the store` : "--off turns off the switch in the store's ref of the project's own repository: it takes no --in-file and no --store naming another");
@@ -46014,7 +46228,7 @@ var NOTES_KEY_ONLY = `the notes key is for the person's own notes: anything shar
 function keyOk(given, file) {
   let token = "";
   try {
-    token = readFileSync12(join15(process.env.MDREV_STATE_DIR ?? join15(homedir6(), ".mdrev"), file), "utf8").trim();
+    token = readFileSync12(join16(process.env.MDREV_STATE_DIR ?? join16(homedir6(), ".mdrev"), file), "utf8").trim();
   } catch {
     return false;
   }
