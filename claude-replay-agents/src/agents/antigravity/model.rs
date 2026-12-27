@@ -529,15 +529,6 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         Some(at) => (&lines[..at], &lines[at + 1..]),
         None => (&lines[..0], &lines[..]),
     };
-    if head.is_empty() && task.command && !end.canceled {
-        note_unknown(
-            "antigravity",
-            UnknownAt::RecordType,
-            "SYSTEM_MESSAGE of a background command's end in another shape",
-            None,
-            None,
-        );
-    }
     let said = |line: &str, key: &str| line.trim().strip_prefix(key).map(str::to_owned);
     let duration = head
         .iter()
@@ -547,6 +538,17 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         .iter()
         .find_map(|line| said(line, "Command exited with code "))
         .and_then(|code| code.trim_end_matches('.').parse::<i32>().ok());
+    // Every end measured of a command that was not canceled gives its exit code, so one without a
+    // code we can read is worded another way, wherever in it the wording differs.
+    if exit_code.is_none() && task.command && !end.canceled {
+        note_unknown(
+            "antigravity",
+            UnknownAt::RecordType,
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+            None,
+            None,
+        );
+    }
     let status = match exit_code {
         _ if end.canceled => ToolStatus::Cancelled,
         Some(0) => ToolStatus::Completed,

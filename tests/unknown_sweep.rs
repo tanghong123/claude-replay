@@ -1167,6 +1167,15 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
             "Task id \"TASK\" finished with result:\nIt ended.".to_string(),
             "SYSTEM_MESSAGE of a background command's end in another shape",
         ),
+        // The time and the output's own line as measured, and no exit code to be read above it.
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand was killed by signal 9.\n\nCommand output:\nhalf".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand exited with code 4294967295.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
     ] {
         let rows = swept(&odd);
         assert_eq!(rows.len(), 1, "{odd}: {rows:?}");
