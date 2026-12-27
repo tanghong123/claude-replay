@@ -431,7 +431,7 @@ fn main() -> Result<()> {
     );
     // #s386: the decoded tail of each compressed Codex rollout this monitor reads is kept under its
     // root (the root's only writer, as above), so a start does not decode them all again to read
-    // their ends.
+    // their ends. Named here, before anything reads one; checked once the page is up, below.
     claude_replay_core::source::keep_tails_in(Some(root.join("decoded-tails")));
     let idx = Arc::new(index::Index::new(root.clone(), state, only));
 
@@ -532,6 +532,12 @@ fn main() -> Result<()> {
     #[cfg(not(feature = "codex-native"))]
     let ownership = serde_json::json!({"port":bound});
     root_claim::publish(&root, Holder::Monitor, ownership);
+    // #s1319: the check of the kept tails opens every one of them, which with thousands of them and
+    // a busy disk kept the page away for 11 minutes. Without it this run only keeps more than it
+    // needs, so a thread that can't be started is left to the next start.
+    let _ = std::thread::Builder::new()
+        .name("kept-tails".into())
+        .spawn(claude_replay_core::source::check_kept_tails);
     let base = format!("http://127.0.0.1:{bound}/");
     // The token is printed only to a terminal (#s204): run as a LaunchAgent both streams are a
     // log file, which kept it at every restart. The browser is still opened with it.

@@ -624,16 +624,25 @@ fn tails_dir() -> &'static Mutex<Option<PathBuf>> {
 }
 
 /// Names the directory where this process keeps compressed transcripts' tails across restarts
-/// (`None`, the default: in memory only), and sweeps it: a record whose transcript is gone in
-/// both forms goes, and then the oldest while the rest come to more than 1 GiB. The
-/// monitor names one under its cache root, since it reads the tail of every session it lists on
-/// every start; nothing else needs to.
+/// (`None`, the default: in memory only). The monitor names one under its cache root, since it
+/// reads the tail of every session it lists on every start; nothing else needs to. What the
+/// directory no longer needs goes by [`check_kept_tails`].
 pub fn keep_tails_in(dir: Option<PathBuf>) {
-    if let Some(dir) = &dir {
-        sweep_tails(dir);
-    }
     if let Ok(mut named) = tails_dir().lock() {
         *named = dir;
+    }
+}
+
+/// Clears the named directory of what is of no more use: a record whose transcript is gone in
+/// both forms, and then the oldest while the rest come to more than 1 GiB. It opens every record,
+/// which took 11 minutes for 5,993 of them beside a busy disk, before the monitor had opened its
+/// port (#s1319): so it is run on a thread of its own, once the directory is named. This process
+/// reads and writes records meanwhile, and one it read or wrote since the check saw it stays.
+pub fn check_kept_tails() {
+    // The lock is every reader's too, so it isn't held over the check.
+    let dir = tails_dir().lock().ok().and_then(|d| d.clone());
+    if let Some(dir) = dir {
+        trim_tails(sweep_tails(&dir), TAILS_ON_DISK);
     }
 }
 
@@ -733,6 +742,24 @@ struct TailHead {
 
 const TAIL_RECORD_V: u8 = 1;
 
+/// Held while a record changes hands: as one is put in place, as a read one is dated, and as the
+/// check removes one it has looked at again. Never over a read or a write of a record's bytes.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn changing() -> std::sync::MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a temporary's name holds of the process that writes it: its pid, and when it first wrote
+/// one, since in a container each run may have the same pid.
+fn temp_mark() -> &'static str {
+    static MARK: OnceLock<String> = OnceLock::new();
+    MARK.get_or_init(|| {
+        let now = mtime_nanos(Some(SystemTime::now())).unwrap_or_default();
+        format!(".{}-{now}-", std::process::id())
+    })
+}
+
 fn write_tail_record(dir: &Path, tail: &Tail) -> io::Result<()> {
     let Some(mtime_ns) = mtime_nanos(tail.key.mtime) else {
         return Ok(());
@@ -760,12 +787,12 @@ fn write_tail_record(dir: &Path, tail: &Tail) -> io::Result<()> {
     let target = record_path(dir, &tail.key.path);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let temp = dir.join(format!(
-        ".{}.{}-{}.tmp",
+        ".{}{}{}.tmp",
         target
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("tail"),
-        std::process::id(),
+        temp_mark(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let mut opts = std::fs::OpenOptions::new();
@@ -777,6 +804,7 @@ fn write_tail_record(dir: &Path, tail: &Tail) -> io::Result<()> {
         let _ = std::fs::remove_file(&temp);
         return written;
     }
+    let _changing = changing();
     std::fs::rename(&temp, &target).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })
@@ -803,7 +831,8 @@ fn read_tail_record(dir: &Path, key: &Key) -> Option<Tail> {
         head_len + (head.len - head.start) as usize,
     )?;
     let bytes = both.split_off(head_len);
-    // Read now: the sweep keeps the records in use, oldest-read going first.
+    // Read now: the check keeps the records in use, oldest-read going first.
+    let _changing = changing();
     let _ = File::options()
         .write(true)
         .open(&record)
@@ -833,51 +862,90 @@ fn unpack(packed: &[u8], raw_len: usize) -> Option<Vec<u8>> {
     })
 }
 
-/// The directory's records whose transcript is gone in both forms go, then the oldest while the
-/// rest are over [`TAILS_ON_DISK`]; a leftover temporary goes too. Each record's first line only
-/// is read.
-fn sweep_tails(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+/// A record as the check saw it.
+struct SeenTail {
+    path: PathBuf,
+    meta: std::fs::Metadata,
+}
+
+impl SeenTail {
+    /// Removes it, unless it was read or written since: then it is in use.
+    fn remove(&self) -> bool {
+        let same = |now: &std::fs::Metadata| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if now.ino() != self.meta.ino() {
+                    return false;
+                }
+            }
+            now.len() == self.meta.len() && now.modified().ok() == self.meta.modified().ok()
+        };
+        let _changing = changing();
+        std::fs::metadata(&self.path).is_ok_and(|now| same(&now))
+            && std::fs::remove_file(&self.path).is_ok()
+    }
+}
+
+/// Removes the directory's records whose transcript is gone in both forms and those that are no
+/// record, and a temporary another process left; returns the rest. Each record's first line only
+/// is read, and one that can't be read now stays, for the next start's check.
+fn sweep_tails(dir: &Path) -> Vec<SeenTail> {
     let mut kept = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return kept;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name.ends_with(".tmp") {
-            let _ = std::fs::remove_file(&path);
+            // This process's own may be one it is writing.
+            if !name.contains(temp_mark()) {
+                let _ = std::fs::remove_file(&path);
+            }
             continue;
         }
         if !name.ends_with(".tail") {
             continue;
         }
         let mut first = Vec::new();
-        let head = File::open(&path).ok().and_then(|f| {
-            let n = f.take(64 * 1024).read_to_end(&mut first).ok()?;
-            let line = first[..n].iter().position(|&b| b == b'\n')?;
-            serde_json::from_slice::<TailHead>(&first[..line]).ok()
+        let read = File::open(&path).and_then(|f| {
+            let meta = f.metadata()?;
+            BufReader::new(f.take(64 * 1024)).read_until(b'\n', &mut first)?;
+            Ok(meta)
         });
-        match head {
-            Some(head) if resolve(&head.path).is_some() => {
-                if let Ok(meta) = entry.metadata() {
-                    kept.push((meta.modified().ok(), meta.len(), path));
-                }
-            }
-            _ => {
-                let _ = std::fs::remove_file(&path);
-            }
+        let Ok(meta) = read else {
+            continue;
+        };
+        let head = first
+            .iter()
+            .position(|&b| b == b'\n')
+            .and_then(|line| serde_json::from_slice::<TailHead>(&first[..line]).ok());
+        let seen = SeenTail { path, meta };
+        if head.is_some_and(|head| resolve(&head.path).is_some()) {
+            kept.push(seen);
+        } else {
+            seen.remove();
         }
     }
-    kept.sort_by_key(|k| k.0);
-    let mut total: u64 = kept.iter().map(|k| k.1).sum();
-    for (_, size, path) in kept {
-        if total <= TAILS_ON_DISK {
+    kept
+}
+
+/// Removes the oldest of these records while they come to more than `cap` bytes. One read or
+/// written since it was seen stays, so a run may end over the cap. Between two removals a reader
+/// gets its turn: taken again at once, the lock kept one waiting for hundreds of them.
+fn trim_tails(mut kept: Vec<SeenTail>, cap: u64) {
+    kept.sort_by_key(|k| k.meta.modified().ok());
+    let mut total: u64 = kept.iter().map(|k| k.meta.len()).sum();
+    for record in kept {
+        if total <= cap {
             break;
         }
-        if std::fs::remove_file(&path).is_ok() {
-            total -= size;
+        if record.remove() {
+            total -= record.meta.len();
         }
+        std::thread::sleep(std::time::Duration::from_micros(100));
     }
 }
 
@@ -1328,11 +1396,196 @@ pub(crate) mod tests {
         assert_eq!(last, b"{\"n\":-1}\n");
         assert_eq!(decodes() - at, 1, "a new version decodes, once");
 
-        // Gone in both forms: its record is swept as the directory is named again.
+        // Gone in both forms: the check removes its record.
         std::fs::remove_file(&z).unwrap();
-        keep_tails_in(Some(store.clone()));
+        assert!(record_path(&store, &z).is_file(), "there until then");
+        check_kept_tails();
         assert!(!record_path(&store, &z).exists(), "swept");
         keep_tails_in(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The check runs beside the readers (#s1319): held on one record for as long as this case
+    /// likes, it keeps no reader waiting, and the records not yet checked are served as they are,
+    /// with no decode. Let go, it goes on to the end.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_tail_is_served_while_the_check_runs() {
+        let _one = serial();
+        let dir = scratch("tails-check");
+        let store = dir.join("tails");
+        struct Unname;
+        impl Drop for Unname {
+            fn drop(&mut self) {
+                keep_tails_in(None);
+            }
+        }
+        let _unname = Unname;
+        keep_tails_in(Some(store.clone()));
+        let z = dir.join("kept.jsonl.zst");
+        std::fs::write(&z, compress(JSONL.as_bytes())).unwrap();
+        let gone = dir.join("gone.jsonl.zst");
+        std::fs::write(&gone, compress(JSONL.as_bytes())).unwrap();
+        assert_eq!(len(&z).unwrap(), len(&gone).unwrap());
+        std::fs::remove_file(&gone).unwrap();
+        assert!(record_path(&store, &z).is_file() && record_path(&store, &gone).is_file());
+        // A record that never ends: what opens it waits, for a writer and then for its end.
+        let held = store.join("held.tail");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&held)
+            .status()
+            .unwrap()
+            .success());
+        let check = std::thread::spawn(check_kept_tails);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        forget_in_memory(); // a restart
+        let at = decodes();
+        let mut last = Vec::new();
+        let mut src = open(&z).unwrap();
+        src.seek(SeekFrom::End(-10)).unwrap();
+        src.read_to_end(&mut last).unwrap();
+        assert_eq!(last, &JSONL.as_bytes()[JSONL.len() - 10..]);
+        assert_eq!(decodes() - at, 0, "from its record");
+        assert!(!check.is_finished(), "the check was still held");
+
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !check.is_finished() {
+            assert!(std::time::Instant::now() < end, "the check never ended");
+            // Opened for both, a fifo keeps nobody waiting; closed again, its reader is at the end.
+            // The check removes it then, being no record: so it may be gone by the next time.
+            drop(File::options().read(true).write(true).open(&held));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        check.join().unwrap();
+        assert!(record_path(&store, &z).is_file(), "its transcript is there");
+        assert!(
+            !record_path(&store, &gone).exists(),
+            "its transcript is gone"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What this process does with the records while the check looks at them (#s1319): a temporary
+    /// it is writing stays, and another process's goes; a record read since the check saw it is
+    /// not the oldest any more; and one written anew is not the one the check judged.
+    #[test]
+    fn the_check_leaves_a_record_in_use() {
+        let _one = serial();
+        let dir = scratch("tails-in-use");
+        let store = dir.join("tails");
+        std::fs::create_dir_all(&store).unwrap();
+        let tail = |name: &str, version: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, "-").unwrap();
+            let mtime = Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1));
+            Tail {
+                key: Key {
+                    path,
+                    len: version,
+                    mtime,
+                },
+                len: 4,
+                head: b"text".to_vec(),
+                start: 0,
+                bytes: b"text".to_vec(),
+            }
+        };
+        let dated = |record: &Path, secs: u64| {
+            let when = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            let file = File::options().write(true).open(record).unwrap();
+            file.set_modified(when).unwrap();
+        };
+        let tails: Vec<Tail> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| tail(&format!("{n}.jsonl.zst"), 9))
+            .collect();
+        let records: Vec<PathBuf> = tails
+            .iter()
+            .map(|t| record_path(&store, &t.key.path))
+            .collect();
+        for (i, t) in tails.iter().enumerate() {
+            write_tail_record(&store, t).unwrap();
+            dated(&records[i], 100 + i as u64); // a the oldest
+        }
+        let mine = store.join(format!(".0.tail{}7.tmp", temp_mark()));
+        let theirs = store.join(".0.tail.1-7.tmp");
+        std::fs::write(&mine, "half").unwrap();
+        std::fs::write(&theirs, "half").unwrap();
+
+        let seen = sweep_tails(&store);
+        assert!(mine.exists(), "being written");
+        assert!(!theirs.exists(), "left behind");
+        assert_eq!(seen.len(), 4);
+        // a is read and b is written anew before the check comes to remove the oldest.
+        assert!(read_tail_record(&store, &tails[0].key).is_some());
+        write_tail_record(&store, &tail("b.jsonl.zst", 8)).unwrap();
+        dated(&records[1], 101);
+        let size = seen[3].meta.len();
+        trim_tails(seen, 3 * size);
+        let left: Vec<bool> = records.iter().map(|r| r.exists()).collect();
+        assert_eq!(left, [true, true, false, true], "the oldest nobody used");
+
+        // Nobody using them, the oldest go until the rest fit.
+        for (i, r) in records.iter().enumerate().filter(|(i, _)| *i != 2) {
+            dated(r, 100 + i as u64);
+        }
+        trim_tails(sweep_tails(&store), size);
+        let left: Vec<bool> = records.iter().map(|r| r.exists()).collect();
+        assert_eq!(left, [false, false, false, true]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The check as the monitor runs it: over 1 GiB the oldest goes, and a record that can't be
+    /// read just then is left as it is. The records are sparse, so they take no room.
+    #[cfg(unix)]
+    #[test]
+    fn the_check_trims_to_the_cap_and_leaves_what_it_cannot_read() {
+        let _one = serial();
+        let dir = scratch("tails-cap");
+        let store = dir.join("tails");
+        std::fs::create_dir_all(&store).unwrap();
+        struct Unname;
+        impl Drop for Unname {
+            fn drop(&mut self) {
+                keep_tails_in(None);
+            }
+        }
+        let _unname = Unname;
+        let records: Vec<PathBuf> = ["old", "new"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let path = dir.join(format!("{name}.jsonl.zst"));
+                std::fs::write(&path, "-").unwrap();
+                let head = TailHead {
+                    v: TAIL_RECORD_V,
+                    path,
+                    compressed_len: 1,
+                    mtime_ns: "1".into(),
+                    len: 0,
+                    head_len: 0,
+                    start: 0,
+                };
+                let record = store.join(format!("{name}.tail"));
+                let line = serde_json::to_string(&head).unwrap();
+                std::fs::write(&record, format!("{line}\n")).unwrap();
+                let file = File::options().write(true).open(&record).unwrap();
+                file.set_len(TAILS_ON_DISK / 2 + 1).unwrap();
+                let when = std::time::Duration::from_secs(100 + i as u64);
+                file.set_modified(SystemTime::UNIX_EPOCH + when).unwrap();
+                record
+            })
+            .collect();
+        // It opens, and no byte of it can be read.
+        let unread = store.join("unread.tail");
+        std::os::unix::fs::symlink(&dir, &unread).unwrap();
+
+        keep_tails_in(Some(store.clone()));
+        check_kept_tails();
+        let left: Vec<bool> = records.iter().map(|r| r.exists()).collect();
+        assert_eq!(left, [false, true], "the two come to more than the cap");
+        assert!(unread.symlink_metadata().is_ok(), "it can't be read now");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
