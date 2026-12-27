@@ -17661,6 +17661,7 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
     let url = url.as_str().unwrap_or_default().to_string();
     // The second round writes a turn more, so the last one's is the fourth.
     for (n, reader) in [(1, "presses"), (2, "moves"), (4, "leaves the link")] {
+        let at_second = 30 + 2 * n;
         // Left at the tail, so there is no place of the reader's to reopen at.
         jump_to_end(tab, surface);
         await_tail(tab, surface, "the tail before leaving");
@@ -17674,9 +17675,17 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
         await_tail(tab, surface, "a link to nothing yet to open at the tail");
         settle();
         let at_js = format!(
-            "(function(){{ var s = document.querySelector('.transcript'), t = s.querySelector('[data-record-id=\"{late}\"]'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top - s.getBoundingClientRect().top) : null, view: s.clientHeight, y: Math.round(s.scrollTop), height: s.scrollHeight }}; }})()"
+            "(function(){{ var s = document.querySelector('.transcript'), t = s.querySelector('[data-record-id=\"{late}\"]'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top - s.getBoundingClientRect().top) : null, view: s.clientHeight, y: Math.round(s.scrollTop), height: s.scrollHeight, hash: location.hash }}; }})()"
         );
-        if reader != "presses" {
+        if reader == "leaves the link" {
+            // Left before they scroll: a page that kept the wait takes that scroll for its end.
+            eval(tab, "location.hash = ''; true");
+            settle();
+        }
+        if reader == "leaves the link" {
+            // So far that the late turn is not drawn: to one that is, the browser goes by itself, by its id.
+            scroll_by(tab, surface, -6000);
+        } else if reader == "moves" {
             scroll_by(tab, surface, -350);
         } else {
             // A press on the text moves nothing, and the link still waits.
@@ -17685,13 +17694,10 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
                 "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + 6, y: r.top + r.height / 2 }; })()",
             );
             tab.click_point(headless_chrome::browser::tab::point::Point {
-                x: num(&at, "x"),
-                y: num(&at, "y"),
+                x: at["x"].as_f64().unwrap(),
+                y: at["y"].as_f64().unwrap(),
             })
             .unwrap();
-        }
-        if reader == "leaves the link" {
-            eval(tab, "location.hash = ''; true");
         }
         settle();
         let before = harness::probe(tab, &at_js);
@@ -17701,22 +17707,36 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
         );
         harness::append(
             &fx.path,
-            &(harness::user(&format!("late question {n}"), 30)
-                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), 31)),
+            &(harness::user(&format!("late question {n}"), at_second)
+                + &harness::assistant(
+                    &"A line of the late answer.\\n\\n".repeat(60),
+                    at_second + 1,
+                )),
         );
         until(
             tab,
             &format!(
-                "(function(){{ return {at_js}.height > {} + 600; }})()",
-                before["height"]
+                "(function(){{ return {at_js}.height > {} + {}; }})()",
+                before["height"],
+                // Far below the view a turn has only the height the page expects of it.
+                if reader == "leaves the link" {
+                    100
+                } else {
+                    600
+                }
             ),
-            "the late turn to come",
+            &format!("the late turn to come, for a reader who {reader}"),
             Duration::from_secs(20),
             &at_js,
         );
         if reader == "leaves the link" {
             // Opened again it is a new link: what the reader did while it first waited doesn't end it.
             settle();
+            let far = harness::probe(tab, &at_js);
+            assert!(
+                far["top"].is_null(),
+                "the premise: the late turn is not drawn, so only the page can go there: {far}"
+            );
             eval(tab, &format!("location.hash = '#{late}'; true"));
         }
         if reader == "moves" {
@@ -17730,13 +17750,17 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
             // The link is let go of for good, not for that one look: the next turn doesn't bring it back.
             harness::append(
                 &fx.path,
-                &(harness::user("a turn after the late one", 32)
-                    + &harness::assistant(&"A line of the next answer.\\n\\n".repeat(60), 33)),
+                &(harness::user("a turn after the late one", at_second + 2)
+                    + &harness::assistant(
+                        &"A line of the next answer.\\n\\n".repeat(60),
+                        at_second + 3,
+                    )),
             );
+            // It comes far below the view, where a turn has only the height the page expects of it.
             until(
                 tab,
                 &format!(
-                    "(function(){{ return {at_js}.height > {} + 600; }})()",
+                    "(function(){{ return {at_js}.height > {} + 100; }})()",
                     after["height"]
                 ),
                 "the turn after the late one to come",
@@ -17754,7 +17778,7 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
             until(
                 tab,
                 &format!("(function(){{ var x = {at_js}; return x.top != null && x.top >= 0 && x.top < x.view / 2; }})()"),
-                "the link to land once its turn is written",
+                &format!("the link to land once its turn is written, for a reader who {reader}"),
                 Duration::from_secs(20),
                 &at_js,
             );

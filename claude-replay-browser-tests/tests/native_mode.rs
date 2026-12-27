@@ -1294,7 +1294,8 @@ fn cards_held(
         ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:`write_stdin --session-id 4 '${twelve}'`}]];
       try {
         for (const [method,says,starts,asks] of kinds) {
-          controller.state.pending=[{id:9,requestToken:'upright'+says,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
+          // A token of its own for each: a card with the token of the one before it is not drawn again.
+          controller.state.pending=[{id:9,requestToken:'upright'+cards.length,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
           controller.paintPending();
           const title=TITLE, box=requests.querySelector('.ws-allows,pre'), panel=requests.closest('.shared-runtime').getBoundingClientRect(), p=box.getBoundingClientRect();
           const low=innerHeight<600 ? 0.6 : 0.9, at=document.createTreeWalker(box,NodeFilter.SHOW_TEXT).nextNode(), range=document.createRange(); range.setStart(at,0); range.setEnd(at,starts.length);
