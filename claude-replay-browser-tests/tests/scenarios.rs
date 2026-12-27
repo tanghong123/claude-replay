@@ -17643,6 +17643,81 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
     }
 }
 
+/// #s1317, the app shell's half of the case above: a session opened at a link to a turn it hasn't
+/// written yet. The turn comes while the page is open: a reader who touched nothing is taken to it, and
+/// one who scrolled up from the end meanwhile is left where they are. The app shell let go of a link
+/// only once an index named its record, so this one took the reader away. The late turn is taller than
+/// the view: a page that only follows the end shows its foot and never its head.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let fx = view_state_fixture("scenario-deeplink-late-app");
+    let page = open(surface, &fx, 4132);
+    let tab = &page.tab;
+    let url = eval(tab, "location.href.split('#')[0]");
+    let url = url.as_str().unwrap_or_default().to_string();
+    for (n, moved) in [(1, false), (2, true)] {
+        // Left at the tail, so there is no place of the reader's to reopen at.
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the tail before leaving");
+        settle();
+        // A turn's record id is t and its number, and these are the turns after the fixture's.
+        let late = format!("t{}", fx.turns + n);
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(&format!("{url}#{late}")).unwrap();
+        tab.wait_until_navigated().unwrap();
+        await_tail(tab, surface, "a link to nothing yet to open at the tail");
+        settle();
+        let at_js = format!(
+            "(function(){{ var s = document.querySelector('.transcript'), t = s.querySelector('[data-record-id=\"{late}\"]'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top - s.getBoundingClientRect().top) : null, view: s.clientHeight, y: Math.round(s.scrollTop), height: s.scrollHeight }}; }})()"
+        );
+        if moved {
+            scroll_by(tab, surface, -350);
+            settle();
+        }
+        let before = harness::probe(tab, &at_js);
+        assert!(
+            before["top"].is_null(),
+            "the premise: the linked turn is not written yet: {before}"
+        );
+        harness::append(
+            &fx.path,
+            &(harness::user(&format!("late question {n}"), 30)
+                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), 31)),
+        );
+        until(
+            tab,
+            &format!(
+                "(function(){{ return {at_js}.height > {} + 600; }})()",
+                before["height"]
+            ),
+            "the late turn to come",
+            Duration::from_secs(20),
+            &at_js,
+        );
+        if moved {
+            settle();
+            settle();
+            let after = harness::probe(tab, &at_js);
+            assert!(
+                (num(&after, "y") - num(&before, "y")).abs() <= 2,
+                "a reader who moved before the linked turn came is left where they were: {before} then {after}"
+            );
+        } else {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.top != null && x.top >= 0 && x.top < x.view / 2; }})()"),
+                "the link to land once its turn is written",
+                Duration::from_secs(20),
+                &at_js,
+            );
+        }
+    }
+}
+
 // ── scenario: a record under the bar over the view's top (#s986) ─────────────────────────────
 
 /// How far down from the view's top a bar laid over it covers, as page script, read from the page's

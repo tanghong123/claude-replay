@@ -20,7 +20,9 @@ is still in it, so naming the held record's new turn would serve neither the lan
 position rule, which then decides.
 
 **A link is followed when its record arrives** (#s1305): both pages look for it again at each apply, the app shell in
-`landOnHash`, the classic page in `landOnLink`, until it is here or the reader has moved. The classic page looked once,
+`landOnHash`, the classic page in `landOnLink`, until it is here or the reader has moved. The app shell let go of a link
+only once an index named its record, so one to a turn not written yet took a reader who had moved on (#s1317). The
+classic page looked once,
 150ms after it ran, and records that took longer left the reader at the top with the link lost. An exported bundle on a
 plain file server reads its records with a fetch of its own, which looks for the link too.
 **A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the

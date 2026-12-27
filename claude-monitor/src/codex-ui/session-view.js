@@ -1661,21 +1661,25 @@ function landOnHash() {
   // brought to the top and flashed.
   const chain = [];
   const index = recordState.records.findIndex(record => recordChain(record, id, chain));
-  // #s277: a link into a turn still on its way reads that turn first, and lands once it is here —
-  // unless the reader has moved since it was opened: then it stops waiting, as a held tap does.
+  // #s277: a link whose record is still on its way waits for it, and lands once it is here, unless the
+  // reader has moved since it was opened: then it stops waiting, as a held tap does. `record` is null
+  // while no index names it: the session hasn't written it yet, or the head's index is still coming.
+  // Such a link had no wait, so its record took a reader who had moved on (#s1317).
+  const waits = record => {
+    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record };
+    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
+    hashWait.record = record;
+    return true;
+  };
   if (index < 0) {
     const owed = owedRecordFor(id);
-    if (owed < 0) return false;
-    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record: owed };
-    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
-    recordStore.want(owed, owed + 1, 0);
+    if (waits(owed < 0 ? null : owed) && owed >= 0) recordStore.want(owed, owed + 1, 0);
     return false;
   }
   for (const rid of chain) recordState.folds.set(rid, false);
   if (!jumpToRecord(index, "hash")) {
     // Here, but its unit still owes records (#s277): the same wait, which a reader who moves ends.
-    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record: index };
-    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
+    if (!waits(index)) return false;
     const unit = recordState.units[unitAt(index)];
     if (unit?.owed > 0) recordStore.want(unit.from, unit.to + 1, 0);
     return false;
