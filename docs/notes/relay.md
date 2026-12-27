@@ -143,6 +143,7 @@ The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the
 `a_relay_that_ends_after_its_repeat_lets_the_delivered_stand`,
 `a_relay_that_meets_a_killed_ones_record_as_it_types_is_a_repeat`; and beside the code,
 `a_repeat_looks_only_for_an_open_record_and_holds_no_lock_as_it_does`,
+`a_repeat_finds_its_record_whenever_a_trim_ran`,
 `a_relays_last_record_lets_a_delivered_one_stand`,
 `a_message_is_looked_for_in_the_look_back_and_since_the_typing` and
 `a_transcript_line_records_a_relays_message_only_as_a_prompt`.

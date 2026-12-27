@@ -153,7 +153,13 @@ keep_failed() {
 }
 stop() {
   trap '' INT TERM HUP
-  local pids
+  local pid pids
+  # In shares, the legs first and nothing else (#s1329). The list takes seconds on a busy box, and a
+  # leg whose binary ended meanwhile would start the next one, which the list would lack. A leg told
+  # to stop starts nothing more, and ends once the cargo it waits for has.
+  if [ "$shares" -gt 0 ]; then
+    for pid in $(pgrep -P $$ 2>/dev/null); do pkill -TERM -P "$pid" 2>/dev/null; done
+  fi
   pids=$(below $$)
   # shellcheck disable=SC2086 # one word per pid
   [ -z "$pids" ] || kill -TERM $pids 2>/dev/null

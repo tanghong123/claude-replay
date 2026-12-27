@@ -1,9 +1,10 @@
 //! #s1046: `scripts/browser-suite.sh` fails a run whose filters match no case in any binary, and
 //! otherwise passes and fails as before. #s1320: a run in shares runs every share once, names each
-//! failing case and fails when the shares were not handed the whole suite between them. The script
+//! failing case and fails when the shares were not handed the whole suite between them. #s1329: a
+//! stopped run leaves nothing running, though a share's binary ends as it is stopped. The script
 //! runs as written from a scratch copy, with a stand-in `cargo` first on PATH that builds nothing
 //! and prints, for each test binary, the result line this test asks for, and a stand-in
-//! `scripts/browser-leg.sh`: no browser, no build.
+//! `scripts/browser-leg.sh` (the stopped run has the real one): no browser, no build.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -56,28 +57,28 @@ echo "running"
 echo "${!line_var:-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s}"
 exit "${!exit_var:-0}"
 "#;
-    // Written aside, then copied into place by a child: an exec racing this process's own write
-    // handle fails with ETXTBSY on Linux.
-    let tmp = dir.join("cargo.tmp");
-    std::fs::write(&tmp, stub).unwrap();
-    let st = Command::new("cp")
-        .arg(&tmp)
-        .arg(dir.join("bin/cargo"))
-        .status()
-        .unwrap();
-    assert!(st.success());
-    let st = Command::new("chmod")
-        .arg("+x")
-        .arg(dir.join("bin/cargo"))
-        .status()
-        .unwrap();
-    assert!(st.success());
+    stand_in(&dir, "cargo", stub);
     // The suite runs the leg with `bash`, so it needs no mode, and no copy by a child.
     std::fs::write(dir.join("repo/scripts/browser-leg.sh"), LEG).unwrap();
     dir
 }
 
-fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+/// `bin/<name>`, running `script`. Written aside, then copied into place by a child: an exec racing
+/// this process's own write handle fails with ETXTBSY on Linux.
+fn stand_in(dir: &Path, name: &str, script: &str) {
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, script).unwrap();
+    let file = dir.join("bin").join(name);
+    for (cmd, args) in [
+        ("cp", [tmp.as_path(), &file]),
+        ("chmod", [Path::new("+x"), &file]),
+    ] {
+        assert!(Command::new(cmd).args(args).status().unwrap().success());
+    }
+}
+
+/// The suite's script in `dir`, not started yet.
+fn suite(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
     let path = format!(
         "{}:{}",
         dir.join("bin").display(),
@@ -92,7 +93,13 @@ fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     for (k, v) in env {
         cmd.env(k, v);
     }
-    cmd.output().expect("bash scripts/browser-suite.sh")
+    cmd
+}
+
+fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    suite(dir, args, env)
+        .output()
+        .expect("bash scripts/browser-suite.sh")
 }
 
 fn text(o: &Output) -> String {
@@ -283,6 +290,111 @@ fn shares_take_a_count_from_one_and_no_binary_filter_or_jobs() {
         assert!(text(&o).contains("--shares"), "{args:?}: {}", text(&o));
     }
     assert!(legs(&dir).is_empty(), "a refused run started a leg");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #s1329: the list a stop makes takes seconds on a busy box, and a leg whose binary ended meanwhile
+/// started the next one, which was not on the list and ran on after the suite had stopped. Here the
+/// `pgrep` the list is made with is slow at the worst place: once it has found `alpha`'s cargo it lets
+/// that end, and answers only when the leg has ended too or begun `beta`.
+#[test]
+fn a_stopped_run_leaves_no_binary_that_began_while_it_was_being_stopped() {
+    let dir = rig("stopped");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/browser-leg.sh"),
+        dir.join("repo/scripts/browser-leg.sh"),
+    )
+    .unwrap();
+    let tests = dir.join("repo/claude-replay-browser-tests/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    for bin in ["alpha", "beta"] {
+        std::fs::write(tests.join(format!("{bin}.rs")), "").unwrap();
+    }
+    // A binary's run writes its pid and stays for half a minute; alpha's ends when it is let.
+    stand_in(
+        &dir,
+        "cargo",
+        r#"#!/bin/bash
+bin=--lib; prev=""; list=false
+for a in "$@"; do
+  case "$a" in build | --no-run) exit 0 ;; --list) list=true ;; esac
+  [ "$prev" = --test ] && bin="$a"
+  prev="$a"
+done
+if "$list"; then
+  if [ "$bin" = --lib ]; then echo "0 tests, 0 benchmarks"; else printf 'a_case: test\n\n1 test, 0 benchmarks\n'; fi
+  exit 0
+fi
+echo "$$" > "$RIG/pid.new"; mv "$RIG/pid.new" "$RIG/$bin.pid"
+for ((i = 0; i < 300; i++)); do
+  if [ "$bin" = alpha ] && [ -e "$RIG/alpha-may-end" ]; then break; fi
+  sleep 0.1
+done
+echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+"#,
+    );
+    let pgrep = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("pgrep"))
+        .find(|p| p.is_file())
+        .expect("pgrep, which the script lists its processes with");
+    let slow = r#"#!/bin/bash
+found=$(PGREP "$@")
+status=$?
+if [ ! -e "$RIG/alpha-may-end" ] && grep -qx "$(cat "$RIG/alpha.pid")" <<< "$found"; then
+  : > "$RIG/alpha-may-end"
+  for ((i = 0; i < 200; i++)); do
+    # Called as `pgrep -P <the leg>`.
+    if [ -e "$RIG/beta.pid" ] || ! kill -0 "$2" 2> /dev/null; then break; fi
+    sleep 0.1
+  done
+fi
+[ -z "$found" ] || echo "$found"
+exit "$status"
+"#;
+    stand_in(
+        &dir,
+        "pgrep",
+        &slow.replace("PGREP", pgrep.to_str().unwrap()),
+    );
+
+    let mut run = suite(&dir, &["--shares", "1"], &[("RIG", dir.to_str().unwrap())])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let begun = std::time::Instant::now();
+    while !dir.join("alpha.pid").exists() {
+        let ended = run.try_wait().unwrap();
+        assert!(
+            ended.is_none() && begun.elapsed().as_secs() < 60,
+            "alpha never ran: {ended:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let kill = |signal: &str, pid: &str| {
+        let kill = Command::new("kill").args([signal, pid]).output().unwrap();
+        kill.status.success()
+    };
+    assert!(kill("-TERM", &run.id().to_string()));
+    let o = run.wait_with_output().unwrap();
+    let t = text(&o);
+    let left: Vec<&str> = ["alpha", "beta"]
+        .into_iter()
+        .filter(|bin| {
+            let pid = std::fs::read_to_string(dir.join(format!("{bin}.pid")));
+            pid.is_ok_and(|pid| kill("-KILL", pid.trim()))
+        })
+        .collect();
+    assert!(
+        left.is_empty(),
+        "still running after the stop: {left:?}\n{t}"
+    );
+    assert_eq!(o.status.code(), Some(143), "{t}");
+    assert!(t.contains("browser-suite: stopped"), "{t}");
+    assert!(
+        dir.join("alpha-may-end").exists(),
+        "the list never found alpha's cargo: {t}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
