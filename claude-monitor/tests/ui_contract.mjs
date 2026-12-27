@@ -2198,7 +2198,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #300 (the owner): collapsed, the glyph opens the sidebar's own sheet in a flyout beside the rail
   // rather than expanding the sidebar — pointed at, or clicked to pin it.
   assert.match(listSource, /filterMini\.onclick = \(\) => \{ [^\n]*openRailFlyout\("filter", filterMini, true\)/, "…and a click opens the sheet in the rail's flyout");
-  assert.match(listSource, /filterMini\.addEventListener\("pointerenter", \(\) => railFlyoutHover\("filter", filterMini\)\)/, "…as pointing at it does");
+  assert.match(listSource, /filterMini\.addEventListener\("pointerenter", \(\) => \{ railAt = "filter"; railFlyoutHover\("filter", filterMini\); \}\)/, "…as pointing at it does, which also says where the pointer is (#s1321)");
   assert.match(listSource, /railFlyout\.appendChild\(filterSheet\)/, "…hosting THE sheet, not a copy");
   console.log("#202 bucket cases passed");
 }

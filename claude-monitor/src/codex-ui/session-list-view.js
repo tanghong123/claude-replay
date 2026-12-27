@@ -1202,7 +1202,7 @@ railMarks.addEventListener("pointerover", event => {
 });
 railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); }, true);
 railMarks.addEventListener("pointerleave", railFlyoutLeave, true);
-filterMini.addEventListener("pointerenter", () => { railAt = "filter"; railFlyoutHover(railAt, filterMini); });
+filterMini.addEventListener("pointerenter", () => { railAt = "filter"; railFlyoutHover("filter", filterMini); });
 filterMini.addEventListener("pointerleave", railFlyoutLeave);
 railFlyout.addEventListener("pointerenter", () => clearTimeout(railCloseTimer));
 railFlyout.addEventListener("pointerleave", railFlyoutLeave);
