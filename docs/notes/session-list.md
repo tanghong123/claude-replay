@@ -341,7 +341,13 @@ are read, #s1269), whether or not a call is open (#s1300): with a sub-agent at w
 transcript was still for 13 and 19 minutes. An
 open question is still read after an hour, where any other session with no process is not read at all. What
 it can't tell: a command that runs for more than ten minutes and writes nothing reads as quiet until its
-result comes. The app keeps a table of its running turns in a database of its own; it is not read (#s1281).
+result comes. Nor does it know every stop: only Qoder's adapter reads the person's (`turn_stopped`). So a
+Claude Code session the person stopped, beside a left-over process that doesn't say which session it runs,
+counts as unfinished. It says `thinking` for the first minute, `starting` until ten have passed, and then
+`quiet`, where `docs/backend-contract.md` says `exited` at once. While a sub-agent of it, or a command it left
+in the background, still writes, it goes on saying `starting` past those ten minutes (since #s1300). Reading
+Claude Code's stop as Qoder's is read would mend both: the two write the same words.
+The app keeps a table of its running turns in a database of its own; it is not read (#s1281).
 A Qoder call is read whatever form its id has (`calls_have_any_id`, `calls_of_another_form` in
 `liveness.rs`): the scan knew only Anthropic's `toolu_…`, and all but 44 of 17,370 calls in Qoder's store
 are `call_…` or `fc_…`, so no Qoder session, the CLI's included, had an open call, question or plan.
