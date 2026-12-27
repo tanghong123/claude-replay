@@ -37393,7 +37393,8 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 /// never drawn), with the run's target cut and in full, and with each set of badges a run can have: every badge ends
 /// before the arrows and holds its own words, or ends them in an ellipsis; none is over another, the title or the
 /// target; and none breaks between its words while the row has room for it whole, or while a cut target still has
-/// some to give. The badges, and the Thinking run's words, are put into a real run's heading.
+/// some to give. The target is drawn from two letters and an ellipsis on, or not at all (#s1332), which a sweep of the
+/// row's own width asks too. The badges, and the Thinking run's words, are put into a real run's heading.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
@@ -37431,6 +37432,18 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
             );
         }
         settle();
+        // What is wrong with how a run's target is drawn, "" for nothing.
+        eval(
+            tab,
+            "window.__cutTarget = function (target) { \
+               var g = document.createRange(), css = getComputedStyle(target), least = 1.8 * parseFloat(css.fontSize); g.selectNodeContents(target.firstElementChild); \
+               var b = target.getBoundingClientRect(), w = g.getBoundingClientRect(), drawn = b.width > 0 && w.top < b.bottom - 1, cut = w.width > b.width + 0.5; \
+               if (drawn && cut && b.width < least - 1) return 'a cut letter in ' + Math.round(b.width) + 'px'; \
+               if (drawn && cut && css.textOverflow !== 'ellipsis') return 'cut without an ellipsis'; \
+               if (!drawn && b.width > least + 1) return 'not drawn in ' + Math.round(b.width) + 'px'; \
+               if (w.width > b.width + 2 && !(target.scrollWidth - target.clientWidth > 1)) return 'cut, and a click would not know'; \
+               return ''; }; 1",
+        );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
             last = eval(tab, &format!("(function(){{ var r = {run}; if (!r) return 'missing'; if (!r.classList.contains('closed')) return 'open'; r.querySelector(':scope>.renderer-head').click(); return 'clicked'; }})()"));
@@ -37464,7 +37477,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; if (give > 1) return true; \
@@ -37490,6 +37503,29 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
             {
                 wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, or broken though it fits: {row}"));
             }
+            if row["letters"] != "" {
+                wrong.push(format!("{width}px: a run's target: {row}"));
+            }
+        }
+        let swept = harness::probe(tab, &format!("(function(){{ \
+               var r = {run}, box = r.querySelector(':scope>.renderer-head>.renderer-change'), target = r.querySelector(':scope>.renderer-head>.renderer-target'), \
+                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, wrong: [] }}; delete r.dataset.target; \
+               var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, counts = b('add', '+2') + b('del', '−2'); \
+               [b('failcount', '1 failed') + counts, b('failcount', '2 failed · 1 declined') + counts, b('failcount', '1 failed'), b('sandbox', 'outside the sandbox')].forEach(function (html, set) {{ box.innerHTML = html; \
+                 for (var w = 200; w <= 480; w++) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
+                   var said = window.__cutTarget(target), had = target.getBoundingClientRect().width; seen.read++; \
+                   if (had > 0.5 && had < 18) seen.narrow++; if (had > 24) seen.drawn++; \
+                   if (said && seen.wrong.length < 8) seen.wrong.push('set ' + set + ', a row of ' + w + 'px: ' + said); }} }}); \
+               box.innerHTML = was[0]; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
+        eprintln!("s1332 {width}px: {swept}");
+        let count = |k: &str| swept[k].as_i64().unwrap_or(0);
+        if count("read") != 1124 || count("narrow") == 0 || count("drawn") == 0 {
+            wrong.push(format!(
+                "{width}px: the sweep of the row's width met no narrow target, or no wide one: {swept}"
+            ));
+        }
+        if swept["wrong"] != serde_json::json!([]) {
+            wrong.push(format!("{width}px: a run's target: {}", swept["wrong"]));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -37529,9 +37565,27 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
     // `look(widths)` reads the head as it is, or with each tally at each of those widths of the transcript, given as the
     // column's less its margins (`null`: as laid out), and answers what is wrong, the counts, and one line per tally of
     // where the words take over.
+    // `__cutWords(head)`: the name of what a section holds and its count of events are each drawn from two letters and an
+    // ellipsis on, or not at all (#s1332). `__bareLook` asks it of the last section's head with no failure in it.
     eval(
         tab,
-        "window.__headLook = function (columns, margins) { \
+        "window.__cutWords = function (sum) { var bad = [], box = function (e) { return e.getBoundingClientRect(); }; \
+           [['name', 'preview'], ['events', 'count']].forEach(function (o) { \
+             var at = sum.querySelector(':scope>.process-surface-' + o[1]), it = at.firstElementChild || at, g = document.createRange(); g.selectNodeContents(it); \
+             var a = box(it), b = box(at), drawn = a.top < b.bottom - 1 ? Math.min(a.right, b.right) - a.left : 0, cut = g.getBoundingClientRect().width > drawn + 0.5; \
+             if (drawn > 0 && drawn < 18.5 && cut) bad.push('a cut letter of the ' + o[0] + ' in ' + Math.round(drawn) + 'px'); \
+             if (drawn > 0 && cut && getComputedStyle(it).textOverflow !== 'ellipsis') bad.push('the ' + o[0] + ' is cut without an ellipsis'); \
+             if (b.width >= 19.5 && drawn < 18.5) bad.push('no ' + o[0] + ' in ' + Math.round(b.width) + 'px'); }); return bad; }; \
+         window.__bareLook = function (columns, margins) { \
+           var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), sum = s.querySelector('.process-surface-summary'), \
+               inner = s.closest('.transcript-inner'), fail = sum.querySelector(':scope>.process-fail'), next = fail.nextSibling, was = inner.style.cssText, \
+               name = sum.querySelector(':scope>.process-surface-preview'), seen = { read: 0, wrong: 0, first: [], narrow: 0 }; \
+           fail.remove(); \
+           columns.forEach(function (column) { inner.style.cssText = 'width:' + (column - margins) + 'px;max-width:none'; \
+             var bad = window.__cutWords(sum), w = name.getBoundingClientRect().width; seen.read++; if (w > 0.5 && w < 18.5) seen.narrow++; \
+             if (bad.length) { seen.wrong++; if (seen.first.length < 6) seen.first.push(['no failure', 'column ' + column, bad.join(', ')].join(' | ')); } }); \
+           inner.style.cssText = was; sum.insertBefore(fail, next); return seen; }; \
+         window.__headLook = function (columns, margins) { \
            var s = [].slice.call(document.querySelectorAll('[data-process-surface]')).pop(), sum = s.querySelector('.process-surface-summary'), \
                at = function (c) { return sum.querySelector(':scope>.' + c); }, inner = s.closest('.transcript-inner'), \
                phone = document.getElementById('sessionView').classList.contains('pl-max-w-620'), \
@@ -37566,10 +37620,7 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                  if (box(label).width < 30) bad.push('no turn'); \
                  if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
                  if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
-                 [['name', at('process-surface-preview')], ['events', events]].forEach(function (o) { \
-                   var it = o[1].firstElementChild || o[1], a = box(it), b = box(o[1]), drawn = a.top < b.bottom - 1 ? Math.min(a.right, b.right) - a.left : 0; \
-                   if (drawn > 0 && drawn < 18.5 && text(it).width > drawn + 0.5) bad.push('a cut letter of the ' + o[0] + ' in ' + Math.round(drawn) + 'px'); \
-                   if (b.width >= 19.5 && drawn < 18.5) bad.push('no ' + o[0] + ' in ' + Math.round(b.width) + 'px'); }); \
+                 bad = bad.concat(window.__cutWords(sum)); \
                  var room = head.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.gridTemplateColumns) - box(label).width - 25 - 5 * parseFloat(css.columnGap); \
                  if (!phone && box(label).width > 100 && room >= pill + count + 0.5 && form[0] !== words) bad.push('the short form with room for the words'); \
                  seen.read++; \
@@ -37611,6 +37662,15 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
         "columns of 240 to 620px, upright",
         &harness::probe(tab, "window.__headLook([].concat.apply([], Array.from({ length: 191 }, function (_, i) { return 240 + 2 * i; })), 48)"),
         7640,
+    );
+    let bare = harness::probe(
+        tab,
+        "window.__bareLook(Array.from({ length: 401 }, function (_, i) { return 140 + i; }), 48)",
+    );
+    check("columns of 140 to 540px, no failure", &bare, 401);
+    assert!(
+        bare["narrow"].as_i64() > Some(0),
+        "no column left the name less than two letters: {bare}"
     );
     harness::phone(tab, 844, 390);
     settle();

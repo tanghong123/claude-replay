@@ -225,7 +225,8 @@ the count of events hidden. Where the head is wider than 337px, as on a larger p
 still has room in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
 a head of 250px or less says "Turn 04" without "Agent process". The name of what the section holds has what is left.
 It and the count of events are each drawn from two letters and an ellipsis on, or not at all (#s1332): with less room the
-words wrap below their one line, which is clipped. A new word for a failure (`tool-head.js`) means
+words wrap below their one line, which is clipped. A run's target beside its badges is drawn by the same rule, its line
+pushed below its box: there the box has to clip the text itself, as a click on the row asks it whether the text is cut. A new word for a failure (`tool-head.js`) means
 measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
