@@ -135,11 +135,27 @@ cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targe
 # and to nothing else: under box-run the group is box-run's, and its starter's, so `kill 0` would
 # end them and any suite beside this one. (A non-interactive shell's background jobs ignore SIGINT,
 # and the harness reaps a browser only once its owner is gone.) What failed cases left is kept.
-below() {
-  local kid
-  for kid in $(pgrep -P "$1" 2>/dev/null); do
-    echo "$kid"
-    below "$kid"
+#
+# Every process below the script goes on the list, each held (SIGSTOP) before its own children are
+# looked for: one held starts nobody, so the list lacks none, however long it takes on a busy box.
+# Else a leg whose binary ended meanwhile starts the next one (#s1329), and a cargo that was still
+# starting its binary leaves it running (#s1333). It is whole once a look finds nobody new.
+below=()
+hold_below() {
+  local seen=" $$ " found pid new
+  while :; do
+    found=$(ps -Ao pid=,ppid= | awk -v seen="$seen" '
+      BEGIN { n = split(seen, s, " "); for (i = 1; i <= n; i++) is[s[i]] = 1 }
+      ($2 in is) && !($1 in is) { print $1 }')
+    new=false
+    for pid in $found; do
+      # The look's own processes are among them, and gone by now.
+      kill -STOP "$pid" 2>/dev/null || continue
+      seen+="$pid "
+      below+=("$pid")
+      new=true
+    done
+    "$new" || break
   done
 }
 keep_failed() {
@@ -153,16 +169,12 @@ keep_failed() {
 }
 stop() {
   trap '' INT TERM HUP
-  local pid pids
-  # In shares, the legs first and nothing else (#s1329). The list takes seconds on a busy box, and a
-  # leg whose binary ended meanwhile would start the next one, which the list would lack. A leg told
-  # to stop starts nothing more, and ends once the cargo it waits for has.
-  if [ "$shares" -gt 0 ]; then
-    for pid in $(pgrep -P $$ 2>/dev/null); do pkill -TERM -P "$pid" 2>/dev/null; done
+  hold_below
+  if [ "${#below[@]}" -gt 0 ]; then
+    # Sent to all before the first goes on: each then ends, and a leg (its trap) starts nothing more.
+    kill -TERM "${below[@]}" 2>/dev/null
+    kill -CONT "${below[@]}" 2>/dev/null
   fi
-  pids=$(below $$)
-  # shellcheck disable=SC2086 # one word per pid
-  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
   wait
   keep_failed
   echo "browser-suite: stopped; every process below it was sent SIGTERM" >&2
