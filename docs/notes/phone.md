@@ -215,7 +215,9 @@ breaks only in a row of 285px or less. It is a container query on the row, since
 narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges
 with no count of failed calls ahead of them keep #s1239's layout, which ends one in an ellipsis; a count, and the
 badges beside it, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a row it
-holds no room.
+holds no room. The target beside its badges is drawn from three characters' width on, or not at all (#s1332): with less
+its line is pushed below its box. The box has to clip the text itself, as a click on the row asks it whether the text
+is cut.
 
 The head of an Agent process does the same for its count of failed calls (#s1267): in words ("2 failed · 1 declined"),
 or as a ✕ and the number where the head is too narrow for them. A view of 620px or less always has the short form. In a
@@ -223,7 +225,9 @@ wider one the head's own width chooses (the container `process-head`), by how ma
 (`data-kinds`), so beside the open pane on a small phone held sideways it is as on one held upright: the ✕ and the number, with
 the count of events hidden. Where the head is wider than 337px, as on a larger phone held sideways, one kind of failure
 still has room in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
-a head of 250px or less says "Turn 04" without "Agent process". A new word for a failure (`tool-head.js`) means
+a head of 250px or less says "Turn 04" without "Agent process". The name of what the section holds has what is left.
+It and the count of events are each drawn from two letters and an ellipsis on, or not at all (#s1332): with less room the
+words wrap below their one line, which is clipped. A new word for a failure (`tool-head.js`) means
 measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its
