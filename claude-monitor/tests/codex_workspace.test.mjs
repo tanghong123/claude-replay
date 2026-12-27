@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { modelOptions, selectedCapabilities, effectiveCapabilities, textOfInput, threadRecords, patchRows, freshWorkspace, applySnapshot, reduceEvent, activeTurn } from "../src/codex-workspace/model.js";
-import { approvalDecisions, markMore, permissionResponse, permissionWords, questionResponse, requestResponsePayload, requestHtml, requestKind } from "../src/codex-workspace/requests.js";
+import { approvalDecisions, approvalWords, markMore, permissionResponse, permissionWords, questionResponse, requestResponsePayload, requestHtml, requestKind } from "../src/codex-workspace/requests.js";
 import { GatewayApi, GatewayError, WorkspaceRecovery, applyWorkspaceEvent, preserveUncertainActionError, readAllPages } from "../src/codex-workspace/api.js";
 import { Projection, viewRecord } from "../src/codex-ui/view-model.js";
 
@@ -642,6 +642,59 @@ test("a path on a permissions card reads as itself, never as another path or as 
   const boxed = { "/a/\u05d0/1": "/a/<bdi>\u05d0</bdi>/1", "/a/1/\u05d0": "/a/1/<bdi>\u05d0</bdi>", "/srv/\u0635\u0648\u0631 \u0645\u0646/12": "/srv/<bdi>\u0635\u0648\u0631 \u0645\u0646</bdi>/12", "/\u05d1\u05bc\u0301b": "/<bdi>\u05d1\u05bc\u0301</bdi>b",
     "/\u0661\u0662-\u0663": "/<bdi>\u0661\u0662</bdi>-<bdi>\u0663</bdi>", "/\u05d0\u0661": "/<bdi>\u05d0</bdi><bdi>\u0661</bdi>", "/\u{10d4a}\u{10d40}": "/<bdi>\u{10d4a}</bdi><bdi>\u{10d40}</bdi>", "/\u05d0 \u05bc": "/<bdi>\u05d0</bdi> \u05bc", "/ \u05bc\u05d0": "/ \u05bc<bdi>\u05d0</bdi>", "/\u{10a00}/\u{1e900}": "/<bdi>\u{10a00}</bdi>/<bdi>\u{1e900}</bdi>", "/\ufb1d\ufe8d": "/<bdi>\ufb1d\ufe8d</bdi>", "/a/\u6570 <1>": "/a/\u6570 &lt;1&gt;" };
   for (const [path, want] of Object.entries(boxed)) assert.equal(drawn(path), want);
+});
+
+test("a card for a command or for files says what else Allow once allows, and a plain one says nothing more", () => {
+  const words = (params, folder = "/project") => approvalWords({ threadId: "t", turnId: "u", itemId: "i", startedAtMs: 1, environmentId: "local", ...params }, folder).map(item => item.filter(Boolean).join(" "));
+  const plain = { kind: "command", command: "ls", cwd: "/project", reason: "The count.", approvalId: "a", commandActions: [{ type: "unknown", command: "ls" }], proposedExecpolicyAmendment: ["ls"], proposedNetworkPolicyAmendments: [{ host: "a.example", action: "allow" }], availableDecisions: ["accept", "decline"], additionalPermissions: null, networkApprovalContext: null };
+  assert.deepEqual(words(plain), []); assert.deepEqual(words({ ...plain, kind: "writeStdin" }), []); assert.deepEqual(approvalWords(undefined), []); assert.deepEqual(words({ reason: "The count.", grantRoot: null }), []);
+  assert.deepEqual(words({ command: "ls", additionalPermissions: { network: { enabled: true }, fileSystem: { write: ["/"], read: ["/shared"] } } }), ["Network", "Read and write /", "Read /shared", "Command ls"]);
+  assert.deepEqual(words({ command: "ls", additionalPermissions: { network: null, fileSystem: null } }), []);
+  assert.deepEqual(words({ command: "ls", additionalPermissions: "all" }), ['Also {"additionalPermissions":"all"}', "Command ls"]);
+  assert.deepEqual(["http", "https", "socks5Tcp", "socks5Udp"].map(protocol => words({ networkApprovalContext: { host: "log.example", protocol } })[0]), ["HTTP", "HTTPS", "SOCKS5 over TCP", "SOCKS5 over UDP"].map(name => `Connect to log.example, ${name}`));
+  assert.deepEqual(words({ networkApprovalContext: { host: "log.example, HTTPS", protocol: "http" } }), ['Connect to "log.example, HTTPS", HTTP']);
+  assert.deepEqual(words({ networkApprovalContext: { host: "[::1]:8080", protocol: "http" } }), ["Connect to [::1]:8080, HTTP"]);
+  assert.deepEqual(words({ grantRoot: "/shared/ringing" }), ["Read and write until the session ends /shared/ringing"]);
+  // Another folder than the session's own is said, and one there is nothing to compare with.
+  assert.deepEqual(words({ command: "ls", cwd: "/etc" }), ["Command ls", "In the folder /etc"]); assert.deepEqual(approvalWords({ command: "ls", cwd: "/project" }), [["Command", "ls"], ["In the folder", "/project"]]);
+  assert.deepEqual(words({ cwd: "/etc", reason: "The count." }), ["In the folder /etc"]); assert.deepEqual(words({ cwd: "/project" }), []);
+  assert.deepEqual(words({ cwd: "/etc", networkApprovalContext: { host: "log.example", protocol: "http" } }), ["Connect to log.example, HTTP", "In the folder /etc"]);
+  // Another environment than this computer, first, and the folder there though it has the same path. Codex alone gives the name "local".
+  for (const environmentId of [null, undefined, "local"]) assert.deepEqual(words({ ...plain, environmentId }), []);
+  assert.deepEqual(words({ ...plain, environmentId: "remote" }), ["In the environment remote", "Command ls", "In the folder /project"]);
+  for (const [environmentId, said] of [["build-2", "build-2"], ["Local", "Local"], ["local\u200b", '"local\\u200b"'], ["local ", '"local "'], ["\u05d0", '"\u05d0"']]) assert.deepEqual(words({ command: "ls", environmentId }), [`In the environment ${said}`, "Command ls"]);
+  for (const environmentId of ["", 7, { id: "local" }]) assert.deepEqual(words({ command: "ls", environmentId }), [`Also ${JSON.stringify({ environmentId })}`, "Command ls"]);
+  assert.deepEqual(words({ environmentId: "build-2", camera: true, additionalPermissions: { fileSystem: { entries: [{ access: "write", path: { type: "special", value: { kind: "root" } } }] } } }), ["In the environment build-2", 'Also {"camera":true}', "Read and write every folder there"]);
+  // What there are no words for, before what there are, and as it was sent.
+  for (const [name, item] of Object.entries({ camera: true, kind: "elsewhere", grantRoot: "", cwd: 7, command: ["ls"], reason: { text: "The count." }, networkApprovalContext: { host: "log.example", protocol: "gopher" } })) assert.deepEqual(words({ [name]: item }), [`Also ${JSON.stringify({ [name]: item })}`]);
+  assert.deepEqual(words({ command: "ls", networkApprovalContext: { host: "log.example", protocol: "http", port: 80 }, additionalPermissions: { network: { enabled: true } }, later: "\u202e" }), ['Also {"networkApprovalContext":{"host":"log.example","protocol":"http","port":80}}', 'Also {"later":"\\u202e"}', "Network", "Command ls"]);
+  // The card: the words and the command in one box, the reason under it once; a plain command as before.
+  const card = (params, method = "item/commandExecution/requestApproval") => requestHtml({ id: 1, method, params }, 0, false, "/project");
+  const more = card({ command: "ls <a>", reason: "The count.", additionalPermissions: { network: { enabled: true } } });
+  assert.match(more, /<strong>Approve command execution<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Command<\/b> <code>ls &lt;a&gt;<\/code><\/li><\/ul><p>The count\.<\/p><div class="ws-request-actions">/);
+  assert.match(card({ command: "ls", reason: "The count.", cwd: "/project" }), /<\/strong><p>The count\.<\/p><pre>ls<\/pre><div/);
+  assert.match(card({ reason: "The count.", grantRoot: "/shared" }, "item/fileChange/requestApproval"), /<strong>Approve file changes<\/strong><ul class="ws-allows"><li><b>Read and write until the session ends<\/b> <bdi dir="ltr">\/shared<\/bdi><\/li><\/ul><p>The count\.<\/p><div/);
+  assert.match(card({ reason: { text: "The count." } }), /<li><b>Also<\/b> <bdi dir="ltr">\{&quot;reason&quot;:\{&quot;text&quot;:&quot;The count\.&quot;\}\}<\/bdi><\/li><\/ul><p><\/p><div/);
+  assert.match(card({ kind: "writeStdin", command: "yes", cwd: "/project" }), /<strong>Approve command input<\/strong><p><\/p><pre>yes<\/pre>/);
+  // A mark that turns the text round is written out in a command and in a reason; its lines and tabs stand.
+  assert.match(card({ command: "cat a\n\tb \u202ehs.txt", reason: "See\n\u2066this" }), /<p>See\n\\u2066this<\/p><pre>cat a\n\tb \\u202ehs\.txt<\/pre>/);
+  // What is run is said to the last mark, its letters from right to left in their own boxes as in a path; a reason is prose.
+  assert.match(card({ command: "rm /a/\u05d0/1 /b\u00a0c\u2800", reason: "\u05d0, 1\u00a0m" }), /<p>\u05d0, 1\u00a0m<\/p><pre>rm \/a\/<bdi>\u05d0<\/bdi>\/1 \/b\\u00a0c\\u2800<\/pre>/);
+  assert.match(card({ command: "rm /a/\u05d0/1\n\u00a0", networkApprovalContext: { host: "log.example", protocol: "http" } }), /<b>Command<\/b> <code>rm \/a\/<bdi>\u05d0<\/bdi>\/1\n\\u00a0<\/code>/);
+  assert.match(requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { permissions: { fileSystem: { read: ["/a/\u05d0/1\u202e"] } } } }, 0), /<pre>\{\n  (&quot;|")fileSystem[^]*\/a\/<bdi>\u05d0<\/bdi>\/1\\u202e(&quot;|")\n[^]*<\/pre>/);
+  // The command's place holds a command whatever the reason says, its own words too; a change to files quotes its reason there.
+  for (const [command, drawn] of [["cp /a/\u05d0/1 /b/\u05d1/2", "cp /a/<bdi>\u05d0</bdi>/1 /b/<bdi>\u05d1</bdi>/2"], ["ls a\u00a0\u3000\u2800\u3164", "ls a\\u00a0\\u3000\\u2800\\u3164"]]) {
+    for (const reason of [command, "The count.", undefined]) assert.ok(card({ command, reason, cwd: "/project" }).includes(`<pre>${drawn}</pre>`));
+    assert.ok(card({ command, reason: command, environmentId: "build-2" }).includes(`<code>${drawn}</code>`)); assert.ok(card({ reason: command }).includes(`<pre>${drawn}</pre>`));
+    assert.ok(card({ reason: command }, "item/fileChange/requestApproval").includes(`<pre>${command}</pre>`));
+  }
+  // What joins the parts of an emoji or Persian letters stands in a reason, as does a soft hyphen; a command writes them out.
+  assert.match(card({ command: "ls \u200d", reason: "\u{1f469}\u200d\u{1f33e} \u0645\u06cc\u200c\u0634\u0648\u062f ring\u00ading \u200b" }), /<p>\u{1f469}\u200d\u{1f33e} \u0645\u06cc\u200c\u0634\u0648\u062f ring\u00ading \\u200b<\/p><pre>ls \\u200d<\/pre>/u);
+  // A permissions card names the environment too.
+  const asked = environmentId => requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { environmentId, permissions: { network: { enabled: true } } } }, 0);
+  assert.match(asked("build-2"), /<ul class="ws-allows"><li><b>In the environment<\/b> <bdi dir="ltr">build-2<\/bdi><\/li><li><b>Network<\/b><\/li><\/ul>/); assert.equal(asked("local"), asked(null));
+  // A wide space is one letter of a name to a shell, and reads as what parts two names.
+  assert.match(card({ command: "rm \u6d77\u3000\u71d5", reason: "\u6d77\u3000\u71d5" }), /<p>\u6d77\u3000\u71d5<\/p><pre>rm \u6d77\\u3000\u71d5<\/pre>/);
 });
 
 test("a card's box is marked while its text goes on past its foot, and written to only when that changes", () => {

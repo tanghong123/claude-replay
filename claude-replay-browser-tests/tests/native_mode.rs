@@ -1200,7 +1200,9 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{availableDecisions:['accept','cancel'],command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
-        ['item/permissions/requestApproval','Codex requests permissions','Network · Read and write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
+        ['item/permissions/requestApproval','Codex requests permissions','Network · Read and write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command execution','Network · Read and write /shared/ringing/2026',{availableDecisions:['accept','cancel'],command:"count --every nest in the south garden's plots",additionalPermissions:{fileSystem:{write:['/shared/ringing/2026']},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:"write_stdin --session-id 4 'yes\na line break\n'"}]];
       try {
         for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
           document.documentElement.dataset.theme=shade;
@@ -1232,13 +1234,17 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
         box.scrollTop=box.scrollHeight; await says(false); box.scrollTop=0; await says(true);
         box.style.width=''; requests.style.width=''; await says(false);
         cards.push({marks,sizes:[box.clientHeight,box.scrollHeight],pass:JSON.stringify(marks)==='[false,true,false,true,false]'});
+        // The session's folder changes while a request waits: the card says then where the command runs.
+        controller.state.thread={cwd:'/w'}; controller.state.pending=[{id:9,requestToken:'folder',method:kinds[0][0],canRespond:true,params:{threadId:'synthetic',command:'ls',cwd:'/w'}}];
+        const told=['/w','/x'].map(cwd=>{controller.state.thread={cwd};controller.paintPending();return requests.querySelector('.ws-allows')?.textContent ?? '';});
+        cards.push({told,pass:JSON.stringify(told)==='["","Command lsIn the folder /w"]'});
         window.heldCards=cards;
       } finally {requests.innerHTML=saved;if(theme===undefined)delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
     }).catch(error=>{window.heldCardsError=String(error)});true"#.replace("TITLE", CARD_TITLE),
     );
     until(
         tab,
-        "window.heldCards?.length===9 && window.heldCards.every(c=>c.pass)",
+        "window.heldCards?.length===18 && window.heldCards.every(c=>c.pass)",
         &format!("a card held sideways shows what it asks for and both decisions, the pane {pane}"),
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.heldCards?.filter(c=>!c.pass),error:window.heldCardsError})",
@@ -1263,7 +1269,9 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{availableDecisions:['accept','cancel'],command:twelve}],
-        ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}]];
+        ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command execution','Network',{availableDecisions:['accept','cancel'],command:twelve,additionalPermissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:`write_stdin --session-id 4 '${twelve}'`}]];
       try {
         for (const [method,says,starts,asks] of kinds) {
           controller.state.pending=[{id:9,requestToken:'upright'+says,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
@@ -1278,6 +1286,17 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
           cards.push({says,title,shown,second,more,decisions,text:box.clientHeight,panel:[panel.top,panel.bottom],
             pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && second && more && decisions.length===2 && decisions.every(Boolean) && Math.abs(box.clientHeight-BOX_HEIGHT)<=1});
         }
+        // Two that ask, the second scrolled to: once the first is answered the second stands first, from its top. One that
+        // comes behind it leaves the scroll as it is.
+        const ask=(id,command)=>({id,requestToken:'scroll'+id,method:kinds[0][0],canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',command}}), tops=[];
+        controller.state.pending=[ask(1,twelve),ask(2,twelve)]; controller.paintPending(); requests.scrollTop=requests.scrollHeight; tops.push(requests.scrollTop>0);
+        controller.state.pending=[ask(2,twelve)]; controller.paintPending(); tops.push(requests.scrollTop===0);
+        requests.scrollTop=10; const kept=requests.scrollTop; controller.state.pending=[ask(2,twelve),ask(3,twelve)]; controller.paintPending(); tops.push(kept>0 && requests.scrollTop===kept);
+        cards.push({tops,kept,pass:tops.every(Boolean)});
+        // The folder a command runs in is said when it is not the session's own, which the page takes from the thread it shows.
+        controller.state.thread={id:'synthetic',cwd:'/w/garden'};
+        const drawn=cwd=>{const card=ask(4+cwd.length,'count --every nest'); card.params.cwd=cwd; controller.state.pending=[card]; controller.paintPending(); return [requests.querySelector('.ws-allows')?.innerText.replace(/\s+/g,' '), requests.querySelector('pre')?.textContent];}, home=drawn('/w/garden'), away=drawn('/w/shed');
+        cards.push({home,away,pass:home[0]===undefined && home[1]==='count --every nest' && away[0]==='Command count --every nest In the folder /w/shed' && away[1]===undefined});
         window.uprightCards=cards;
       } finally {requests.innerHTML=saved;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
     }).catch(error=>{window.uprightCardsError=String(error)});true"#
@@ -1286,7 +1305,7 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
         );
         until(
             tab,
-            "window.uprightCards?.length===2 && window.uprightCards.every(c=>c.pass)",
+            "window.uprightCards?.length===6 && window.uprightCards.every(c=>c.pass)",
             &format!("a card that asks for much shows both decisions, upright at {wide}x{high}"),
             Duration::from_secs(10),
             "JSON.stringify({cards:window.uprightCards,error:window.uprightCardsError})",

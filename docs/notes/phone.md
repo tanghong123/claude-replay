@@ -176,7 +176,17 @@ sandbox lets a command do both where it may write), then read, and first of all,
 words for, down to a field inside one entry, and a place that is no folder of the project or that Codex doesn't know. A
 path a reader could take for another one (two spaces, a line break, a blank letter, a mark that turns the text round)
 stands in quotes with that written out (`pathSaid`), as such a mark does in what stands as it was sent. Letters written
-from right to left stand in a box of their own (`inOrder`), so a number or a slash beside them keeps its place. The request as it was sent stands last, under the decisions.
+from right to left stand in a box of their own (`inOrder`), so a number or a slash beside them keeps its place. The
+request as it was sent stands last, under the decisions.
+A card for a command or for files has the same words for what comes with it (#s1310, `approvalWords`), then the
+command, then the folder it runs in when that is not the session's, in one box, so one arrow says that any of it goes on.
+A plain one looks as it did, but for marks and such letters, which a command has as a path does; a reason is prose, and
+keeps all but the marks. The command's place is drawn as a command whatever the reason says: the same words in both once
+turned that off. A request for another environment than `local` (Codex's own name for the computer it runs on) says which,
+first, and then its folder too (`inEnvironment`); the page isn't told which one a session has. Input to a command that runs
+has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
+card that comes first starts at its top: it kept the scroll of the one answered before it. A card is drawn again when the
+session's folder changes.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Codex offers a command `accept` and `cancel`, never `decline` (0.180.0): `cancel` ends the turn too, so its button reads
 "Deny and stop" (#s1314). Until then such a card had no way to say no, and the test server's own list hid it.

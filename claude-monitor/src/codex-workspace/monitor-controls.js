@@ -734,7 +734,7 @@ export class MonitorControls {
     this.recovery.recover({ thread: true });
   }
   paintPending() {
-    const tokenKey = (this.state.pending || []).map(request => `${request.requestToken}:${request.id}`).join("|") + this.canControl();
+    const tokenKey = (this.state.pending || []).map(request => `${request.requestToken}:${request.id}`).join("|") + this.canControl() + (this.state.thread?.cwd ?? "");
     if (this.requestsKey !== tokenKey) {
       // Connection and action state rerender the same request. Keep its answers in memory until its token retires.
       for (const form of this.requests.querySelectorAll("[data-request-token]")) {
@@ -744,7 +744,10 @@ export class MonitorControls {
       }
       const liveTokens = new Set((this.state.pending || []).map(request => request.requestToken));
       for (const token of this.requestDrafts.keys()) if (!liveTokens.has(token)) this.requestDrafts.delete(token);
-      this.requestsKey = tokenKey; this.requests.innerHTML = (this.state.pending || []).map((request, index) => requestHtml(request, index, !this.canControl())).join("");
+      const first = this.requests.querySelector("[data-request-token]")?.dataset.requestToken;
+      this.requestsKey = tokenKey; this.requests.innerHTML = (this.state.pending || []).map((request, index) => requestHtml(request, index, !this.canControl(), this.state.thread?.cwd)).join("");
+      // A card that comes first starts at its top: with the scroll of the one before it, its decisions could stand there without its words.
+      if (this.requests.scrollTop && this.state.pending?.[0]?.requestToken !== first) this.requests.scrollTop = 0;
       markMore(this.requests);
       for (const form of this.requests.querySelectorAll("[data-request-token]")) {
         const values = this.requestDrafts.get(form.dataset.requestToken);
