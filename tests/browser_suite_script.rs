@@ -367,6 +367,14 @@ if [ -e "$RIG/taken" ]; then
   not_yet=false
   case $TAKEN in first) [ "$calls" -gt 1 ] || not_yet=true ;; told) [ -e "$RIG/outer" ] || not_yet=true ;; esac
   read -r stranger run < "$RIG/taken"
+  # Held no more, it has been told: it may take its time to write that down.
+  if [ "$TAKEN ${0##*/}" = "told ps" ] && [ "$calls" -gt 1 ]; then
+    for ((i = 0; i < 200; i++)); do
+      case $(REAL -o stat= -p "$stranger") in T*) break ;; esac
+      [ ! -e "$RIG/outer" ] || break
+      sleep 0.1
+    done
+  fi
   if "$not_yet"; then
     saw=$(echo "$saw" | awk -v s="$stranger" -v r="$run" '$1 == s { $2 = r; if (NF > 2) $NF = 1999 } { print }')
   fi
@@ -574,7 +582,14 @@ fn a_stop_beside(
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let strangers = stranger.iter().flat_map(|_| {
-        // Its trap runs once its `sleep 0.1` has ended.
+        // Either way it goes on last. Its trap runs once its `sleep 0.1` has ended, on a busy box later;
+        // and what should not have reached them has half a second to.
+        let ended = std::time::Instant::now();
+        while !Stranger::reached(&it.dir, "outer").0.contains("CONT")
+            && ended.elapsed().as_secs() < 20
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         std::thread::sleep(std::time::Duration::from_millis(500));
         ["outer", "inner"].map(|of| Stranger::reached(&it.dir, of))
     });

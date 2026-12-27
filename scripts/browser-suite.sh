@@ -145,7 +145,7 @@ cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targe
 # A process is on it as PID@START: once one has ended, its number goes to somebody else's process, on a
 # Mac within a second or two at times, and that one and its children are no business of a stop's. So
 # each look first tells who is gone and whose number was taken, and only who is held AND was still the
-# same at the next look is told to end.
+# same at the next look is told to end (all who are held, when that look fails).
 told=" "
 held=" "
 look() {
@@ -185,8 +185,9 @@ hold_below() {
         new=true
         continue
       fi
-      # Taken after the look that found it and before it was held: a stranger is held, and goes on.
-      case "$line $held" in taken=*" $who "*) tell CONT "$who" ;; esac
+      # Its number was taken after the look that found it and before it was held: a stranger is held,
+      # and goes on.
+      case "$held" in *" $who "*) tell CONT "$who" ;; esac
       told=${told/" $who "/ }
       held=${held/" $who "/ }
     done
