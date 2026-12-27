@@ -1118,6 +1118,73 @@ fn an_antigravity_exit_code_is_known_only_as_a_whole_number() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// #s1279: the end of a command an Antigravity session ran in the background is read by its wording,
+/// so another wording must show here. Those measured are no news, and neither is a message that
+/// tells no task's end.
+#[test]
+fn an_antigravity_background_end_worded_another_way_is_reported() {
+    let root = scratch("antigravity-background-end");
+    let logs = root
+        .join("antigravity/brain")
+        .join(SID)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let swept = |text: &str| -> Vec<serde_json::Value> {
+        let task = format!("{SID}/task-1");
+        let step = |step: u32, kind: &str, source: &str, status: &str, content: &str| {
+            serde_json::json!({"step_index": step, "type": kind, "source": source, "status": status,
+                "created_at": "2026-12-26T10:00:00Z", "content": content})
+        };
+        let mut planner = step(0, "PLANNER_RESPONSE", "MODEL", "DONE", "");
+        planner["tool_calls"] =
+            serde_json::json!([{"name": "run_command", "args": {"CommandLine": "x"}}]);
+        let lines = [
+            planner,
+            step(1, "GENERIC", "MODEL", "RUNNING", &format!("Created At: x\nTool is running as a background task with task id: {task}\nTask Description: x\nTask logs are available at: file:///x.log")),
+            step(2, "SYSTEM_MESSAGE", "SYSTEM", "DONE", &format!("<SYSTEM_MESSAGE>\n[Message] timestamp=x sender={task} priority=x content={}\n</SYSTEM_MESSAGE>", text.replace("TASK", &task))),
+        ];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(logs.join("transcript.jsonl"), text).unwrap();
+        let (out, err, ok) = run(&root, &root, &["--unknown", "--agent", "agy", "--json"]);
+        assert!(ok, "{err}");
+        assert!(err.contains("scanning 1 transcript(s)"), "{err}");
+        rows(&out)
+    };
+    const BODY: &str = "Duration: 5s\nCommand exited with code 3.\n\nNo output from the command.";
+    for known in [
+        format!("Task id \"TASK\" finished with result:\n{BODY}"),
+        "Task id \"TASK\" was canceled with result:\nTool execution was canceled".to_string(),
+        "Something else the client says.".to_string(),
+    ] {
+        assert_eq!(swept(&known), Vec::<serde_json::Value>::new(), "{known}");
+    }
+    for (odd, name) in [
+        (
+            format!("Task id \"TASK\" was put aside with result:\n{BODY}"),
+            "SYSTEM_MESSAGE of a background task that neither finished nor was canceled",
+        ),
+        (
+            "Task id \"TASK\" finished with result:\nIt ended.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        // The time and the output's own line as measured, and no exit code to be read above it.
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand was killed by signal 9.\n\nCommand output:\nhalf".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand exited with code 4294967295.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+    ] {
+        let rows = swept(&odd);
+        assert_eq!(rows.len(), 1, "{odd}: {rows:?}");
+        assert_eq!(rows[0]["name"], name);
+        assert_eq!(rows[0]["where"], "record.type");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Where each token of a header starts and ends, counted in CHARS because that is the unit
 /// `{:<N$}` pads by (as `tests/field_coverage.rs` reads its own table). The header's cells carry
 /// no spaces, so these are its column boundaries; a ROW's name may carry spaces (`GENERIC outside

@@ -3,9 +3,21 @@
 Running it on Linux and on a Mac, the harness every case uses, the case files and their ports, the rendering audit, the width study, scratch roots, and the hazards a case must avoid. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
 
 **The suite runs on Linux, and a Mac runs only the cases with a macOS half** (#s833, the owner,
-2026-12-04: headless Chrome on Linux, the Mac's cases once a day). `scripts/browser-suite.sh`
-runs every binary at once, each a lock of its own (`harness::serial`), so the suite takes as long
-as its longest binary; on Linux the cases' scratch always goes in a folder of its own under `/tmp`,
+2026-12-04: headless Chrome on Linux, the Mac's cases once a day). On Linux
+`scripts/browser-suite.sh` runs the whole suite in 16 even shares at once (#s1320; `--shares N`
+for another number, on either system). Share I of N is what CI's leg I of N runs
+(`scripts/browser-leg.sh`, below): every N-th case of the whole suite, so the shares stay even and
+each case runs in exactly one. A case takes its binary's one lock (`harness::serial`), a lock of
+its process, so a process runs a binary's cases one at a time; binary by binary the suite took as
+long as its longest binary, and two binaries were most of it (on 2026-12-26 scenarios took 6,498 s
+and browser_follow 5,439 s, every other binary ended within 500 s), where 16 shares ran all 1,041
+cases in 20 min 29 s on the owner's build box, each share 924 to 1,229 s with a browser of its own.
+A share fails when a binary in it ran another number of cases than it was handed, and the run fails
+when the shares' counts do not add up to the suite; the run names each failing case, and its logs
+are `target/browser-suite/share-<I>.log`. A run that names a binary, a filter (`-- <case>`) or
+`--jobs` goes binary by binary as before, every binary at once, and so does a run on a Mac without
+`--shares`. On Linux the cases' scratch always goes in a folder of its own under `/tmp` (the suite
+hands it to each share with `browser-leg.sh --scratch`),
 removed at the end once a failed case's root is moved to `target/browser-suite/kept/`: `target/`
 may be too deep a path for Chrome's singleton socket (`TMPDIR` holds it there, 107 bytes at most),
 and Codex native mode refuses a socket below a folder another user could replace, which `/tmp`
@@ -14,7 +26,8 @@ allow running files (the harness runs a herdr stand-in from a case's root), so a
 is `noexec` cannot run the suite. It moved only for a deep `target/` before #s948, so
 a checkout with a short path (a worktree named `wt`) failed three native_mode cases, the server read
 as stopped. It prints each
-binary's result and the failing cases' names, and an interrupt ends every binary's processes.
+binary's result and the failing cases' names, and an interrupt ends every process below it: in shares
+it tells each leg first, which then starts no other binary while the script lists the rest (#s1329).
 `scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
 them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
 --all` runs, holds that list to the cases that name a `target_os`, both ways); they run once a
@@ -96,8 +109,10 @@ since 2026-11-30, Hong's choice on #s787 after #s770 measured it). The job has e
 a runner of its own and each `scripts/browser-leg.sh <index> <count>` (#s1171): a leg lists the
 whole suite, sorts it by binary and name and takes every eighth case from its index, so the legs
 stay even as files grow, and a new case or file runs in exactly one. It fails when a listing fails
-or a binary ran another number of cases than it was handed. `--list` prints a leg's share and runs
-nothing (`scripts/browser-leg.sh --list 3 8`), which tells you the leg a case is in. Read Chrome's console
+or a binary ran another number of cases than it was handed, and its last lines name each failing
+case (`browser-leg: failed: <binary> <case>`). `--list` prints a leg's share and runs
+nothing (`scripts/browser-leg.sh --list 3 8`), which tells you the leg a case is in, and the share
+of the same number when the suite runs in eight. Read Chrome's console
 before diagnosing a "timed out waiting for …" on a shell:
 `chrome --headless=new --enable-logging=stderr --v=0 <url>` prints `CONSOLE … Uncaught …`.
 **The width study (#s517)** is a study, not a gate: `cargo run -p claude-replay-browser-tests

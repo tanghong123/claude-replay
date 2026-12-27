@@ -140,7 +140,9 @@ function revealInSheet(sheet, field) {
   const view = scroller.getBoundingClientRect(), shown = sheet.getBoundingClientRect();
   const bandTop = Math.max(view.top, shown.top), bandBottom = Math.min(view.bottom, shown.bottom);
   if (bandBottom - bandTop < 40) return;
-  const margin = 8, own = field.getBoundingClientRect();
+  // What mdrev itself keeps clear under a note's card (its FOOT_CLEAR): with less, it scrolls the last few
+  // pixels again after this (#s1288).
+  const margin = 12, own = field.getBoundingClientRect();
   let group = field;
   for (let at = field.parentElement; at && at !== scroller; at = at.parentElement) {
     const box = at.getBoundingClientRect();
