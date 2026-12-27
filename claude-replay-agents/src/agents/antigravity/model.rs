@@ -454,17 +454,26 @@ struct TaskEnd<'a> {
 /// diablo, agy 1.6.4, 2026-12-26, eight tasks of made-up commands: the task itself is the sender,
 /// and the text is `Task id "<task>" finished with result:` for a command that ended with any exit
 /// code, or `Task id "<task>" was canceled with result:` for one the agent stopped (`manage_task`)
-/// and for one that a signal ended. The client words both by one format, so another wording between
-/// the id and `with result:` is one we have not seen: it is reported and nothing is read from it.
-/// A task still running when the client goes away leaves no record of its end.
+/// and for one that a signal ended. Whatever else a task says of itself, which is a first line that
+/// opens with `Task` and names it in quotes, is a wording we have not seen, an end told in other words
+/// among them (#s1335): it is reported and nothing is read from it. A task still running when the
+/// client goes away leaves no record of its end.
 fn task_end(content: &str) -> Option<TaskEnd<'_>> {
     let (task, text) = message(content)?;
-    let rest = text.strip_prefix("Task id \"")?.strip_prefix(task)?;
-    let (how, text) = rest.strip_prefix("\" ")?.split_once(" with result:")?;
-    let canceled = match how {
-        "finished" => false,
-        "was canceled" => true,
-        _ => {
+    let measured = text
+        .strip_prefix("Task id \"")
+        .and_then(|rest| rest.strip_prefix(task)?.strip_prefix("\" "))
+        .and_then(|rest| {
+            [
+                ("finished with result:", false),
+                ("was canceled with result:", true),
+            ]
+            .into_iter()
+            .find_map(|(words, canceled)| Some((rest.strip_prefix(words)?, canceled)))
+        });
+    let Some((text, canceled)) = measured else {
+        let first = text.lines().next().unwrap_or_default();
+        if first.starts_with("Task ") && first.contains(&format!("\"{task}\"")) {
             note_unknown(
                 "antigravity",
                 UnknownAt::RecordType,
@@ -472,8 +481,8 @@ fn task_end(content: &str) -> Option<TaskEnd<'_>> {
                 None,
                 None,
             );
-            return None;
         }
+        return None;
     };
     Some(TaskEnd {
         task,
@@ -483,7 +492,7 @@ fn task_end(content: &str) -> Option<TaskEnd<'_>> {
 }
 
 /// A duration as Go writes one, which is how the client says how long a task ran: `26s`, `3m5s`,
-/// `1h0m2s`.
+/// `1h0m2s`. `None` for one worded another way; no time at all, `0s`, reads as zero.
 fn go_duration(text: &str) -> Option<ToolDuration> {
     let (mut secs, mut digits) = (0u64, String::new());
     for c in text.trim().chars() {
@@ -500,7 +509,7 @@ fn go_duration(text: &str) -> Option<ToolDuration> {
         let n: u64 = std::mem::take(&mut digits).parse().ok()?;
         secs = secs.checked_add(n.checked_mul(unit)?)?;
     }
-    (digits.is_empty() && secs > 0).then_some(ToolDuration { secs, nanos: 0 })
+    (digits.is_empty() && !text.trim().is_empty()).then_some(ToolDuration { secs, nanos: 0 })
 }
 
 /// The row a background task's end makes, as Claude Code's is (#s1221): it stands where the end
@@ -530,17 +539,18 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         None => (&lines[..0], &lines[..]),
     };
     let said = |line: &str, key: &str| line.trim().strip_prefix(key).map(str::to_owned);
-    let duration = head
+    let time = head
         .iter()
         .find_map(|line| said(line, "Duration: "))
         .and_then(|d| go_duration(&d));
+    let duration = time.filter(|d| d.secs > 0);
     let exit_code = head
         .iter()
         .find_map(|line| said(line, "Command exited with code "))
         .and_then(|code| code.trim_end_matches('.').parse::<i32>().ok());
-    // Every end measured of a command that was not canceled gives its exit code, so one without a
-    // code we can read is worded another way, wherever in it the wording differs.
-    if exit_code.is_none() && task.command && !end.canceled {
+    // Every end measured of a command that was not canceled gives its exit code and its time, so one
+    // without a code or a time we can read is worded another way, wherever in it the wording differs.
+    if (exit_code.is_none() || time.is_none()) && task.command && !end.canceled {
         note_unknown(
             "antigravity",
             UnknownAt::RecordType,

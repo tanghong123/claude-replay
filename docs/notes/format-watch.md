@@ -563,8 +563,10 @@ The end is a row where it arrived, with the exit code, the time and the output u
 whose turn may have closed by then, and `--json` has no line of it. The call's own card says only that
 it went to the background.
 The time and the code are read above the output's own line alone, so a command that prints such words
-says nothing of its end. Another wording is reported and claims no outcome: that is any end of a
-command that wasn't canceled and gives no exit code we can read (#s1331). The cases are at the end of
+says nothing of its end. Another wording is reported and claims no outcome (#s1331, #s1335): an end
+told as finished whose exit code or time we can't read, and any other message whose first line opens
+with `Task` and names the task that sent it, in quotes. That second kind draws no row, so the call goes
+on reading as in the background. What a task sends without naming itself so is not reported. The cases are at the end of
 `claude-replay-agents/tests/antigravity_subagents.rs`, and
 `an_antigravity_background_end_worded_another_way_is_reported`.
 

@@ -1119,8 +1119,8 @@ fn an_antigravity_exit_code_is_known_only_as_a_whole_number() {
 }
 
 /// #s1279: the end of a command an Antigravity session ran in the background is read by its wording,
-/// so another wording must show here. Those measured are no news, and neither is a message that
-/// tells no task's end.
+/// so another wording must show here (#s1331, #s1335). Those measured are no news, and neither is a
+/// message in which the task says nothing of itself.
 #[test]
 fn an_antigravity_background_end_worded_another_way_is_reported() {
     let root = scratch("antigravity-background-end");
@@ -1154,14 +1154,33 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
     for known in [
         format!("Task id \"TASK\" finished with result:\n{BODY}"),
         "Task id \"TASK\" was canceled with result:\nTool execution was canceled".to_string(),
+        "Task id \"TASK\" finished with result:\nDuration: 0s\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
         "Something else the client says.".to_string(),
+        // Another task's name, and this one's below the first line, as a text it quotes would have it.
+        "Task id \"another/task-9\" finished.".to_string(),
+        "Something else the client says.\nTask id \"TASK\" finished.".to_string(),
     ] {
         assert_eq!(swept(&known), Vec::<serde_json::Value>::new(), "{known}");
     }
+    const OTHER_WORDS: &str =
+        "SYSTEM_MESSAGE of a background task that neither finished nor was canceled";
     for (odd, name) in [
         (
             format!("Task id \"TASK\" was put aside with result:\n{BODY}"),
-            "SYSTEM_MESSAGE of a background task that neither finished nor was canceled",
+            OTHER_WORDS,
+        ),
+        ("Task id \"TASK\" finished.".to_string(), OTHER_WORDS),
+        (
+            "Task id \"TASK\" was killed by signal 9.".to_string(),
+            OTHER_WORDS,
+        ),
+        (
+            format!("Task id \"TASK\" finished with output:\n{BODY}"),
+            OTHER_WORDS,
+        ),
+        (
+            format!("Task \"TASK\" finished with result:\n{BODY}"),
+            OTHER_WORDS,
         ),
         (
             "Task id \"TASK\" finished with result:\nIt ended.".to_string(),
@@ -1174,6 +1193,15 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         ),
         (
             "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand exited with code 4294967295.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        // The exit code as measured, and a time that can't be read, or none.
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 1.5s\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        (
+            "Task id \"TASK\" finished with result:\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
             "SYSTEM_MESSAGE of a background command's end in another shape",
         ),
     ] {
