@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The stand-in. A binary's cases are the lines of `$RIG/cases/<binary>`, sorted; one marked
-/// ` plain` is not `#[ignore]`d. What a run runs is appended to `$RIG/ran`. `$NO_BUILD` fails the
-/// build; `$LIST_FAILS`, `$LIST_CUT`, `$RUNS_SHORT` and `$CASE_FAILS` name the binary that does so.
+/// ` plain` is not `#[ignore]`d. What a run runs is appended to `$RIG/ran`, and every call's
+/// arguments to `$RIG/args`. `$NO_BUILD` fails the build; `$LIST_FAILS`, `$LIST_CUT`, `$RUNS_SHORT`
+/// and `$CASE_FAILS` name the binary that does so. Under `$CASE_FAILS` the binary's first case
+/// fails, listed as libtest lists it; `$NO_LIST` leaves the list out.
 const CARGO: &str = r#"#!/bin/bash
+echo "$*" >> "$RIG/args"
 bin=""; prev=""; no_run=false
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
   case "$1" in --lib) bin=--lib ;; --no-run) no_run=true ;; esac
@@ -57,8 +60,14 @@ fi
 [ "${RUNS_SHORT:-}" = "$bin" ] && n=$((n - 1))
 for ((i = 0; i < n; i++)); do echo "$bin ${chosen[i]}" >> "$RIG/ran"; done
 if [ "${CASE_FAILS:-}" = "$bin" ]; then
+  if [ -z "${NO_LIST:-}" ]; then
+    printf 'failures:\n\n---- %s stdout ----\n' "${chosen[0]}"
+  fi
   echo "a failed case's output holds a line like this one:"
   echo "test result: ok. 99 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+  if [ -z "${NO_LIST:-}" ]; then
+    printf '\nfailures:\n    %s\n\n' "${chosen[0]}"
+  fi
   echo "test result: FAILED. $((n - 1)) passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"
   exit 101
 fi
@@ -187,6 +196,12 @@ impl Rig {
         let ran = std::fs::read_to_string(self.0.join("ran")).unwrap_or_default();
         ran.lines().map(str::to_owned).collect()
     }
+
+    /// The arguments of every call to the stand-in so far, one call a line.
+    fn calls(&self) -> Vec<String> {
+        let args = std::fs::read_to_string(self.0.join("args")).unwrap_or_default();
+        args.lines().map(str::to_owned).collect()
+    }
 }
 
 impl Drop for Rig {
@@ -258,6 +273,99 @@ fn a_failed_binary_fails_the_leg_and_the_ones_after_it_still_run() {
     let mut ran = rig.ran();
     ran.sort();
     assert_eq!(ran, suite());
+}
+
+/// #s1320: a run of the suite in shares reads which cases failed from each leg's last lines.
+#[test]
+fn a_failed_leg_names_each_failing_case_with_its_binary() {
+    let rig = Rig::new("named");
+    let o = rig.leg(&["0", "1"], &[("CASE_FAILS", "gamma")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("browser-leg: failed: gamma mine::g1\n"), "{t}");
+    assert_eq!(t.matches("browser-leg: failed: ").count(), 1, "{t}");
+    assert!(!t.contains("named no failing case"), "{t}");
+
+    // A binary that failed without libtest's list of failures is named as that.
+    let o = rig.leg(&["0", "1"], &[("CASE_FAILS", "gamma"), ("NO_LIST", "1")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains("gamma exited 101 and named no failing case"),
+        "{t}"
+    );
+    assert!(!t.contains("browser-leg: failed: "), "{t}");
+
+    // A leg that passed names none.
+    let o = rig.leg(&["0", "1"], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(
+        !t.contains("browser-leg: failed") && !t.contains("named no"),
+        "{t}"
+    );
+}
+
+/// #s1320: `--scratch` gives every cargo call the cases' TMPDIR, the build's included, so the
+/// build is the one the runs use; a leg without it leaves TMPDIR to .cargo/config.toml.
+#[test]
+fn scratch_is_every_cargo_call_s_tmpdir() {
+    let rig = Rig::new("scratch");
+    let scratch = rig.0.join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let dir = scratch.to_str().unwrap();
+    let config = format!(
+        "--config env.TMPDIR.value=\"{dir}\" --config env.TMPDIR.force=true \
+         --config env.TMPDIR.relative=false"
+    );
+    for args in [
+        &["--scratch", dir, "0", "2"][..],
+        &["--list", "--scratch", dir, "1", "2"],
+        &["--scratch", dir, "--list", "1", "2"],
+    ] {
+        let before = rig.calls().len();
+        let o = rig.leg(args, &[]);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o));
+        let calls = rig.calls().split_off(before);
+        // The build, a listing per binary, and for a run a run per binary.
+        assert!(calls.len() > SUITE.len(), "{args:?}: {calls:?}");
+        for call in &calls {
+            assert!(
+                call.starts_with(&format!("test {config} -p ")),
+                "{args:?}: {call}"
+            );
+        }
+    }
+    let mut ran = rig.ran();
+    ran.sort();
+    assert_eq!(ran, rig.share(0, 2), "a leg with --scratch runs its share");
+
+    let before = rig.calls().len();
+    let o = rig.leg(&["0", "2"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let calls = rig.calls().split_off(before);
+    assert!(calls.iter().all(|c| !c.contains("TMPDIR")), "{calls:?}");
+}
+
+#[test]
+fn a_scratch_folder_that_is_not_an_absolute_existing_one_is_refused_before_a_build() {
+    let rig = Rig::new("scratch-refused");
+    let missing = rig.0.join("no-such-folder");
+    let quoted = rig.0.join("a\"quote");
+    std::fs::create_dir_all(&quoted).unwrap();
+    for dir in [
+        "",
+        "relative",
+        missing.to_str().unwrap(),
+        quoted.to_str().unwrap(),
+    ] {
+        let o = rig.leg(&["--scratch", dir, "0", "8"], &[]);
+        assert_eq!(o.status.code(), Some(2), "{dir:?}: {}", text(&o));
+        assert!(text(&o).contains("usage:"), "{dir:?}: {}", text(&o));
+    }
+    let o = rig.leg(&["0", "8", "--scratch"], &[]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(rig.calls().is_empty(), "a refused leg called cargo");
 }
 
 #[test]
