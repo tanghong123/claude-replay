@@ -572,7 +572,8 @@ fn outcome(execution: &Option<ToolExecution>) -> Outcome {
     execution.map(|e| (e.status, e.exit_code, e.duration.map(|d| d.secs)))
 }
 
-/// How the call of `line` reads.
+/// How the call of `line` reads: the end is a row, so a call that went on in the background never
+/// says how it ended, whether its turn is still open or not.
 fn call(blocks: &[Block], line: &str) -> Outcome {
     let found: Vec<_> = flat(blocks)
         .into_iter()
@@ -606,7 +607,7 @@ fn ends(blocks: &[Block]) -> Vec<(Option<&str>, Outcome, Option<&str>)> {
 }
 
 #[test]
-fn a_background_commands_end_is_its_calls_and_a_row_with_what_it_printed() {
+fn a_background_commands_end_is_a_row_with_how_it_went_and_what_it_printed() {
     use ToolStatus::{Cancelled, Completed, Failed};
     let lines = vec![
         user(0, "Run them in the background"),
@@ -650,17 +651,10 @@ fn a_background_commands_end_is_its_calls_and_a_row_with_what_it_printed() {
     let quiet = Some((Some(Failed), Some(6), Some(8)));
     let long = Some((Some(Failed), Some(5), Some(3725)));
     let held = Some((Some(Cancelled), None, None));
-    for (line, want) in [
-        ("make ok", ok),
-        ("make bad", bad),
-        ("make quiet", quiet),
-        ("make long", long),
-        ("make held", held),
-        // Nothing told its end: it reads as a call still running does.
-        ("make on", None),
-    ] {
-        assert_eq!(call(&blocks, line), want, "{line}");
+    for line in ["ok", "bad", "quiet", "long", "held", "on"] {
+        assert_eq!(call(&blocks, &format!("make {line}")), None, "{line}");
     }
+    // Nothing told the end of `make on`, so it has no row.
     assert_eq!(
         ends(&blocks),
         vec![
@@ -681,8 +675,7 @@ fn a_background_commands_end_is_its_calls_and_a_row_with_what_it_printed() {
     );
 }
 
-/// The end can come after the turn that started the command has closed. That turn is folded for
-/// good, so its call stays as it was, and the row says how the command ended.
+/// The end can come after the turn that started the command has closed: the same row, where it came.
 #[test]
 fn a_background_commands_end_in_a_later_turn_is_its_row() {
     let lines = vec![
@@ -737,7 +730,7 @@ fn an_end_off_the_measured_shape_claims_no_outcome() {
     ];
     let blocks = every_resume_point(&lines);
     let unknown = Some((Some(ToolStatus::Unknown), None, None));
-    assert_eq!(call(&blocks, "make a"), unknown);
+    assert_eq!(call(&blocks, "make a"), None);
     assert_eq!(call(&blocks, "make b"), None);
     assert_eq!(
         ends(&blocks),
@@ -746,36 +739,5 @@ fn an_end_off_the_measured_shape_claims_no_outcome() {
             unknown,
             Some("It took a while.\nCommand exited with code 0.")
         )]
-    );
-}
-
-/// A page that has drawn the call is told to draw it again when its end comes in: the line that
-/// tells the end says it changed a block already out.
-#[test]
-fn a_followed_background_commands_end_redraws_its_call() {
-    let told = |last: String| {
-        let mut acc = SessionAccumulator::new(&AntigravityAdapter);
-        let lines = [
-            user(0, "Start it"),
-            planner(1, json!([command("make slow")])),
-            backgrounded(2, "make slow"),
-        ];
-        let mut offset = 0;
-        for line in &lines {
-            acc.advance_at(offset, line);
-            offset += line.len() as u64 + 1;
-        }
-        acc.advance_at(offset, &last)
-    };
-    let end = "Duration: 5s\nCommand exited with code 3.\n\nNo output from the command.";
-    assert_eq!(
-        told(ended(3, 2, "finished", end)),
-        Some(1),
-        "the call's own block"
-    );
-    assert_eq!(
-        told(ended(3, 9, "finished", end)),
-        None,
-        "another task's end"
     );
 }

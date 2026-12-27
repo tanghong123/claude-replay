@@ -556,11 +556,12 @@ then its description and its log). The end comes later, in any order, from the t
   all. They stay in the output, since they say what is missing.
 - `Task id "<task>" was canceled with result:` for a task the agent stopped (`manage_task`), and for a
   command that a signal ended.
-- A task still running when the client goes away leaves nothing: its call reads as still running.
+- A task still running when the client goes away leaves nothing.
 
-The end gives its call the status, the exit code and the time (`Message::CallEnded`), and is a row
-where it arrived holding the output (`Block::TaskDelivery`, as Claude Code's is, #s1221). A call whose
-turn has closed is folded for good, so then only the row says it. The row adds no line to `--json`.
+The end is a row where it arrived, with the exit code, the time and the output under it
+(`Block::TaskDelivery`, as Claude Code's is, #s1221, and for its reason): nothing goes on the call,
+whose turn may have closed by then, and `--json` has no line of it. The call's own card says only that
+it went to the background.
 The time and the code are read above the output's own line alone, so a command that prints such words
 says nothing of its end. Another wording is reported and claims no outcome. The cases are at the end
 of `claude-replay-agents/tests/antigravity_subagents.rs`, and

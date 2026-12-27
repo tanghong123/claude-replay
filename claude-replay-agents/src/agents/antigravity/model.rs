@@ -412,8 +412,7 @@ fn message(content: &str) -> Option<(&str, &str)> {
 struct BackgroundTask {
     /// The client's id for it, `<conversation id>/task-<step>`.
     task: String,
-    /// The call that started it, and whether that is a `run_command`, whose end has a shape.
-    call: String,
+    /// Whether a `run_command` started it, whose end has a shape.
     command: bool,
     /// What the client calls it: a command's own text, on one line.
     description: String,
@@ -504,14 +503,16 @@ fn go_duration(text: &str) -> Option<ToolDuration> {
     (digits.is_empty() && secs > 0).then_some(ToolDuration { secs, nanos: 0 })
 }
 
-/// The row and the outcome a background task's end makes. Under `finished with result:` come the
-/// client's two lines on a long output it cut in the middle, when it did; `Duration: 26s`;
-/// `Command exited with code N.`; then `Command output:` and what it printed, or `No output from
-/// the command.`; and last `Log: file://<its log>`. The time and the exit code are read above that
-/// mark alone, so a command that prints such lines itself says nothing of how it ended. The exit
-/// code decides the outcome, and without one it is `Unknown`. A canceled task was running, so it
-/// was stopped while it ran.
-fn background_end(task: &BackgroundTask, end: &TaskEnd<'_>) -> (ToolExecution, TaskDelivery) {
+/// The row a background task's end makes, as Claude Code's is (#s1221): it stands where the end
+/// arrived and nothing goes on the call, whose turn may have closed by then.
+///
+/// Under `finished with result:` come the client's two lines on a long output it cut in the middle,
+/// when it did; `Duration: 26s`; `Command exited with code N.`; then `Command output:` and what it
+/// printed, or `No output from the command.`; and last `Log: file://<its log>`. The time and the
+/// exit code are read above that mark alone, so a command that prints such lines itself says
+/// nothing of how it ended. The exit code decides the outcome, and without one it is `Unknown`. A
+/// canceled task was running, so it was stopped while it ran.
+fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
     let text = match end.text.rsplit_once("\nLog: file://") {
         Some((text, log)) if !log.trim_end().contains('\n') => text,
         _ => end.text,
@@ -572,14 +573,14 @@ fn background_end(task: &BackgroundTask, end: &TaskEnd<'_>) -> (ToolExecution, T
         stop_timing_unknown: false,
         wait: None,
     };
-    let row = TaskDelivery {
+    TaskDelivery {
         // The row's head when the client gave the task no description.
         line: match end.canceled {
             true => "A background task was canceled",
             false => "A background task ended",
         }
         .into(),
-        description: Some(task.description.clone()).filter(|d| !d.is_empty()),
+        description: Some(task.description).filter(|d| !d.is_empty()),
         execution: Some(execution),
         output: Some(output)
             .filter(|o| !o.trim().is_empty() && o.trim() != "Tool execution was canceled"),
@@ -587,10 +588,9 @@ fn background_end(task: &BackgroundTask, end: &TaskEnd<'_>) -> (ToolExecution, T
         cut: false,
         full_output: None,
         mid_turn: true,
-        // `--json` had no line for it; the call it names carries how it ended there.
+        // `--json` had no line for it, as for a main session's of Claude Code's.
         stated: None,
-    };
-    (execution, row)
+    }
 }
 
 /// In the CLI's JSONL projection, each result occupies the step immediately after its
@@ -679,14 +679,9 @@ impl LinePreprocessor for ResultLinker {
                         Some((end, at))
                     })
                 {
-                    let task = self.tasks.remove(at);
-                    let (execution, row) = background_end(&task, &end);
+                    let row = background_end(self.tasks.remove(at), &end);
                     return PreprocessedLine::Messages(vec![
                         Message::LineStart(timestamp(&value)),
-                        Message::CallEnded {
-                            tool_use_id: task.call,
-                            execution,
-                        },
                         Message::TaskDelivery(Box::new(row)),
                     ]);
                 }
@@ -738,7 +733,6 @@ impl LinePreprocessor for ResultLinker {
                         {
                             self.tasks.push(BackgroundTask {
                                 task: task.into(),
-                                call: tool_id(*planner_step, ordinal),
                                 command: call == Call::Command,
                                 description,
                             });

@@ -735,9 +735,9 @@ pub const COMPACT_AFTER: usize = 256;
 /// session continued from another counts its own calls. A v155 stream's persisted deltas priced
 /// them in neither session.
 ///
-/// v157: #s1279 — the end of a command an Antigravity session ran in the background gives its call
-/// the status, the exit code and the time, and is a `Block::TaskDelivery` with what it printed. A
-/// v156 fold holds neither, and its linker kept no list of the tasks still running.
+/// v157: #s1279 — the end of a command an Antigravity session ran in the background is a
+/// `Block::TaskDelivery`: how it ended, its time and what it printed. A v156 fold holds none, and
+/// its linker kept no list of the tasks still running.
 pub const FOLD_VERSION: u16 = 157;
 
 impl Versions {

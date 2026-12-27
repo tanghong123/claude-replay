@@ -222,15 +222,6 @@ pub enum Message {
     /// places the row ([`crate::model::Block::TaskDelivery`]). It opens no turn and is no word of
     /// the agent's, so the state signals pass it by.
     TaskDelivery(Box<crate::model::TaskDelivery>),
-    /// How a call that went on in the background ended (#s1279; Antigravity's notice of a task's
-    /// end), its result, which only said that it had gone there, already joined. The fold marks the
-    /// call with it while the call's turn is open; once that turn has closed the call is folded for
-    /// good, and the row the same notice makes ([`Message::TaskDelivery`]) says it alone. Its output
-    /// stays as the result left it: what it printed since is the row's.
-    CallEnded {
-        tool_use_id: String,
-        execution: crate::model::ToolExecution,
-    },
     /// A reply the safety classifier STOPPED (#s378): the message id of the refused reply and the
     /// category the client recorded for it, from the reply's own record. It draws nothing itself;
     /// the fold remembers it for the note that names it ([`Message::RefusedNote`]).
