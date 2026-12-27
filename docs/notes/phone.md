@@ -174,6 +174,10 @@ A card that asks for permissions is laid out the same way, its permissions run t
 They are said in words (#s1301, `permissionWords`): the network, then each path that may be written, then read, and
 first of all, as it was sent, whatever there are no words for. The request as it was sent stands last, under the decisions.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
+Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
+120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a
+request for the network and a folder shows both: under about 620px of page (an iPhone SE) the decisions' lower edge is cut,
+their words are not. A longer reason still pushes them down.
 Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
 right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
 `phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
