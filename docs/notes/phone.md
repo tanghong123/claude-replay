@@ -193,9 +193,12 @@ A box of a card whose text goes on past its foot has a small arrow at its right 
 Codex offers a command `accept` and `cancel`, never `decline` (0.180.0): `cancel` ends the turn too, so its button reads
 "Deny and stop" (#s1314). Until then such a card had no way to say no, and the test server's own list hid it.
 Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
-120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a
-request for the network and a folder shows both: under about 620px of page (an iPhone SE) the decisions' lower edge is cut,
-their words are not. A longer reason still pushes them down.
+120px it had put them below the foot on every phone under about 780px of page. It gives up only what the rest of the card
+takes (`--card-rest`, #s1318): a card without a reason keeps the line a reason would have, so a plain command of six lines
+stands whole beside both decisions at 402x714. The rule is every window's from 501 to about 840px high, a desktop's and a
+tablet's too. Two lines stay whatever the screen, so a request for the network and a folder shows both: under about 600px
+of page (an iPhone SE) with a reason the decisions' lower edge is cut, their words are not. A longer reason still pushes
+them down.
 Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
 right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
 `phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
