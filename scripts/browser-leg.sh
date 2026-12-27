@@ -63,7 +63,7 @@ crate=claude-replay-browser-tests
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "${work:?}"' EXIT
 # A leg told to stop starts nothing more (#s1329): bash runs this once the cargo it waits for has
-# ended. browser-suite.sh, which tells it, ends that cargo too.
+# ended. browser-suite.sh, which tells it, ends that cargo and what it started too.
 trap 'exit 143' TERM
 
 bins=(--lib)

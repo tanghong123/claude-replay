@@ -314,6 +314,7 @@ dependencies = [
  "claude-replay-html",
  "claude-replay-present",
  "claude-replay-tui",
+ "libc",
  "serde_json",
 ]
 

@@ -135,11 +135,63 @@ cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targe
 # and to nothing else: under box-run the group is box-run's, and its starter's, so `kill 0` would
 # end them and any suite beside this one. (A non-interactive shell's background jobs ignore SIGINT,
 # and the harness reaps a browser only once its owner is gone.) What failed cases left is kept.
-below() {
-  local kid
-  for kid in $(pgrep -P "$1" 2>/dev/null); do
-    echo "$kid"
-    below "$kid"
+#
+# Every process below the script goes on the list, each held (SIGSTOP) before its own children are
+# looked for: one held starts nobody, so the list lacks none, however long it takes on a busy box.
+# Else a leg whose binary ended meanwhile starts the next one (#s1329), and a cargo that was still
+# starting its binary leaves it running (#s1333). It is whole once a look finds nobody new. Only a
+# SIGKILL to the script itself in that moment leaves them held; remote-run's own reaches them too.
+#
+# A process is on it as PID@START: once one has ended, its number goes to somebody else's process, on a
+# Mac within a second or two at times, and that one and its children are no business of a stop's. So
+# each look first tells who is gone and whose number was taken, and only who is held AND was still the
+# same at the next look is told to end (all who are held, when that look fails).
+told=" "
+held=" "
+look() {
+  LC_ALL=C ps -Ao pid=,ppid=,stat=,lstart= | LC_ALL=C awk -v self="$$" -v list="$told$held" '
+    # One that has ended and only waits to be collected needs nothing more.
+    $3 !~ /^Z/ { up[$1] = $2; is[$1] = $1 "@" $4 $5 $6 $7 $8 }
+    END {
+      # A look that failed says nothing, as nobody is gone by it.
+      if (!(self in is)) exit
+      ours[self] = 1
+      n = split(list, on, " ")
+      for (i = 1; i <= n; i++) {
+        pid = on[i]
+        sub(/@.*/, "", pid)
+        same = (pid in is) && is[pid] == on[i]
+        if (same) ours[pid] = 1
+        else if (pid in is) print "taken=" on[i]
+        else print "gone=" on[i]
+      }
+      for (pid in up) if (!(pid in ours) && (up[pid] in ours)) print "new=" is[pid]
+    }'
+}
+tell() {
+  local who
+  for who in $2; do kill "-$1" "${who%@*}" 2>/dev/null; done
+}
+hold_below() {
+  local line new who
+  while :; do
+    new=false
+    for line in $(look); do
+      who=${line#*=}
+      if [ "${line%%=*}" = new ]; then
+        # The look's own processes are among them, and gone by now.
+        kill -STOP "${who%@*}" 2>/dev/null || continue
+        held+="$who "
+        new=true
+        continue
+      fi
+      # Its number was taken after the look that found it and before it was held: a stranger is held,
+      # and goes on.
+      case "$held" in *" $who "*) tell CONT "$who" ;; esac
+      told=${told/" $who "/ }
+      held=${held/" $who "/ }
+    done
+    "$new" || break
   done
 }
 keep_failed() {
@@ -152,17 +204,31 @@ keep_failed() {
   done
 }
 stop() {
+  local i
   trap '' INT TERM HUP
-  local pid pids
-  # In shares, the legs first and nothing else (#s1329). The list takes seconds on a busy box, and a
-  # leg whose binary ended meanwhile would start the next one, which the list would lack. A leg told
-  # to stop starts nothing more, and ends once the cargo it waits for has.
-  if [ "$shares" -gt 0 ]; then
-    for pid in $(pgrep -P $$ 2>/dev/null); do pkill -TERM -P "$pid" 2>/dev/null; done
-  fi
-  pids=$(below $$)
-  # shellcheck disable=SC2086 # one word per pid
-  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
+  # A shell with a trap drops the signal that reaches a child it has only just forked, and that child
+  # goes on to be the cargo it was forked for. So this looks again, for about two seconds, while
+  # anyone on the list is there.
+  for ((i = 0; i < 20; i++)); do
+    # Who is there still is told once more, but not before a second: a second signal cuts short a Chrome
+    # that is closing. And again at the end, for one that had not run since the first. Held first, as
+    # the new are.
+    case $i in 10 | 19)
+      tell STOP "$told"
+      held+=${told# }
+      told=" "
+      ;;
+    esac
+    hold_below
+    # Sent to all of them before the first goes on: each then ends, and a leg (its trap) starts
+    # nothing more.
+    tell TERM "$held"
+    tell CONT "$held"
+    told+=${held# }
+    held=" "
+    [ "$told" != " " ] || break
+    sleep 0.1
+  done
   wait
   keep_failed
   echo "browser-suite: stopped; every process below it was sent SIGTERM" >&2

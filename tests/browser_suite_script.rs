@@ -1,11 +1,13 @@
 //! #s1046: `scripts/browser-suite.sh` fails a run whose filters match no case in any binary, and
 //! otherwise passes and fails as before. #s1320: a run in shares runs every share once, names each
-//! failing case and fails when the shares were not handed the whole suite between them. #s1329: a
-//! stopped run leaves nothing running, though a share's binary ends as it is stopped. The script
+//! failing case and fails when the shares were not handed the whole suite between them. #s1329 and
+//! #s1333: a stopped run leaves nothing running, though a share's binary ends, or a cargo starts its
+//! binary, as it is stopped. The script
 //! runs as written from a scratch copy, with a stand-in `cargo` first on PATH that builds nothing
 //! and prints, for each test binary, the result line this test asks for, and a stand-in
 //! `scripts/browser-leg.sh` (the stopped run has the real one): no browser, no build.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -293,13 +295,19 @@ fn shares_take_a_count_from_one_and_no_binary_filter_or_jobs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #s1329: the list a stop makes takes seconds on a busy box, and a leg whose binary ended meanwhile
-/// started the next one, which was not on the list and ran on after the suite had stopped. Here the
-/// `pgrep` the list is made with is slow at the worst place: once it has found `alpha`'s cargo it lets
-/// that end, and answers only when the leg has ended too or begun `beta`.
-#[test]
-fn a_stopped_run_leaves_no_binary_that_began_while_it_was_being_stopped() {
-    let dir = rig("stopped");
+/// What a stop is played on: the real leg, and a `cargo` that starts each binary as a child, as the
+/// real one does. A cargo waits for `$RIG/may-start` before it starts its binary, and a binary stays
+/// for half a minute unless `$RIG/may-end` lets `alpha`'s end. Each writes its pid. With `$DEAF` a cargo
+/// misses the first SIGTERM, as a child its shell has only just forked does, and with `$DEAF` `starts` it
+/// starts its binary then. Such a cargo ignores SIGPIPE: bash says on stderr that its `sleep` was ended,
+/// and where the leg's `tee` was ended first, that would end the cargo before its trap ran. `ps` and
+/// `pgrep`, what the script lists its processes with now and before, answer their call number
+/// `$SLOW_CALL` late: they look, open `$SLOW_OPENS`, give what that lets go on a moment, and then say
+/// what they saw. `$RIG/taken` names a `Stranger` and the run: `ps` says the stranger is the run's child,
+/// of another start, at its first call or until the stranger was told to end (`$TAKEN`), as a process of
+/// the run's would be whose number the stranger was given then.
+fn stop_rig(name: &str) -> PathBuf {
+    let dir = rig(name);
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/browser-leg.sh"),
         dir.join("repo/scripts/browser-leg.sh"),
@@ -310,92 +318,384 @@ fn a_stopped_run_leaves_no_binary_that_began_while_it_was_being_stopped() {
     for bin in ["alpha", "beta"] {
         std::fs::write(tests.join(format!("{bin}.rs")), "").unwrap();
     }
-    // A binary's run writes its pid and stays for half a minute; alpha's ends when it is let.
+    std::fs::create_dir_all(dir.join("pids")).unwrap();
+    // Two cases a binary, so that each of two legs has one of both.
     stand_in(
         &dir,
         "cargo",
         r#"#!/bin/bash
-bin=--lib; prev=""; list=false
+bin=--lib; prev=""; list=false; last=""
 for a in "$@"; do
   case "$a" in build | --no-run) exit 0 ;; --list) list=true ;; esac
   [ "$prev" = --test ] && bin="$a"
-  prev="$a"
+  prev="$a"; last="$a"
 done
 if "$list"; then
-  if [ "$bin" = --lib ]; then echo "0 tests, 0 benchmarks"; else printf 'a_case: test\n\n1 test, 0 benchmarks\n'; fi
+  if [ "$bin" = --lib ]; then echo "0 tests, 0 benchmarks"; else printf 'a_case: test\nb_case: test\n\n2 tests, 0 benchmarks\n'; fi
   exit 0
 fi
-echo "$$" > "$RIG/pid.new"; mv "$RIG/pid.new" "$RIG/$bin.pid"
-for ((i = 0; i < 300; i++)); do
-  if [ "$bin" = alpha ] && [ -e "$RIG/alpha-may-end" ]; then break; fi
-  sleep 0.1
-done
+[ -z "${DEAF:-}" ] || trap '' PIPE
+[ -z "${DEAF:-}" ] || trap 'trap - TERM; [ "$DEAF" != starts ] || : > "$RIG/may-start"' TERM
+echo "$$" > "$RIG/pids/cargo-$bin-$last"
+for ((i = 0; i < 300; i++)); do [ -e "$RIG/may-start" ] && break; sleep 0.1; done
+binary "$bin" "$last"
 echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
 "#,
     );
-    let pgrep = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|d| d.join("pgrep"))
-        .find(|p| p.is_file())
-        .expect("pgrep, which the script lists its processes with");
-    let slow = r#"#!/bin/bash
-found=$(PGREP "$@")
-status=$?
-if [ ! -e "$RIG/alpha-may-end" ] && grep -qx "$(cat "$RIG/alpha.pid")" <<< "$found"; then
-  : > "$RIG/alpha-may-end"
-  for ((i = 0; i < 200; i++)); do
-    # Called as `pgrep -P <the leg>`.
-    if [ -e "$RIG/beta.pid" ] || ! kill -0 "$2" 2> /dev/null; then break; fi
-    sleep 0.1
-  done
-fi
-[ -z "$found" ] || echo "$found"
-exit "$status"
-"#;
     stand_in(
         &dir,
-        "pgrep",
-        &slow.replace("PGREP", pgrep.to_str().unwrap()),
+        "binary",
+        r#"#!/bin/bash
+echo "$$" > "$RIG/pids/$1-$2"
+for ((i = 0; i < 300; i++)); do
+  if [ "$1" = alpha ] && [ -e "$RIG/may-end" ]; then break; fi
+  sleep 0.1
+done
+"#,
     );
+    for tool in ["ps", "pgrep"] {
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|d| d.join(tool))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no {tool} on PATH"));
+        let slow = r#"#!/bin/bash
+saw=$(REAL "$@")
+status=$?
+echo call >> "$RIG/calls"
+calls=$(wc -l < "$RIG/calls")
+if [ -e "$RIG/taken" ]; then
+  not_yet=false
+  case $TAKEN in first) [ "$calls" -gt 1 ] || not_yet=true ;; told) [ -e "$RIG/outer" ] || not_yet=true ;; esac
+  read -r stranger run < "$RIG/taken"
+  # Held no more, it has been told: it may take its time to write that down.
+  if [ "$TAKEN ${0##*/}" = "told ps" ] && [ "$calls" -gt 1 ]; then
+    for ((i = 0; i < 200; i++)); do
+      case $(REAL -o stat= -p "$stranger") in T*) break ;; esac
+      [ ! -e "$RIG/outer" ] || break
+      sleep 0.1
+    done
+  fi
+  if "$not_yet"; then
+    saw=$(echo "$saw" | awk -v s="$stranger" -v r="$run" '$1 == s { $2 = r; if (NF > 2) $NF = 1999 } { print }')
+  fi
+fi
+if [ "$calls" -eq "$SLOW_CALL" ]; then
+  : > "$RIG/$SLOW_OPENS"
+  sleep 1.5
+fi
+[ -z "$saw" ] || echo "$saw"
+exit "$status"
+"#;
+        stand_in(&dir, tool, &slow.replace("REAL", real.to_str().unwrap()));
+    }
+    // It writes down who told it to end and who let it go on. Its child begins with it, or once it was told.
+    stand_in(
+        &dir,
+        "stranger",
+        r#"#!/bin/bash
+child() { [ "$1" != "outer $TAKEN" ] || "$0" inner & }
+trap 'echo TERM >> "$RIG/$1"; child "$1 told"' TERM
+trap 'echo CONT >> "$RIG/$1"' CONT
+child "$1 first"
+echo "$$" > "$RIG/$1-pid"
+for ((i = 0; i < 300; i++)); do sleep 0.1; done
+"#,
+    );
+    dir
+}
 
-    let mut run = suite(&dir, &["--shares", "1"], &[("RIG", dir.to_str().unwrap())])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let begun = std::time::Instant::now();
-    while !dir.join("alpha.pid").exists() {
-        let ended = run.try_wait().unwrap();
+/// A process that is none of the run's, in a group of its own, with a child: `outer` and `inner`.
+struct Stranger(std::process::Child);
+
+impl Stranger {
+    fn beside(dir: &Path, run: i32, taken: &str) -> Self {
+        let it = Command::new(dir.join("bin/stranger"))
+            .arg("outer")
+            .env("RIG", dir)
+            .env("TAKEN", taken)
+            .process_group(0)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(Self)
+            .unwrap();
+        let started = std::time::Instant::now();
+        for of in ["outer", "inner"] {
+            while (of == "outer" || taken == "first") && Self::pid(dir, of).is_none() {
+                assert!(started.elapsed().as_secs() < 30, "{of} never began");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        std::fs::write(dir.join("taken.new"), format!("{} {run}\n", it.0.id())).unwrap();
+        std::fs::rename(dir.join("taken.new"), dir.join("taken")).unwrap();
+        it
+    }
+
+    fn pid(dir: &Path, of: &str) -> Option<i32> {
+        let pid = std::fs::read_to_string(dir.join(format!("{of}-pid"))).ok()?;
+        pid.trim().parse().ok()
+    }
+
+    /// What reached `of`, and whether it runs: not ended, not held.
+    fn reached(dir: &Path, of: &str) -> (String, bool) {
+        let said = std::fs::read_to_string(dir.join(of)).unwrap_or_default();
+        let pid = Self::pid(dir, of).unwrap_or_else(|| panic!("{of} never began"));
+        let ps = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&ps.stdout).trim().to_owned();
+        let runs = !state.is_empty() && !state.starts_with(['T', 'Z']);
+        (said.split_whitespace().collect::<Vec<_>>().join(" "), runs)
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        Stopped::signal(libc::SIGKILL, -i32::try_from(self.0.id()).unwrap());
+        let _ = self.0.wait();
+    }
+}
+
+/// A run of `stop_rig`'s in a process group of its own, `-<its pid>`, which ends whole however the test
+/// ends: its legs, which write no pid, and one left held.
+struct Stopped {
+    dir: PathBuf,
+    run: std::process::Child,
+}
+
+impl Stopped {
+    /// Never by the `kill` command: procps before 4.0.5, which Ubuntu has, reads a group's `-12345` as
+    /// `-1`, which is every process of the user's.
+    fn signal(signal: i32, pid: i32) -> bool {
+        assert!(!(-1..=1).contains(&pid), "{pid} is no process of a run's");
+        // SAFETY: it takes two numbers and touches no memory of ours.
+        unsafe { libc::kill(pid, signal) == 0 }
+    }
+
+    fn pid(&self) -> i32 {
+        self.run.id().try_into().unwrap()
+    }
+
+    /// Who is there still: by name who wrote a pid, and whether anybody of the group is.
+    fn alive(&self) -> Vec<String> {
+        let files = std::fs::read_dir(self.dir.join("pids"))
+            .into_iter()
+            .flatten();
+        let named = files.flatten().filter_map(|f| {
+            let pid = std::fs::read_to_string(f.path()).ok()?;
+            let there = pid.trim().parse().is_ok_and(|pid| Self::signal(0, pid));
+            there.then(|| f.file_name().to_string_lossy().into_owned())
+        });
+        let group = Self::signal(0, -self.pid()).then(|| "one of its group".to_owned());
+        named.chain(group).collect()
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        Self::signal(libc::SIGKILL, -self.pid());
+        let _ = self.run.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// What one stop did: who is left running a moment after the script has ended, and whether the list
+/// made the call that was to be late, which let something go on meanwhile.
+struct Stop {
+    left: Vec<String>,
+    late: bool,
+    /// Of a `Stranger` and its child, what reached them and whether they run.
+    strangers: Vec<(String, bool)>,
+}
+
+/// Stops a run of `args` once each file of `begun` is there, the list's call number `slow_call` made
+/// late (0: none).
+fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &str) -> Stop {
+    a_stop_beside(args, begun, opens, slow_call, deaf, "")
+}
+
+/// `a_stop` with a `Stranger` who is given the number of one of the run's processes (`taken`: after the
+/// `first` look, or once it was `told` to end; empty: no stranger).
+fn a_stop_beside(
+    args: &[&str],
+    begun: &[&str],
+    opens: &str,
+    slow_call: usize,
+    deaf: &str,
+    taken: &str,
+) -> Stop {
+    let name = format!("stop-{opens}-{deaf}{taken}-{}-{slow_call}", args.len());
+    let dir = stop_rig(&name);
+    if opens != "may-start" {
+        std::fs::write(dir.join("may-start"), "").unwrap();
+    }
+    // To a file: a pipe is read to its end, which one left behind would keep from coming.
+    let said = std::fs::File::create(dir.join("said")).unwrap();
+    let run = suite(
+        &dir,
+        args,
+        &[
+            ("RIG", dir.to_str().unwrap()),
+            ("SLOW_CALL", &slow_call.to_string()),
+            ("SLOW_OPENS", opens),
+            ("DEAF", deaf),
+            ("TAKEN", taken),
+        ],
+    )
+    .process_group(0)
+    .stdout(said.try_clone().unwrap())
+    .stderr(said)
+    .spawn()
+    .unwrap();
+    let mut it = Stopped { dir, run };
+    let started = std::time::Instant::now();
+    let there = |it: &Stopped| {
+        let is = |f: &&str| std::fs::read(it.dir.join("pids").join(f)).is_ok_and(|p| !p.is_empty());
+        begun.iter().all(is)
+    };
+    while !there(&it) {
+        let ended = it.run.try_wait().unwrap();
         assert!(
-            ended.is_none() && begun.elapsed().as_secs() < 60,
-            "alpha never ran: {ended:?}"
+            ended.is_none() && started.elapsed().as_secs() < 60,
+            "{name}: {begun:?} never began: {ended:?}"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let kill = |signal: &str, pid: &str| {
-        let kill = Command::new("kill").args([signal, pid]).output().unwrap();
-        kill.status.success()
+    let stranger = (!taken.is_empty()).then(|| Stranger::beside(&it.dir, it.pid(), taken));
+    assert!(Stopped::signal(libc::SIGTERM, it.pid()));
+    let told = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = it.run.try_wait().unwrap() {
+            break status;
+        }
+        let late = told.elapsed().as_secs() >= 60;
+        assert!(!late, "{name}: it goes on a minute after it was told");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    assert!(kill("-TERM", &run.id().to_string()));
-    let o = run.wait_with_output().unwrap();
-    let t = text(&o);
-    let left: Vec<&str> = ["alpha", "beta"]
-        .into_iter()
-        .filter(|bin| {
-            let pid = std::fs::read_to_string(dir.join(format!("{bin}.pid")));
-            pid.is_ok_and(|pid| kill("-KILL", pid.trim()))
-        })
+    let t = std::fs::read_to_string(it.dir.join("said")).unwrap();
+    assert_eq!(status.code(), Some(143), "{name}: {t}");
+    assert!(t.contains("browser-suite: stopped"), "{name}: {t}");
+    // Sent their signal, not yet gone: a second for that, where one left behind stays for thirty.
+    let ended = std::time::Instant::now();
+    while !it.alive().is_empty() && ended.elapsed().as_secs() < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let strangers = stranger.iter().flat_map(|_| {
+        // Either way it goes on last. Its trap runs once its `sleep 0.1` has ended, on a busy box later;
+        // and what should not have reached them has half a second to.
+        let ended = std::time::Instant::now();
+        while !Stranger::reached(&it.dir, "outer").0.contains("CONT")
+            && ended.elapsed().as_secs() < 20
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        ["outer", "inner"].map(|of| Stranger::reached(&it.dir, of))
+    });
+    Stop {
+        strangers: strangers.collect(),
+        left: it.alive(),
+        late: it.dir.join(opens).exists(),
+    }
+}
+
+/// `a_stop` with each of the list's first nine calls late in turn, side by side: more than the list makes
+/// now, and as many as show what the one before it left. None may leave anything, and the list's first
+/// look must have been one of the late ones: with no call late nothing goes on during the stop, and a
+/// script that leaves a binary passes.
+fn leaves_nothing(args: &[&str], begun: &[&str], opens: &str) {
+    let stops: Vec<(usize, Stop)> = std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=9)
+            .map(|n| (n, s.spawn(move || a_stop(args, begun, opens, n, ""))))
+            .collect();
+        runs.into_iter()
+            .map(|(n, run)| (n, run.join().unwrap()))
+            .collect()
+    });
+    let late: Vec<usize> = stops
+        .iter()
+        .filter(|(_, s)| s.late)
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(
+        late.starts_with(&[1, 2]),
+        "the list was never late: {late:?}"
+    );
+    let left: Vec<(usize, &Vec<String>)> = stops
+        .iter()
+        .filter(|(_, s)| !s.left.is_empty())
+        .map(|(n, s)| (*n, &s.left))
         .collect();
     assert!(
         left.is_empty(),
-        "still running after the stop: {left:?}\n{t}"
+        "left by the late call: {left:?}, of the late calls {late:?}"
     );
-    assert_eq!(o.status.code(), Some(143), "{t}");
-    assert!(t.contains("browser-suite: stopped"), "{t}");
-    assert!(
-        dir.join("alpha-may-end").exists(),
-        "the list never found alpha's cargo: {t}"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #s1329: the list a stop makes takes seconds on a busy box, and a leg whose binary ended meanwhile
+/// started the next one, which was not on the list and ran on after the suite had stopped.
+#[test]
+fn a_stopped_run_leaves_no_binary_that_began_while_it_was_being_stopped() {
+    let begun = ["alpha-a_case", "alpha-b_case"];
+    leaves_nothing(&["--shares", "2"], &begun, "may-end");
+}
+
+/// #s1333: a cargo that was on the list before it had started its binary was ended, and the binary it
+/// started meanwhile was on no list and ran on.
+#[test]
+fn a_stopped_run_leaves_no_binary_whose_cargo_was_slow_to_start_it() {
+    let begun = ["cargo-alpha-a_case", "cargo-alpha-b_case"];
+    leaves_nothing(&["--shares", "2"], &begun, "may-start");
+}
+
+/// The same of a run that goes binary by binary, which has no leg between.
+#[test]
+fn a_stopped_run_binary_by_binary_leaves_none_whose_cargo_was_slow_to_start_it() {
+    let begun = ["cargo-alpha-known_red", "cargo-beta-known_red"];
+    leaves_nothing(&["--jobs", "2", "alpha", "beta"], &begun, "may-start");
+}
+
+/// Who misses the first signal is sent another: a leg's child missed it when it came as the leg had only
+/// just forked it, and went on to run its cargo (seen in a loop of its own, on macOS's bash 3.2). The
+/// binary such a cargo starts then is found by looking again.
+#[test]
+fn a_stopped_run_ends_who_missed_the_first_signal() {
+    for (args, begun) in [
+        (
+            &["--shares", "2"][..],
+            ["cargo-alpha-a_case", "cargo-alpha-b_case"],
+        ),
+        (
+            &["--jobs", "2", "alpha", "beta"],
+            ["cargo-alpha-known_red", "cargo-beta-known_red"],
+        ),
+    ] {
+        for deaf in ["stays", "starts"] {
+            let stop = a_stop(args, &begun, "may-start", 0, deaf);
+            assert!(
+                stop.left.is_empty(),
+                "{args:?}, {deaf}: left {:?}",
+                stop.left
+            );
+            assert_eq!(stop.late, deaf == "starts", "{args:?}, {deaf}");
+        }
+    }
+}
+
+/// #s1333: a Mac hands out some 2,500 process numbers a second and begins again at 100,000, so one that
+/// ended during a stop is another program's soon after, and its children are not the run's. Taken before
+/// it was held, the stranger is held for a look and goes on; taken once told, nothing more reaches it.
+#[test]
+fn a_stopped_run_lets_go_whoever_was_given_the_number_of_one_that_ended() {
+    let begun = ["cargo-alpha-a_case", "cargo-alpha-b_case"];
+    // A cargo that stays keeps the stop looking until it has told everyone again.
+    for (taken, outer) in [("first", "CONT"), ("told", "TERM CONT")] {
+        let stop = a_stop_beside(&["--shares", "2"], &begun, "may-start", 0, "stays", taken);
+        let want = [(outer.to_owned(), true), (String::new(), true)];
+        assert_eq!(stop.strangers, want, "{taken}: a stranger and its child");
+        assert!(stop.left.is_empty(), "{taken}: left {:?}", stop.left);
+    }
 }
 
 /// On Linux, where the landing runs it, the whole suite runs in 16 shares unless the run names a
