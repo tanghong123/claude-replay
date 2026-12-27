@@ -213,7 +213,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>strong{grid-row:2;grid-column:1;align-self:center;line-height:16px}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>p{grid-row:3;grid-column:1/-1;margin:0}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>small{grid-row:5;grid-column:1/-1;margin:0}
- :where(#sessionView.pl-coarse.pl-max-h-500) .ws-permissions>.ws-allows{grid-row:1;grid-column:1/-1;margin:0;font-size:12px;line-height:16px;max-height:clamp(16px,calc(32dvh - 66px),80px)}
+ :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>.ws-allows{grid-row:1;grid-column:1/-1;margin:0;font-size:12px;line-height:16px;max-height:clamp(16px,calc(32dvh - 66px),80px)}
  :where(#sessionView.pl-coarse.pl-max-h-500) .ws-allows>li{display:inline}
  :where(#sessionView.pl-coarse.pl-max-h-500) .ws-allows>li+li::before{content:" · "}
  :where(#sessionView.pl-coarse.pl-max-h-500) .ws-permissions>pre{grid-row:4;max-height:none}
@@ -224,6 +224,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
    The arrow is as wide as the strip: Chrome adds the difference to what the box holds. */
 .ws-request :is(.ws-allows,pre){padding-inline-end:20px}
 .ws-request :is(.ws-allows,pre,p){overflow-wrap:anywhere}
-.ws-allows bdi{white-space:pre-wrap}
+.ws-allows :is(bdi,code){white-space:pre-wrap}
+.ws-allows code{font-size:12px}
 .ws-request :is(.ws-allows,pre)[data-more]::after{content:"\25BE" / "More below";position:sticky;bottom:0;display:block;box-sizing:border-box;width:20px;height:16px;overflow:hidden;margin:-16px -20px 0 auto;font:700 18px/16px system-ui,sans-serif;text-align:center;color:var(--ink)}
 

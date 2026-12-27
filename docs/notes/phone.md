@@ -176,7 +176,12 @@ sandbox lets a command do both where it may write), then read, and first of all,
 words for, down to a field inside one entry, and a place that is no folder of the project or that Codex doesn't know. A
 path a reader could take for another one (two spaces, a line break, a blank letter, a mark that turns the text round)
 stands in quotes with that written out (`pathSaid`), as such a mark does in what stands as it was sent. Letters written
-from right to left stand in a box of their own (`inOrder`), so a number or a slash beside them keeps its place. The request as it was sent stands last, under the decisions.
+from right to left stand in a box of their own (`inOrder`), so a number or a slash beside them keeps its place. The
+request as it was sent stands last, under the decisions.
+A card for a command or for files has the same words for what comes with it (#s1310, `approvalWords`), then the
+command, then the folder it runs in when that is not the session's, in one box, so one arrow says that any of it goes on.
+A plain one looks as it did, but for marks and such letters, which a command has as a path does; a reason is prose, and
+keeps all but the marks. The card that comes first starts at its top: it kept the scroll of the one answered before it.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
 120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a

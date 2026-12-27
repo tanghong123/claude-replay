@@ -46,7 +46,12 @@ const hasOnly = (value, ...names) => !!value && typeof value === "object" && Obj
 // What a reader can't see, or can't tell from a plain space: controls, marks that turn the text round, spaces of other kinds,
 // and the letters and symbols that are blank by their names.
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{13441}\u{13442}\u{16fe4}\u{1d159}\u{1da7f}\u{1da80}]/gu;
-const unseenSaid = text => text.replace(UNSEEN, mark => mark.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+const spelled = mark => mark.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+const unseenSaid = text => text.replace(UNSEEN, spelled);
+/** A command, or a request as it was sent, in several lines: its line breaks and tabs stand as they are. */
+const linesSaid = text => text.replace(UNSEEN, mark => mark === "\n" || mark === "\t" ? mark : spelled(mark));
+/** A reason, which is prose: only what hides, or turns the text round, is written out. */
+const proseSaid = text => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, spelled);
 
 /** A path as it is; in quotes, what can't be seen written out, where a reader could take it for another path or for words of
  *  ours; null when it names nothing. No two paths have one saying: only a quoted one starts with a quote. Letters that look
@@ -76,13 +81,19 @@ function placeOf(path) {
 const DIGIT = "[\\u0600-\\u0605\\u0660-\\u0669\\u066b\\u066c\\u06dd\\u0890\\u0891\\u08e2\\u{10d30}-\\u{10d39}\\u{10d40}-\\u{10d49}\\u{10e60}-\\u{10e7e}]";
 const LETTER = `(?!${DIGIT}|\\p{M})[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufeff\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}]`, WORD = `${LETTER}(?:${LETTER}|\\p{M})*`;
 const TURNED = new RegExp(`${WORD}(?: ${WORD})*|${DIGIT}+`, "gu");
-/** What an entry names, its parts in the order they are written: beside such letters a number or a slash would change its
- *  place, and two paths draw as one. */
-const inOrder = text => `<bdi dir="ltr">${escapeText(text).replace(TURNED, "<bdi>$&</bdi>")}</bdi>`;
+/** Text with its parts in the order they are written: beside such letters a number or a slash would change its place, and
+ *  two paths draw as one. */
+const boxed = text => escapeText(text).replace(TURNED, "<bdi>$&</bdi>");
+const inOrder = text => `<bdi dir="ltr">${boxed(text)}</bdi>`;
 
 /** What a request for permissions asks for (#s1301), as `[verb, what]`: the network, then what may be written, read and
  *  is kept out of. What there are no words for comes as it was sent, before all of it: nothing asked for goes unsaid. */
 export function permissionWords(permissions) {
+  const words = grantWords(permissions);
+  return words.length ? words : [["Nothing is named", ""]];
+}
+
+function grantWords(permissions) {
   const said = { other: [], network: [], write: [], read: [], deny: [] };
   const add = (kind, verb, what) => { if (!said[kind].some(item => item[0] === verb && item[1] === what)) said[kind].push([verb, what]); };
   const asSent = (...path) => add("other", "Also", unseenSaid(JSON.stringify(path.slice(0, -1).reduceRight((value, name) => ({ [name]: value }), path.at(-1)))));
@@ -101,8 +112,31 @@ export function permissionWords(permissions) {
       else asSent(name, part, item);
     }
   }
-  const words = [...said.other, ...said.network, ...said.write, ...said.read, ...said.deny];
-  return words.length ? words : [["Nothing is named", ""]];
+  return [...said.other, ...said.network, ...said.write, ...said.read, ...said.deny];
+}
+
+const PROTOCOLS = { http: "HTTP", https: "HTTPS", socks5Tcp: "SOCKS5 over TCP", socks5Udp: "SOCKS5 over UDP" };
+// Who asks and when, what the card shows elsewhere, and what only another answer than Allow once would grant.
+const SILENT = ["threadId", "turnId", "itemId", "approvalId", "environmentId", "startedAtMs", "commandActions", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments", "availableDecisions"];
+const TEXTS = ["reason", "command", "cwd"], KINDS = ["command", "humanCommand", "writeStdin"];
+
+/** What Allow once allows beside a command or a change to files, in the same words: none for a plain one. A field there are
+ *  no words for comes first, as it was sent. `folder` is the session's own: a request in another one says which. */
+export function approvalWords(params, folder) {
+  const other = [], more = [];
+  for (const [name, item] of Object.entries(params || {})) {
+    if (item === null || item === undefined || SILENT.includes(name) || (TEXTS.includes(name) && typeof item === "string") || (name === "kind" && KINDS.includes(item))) continue;
+    const root = name === "grantRoot" ? pathSaid(item) : null;
+    const host = name === "networkApprovalContext" && hasOnly(item, "host", "protocol") ? pathSaid(item.host, /^[\w.:[\]-]+$/) : null, protocol = host && wordOf(PROTOCOLS, item.protocol);
+    if (name === "additionalPermissions" && typeof item === "object") more.push(...grantWords(item));
+    else if (root) more.push(["Read and write until the session ends", root]);
+    else if (protocol) more.push(["Connect to", `${host}, ${protocol}`]);
+    else other.push(["Also", unseenSaid(JSON.stringify({ [name]: item }))]);
+  }
+  const place = params?.cwd !== folder ? pathSaid(params?.cwd) : null;
+  if (!other.length && !more.length && !place) return [];
+  const command = typeof params.command === "string" && params.command ? [["Command", linesSaid(params.command)]] : [];
+  return [...other, ...more, ...command, ...(place ? [["In the folder", place]] : [])];
 }
 
 /** Marks each box of a card whose text goes on past its foot (`data-more`), and writes only what changed. */
@@ -119,13 +153,14 @@ export function requestResponsePayload(request, response) {
   return { threadId: request.params.threadId, requestId: request.id, requestToken: request.requestToken, response };
 }
 
-export function requestHtml(request, index, disabled = false) {
+/** `folder` is the session's own (approvalWords). */
+export function requestHtml(request, index, disabled = false, folder = undefined) {
   const kind = requestKind(request);
   const params = request.params || {};
   const disable = disabled ? " disabled" : "";
   const base = `class="ws-request ws-${kind}" data-testid="${kind === "questions" ? "question-card" : kind === "approval" || kind === "permissions" ? "approval-card" : "desktop-tool-card"}" data-request-index="${index}" data-request-id="${escapeText(request.id)}" data-request-token="${escapeText(request.requestToken || "")}"`;
   if (kind === "desktop" || kind === "unsupported") return `<article ${base}><strong>${kind === "desktop" ? "Codex desktop is handling this tool" : "Open Codex desktop to handle this request"}</strong><p>${escapeText(params.tool || request.method)}</p><small>This browser observes this request.</small></article>`;
-  const heading = kind === "questions" ? "Codex needs your answer" : kind === "permissions" ? "Codex requests permissions" : request.method.includes("fileChange") ? "Approve file changes" : "Approve command execution";
+  const heading = kind === "questions" ? "Codex needs your answer" : kind === "permissions" ? "Codex requests permissions" : request.method.includes("fileChange") ? "Approve file changes" : params.kind === "writeStdin" ? "Approve input to a running command" : "Approve command execution";
   // A permissions card quotes its reason once, over its decisions (#s1301).
   const details = params.command || (kind === "permissions" && params.reason ? "" : params.reason || params.cwd) || "";
   if (kind === "questions") {
@@ -133,7 +168,9 @@ export function requestHtml(request, index, disabled = false) {
     return `<form ${base}><strong>${heading}</strong>${fields}<button class="ws-primary" type="submit" data-testid="submit-answer"${disable}>Submit answer</button><small>The first answer from either client resolves this request.</small></form>`;
   }
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
-  const permissions = kind === "permissions" ? `<pre>${escapeText(JSON.stringify(params.permissions || {}, null, 2))}</pre>` : "";
-  const allows = kind === "permissions" ? `<ul class="ws-allows">${permissionWords(params.permissions).map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${what ? ` ${inOrder(what)}` : ""}</li>`).join("")}</ul>` : "";
-  return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
+  const permissions = kind === "permissions" ? `<pre>${boxed(linesSaid(JSON.stringify(params.permissions || {}, null, 2)))}</pre>` : "";
+  const words = kind === "permissions" ? permissionWords(params.permissions) : approvalWords(params, folder);
+  const allows = words.length ? `<ul class="ws-allows">${words.map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${!what ? "" : verb === "Command" ? ` <code>${boxed(what)}</code>` : ` ${inOrder(what)}`}</li>`).join("")}</ul>` : "";
+  const alone = details && (kind === "permissions" || !words.length) ? `<pre>${details === params.reason ? escapeText(proseSaid(String(details))) : boxed(linesSaid(String(details)))}</pre>` : "";
+  return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(typeof params.reason === "string" ? proseSaid(params.reason) : "")}</p>${alone}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
 }
