@@ -38,6 +38,8 @@ export function permissionResponse(request, allow) {
 
 // Codex's special places (its app-server schema, FileSystemSpecialPath, 0.180.0), as a person says them.
 const PLACES = { root: "every folder on this computer", minimal: "the system folders a command needs", project_roots: "the project's folders", tmpdir: "the temporary folder", slash_tmp: "/tmp" };
+// The same for a request that runs in another environment: its root is not this computer's.
+const PLACES_THERE = { ...PLACES, root: "every folder there" };
 // What may be written may be read too: Codex's sandbox lets a command do both.
 const VERBS = { write: "Read and write", read: "Read", deny: "Keep out of" };
 const wordOf = (table, key) => typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null;
@@ -68,12 +70,12 @@ function pathSaid(path, starts = /^(?:[/~.*\\]|[A-Za-z]:)/) {
 
 // Codex takes such a subpath from the root or from a folder above, so it names no folder of the project.
 const ELSEWHERE = /^(?:[/\\]|[A-Za-z]:)|(?:^|[/\\])\.\.(?:[/\\]|$)/;
-/** The place an entry names, null when there are no words for all of it. */
-function placeOf(path) {
+/** The place an entry names, in the words of `places`; null when there are no words for all of it. */
+function placeOf(path, places) {
   if (path?.type === "path") return hasOnly(path, "type", "path") ? pathSaid(path.path) : null;
   if (path?.type === "glob_pattern") return hasOnly(path, "type", "pattern") ? pathSaid(path.pattern) : null;
   const place = path?.type === "special" && hasOnly(path, "type", "value") ? path.value : null;
-  const words = wordOf(PLACES, place?.kind), below = place?.kind === "project_roots" ? place.subpath ?? "" : "";
+  const words = wordOf(places, place?.kind), below = place?.kind === "project_roots" ? place.subpath ?? "" : "";
   if (!words || !hasOnly(place, "kind", ...(place.kind === "project_roots" ? ["subpath"] : []))) return null;
   const folder = ELSEWHERE.test(below) ? null : pathSaid(below, /^[^\s"]/);
   return below === "" ? words : folder && `${words}, ${folder}`;
@@ -91,12 +93,12 @@ const inOrder = text => `<bdi dir="ltr">${boxed(text)}</bdi>`;
 
 /** What a request for permissions asks for (#s1301), as `[verb, what]`: the network, then what may be written, read and
  *  is kept out of. What there are no words for comes as it was sent, before all of it: nothing asked for goes unsaid. */
-export function permissionWords(permissions) {
-  const words = grantWords(permissions);
+export function permissionWords(permissions, places = PLACES) {
+  const words = grantWords(permissions, places);
   return words.length ? words : [["Nothing is named", ""]];
 }
 
-function grantWords(permissions) {
+function grantWords(permissions, places) {
   const said = { other: [], network: [], write: [], read: [], deny: [] };
   const add = (kind, verb, what) => { if (!said[kind].some(item => item[0] === verb && item[1] === what)) said[kind].push([verb, what]); };
   const asSent = (...path) => add("other", "Also", unseenSaid(JSON.stringify(path.slice(0, -1).reduceRight((value, name) => ({ [name]: value }), path.at(-1)))));
@@ -109,7 +111,7 @@ function grantWords(permissions) {
       if (name === "network" && part === "enabled" && typeof item === "boolean") add("network", item ? "Network" : "No network", "");
       else if (name === "fileSystem" && ["read", "write"].includes(part) && Array.isArray(item)) for (const path of item) { const what = pathSaid(path); if (what) add(part, VERBS[part], what); else asSent(name, part, [path]); }
       else if (name === "fileSystem" && part === "entries" && Array.isArray(item)) for (const entry of item) {
-        const place = placeOf(entry?.path), verb = wordOf(VERBS, entry?.access);
+        const place = placeOf(entry?.path, places), verb = wordOf(VERBS, entry?.access);
         if (place && verb && hasOnly(entry, "access", "path")) add(entry.access, verb, place); else asSent(name, part, [entry]);
       }
       else asSent(name, part, item);
@@ -126,14 +128,19 @@ const TEXTS = ["reason", "command", "cwd"], KINDS = ["command", "humanCommand", 
 
 // Codex keeps this name for the computer it runs on (its LOCAL_ENVIRONMENT_ID, 0.180.0): no other environment may take it.
 const HERE = "local";
+/** The environment a request names, as its card says it: null for this computer, and for a name there are no words for. Codex
+ *  lists the environments a loaded session has chosen (its thread's `environments`, each an id and a folder), but not which
+ *  of them is this computer: only the name says that. */
+const elsewhere = id => id === null || id === undefined || id === HERE ? null : pathSaid(id, /^[\w.-]+$/);
+/** Codex's places in the environment a request is for. They are chosen before the words are made: no other text of a request
+ *  is exchanged, a command that reads as one of them least of all (#s1316). */
+const placesIn = id => elsewhere(id) ? PLACES_THERE : PLACES;
 /** The words of a request, after the environment it is for where that is another than this computer: first, so no long
- *  command puts it out of sight. The page isn't told which one a session has, so one that is only elsewhere says it on
- *  every card. */
+ *  command puts it out of sight. A session that is only elsewhere says it on every card. */
 function inEnvironment(id, words) {
   if (id === null || id === undefined || id === HERE) return words;
-  const name = pathSaid(id, /^[\w.-]+$/);
-  if (!name) return [["Also", unseenSaid(JSON.stringify({ environmentId: id }))], ...words];
-  return [["In the environment", name], ...words.map(([verb, what]) => [verb, what === PLACES.root ? "every folder there" : what])];
+  const name = elsewhere(id);
+  return [name ? ["In the environment", name] : ["Also", unseenSaid(JSON.stringify({ environmentId: id }))], ...words];
 }
 
 /** What Allow once allows beside a command or a change to files, in the same words: none for a plain one. A field there are
@@ -145,7 +152,7 @@ export function approvalWords(params, folder) {
     if (item === null || item === undefined || SILENT.includes(name) || (TEXTS.includes(name) && typeof item === "string") || (name === "kind" && KINDS.includes(item))) continue;
     const root = name === "grantRoot" ? pathSaid(item) : null;
     const host = name === "networkApprovalContext" && hasOnly(item, "host", "protocol") ? pathSaid(item.host, /^[\w.:[\]-]+$/) : null, protocol = host && wordOf(PROTOCOLS, item.protocol);
-    if (name === "additionalPermissions" && typeof item === "object") more.push(...grantWords(item));
+    if (name === "additionalPermissions" && typeof item === "object") more.push(...grantWords(item, placesIn(params.environmentId)));
     else if (root) more.push(["Read and write until the session ends", root]);
     else if (protocol) more.push(["Connect to", `${host}, ${protocol}`]);
     else other.push(["Also", unseenSaid(JSON.stringify({ [name]: item }))]);
@@ -186,7 +193,7 @@ export function requestHtml(request, index, disabled = false, folder = undefined
   }
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
   const permissions = kind === "permissions" ? `<pre>${boxed(linesSaid(JSON.stringify(params.permissions || {}, null, 2)))}</pre>` : "";
-  const words = kind === "permissions" ? inEnvironment(params.environmentId, permissionWords(params.permissions)) : approvalWords(params, folder);
+  const words = kind === "permissions" ? inEnvironment(params.environmentId, permissionWords(params.permissions, placesIn(params.environmentId))) : approvalWords(params, folder);
   const allows = words.length ? `<ul class="ws-allows">${words.map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${!what ? "" : verb === "Command" ? ` <code>${boxed(what)}</code>` : ` ${inOrder(what)}`}</li>`).join("")}</ul>` : "";
   // The command's place says what it holds as a command, whatever the reason says: who writes the one may write the other.
   // Only a change to files, which has no command, quotes its reason there.

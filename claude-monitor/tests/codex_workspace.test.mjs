@@ -665,6 +665,11 @@ test("a card for a command or for files says what else Allow once allows, and a 
   for (const [environmentId, said] of [["build-2", "build-2"], ["Local", "Local"], ["local\u200b", '"local\\u200b"'], ["local ", '"local "'], ["\u05d0", '"\u05d0"']]) assert.deepEqual(words({ command: "ls", environmentId }), [`In the environment ${said}`, "Command ls"]);
   for (const environmentId of ["", 7, { id: "local" }]) assert.deepEqual(words({ command: "ls", environmentId }), [`Also ${JSON.stringify({ environmentId })}`, "Command ls"]);
   assert.deepEqual(words({ environmentId: "build-2", camera: true, additionalPermissions: { fileSystem: { entries: [{ access: "write", path: { type: "special", value: { kind: "root" } } }] } } }), ["In the environment build-2", 'Also {"camera":true}', "Read and write every folder there"]);
+  // Only the words of a place change there (#s1316): a command, or a file, that reads as one of them is said as it is.
+  const place = "every folder on this computer", root = { fileSystem: { read: [place], entries: [{ access: "write", path: { type: "special", value: { kind: "root" } } }] } };
+  assert.deepEqual(words({ command: place, environmentId: "build-2" }), ["In the environment build-2", `Command ${place}`]);
+  assert.deepEqual(words({ command: place, environmentId: "build-2", additionalPermissions: root }), ["In the environment build-2", "Read and write every folder there", `Read ${JSON.stringify(place)}`, `Command ${place}`]);
+  assert.deepEqual(words({ command: place, additionalPermissions: root }), [`Read and write ${place}`, `Read ${JSON.stringify(place)}`, `Command ${place}`]);
   // What there are no words for, before what there are, and as it was sent.
   for (const [name, item] of Object.entries({ camera: true, kind: "elsewhere", grantRoot: "", cwd: 7, command: ["ls"], reason: { text: "The count." }, networkApprovalContext: { host: "log.example", protocol: "gopher" } })) assert.deepEqual(words({ [name]: item }), [`Also ${JSON.stringify({ [name]: item })}`]);
   assert.deepEqual(words({ command: "ls", networkApprovalContext: { host: "log.example", protocol: "http", port: 80 }, additionalPermissions: { network: { enabled: true } }, later: "\u202e" }), ['Also {"networkApprovalContext":{"host":"log.example","protocol":"http","port":80}}', 'Also {"later":"\\u202e"}', "Network", "Command ls"]);
@@ -693,6 +698,8 @@ test("a card for a command or for files says what else Allow once allows, and a 
   // A permissions card names the environment too.
   const asked = environmentId => requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { environmentId, permissions: { network: { enabled: true } } } }, 0);
   assert.match(asked("build-2"), /<ul class="ws-allows"><li><b>In the environment<\/b> <bdi dir="ltr">build-2<\/bdi><\/li><li><b>Network<\/b><\/li><\/ul>/); assert.equal(asked("local"), asked(null));
+  const everywhere = environmentId => requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { environmentId, permissions: root } }, 0);
+  assert.match(everywhere("build-2"), /<b>Read and write<\/b> <bdi dir="ltr">every folder there<\/bdi>/); assert.match(everywhere("local"), /<b>Read and write<\/b> <bdi dir="ltr">every folder on this computer<\/bdi>/);
   // A wide space is one letter of a name to a shell, and reads as what parts two names.
   assert.match(card({ command: "rm \u6d77\u3000\u71d5", reason: "\u6d77\u3000\u71d5" }), /<p>\u6d77\u3000\u71d5<\/p><pre>rm \u6d77\\u3000\u71d5<\/pre>/);
 });

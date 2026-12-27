@@ -183,8 +183,10 @@ command, then the folder it runs in when that is not the session's, in one box, 
 A plain one looks as it did, but for marks and such letters, which a command has as a path does; a reason is prose, and
 keeps all but the marks. The command's place is drawn as a command whatever the reason says: the same words in both once
 turned that off. A request for another environment than `local` (Codex's own name for the computer it runs on) says which,
-first, and then its folder too (`inEnvironment`); the page isn't told which one a session has. Input to a command that runs
-has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
+first, and then its folder too (`inEnvironment`), and only Codex's own places are named otherwise there (`placesIn`,
+#s1316): a command keeps its words whatever they are. Codex does list the environments a loaded session has chosen (its
+thread's `environments`, each an id and a folder, 0.180.0; the gateway asks for such fields), but not which of them is this
+computer, so the name `local` decides. Input to a command that runs has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
 card that comes first starts at its top: it kept the scroll of the one answered before it. A card is drawn again when the
 session's folder changes.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
