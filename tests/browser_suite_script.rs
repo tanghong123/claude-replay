@@ -7,6 +7,7 @@
 //! and prints, for each test binary, the result line this test asks for, and a stand-in
 //! `scripts/browser-leg.sh` (the stopped run has the real one): no browser, no build.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -296,9 +297,13 @@ fn shares_take_a_count_from_one_and_no_binary_filter_or_jobs() {
 
 /// What a stop is played on: the real leg, and a `cargo` that starts each binary as a child, as the
 /// real one does. A cargo waits for `$RIG/may-start` before it starts its binary, and a binary stays
-/// for half a minute unless `$RIG/may-end` lets `alpha`'s end. Each writes its pid. `ps` and `pgrep`,
-/// what the script lists its processes with now and before, answer their call number `$SLOW_CALL`
-/// late: they look, open `$SLOW_OPENS`, give what that lets go on a moment, and then say what they saw.
+/// for half a minute unless `$RIG/may-end` lets `alpha`'s end. Each writes its pid. With `$DEAF` a cargo
+/// misses the first SIGTERM, as a child its shell has only just forked does, and with `$DEAF` `starts` it
+/// starts its binary then. Such a cargo ignores SIGPIPE: bash says on stderr that its `sleep` was ended,
+/// and where the leg's `tee` was ended first, that would end the cargo before its trap ran. `ps` and
+/// `pgrep`, what the script lists its processes with now and before, answer their call number
+/// `$SLOW_CALL` late: they look, open `$SLOW_OPENS`, give what that lets go on a moment, and then say
+/// what they saw.
 fn stop_rig(name: &str) -> PathBuf {
     let dir = rig(name);
     std::fs::copy(
@@ -327,6 +332,8 @@ if "$list"; then
   if [ "$bin" = --lib ]; then echo "0 tests, 0 benchmarks"; else printf 'a_case: test\nb_case: test\n\n2 tests, 0 benchmarks\n'; fi
   exit 0
 fi
+[ -z "${DEAF:-}" ] || trap '' PIPE
+[ -z "${DEAF:-}" ] || trap 'trap - TERM; [ "$DEAF" != starts ] || : > "$RIG/may-start"' TERM
 echo "$$" > "$RIG/pids/cargo-$bin-$last"
 for ((i = 0; i < 300; i++)); do [ -e "$RIG/may-start" ] && break; sleep 0.1; done
 binary "$bin" "$last"
@@ -365,43 +372,45 @@ exit "$status"
     dir
 }
 
-/// A run of `stop_rig`'s, which ends with everything it started however the test ends.
+/// A run of `stop_rig`'s in a process group of its own, `-<its pid>`, which ends whole however the test
+/// ends: its legs, which write no pid, and one left held.
 struct Stopped {
     dir: PathBuf,
-    run: Option<std::process::Child>,
+    run: std::process::Child,
 }
 
 impl Stopped {
-    fn signal(signal: &str, pid: &str) -> bool {
-        let kill = Command::new("kill").args([signal, pid]).output().unwrap();
-        kill.status.success()
+    /// Never by the `kill` command: procps before 4.0.5, which Ubuntu has, reads a group's `-12345` as
+    /// `-1`, which is every process of the user's.
+    fn signal(signal: i32, pid: i32) -> bool {
+        assert!(!(-1..=1).contains(&pid), "{pid} is no process of a run's");
+        // SAFETY: it takes two numbers and touches no memory of ours.
+        unsafe { libc::kill(pid, signal) == 0 }
     }
 
-    /// Who wrote a pid and is there still.
-    fn alive(&self) -> Vec<(String, String)> {
+    fn pid(&self) -> i32 {
+        self.run.id().try_into().unwrap()
+    }
+
+    /// Who is there still: by name who wrote a pid, and whether anybody of the group is.
+    fn alive(&self) -> Vec<String> {
         let files = std::fs::read_dir(self.dir.join("pids"))
             .into_iter()
             .flatten();
-        files
-            .flatten()
-            .filter_map(|f| {
-                let pid = std::fs::read_to_string(f.path()).ok()?.trim().to_owned();
-                let there = !pid.is_empty() && Self::signal("-0", &pid);
-                there.then(|| (f.file_name().to_string_lossy().into_owned(), pid))
-            })
-            .collect()
+        let named = files.flatten().filter_map(|f| {
+            let pid = std::fs::read_to_string(f.path()).ok()?;
+            let there = pid.trim().parse().is_ok_and(|pid| Self::signal(0, pid));
+            there.then(|| f.file_name().to_string_lossy().into_owned())
+        });
+        let group = Self::signal(0, -self.pid()).then(|| "one of its group".to_owned());
+        named.chain(group).collect()
     }
 }
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        if let Some(mut run) = self.run.take() {
-            let _ = run.kill();
-            let _ = run.wait();
-        }
-        for (_, pid) in self.alive() {
-            Self::signal("-KILL", &pid);
-        }
+        Self::signal(libc::SIGKILL, -self.pid());
+        let _ = self.run.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -414,13 +423,15 @@ struct Stop {
 }
 
 /// Stops a run of `args` once each file of `begun` is there, the list's call number `slow_call` made
-/// late.
-fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) -> Stop {
-    let name = format!("stop-{opens}-{}-{slow_call}", args.len());
+/// late (0: none).
+fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &str) -> Stop {
+    let name = format!("stop-{opens}-{deaf}-{}-{slow_call}", args.len());
     let dir = stop_rig(&name);
     if opens != "may-start" {
         std::fs::write(dir.join("may-start"), "").unwrap();
     }
+    // To a file: a pipe is read to its end, which one left behind would keep from coming.
+    let said = std::fs::File::create(dir.join("said")).unwrap();
     let run = suite(
         &dir,
         args,
@@ -428,34 +439,40 @@ fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) -> Stop 
             ("RIG", dir.to_str().unwrap()),
             ("SLOW_CALL", &slow_call.to_string()),
             ("SLOW_OPENS", opens),
+            ("DEAF", deaf),
         ],
     )
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped())
+    .process_group(0)
+    .stdout(said.try_clone().unwrap())
+    .stderr(said)
     .spawn()
     .unwrap();
-    let mut it = Stopped {
-        dir,
-        run: Some(run),
-    };
+    let mut it = Stopped { dir, run };
     let started = std::time::Instant::now();
     let there = |it: &Stopped| {
         let is = |f: &&str| std::fs::read(it.dir.join("pids").join(f)).is_ok_and(|p| !p.is_empty());
-        begun.iter().all(|f| is(f))
+        begun.iter().all(is)
     };
     while !there(&it) {
-        let ended = it.run.as_mut().unwrap().try_wait().unwrap();
+        let ended = it.run.try_wait().unwrap();
         assert!(
             ended.is_none() && started.elapsed().as_secs() < 60,
             "{name}: {begun:?} never began: {ended:?}"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let id = it.run.as_ref().unwrap().id().to_string();
-    assert!(Stopped::signal("-TERM", &id));
-    let o = it.run.take().unwrap().wait_with_output().unwrap();
-    let t = text(&o);
-    assert_eq!(o.status.code(), Some(143), "{name}: {t}");
+    assert!(Stopped::signal(libc::SIGTERM, it.pid()));
+    let told = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = it.run.try_wait().unwrap() {
+            break status;
+        }
+        let late = told.elapsed().as_secs() >= 60;
+        assert!(!late, "{name}: it goes on a minute after it was told");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let t = std::fs::read_to_string(it.dir.join("said")).unwrap();
+    assert_eq!(status.code(), Some(143), "{name}: {t}");
     assert!(t.contains("browser-suite: stopped"), "{name}: {t}");
     // Sent their signal, not yet gone: a second for that, where one left behind stays for thirty.
     let ended = std::time::Instant::now();
@@ -463,18 +480,19 @@ fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) -> Stop 
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Stop {
-        left: it.alive().into_iter().map(|(who, _)| who).collect(),
+        left: it.alive(),
         late: it.dir.join(opens).exists(),
     }
 }
 
-/// `a_stop` with each call of the list late in turn, side by side, until past the last call either list
-/// makes. None may leave anything, and the list's first look must have been one of the late ones: with
-/// no call late nothing goes on during the stop, and a script that leaves a binary passes.
+/// `a_stop` with each of the list's first nine calls late in turn, side by side: more than the list makes
+/// now, and as many as show what the one before it left. None may leave anything, and the list's first
+/// look must have been one of the late ones: with no call late nothing goes on during the stop, and a
+/// script that leaves a binary passes.
 fn leaves_nothing(args: &[&str], begun: &[&str], opens: &str) {
     let stops: Vec<(usize, Stop)> = std::thread::scope(|s| {
         let runs: Vec<_> = (1..=9)
-            .map(|n| (n, s.spawn(move || a_stop(args, begun, opens, n))))
+            .map(|n| (n, s.spawn(move || a_stop(args, begun, opens, n, ""))))
             .collect();
         runs.into_iter()
             .map(|(n, run)| (n, run.join().unwrap()))
@@ -521,6 +539,33 @@ fn a_stopped_run_leaves_no_binary_whose_cargo_was_slow_to_start_it() {
 fn a_stopped_run_binary_by_binary_leaves_none_whose_cargo_was_slow_to_start_it() {
     let begun = ["cargo-alpha-known_red", "cargo-beta-known_red"];
     leaves_nothing(&["--jobs", "2", "alpha", "beta"], &begun, "may-start");
+}
+
+/// Who misses the first signal is sent another: a leg's child missed it when it came as the leg had only
+/// just forked it, and went on to run its cargo (seen in a loop of its own, on macOS's bash 3.2). The
+/// binary such a cargo starts then is found by looking again.
+#[test]
+fn a_stopped_run_ends_who_missed_the_first_signal() {
+    for (args, begun) in [
+        (
+            &["--shares", "2"][..],
+            ["cargo-alpha-a_case", "cargo-alpha-b_case"],
+        ),
+        (
+            &["--jobs", "2", "alpha", "beta"],
+            ["cargo-alpha-known_red", "cargo-beta-known_red"],
+        ),
+    ] {
+        for deaf in ["stays", "starts"] {
+            let stop = a_stop(args, &begun, "may-start", 0, deaf);
+            assert!(
+                stop.left.is_empty(),
+                "{args:?}, {deaf}: left {:?}",
+                stop.left
+            );
+            assert_eq!(stop.late, deaf == "starts", "{args:?}, {deaf}");
+        }
+    }
 }
 
 /// On Linux, where the landing runs it, the whole suite runs in 16 shares unless the run names a

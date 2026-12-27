@@ -139,10 +139,11 @@ cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targe
 # Every process below the script goes on the list, each held (SIGSTOP) before its own children are
 # looked for: one held starts nobody, so the list lacks none, however long it takes on a busy box.
 # Else a leg whose binary ended meanwhile starts the next one (#s1329), and a cargo that was still
-# starting its binary leaves it running (#s1333). It is whole once a look finds nobody new.
+# starting its binary leaves it running (#s1333). It is whole once a look finds nobody new. Only a
+# SIGKILL to the script itself in that moment leaves them held; remote-run's own reaches them too.
 below=()
 hold_below() {
-  local seen=" $$ " found pid new
+  local seen=" $$ ${below[*]-} " found pid new
   while :; do
     found=$(ps -Ao pid=,ppid= | awk -v seen="$seen" '
       BEGIN { n = split(seen, s, " "); for (i = 1; i <= n; i++) is[s[i]] = 1 }
@@ -168,13 +169,27 @@ keep_failed() {
   done
 }
 stop() {
+  local i told=0
   trap '' INT TERM HUP
-  hold_below
-  if [ "${#below[@]}" -gt 0 ]; then
-    # Sent to all before the first goes on: each then ends, and a leg (its trap) starts nothing more.
-    kill -TERM "${below[@]}" 2>/dev/null
-    kill -CONT "${below[@]}" 2>/dev/null
-  fi
+  # A shell with a trap drops the signal that reaches a child it has only just forked, and that child
+  # goes on to be the cargo it was forked for. So this looks again, for about two seconds, while
+  # anyone on the list is there.
+  for ((i = 0; i < 20; i++)); do
+    hold_below
+    if [ "${#below[@]}" -gt "$told" ]; then
+      # Sent to all who are new before the first goes on: each then ends, and a leg (its trap)
+      # starts nothing more.
+      kill -TERM "${below[@]:told}" 2>/dev/null
+      kill -CONT "${below[@]:told}" 2>/dev/null
+      told=${#below[@]}
+    fi
+    [ "$told" -gt 0 ] || break
+    # Once more to who is there still, but not before a second: a second one cuts short a Chrome that
+    # is closing.
+    [ "$i" -ne 10 ] || kill -TERM "${below[@]}" 2>/dev/null
+    kill -0 "${below[@]}" 2>/dev/null || break
+    sleep 0.1
+  done
   wait
   keep_failed
   echo "browser-suite: stopped; every process below it was sent SIGTERM" >&2
