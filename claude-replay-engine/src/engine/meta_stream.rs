@@ -734,7 +734,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// and that carries no tag is the session's own, whatever session its `session_id` names, so a
 /// session continued from another counts its own calls. A v155 stream's persisted deltas priced
 /// them in neither session.
-pub const FOLD_VERSION: u16 = 156;
+///
+/// v157: #s1279 — the end of a command an Antigravity session ran in the background gives its call
+/// the status, the exit code and the time, and is a `Block::TaskDelivery` with what it printed. A
+/// v156 fold holds neither, and its linker kept no list of the tasks still running.
+pub const FOLD_VERSION: u16 = 157;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

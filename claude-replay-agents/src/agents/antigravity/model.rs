@@ -1,9 +1,9 @@
 //! Decode the plaintext trajectory log produced by Antigravity CLI.
 
 use claude_replay_engine::seam::{
-    epoch_secs, note_unknown, parse_path_timed_for, unknown_watching_keys, AgentStatus, Block,
-    CoverageField, Elision, LinePreprocessor, Message, Metrics, NoteKind, PreprocessedLine,
-    Shaping, SubAgent, ToolExecution, ToolStatus, UnknownAt, UsdCost,
+    epoch_secs, note_unknown, parse_path_timed_for, strip_ansi, unknown_watching_keys, AgentStatus,
+    Block, CoverageField, Elision, LinePreprocessor, Message, Metrics, NoteKind, PreprocessedLine,
+    Shaping, SubAgent, TaskDelivery, ToolDuration, ToolExecution, ToolStatus, UnknownAt, UsdCost,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -324,25 +324,8 @@ struct Report<'a> {
 /// `@children` started is not open (one call resumes one agent), so its idle notice, and the
 /// response it carries, draw nothing; and a notice of round N that arrives after the send that
 /// opens round N+1 ends N+1 early (#s921).
-fn report<'a>(content: &'a str) -> Option<Report<'a>> {
-    const OPEN: &str = "<SYSTEM_MESSAGE>";
-    let rest = content.match_indices(OPEN).find_map(|(at, _)| {
-        content[at + OPEN.len()..]
-            .trim_start()
-            .strip_prefix("[Message] timestamp=")
-    })?;
-    let (rest, _) = rest.rsplit_once("</SYSTEM_MESSAGE>")?;
-    let token = |rest: &'a str, key: &str| -> Option<(&'a str, &'a str)> {
-        let (value, rest) = rest.split_once(' ')?;
-        (!value.is_empty() && !value.contains('\n'))
-            .then_some(())
-            .and_then(|()| rest.strip_prefix(key))
-            .map(|rest| (value, rest))
-    };
-    let (_, rest) = token(rest, "sender=")?;
-    let (sender, rest) = token(rest, "priority=")?;
-    let (_, rest) = token(rest, "content=")?;
-    let text = rest.trim();
+fn report(content: &str) -> Option<Report<'_>> {
+    let (sender, text) = message(content)?;
     if sender != "system" {
         return Some(Report {
             child: sender,
@@ -401,6 +384,215 @@ fn report<'a>(content: &'a str) -> Option<Report<'a>> {
     None
 }
 
+/// The sender and the text of the one message a `SYSTEM_MESSAGE` step's `content` wraps (the
+/// shape is `report`'s).
+fn message(content: &str) -> Option<(&str, &str)> {
+    const OPEN: &str = "<SYSTEM_MESSAGE>";
+    fn token<'a>(rest: &'a str, key: &str) -> Option<(&'a str, &'a str)> {
+        let (value, rest) = rest.split_once(' ')?;
+        (!value.is_empty() && !value.contains('\n'))
+            .then_some(())
+            .and_then(|()| rest.strip_prefix(key))
+            .map(|rest| (value, rest))
+    }
+    let rest = content.match_indices(OPEN).find_map(|(at, _)| {
+        content[at + OPEN.len()..]
+            .trim_start()
+            .strip_prefix("[Message] timestamp=")
+    })?;
+    let (rest, _) = rest.rsplit_once("</SYSTEM_MESSAGE>")?;
+    let (_, rest) = token(rest, "sender=")?;
+    let (sender, rest) = token(rest, "priority=")?;
+    let (_, rest) = token(rest, "content=")?;
+    Some((sender, rest.trim()))
+}
+
+/// A call that went on in the background, until its end is told.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct BackgroundTask {
+    /// The client's id for it, `<conversation id>/task-<step>`.
+    task: String,
+    /// The call that started it, and whether that is a `run_command`, whose end has a shape.
+    call: String,
+    command: bool,
+    /// What the client calls it: a command's own text, on one line.
+    description: String,
+}
+
+/// The task id and the description a call's `RUNNING` result gives when the call went on in the
+/// background (#s1279, agy 1.6.4): after its time line, `Tool is running as a background task with
+/// task id: <id>`, `Task Description: <the command>` and `Task logs are available at: file://…`.
+fn background_task(text: &str) -> Option<(&str, String)> {
+    let head = text.trim_start();
+    let rest = match head.strip_prefix("Created At:") {
+        Some(_) => head.split_once('\n')?.1,
+        None => head,
+    };
+    let rest = rest.strip_prefix("Tool is running as a background task with task id: ")?;
+    let (task, rest) = rest.split_once('\n').unwrap_or((rest, ""));
+    let said = rest
+        .strip_prefix("Task Description: ")
+        .map(|d| {
+            d.rsplit_once("\nTask logs are available at:")
+                .map_or(d, |(d, _)| d)
+        })
+        .unwrap_or_default();
+    let line = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let task = task.trim();
+    (!task.is_empty()).then(|| (task, line.chars().take(240).collect()))
+}
+
+/// What the client says of a background task's end.
+#[derive(Debug, PartialEq)]
+struct TaskEnd<'a> {
+    task: &'a str,
+    canceled: bool,
+    /// What is under `with result:`.
+    text: &'a str,
+}
+
+/// Read a `SYSTEM_MESSAGE` step's `content` for a background task's end (#s1279). Measured on
+/// diablo, agy 1.6.4, 2026-12-26, eight tasks of made-up commands: the task itself is the sender,
+/// and the text is `Task id "<task>" finished with result:` for a command that ended with any exit
+/// code, or `Task id "<task>" was canceled with result:` for one the agent stopped (`manage_task`)
+/// and for one that a signal ended. The client words both by one format, so another wording between
+/// the id and `with result:` is one we have not seen: it is reported and nothing is read from it.
+/// A task still running when the client goes away leaves no record of its end.
+fn task_end(content: &str) -> Option<TaskEnd<'_>> {
+    let (task, text) = message(content)?;
+    let rest = text.strip_prefix("Task id \"")?.strip_prefix(task)?;
+    let (how, text) = rest.strip_prefix("\" ")?.split_once(" with result:")?;
+    let canceled = match how {
+        "finished" => false,
+        "was canceled" => true,
+        _ => {
+            note_unknown(
+                "antigravity",
+                UnknownAt::RecordType,
+                "SYSTEM_MESSAGE of a background task that neither finished nor was canceled",
+                None,
+                None,
+            );
+            return None;
+        }
+    };
+    Some(TaskEnd {
+        task,
+        canceled,
+        text: text.trim_start_matches(['\r', '\n']),
+    })
+}
+
+/// A duration as Go writes one, which is how the client says how long a task ran: `26s`, `3m5s`,
+/// `1h0m2s`.
+fn go_duration(text: &str) -> Option<ToolDuration> {
+    let (mut secs, mut digits) = (0u64, String::new());
+    for c in text.trim().chars() {
+        let unit = match c {
+            '0'..='9' => {
+                digits.push(c);
+                continue;
+            }
+            'h' => 3600,
+            'm' => 60,
+            's' => 1,
+            _ => return None,
+        };
+        let n: u64 = std::mem::take(&mut digits).parse().ok()?;
+        secs = secs.checked_add(n.checked_mul(unit)?)?;
+    }
+    (digits.is_empty() && secs > 0).then_some(ToolDuration { secs, nanos: 0 })
+}
+
+/// The row and the outcome a background task's end makes. Under `finished with result:` come the
+/// client's two lines on a long output it cut in the middle, when it did; `Duration: 26s`;
+/// `Command exited with code N.`; then `Command output:` and what it printed, or `No output from
+/// the command.`; and last `Log: file://<its log>`. The time and the exit code are read above that
+/// mark alone, so a command that prints such lines itself says nothing of how it ended. The exit
+/// code decides the outcome, and without one it is `Unknown`. A canceled task was running, so it
+/// was stopped while it ran.
+fn background_end(task: &BackgroundTask, end: &TaskEnd<'_>) -> (ToolExecution, TaskDelivery) {
+    let text = match end.text.rsplit_once("\nLog: file://") {
+        Some((text, log)) if !log.trim_end().contains('\n') => text,
+        _ => end.text,
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mark = lines.iter().position(|line| {
+        matches!(
+            line.trim(),
+            "Command output:" | "No output from the command."
+        )
+    });
+    // Off the measured shape: the text is kept whole, and nothing is read from it.
+    let (head, printed) = match mark.filter(|_| !end.canceled) {
+        Some(at) => (&lines[..at], &lines[at + 1..]),
+        None => (&lines[..0], &lines[..]),
+    };
+    if head.is_empty() && task.command && !end.canceled {
+        note_unknown(
+            "antigravity",
+            UnknownAt::RecordType,
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+            None,
+            None,
+        );
+    }
+    let said = |line: &str, key: &str| line.trim().strip_prefix(key).map(str::to_owned);
+    let duration = head
+        .iter()
+        .find_map(|line| said(line, "Duration: "))
+        .and_then(|d| go_duration(&d));
+    let exit_code = head
+        .iter()
+        .find_map(|line| said(line, "Command exited with code "))
+        .and_then(|code| code.trim_end_matches('.').parse::<i32>().ok());
+    let status = match exit_code {
+        _ if end.canceled => ToolStatus::Cancelled,
+        Some(0) => ToolStatus::Completed,
+        Some(_) => ToolStatus::Failed,
+        None => ToolStatus::Unknown,
+    };
+    // What it printed, under the client's words on a cut where there are any.
+    let output = head
+        .iter()
+        .filter(|line| {
+            said(line, "Duration: ").is_none() && said(line, "Command exited with code ").is_none()
+        })
+        .chain(printed)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let output = strip_ansi(&output).trim_matches('\n').to_string();
+    let execution = ToolExecution {
+        status: Some(status),
+        exit_code,
+        duration,
+        outside_sandbox: false,
+        hidden_failure: None,
+        stop_timing_unknown: false,
+        wait: None,
+    };
+    let row = TaskDelivery {
+        // The row's head when the client gave the task no description.
+        line: match end.canceled {
+            true => "A background task was canceled",
+            false => "A background task ended",
+        }
+        .into(),
+        description: Some(task.description.clone()).filter(|d| !d.is_empty()),
+        execution: Some(execution),
+        output: Some(output)
+            .filter(|o| !o.trim().is_empty() && o.trim() != "Tool execution was canceled"),
+        // The client's own words over a cut output say what is missing: its middle, not its start.
+        cut: false,
+        full_output: None,
+        mid_turn: true,
+        // `--json` had no line for it; the call it names carries how it ended there.
+        stated: None,
+    };
+    (execution, row)
+}
+
 /// In the CLI's JSONL projection, each result occupies the step immediately after its
 /// planner step plus the call ordinal. Native call IDs are absent. Use the step position
 /// so an omitted log row cannot shift every subsequent result to the previous call.
@@ -415,11 +607,18 @@ pub(crate) struct ResultLinker {
     /// The children whose round has ended (#s912): a report or a notice ended it, and no message
     /// has reached the child since. The CLI's idle notices end only a round still open.
     ended: Vec<String>,
+    /// The calls that went on in the background and whose end was not told yet (#s1279).
+    tasks: Vec<BackgroundTask>,
 }
 
 impl LinePreprocessor for ResultLinker {
     fn state(&self) -> Value {
-        serde_json::json!({ "batch": self.batch, "children": self.children, "ended": self.ended })
+        serde_json::json!({
+            "batch": self.batch,
+            "children": self.children,
+            "ended": self.ended,
+            "tasks": self.tasks,
+        })
     }
 
     fn restore(&mut self, state: &Value) {
@@ -433,6 +632,10 @@ impl LinePreprocessor for ResultLinker {
             .unwrap_or_default();
         self.ended = state
             .get("ended")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        self.tasks = state
+            .get("tasks")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
     }
@@ -469,6 +672,24 @@ impl LinePreprocessor for ResultLinker {
             }
             Some("USER_INPUT" | "ERROR_MESSAGE") => self.batch = None,
             Some("SYSTEM_MESSAGE") if value["source"] == "SYSTEM" => {
+                // #s1279: the end of a call of this conversation's that went on in the background.
+                if let Some((end, at)) =
+                    field(&value, "content").and_then(task_end).and_then(|end| {
+                        let at = self.tasks.iter().position(|t| t.task == end.task)?;
+                        Some((end, at))
+                    })
+                {
+                    let task = self.tasks.remove(at);
+                    let (execution, row) = background_end(&task, &end);
+                    return PreprocessedLine::Messages(vec![
+                        Message::LineStart(timestamp(&value)),
+                        Message::CallEnded {
+                            tool_use_id: task.call,
+                            execution,
+                        },
+                        Message::TaskDelivery(Box::new(row)),
+                    ]);
+                }
                 let reported = field(&value, "content")
                     .and_then(report)
                     .and_then(|report| {
@@ -511,6 +732,17 @@ impl LinePreprocessor for ResultLinker {
                     }) {
                         ordinals.drain(..=position);
                         let is_error = result_is_error(&value, text, call == Call::Command);
+                        if let Some((task, description)) = text
+                            .filter(|_| value["status"] == "RUNNING")
+                            .and_then(background_task)
+                        {
+                            self.tasks.push(BackgroundTask {
+                                task: task.into(),
+                                call: tool_id(*planner_step, ordinal),
+                                command: call == Call::Command,
+                                description,
+                            });
+                        }
                         // The launch the result confirms, under the same rule `join_result`
                         // reads it by: a child this conversation will hear back from.
                         if let (Call::Spawn(role), Some("DONE"), Some(false)) =

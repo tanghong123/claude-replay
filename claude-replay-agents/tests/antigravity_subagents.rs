@@ -4,10 +4,13 @@
 //! until that report, which ends it as completed, failed or cancelled, and it must read the same
 //! cold and resumed at every point a durable resume can take, since the children a conversation
 //! launched ride in the linker's cursor state.
+//!
+//! #s1279: so does a command that goes on in the background, whose end reaches the conversation the
+//! same way. Its cases are at the end.
 use claude_replay_agents::AntigravityAdapter;
 use claude_replay_engine::engine::build_sub_agents;
 use claude_replay_engine::engine::session::SessionMeta;
-use claude_replay_engine::model::{AgentStatus, Block};
+use claude_replay_engine::model::{AgentStatus, Block, ToolExecution, ToolStatus};
 use claude_replay_engine::{adapter::TranscriptAdapter, SessionAccumulator};
 use serde_json::json;
 
@@ -513,4 +516,266 @@ fn a_first_round_idle_ends_the_child_and_a_send_in_the_reporting_turn_reopens_it
             "after {upto} lines"
         );
     }
+}
+
+// #s1279: a command that goes on in the background. Its call's result says only that it went there,
+// and its end comes later as a `SYSTEM_MESSAGE` step the task itself sends. The shapes are agy
+// 1.6.4's, measured on eight tasks of made-up commands.
+const CONVERSATION: &str = "dddddddd-1111-2222-3333-444444444444";
+
+fn task(n: u64) -> String {
+    format!("{CONVERSATION}/task-{n}")
+}
+
+fn command(line: &str) -> serde_json::Value {
+    json!({"name": "run_command", "args": {"CommandLine": line}})
+}
+
+/// The result of a call that went on in the background: the task takes its number from the step.
+fn backgrounded(step: u64, line: &str) -> String {
+    generic(
+        step,
+        "RUNNING",
+        &format!(
+            "Created At: {}\nTool is running as a background task with task id: {}\nTask Description: {line}\nTask logs are available at: file:///tmp/tasks/task-{step}.log",
+            at(step as u32),
+            task(step)
+        ),
+    )
+}
+
+/// The end of a background task, `how` it went and what the client says under it.
+fn ended(step: u64, n: u64, how: &str, result: &str) -> String {
+    report(
+        step,
+        &task(n),
+        &format!(
+            "Task id \"{}\" {how} with result:\n{result}\nLog: file:///tmp/tasks/task-{n}.log",
+            task(n)
+        ),
+    )
+}
+
+fn flat(blocks: &[Block]) -> Vec<&Block> {
+    blocks
+        .iter()
+        .flat_map(|block| match block {
+            Block::Thinking { tools, .. } => tools.as_slice(),
+            other => std::slice::from_ref(other),
+        })
+        .collect()
+}
+
+type Outcome = Option<(Option<ToolStatus>, Option<i32>, Option<u64>)>;
+
+fn outcome(execution: &Option<ToolExecution>) -> Outcome {
+    execution.map(|e| (e.status, e.exit_code, e.duration.map(|d| d.secs)))
+}
+
+/// How the call of `line` reads.
+fn call(blocks: &[Block], line: &str) -> Outcome {
+    let found: Vec<_> = flat(blocks)
+        .into_iter()
+        .filter_map(|block| match block {
+            Block::ToolUse {
+                target, execution, ..
+            } if target == line => Some(outcome(execution)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one call of {line}");
+    found[0]
+}
+
+/// The rows of background ends, in order: what each was, how it ended, what it printed.
+fn ends(blocks: &[Block]) -> Vec<(Option<&str>, Outcome, Option<&str>)> {
+    flat(blocks)
+        .into_iter()
+        .filter_map(|block| match block {
+            Block::TaskDelivery(d) => {
+                assert!(d.mid_turn && d.stated.is_none() && !d.cut, "{d:?}");
+                Some((
+                    d.description.as_deref(),
+                    outcome(&d.execution),
+                    d.output.as_deref(),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_background_commands_end_is_its_calls_and_a_row_with_what_it_printed() {
+    use ToolStatus::{Cancelled, Completed, Failed};
+    let lines = vec![
+        user(0, "Run them in the background"),
+        planner(
+            1,
+            json!([
+                command("make ok"),
+                command("make bad"),
+                command("make quiet"),
+                command("make long"),
+                command("make held"),
+                command("make on")
+            ]),
+        ),
+        backgrounded(2, "make ok"),
+        backgrounded(3, "make bad"),
+        backgrounded(4, "make quiet"),
+        backgrounded(5, "make long"),
+        backgrounded(6, "make held"),
+        backgrounded(7, "make on"),
+        // Ends come in any order. This one printed lines that look like the client's own.
+        ended(8, 2, "finished", "Duration: 6s\nCommand exited with code 0.\n\nCommand output:\nDuration: 9s\r\nCommand exited with code 1.\r\n"),
+        ended(9, 6, "was canceled", "Tool execution was canceled"),
+        ended(10, 5, "finished", "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/steps/5/output.txt.\n\nHere is a preview with the middle of the output truncated:\nDuration: 1h2m5s\nCommand exited with code 5.\n\nCommand output:\nfirst\r\n\n<truncated 6654 bytes>\nlast\r\n"),
+        // A task of some other conversation: no call here started it.
+        report(11, "eeeeeeee-1111-2222-3333-444444444444/task-3", "Task id \"eeeeeeee-1111-2222-3333-444444444444/task-3\" finished with result:\nDuration: 1s\nCommand exited with code 9.\n\nNo output from the command."),
+        // A sender that tells another task's end is not the task: nothing is read from it.
+        report(12, &task(3), &format!("Task id \"{}\" finished with result:\nDuration: 1s\nCommand exited with code 9.\n\nNo output from the command.", task(7))),
+        planner(13, json!([])),
+        ended(14, 4, "finished", "Duration: 8s\nCommand exited with code 6.\n\nNo output from the command."),
+        ended(15, 3, "finished", "Duration: 9s\nCommand exited with code 4.\n\nCommand output:\n\u{1b}[31mbad-line\u{1b}[0m\r\nbad-err\r\n"),
+        // The same end told once more changes nothing.
+        ended(16, 3, "finished", "Duration: 1s\nCommand exited with code 0.\n\nNo output from the command."),
+        user(17, "Thanks"),
+        planner(18, json!([])),
+        user(19, "Bye"),
+    ];
+    let blocks = every_resume_point(&lines);
+    let ok = Some((Some(Completed), Some(0), Some(6)));
+    let bad = Some((Some(Failed), Some(4), Some(9)));
+    let quiet = Some((Some(Failed), Some(6), Some(8)));
+    let long = Some((Some(Failed), Some(5), Some(3725)));
+    let held = Some((Some(Cancelled), None, None));
+    for (line, want) in [
+        ("make ok", ok),
+        ("make bad", bad),
+        ("make quiet", quiet),
+        ("make long", long),
+        ("make held", held),
+        // Nothing told its end: it reads as a call still running does.
+        ("make on", None),
+    ] {
+        assert_eq!(call(&blocks, line), want, "{line}");
+    }
+    assert_eq!(
+        ends(&blocks),
+        vec![
+            (
+                Some("make ok"),
+                ok,
+                Some("Duration: 9s\nCommand exited with code 1.")
+            ),
+            (Some("make held"), held, None),
+            (
+                Some("make long"),
+                long,
+                Some("The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/steps/5/output.txt.\n\nHere is a preview with the middle of the output truncated:\n\nfirst\n\n<truncated 6654 bytes>\nlast")
+            ),
+            (Some("make quiet"), quiet, None),
+            (Some("make bad"), bad, Some("bad-line\nbad-err")),
+        ]
+    );
+}
+
+/// The end can come after the turn that started the command has closed. That turn is folded for
+/// good, so its call stays as it was, and the row says how the command ended.
+#[test]
+fn a_background_commands_end_in_a_later_turn_is_its_row() {
+    let lines = vec![
+        user(0, "Start it"),
+        planner(1, json!([command("make slow")])),
+        backgrounded(2, "make slow"),
+        user(3, "And now something else"),
+        planner(4, json!([command("true")])),
+        generic(
+            5,
+            "DONE",
+            "Created At: x\nCommand exited with code 0.\n\nNo output from the command.",
+        ),
+        user(6, "And a third thing"),
+        ended(
+            7,
+            2,
+            "finished",
+            "Duration: 5s\nCommand exited with code 3.\n\nCommand output:\nlate",
+        ),
+    ];
+    let blocks = every_resume_point(&lines);
+    let late = Some((Some(ToolStatus::Failed), Some(3), Some(5)));
+    assert_eq!(call(&blocks, "make slow"), None);
+    assert_eq!(ends(&blocks), vec![(Some("make slow"), late, Some("late"))]);
+}
+
+/// An end worded another way than was measured says that it ended and how it was worded, and
+/// claims no outcome; one that says neither `finished` nor `was canceled` is not read at all.
+#[test]
+fn an_end_off_the_measured_shape_claims_no_outcome() {
+    let lines = vec![
+        user(0, "Run them"),
+        planner(1, json!([command("make a"), command("make b")])),
+        backgrounded(2, "make a"),
+        backgrounded(3, "make b"),
+        ended(
+            4,
+            2,
+            "finished",
+            "It took a while.\nCommand exited with code 0.",
+        ),
+        ended(
+            5,
+            3,
+            "was put aside",
+            "Duration: 5s\nCommand exited with code 0.\n\nNo output from the command.",
+        ),
+        user(6, "Thanks"),
+        planner(7, json!([])),
+        user(8, "Bye"),
+    ];
+    let blocks = every_resume_point(&lines);
+    let unknown = Some((Some(ToolStatus::Unknown), None, None));
+    assert_eq!(call(&blocks, "make a"), unknown);
+    assert_eq!(call(&blocks, "make b"), None);
+    assert_eq!(
+        ends(&blocks),
+        vec![(
+            Some("make a"),
+            unknown,
+            Some("It took a while.\nCommand exited with code 0.")
+        )]
+    );
+}
+
+/// A page that has drawn the call is told to draw it again when its end comes in: the line that
+/// tells the end says it changed a block already out.
+#[test]
+fn a_followed_background_commands_end_redraws_its_call() {
+    let told = |last: String| {
+        let mut acc = SessionAccumulator::new(&AntigravityAdapter);
+        let lines = [
+            user(0, "Start it"),
+            planner(1, json!([command("make slow")])),
+            backgrounded(2, "make slow"),
+        ];
+        let mut offset = 0;
+        for line in &lines {
+            acc.advance_at(offset, line);
+            offset += line.len() as u64 + 1;
+        }
+        acc.advance_at(offset, &last)
+    };
+    let end = "Duration: 5s\nCommand exited with code 3.\n\nNo output from the command.";
+    assert_eq!(
+        told(ended(3, 2, "finished", end)),
+        Some(1),
+        "the call's own block"
+    );
+    assert_eq!(
+        told(ended(3, 9, "finished", end)),
+        None,
+        "another task's end"
+    );
 }

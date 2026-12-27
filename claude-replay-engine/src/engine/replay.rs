@@ -833,6 +833,18 @@ impl<'a> Replayer<'a> {
                     self.out.push(Block::ToolResult(text.clone()));
                 }
                 Message::TaskDelivery(row) => self.out.push(Block::TaskDelivery(row.clone())),
+                // #s1279: a call that went on in the background reads as it ended.
+                Message::CallEnded {
+                    tool_use_id,
+                    execution: ended,
+                } => {
+                    if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
+                        if let Block::ToolUse { execution, .. } = &mut self.out[rel] {
+                            *execution = Some(*ended);
+                            note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
+                        }
+                    }
+                }
                 Message::Refused { id, category } => {
                     self.refused.insert(id.clone(), category.clone());
                 }

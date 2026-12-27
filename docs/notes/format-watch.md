@@ -545,6 +545,27 @@ that is no whole number an exit code can hold is not read and is reported. The c
 `a_command_result_is_read_by_its_exit_code_key_then_by_its_header` and
 `an_antigravity_exit_code_is_known_only_as_a_whole_number`.
 
+**A command an Antigravity session ran in the background ends in a `SYSTEM_MESSAGE` step** (#s1279;
+agy 1.6.4, eight tasks of made-up commands on diablo, 2026-12-26). The call's own result is `RUNNING`
+and only names the task (`Tool is running as a background task with task id: <conversation>/task-N`,
+then its description and its log). The end comes later, in any order, from the task as the sender:
+- `Task id "<task>" finished with result:`, then `Duration: 26s`, `Command exited with code N.`, and
+  `Command output:` with what it printed, or `No output from the command.`. Every exit code is worded
+  so, 0 included; the step has no `exit_code` key.
+- A long output is cut in its middle, under two lines of the client's that name the file holding it
+  all. They stay in the output, since they say what is missing.
+- `Task id "<task>" was canceled with result:` for a task the agent stopped (`manage_task`), and for a
+  command that a signal ended.
+- A task still running when the client goes away leaves nothing: its call reads as still running.
+
+The end gives its call the status, the exit code and the time (`Message::CallEnded`), and is a row
+where it arrived holding the output (`Block::TaskDelivery`, as Claude Code's is, #s1221). A call whose
+turn has closed is folded for good, so then only the row says it. The row adds no line to `--json`.
+The time and the code are read above the output's own line alone, so a command that prints such words
+says nothing of its end. Another wording is reported and claims no outcome. The cases are at the end
+of `claude-replay-agents/tests/antigravity_subagents.rs`, and
+`an_antigravity_background_end_worded_another_way_is_reported`.
+
 **It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
 discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with
 `--since 1d` every one modified in that window, and `--json` gives one object per row
