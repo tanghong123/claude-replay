@@ -50,8 +50,9 @@ const spelled = mark => mark.split("").map(unit => `\\u${unit.charCodeAt(0).toSt
 const unseenSaid = text => text.replace(UNSEEN, spelled);
 /** A command, or a request as it was sent, in several lines: its line breaks and tabs stand as they are. */
 const linesSaid = text => text.replace(UNSEEN, mark => mark === "\n" || mark === "\t" ? mark : spelled(mark));
-/** A reason, which is prose: only what hides, or turns the text round, is written out. */
-const proseSaid = text => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, spelled);
+/** A reason, which is prose: only what hides, or turns the text round, is written out. What joins emoji or Persian letters
+ *  and the soft hyphen stand. */
+const proseSaid = text => text.replace(/(?![\n\t\u00ad\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, spelled);
 
 /** A path as it is; in quotes, what can't be seen written out, where a reader could take it for another path or for words of
  *  ours; null when it names nothing. No two paths have one saying: only a quoted one starts with a quote. Letters that look
@@ -116,12 +117,26 @@ function grantWords(permissions) {
 }
 
 const PROTOCOLS = { http: "HTTP", https: "HTTPS", socks5Tcp: "SOCKS5 over TCP", socks5Udp: "SOCKS5 over UDP" };
-// Who asks and when, what the card shows elsewhere, and what only another answer than Allow once would grant.
+// Who asks and when, what the card shows elsewhere (the environment: `inEnvironment`), and what only another answer than
+// Allow once would grant.
 const SILENT = ["threadId", "turnId", "itemId", "approvalId", "environmentId", "startedAtMs", "commandActions", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments", "availableDecisions"];
 const TEXTS = ["reason", "command", "cwd"], KINDS = ["command", "humanCommand", "writeStdin"];
 
+// Codex keeps this name for the computer it runs on (its LOCAL_ENVIRONMENT_ID, 0.180.0): no other environment may take it.
+const HERE = "local";
+/** The words of a request, after the environment it is for where that is another than this computer: first, so no long
+ *  command puts it out of sight. The page isn't told which one a session has, so one that is only elsewhere says it on
+ *  every card. */
+function inEnvironment(id, words) {
+  if (id === null || id === undefined || id === HERE) return words;
+  const name = pathSaid(id, /^[\w.-]+$/);
+  if (!name) return [["Also", unseenSaid(JSON.stringify({ environmentId: id }))], ...words];
+  return [["In the environment", name], ...words.map(([verb, what]) => [verb, what === PLACES.root ? "every folder there" : what])];
+}
+
 /** What Allow once allows beside a command or a change to files, in the same words: none for a plain one. A field there are
- *  no words for comes first, as it was sent. `folder` is the session's own: a request in another one says which. */
+ *  no words for comes before those there are, as it was sent. `folder` is the session's own: a request in another one says
+ *  which, and so does one in another environment, where the same path is another folder. */
 export function approvalWords(params, folder) {
   const other = [], more = [];
   for (const [name, item] of Object.entries(params || {})) {
@@ -133,10 +148,10 @@ export function approvalWords(params, folder) {
     else if (protocol) more.push(["Connect to", `${host}, ${protocol}`]);
     else other.push(["Also", unseenSaid(JSON.stringify({ [name]: item }))]);
   }
-  const place = params?.cwd !== folder ? pathSaid(params?.cwd) : null;
-  if (!other.length && !more.length && !place) return [];
+  const environment = params?.environmentId ?? HERE, place = params?.cwd !== folder || environment !== HERE ? pathSaid(params?.cwd) : null;
+  if (!other.length && !more.length && !place && environment === HERE) return [];
   const command = typeof params.command === "string" && params.command ? [["Command", linesSaid(params.command)]] : [];
-  return [...other, ...more, ...command, ...(place ? [["In the folder", place]] : [])];
+  return inEnvironment(environment, [...other, ...more, ...command, ...(place ? [["In the folder", place]] : [])]);
 }
 
 /** Marks each box of a card whose text goes on past its foot (`data-more`), and writes only what changed. */
@@ -160,7 +175,7 @@ export function requestHtml(request, index, disabled = false, folder = undefined
   const disable = disabled ? " disabled" : "";
   const base = `class="ws-request ws-${kind}" data-testid="${kind === "questions" ? "question-card" : kind === "approval" || kind === "permissions" ? "approval-card" : "desktop-tool-card"}" data-request-index="${index}" data-request-id="${escapeText(request.id)}" data-request-token="${escapeText(request.requestToken || "")}"`;
   if (kind === "desktop" || kind === "unsupported") return `<article ${base}><strong>${kind === "desktop" ? "Codex desktop is handling this tool" : "Open Codex desktop to handle this request"}</strong><p>${escapeText(params.tool || request.method)}</p><small>This browser observes this request.</small></article>`;
-  const heading = kind === "questions" ? "Codex needs your answer" : kind === "permissions" ? "Codex requests permissions" : request.method.includes("fileChange") ? "Approve file changes" : params.kind === "writeStdin" ? "Approve input to a running command" : "Approve command execution";
+  const heading = kind === "questions" ? "Codex needs your answer" : kind === "permissions" ? "Codex requests permissions" : request.method.includes("fileChange") ? "Approve file changes" : params.kind === "writeStdin" ? "Approve command input" : "Approve command execution";
   // A permissions card quotes its reason once, over its decisions (#s1301).
   const details = params.command || (kind === "permissions" && params.reason ? "" : params.reason || params.cwd) || "";
   if (kind === "questions") {
@@ -169,8 +184,11 @@ export function requestHtml(request, index, disabled = false, folder = undefined
   }
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
   const permissions = kind === "permissions" ? `<pre>${boxed(linesSaid(JSON.stringify(params.permissions || {}, null, 2)))}</pre>` : "";
-  const words = kind === "permissions" ? permissionWords(params.permissions) : approvalWords(params, folder);
+  const words = kind === "permissions" ? inEnvironment(params.environmentId, permissionWords(params.permissions)) : approvalWords(params, folder);
   const allows = words.length ? `<ul class="ws-allows">${words.map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${!what ? "" : verb === "Command" ? ` <code>${boxed(what)}</code>` : ` ${inOrder(what)}`}</li>`).join("")}</ul>` : "";
-  const alone = details && (kind === "permissions" || !words.length) ? `<pre>${details === params.reason ? escapeText(proseSaid(String(details))) : boxed(linesSaid(String(details)))}</pre>` : "";
+  // The command's place says what it holds as a command, whatever the reason says: who writes the one may write the other.
+  // Only a change to files, which has no command, quotes its reason there.
+  const quoted = !params.command && !!params.reason && request.method.includes("fileChange");
+  const alone = details && (kind === "permissions" || !words.length) ? `<pre>${quoted ? escapeText(proseSaid(String(details))) : boxed(linesSaid(String(details)))}</pre>` : "";
   return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(typeof params.reason === "string" ? proseSaid(params.reason) : "")}</p>${alone}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
 }

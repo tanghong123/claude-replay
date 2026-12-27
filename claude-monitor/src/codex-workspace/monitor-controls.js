@@ -734,7 +734,7 @@ export class MonitorControls {
     this.recovery.recover({ thread: true });
   }
   paintPending() {
-    const tokenKey = (this.state.pending || []).map(request => `${request.requestToken}:${request.id}`).join("|") + this.canControl();
+    const tokenKey = (this.state.pending || []).map(request => `${request.requestToken}:${request.id}`).join("|") + this.canControl() + (this.state.thread?.cwd ?? "");
     if (this.requestsKey !== tokenKey) {
       // Connection and action state rerender the same request. Keep its answers in memory until its token retires.
       for (const form of this.requests.querySelectorAll("[data-request-token]")) {

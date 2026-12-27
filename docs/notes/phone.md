@@ -181,7 +181,12 @@ request as it was sent stands last, under the decisions.
 A card for a command or for files has the same words for what comes with it (#s1310, `approvalWords`), then the
 command, then the folder it runs in when that is not the session's, in one box, so one arrow says that any of it goes on.
 A plain one looks as it did, but for marks and such letters, which a command has as a path does; a reason is prose, and
-keeps all but the marks. The card that comes first starts at its top: it kept the scroll of the one answered before it.
+keeps all but the marks. The command's place is drawn as a command whatever the reason says: the same words in both once
+turned that off. A request for another environment than `local` (Codex's own name for the computer it runs on) says which,
+first, and then its folder too (`inEnvironment`); the page isn't told which one a session has. Input to a command that runs
+has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
+card that comes first starts at its top: it kept the scroll of the one answered before it. A card is drawn again when the
+session's folder changes.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
 120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a
