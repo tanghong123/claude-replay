@@ -1206,8 +1206,11 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
           const said=[...range.cloneContents().childNodes].map(n=>n.textContent).join(' · '), p=pre.getBoundingClientRect(), rects=[...range.getClientRects()].filter(r=>r.width>0), shown=said===starts && rects.length>0 && rects.every(r=>r.top>=p.top-1 && r.bottom<=Math.min(p.bottom,panel.bottom)+1 && pre.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)));
           // The mark: there while the text goes on, over none of its words, and gone at its end.
           const mark=()=>[pre.hasAttribute('data-more'),getComputedStyle(pre,'::after').content.includes('\u25BE')], goes=pre.scrollHeight-pre.clientHeight>1, first=mark(), tall=pre.scrollHeight, edge=p.left+pre.clientWidth-20;
-          pre.scrollTop=pre.scrollHeight; markMore(requests); const last=mark(), same=pre.scrollHeight===tall; pre.scrollTop=0; const words=document.createRange(); words.selectNodeContents(pre);
-          const marked=first.every(x=>x===goes) && last.every(x=>!x) && same && [...words.getClientRects()].every(r=>r.right<=edge+1);
+          pre.scrollTop=pre.scrollHeight; markMore(requests); const last=mark(), same=pre.scrollHeight===tall; pre.scrollTop=0;
+          // Word by word: the space a line ends with hangs past the edge, and nothing of it is seen.
+          const words=[], texts=document.createTreeWalker(pre,NodeFilter.SHOW_TEXT);
+          while(texts.nextNode()) for(const w of texts.currentNode.data.matchAll(/\S+/g)){const r=document.createRange();r.setStart(texts.currentNode,w.index);r.setEnd(texts.currentNode,w.index+w[0].length);words.push(...r.getClientRects());}
+          const marked=first.every(x=>x===goes) && last.every(x=>!x) && same && words.length>0 && words.every(r=>r.right<=edge+1);
           const decisions=[...requests.querySelectorAll('[data-decision]')].map(b=>{const r=b.getBoundingClientRect();return r.width>=44 && r.height>=44 && [0.1,0.5,0.9].every(x=>[0.1,0.5,0.9].every(y=>b.contains(document.elementFromPoint(r.left+r.width*x,r.top+r.height*y))));});
           const others=[...requests.querySelectorAll('pre')].filter(o=>o!==pre).every(o=>o.getBoundingClientRect().top>=p.bottom), inside=panel.left>=session.left && panel.right<=session.right;
           cards.push({shade,reason,title,said,shown,goes,first,last,same,marked,decisions,others,inside,panel:[panel.left,panel.right],session:[session.left,session.right],
