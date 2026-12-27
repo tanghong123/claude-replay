@@ -1071,6 +1071,9 @@ fn phone_approval_controls(
     let viewport = probe(tab, "({width:innerWidth,height:innerHeight})");
     let width = viewport["width"].as_u64().unwrap() as u32;
     let height = viewport["height"].as_u64().unwrap() as u32;
+    if width < height {
+        cards_held_upright(tab, (width, height));
+    }
     if width > height {
         phone(tab, width, 292);
         cards_held_sideways(tab, "shut");
@@ -1237,6 +1240,56 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.heldCards?.filter(c=>!c.pass),error:window.heldCardsError})",
     );
+}
+/// Held upright, a card that asks for much (a command of 12 lines, permissions for 14 folders), with a reason of one line,
+/// shows its title, the start of what it asks for, that more follows and both decisions with nothing scrolled (#s1308). Its
+/// text took 120px whatever the screen, and under Safari's bars that put the decisions below the card's foot. On a tall
+/// screen it still takes them. On the smallest two lines of it stay, so a folder to write shows beside the network, and the
+/// decisions' lower edge is cut, below their words.
+fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
+    for (wide, high, text) in [(402, 714, 70), (375, 553, 40), (402, 900, 120)] {
+        phone(tab, wide, high);
+        wait(
+            tab,
+            &format!("innerWidth === {wide} && innerHeight === {high}"),
+        );
+        eval(
+            tab,
+            &r#"window.uprightCards = null; import('/codex-workspace/monitor-controls.js').then(({MonitorControls}) => {
+      const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending;
+      const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
+      const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{command:twelve}],
+        ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}]];
+      try {
+        for (const [method,says,starts,asks] of kinds) {
+          controller.state.pending=[{id:9,requestToken:'upright'+says,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
+          controller.paintPending();
+          const title=TITLE, box=requests.querySelector('.ws-allows,pre'), panel=requests.closest('.shared-runtime').getBoundingClientRect(), p=box.getBoundingClientRect();
+          const low=innerHeight<600 ? 0.6 : 0.9, at=document.createTreeWalker(box,NodeFilter.SHOW_TEXT).nextNode(), range=document.createRange(); range.setStart(at,0); range.setEnd(at,starts.length);
+          const r=range.getBoundingClientRect(), shown=range.toString()===starts && r.top>=p.top-1 && r.bottom<=Math.min(p.bottom,panel.bottom)+1 && box.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+          const decisions=[...requests.querySelectorAll('[data-decision]')].map(b=>{const r=b.getBoundingClientRect();return r.width>=44 && r.height>=44 && [0.1,0.5,0.9].every(x=>[0.1,0.5,low].every(y=>b.contains(document.elementFromPoint(r.left+r.width*x,r.top+r.height*y))));});
+          // The second line too: of the permissions, the first folder to write.
+          const next=box.matches('ul') ? box.children[1].getBoundingClientRect() : null, second=!next || next.bottom<=Math.min(p.bottom,panel.bottom)+1;
+          const more=box.hasAttribute('data-more');
+          cards.push({says,title,shown,second,more,decisions,text:box.clientHeight,panel:[panel.top,panel.bottom],
+            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && second && more && decisions.length===2 && decisions.every(Boolean) && Math.abs(box.clientHeight-BOX_HEIGHT)<=1});
+        }
+        window.uprightCards=cards;
+      } finally {requests.innerHTML=saved;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
+    }).catch(error=>{window.uprightCardsError=String(error)});true"#
+                .replace("TITLE", CARD_TITLE)
+                .replace("BOX_HEIGHT", &text.to_string()),
+        );
+        until(
+            tab,
+            "window.uprightCards?.length===2 && window.uprightCards.every(c=>c.pass)",
+            &format!("a card that asks for much shows both decisions, upright at {wide}x{high}"),
+            Duration::from_secs(10),
+            "JSON.stringify({cards:window.uprightCards,error:window.uprightCardsError})",
+        );
+    }
+    phone(tab, width, height);
 }
 /// Chrome models viewport geometry and touch events; iOS keyboard/hover acceptance
 /// still requires a device or simulator and is not inferred from these checks.
