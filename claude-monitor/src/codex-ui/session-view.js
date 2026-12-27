@@ -1656,30 +1656,28 @@ function landOnHash() {
   if (!id) { landedHash = ""; return false; }
   const identity = `${recordState.session}:${id}`;
   if (identity === landedHash) return true;
+  // A reader who has moved since the link began to wait ends the wait, as a held tap's ends. Asked before
+  // the record is looked for: the look that finds it may be the first since they moved (#s1317).
+  if (hashWait?.identity === identity && viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
   // Any record lands (#116, the classic page's `#b7`): a tool call nested in an activity too —
   // its chain opens first, the jump lands the record that holds it, then the row itself is
   // brought to the top and flashed.
   const chain = [];
   const index = recordState.records.findIndex(record => recordChain(record, id, chain));
-  // #s277: a link whose record is still on its way waits for it, and lands once it is here, unless the
-  // reader has moved since it was opened: then it stops waiting, as a held tap does. `record` is null
-  // while no index names it: the session hasn't written it yet, or the head's index is still coming.
-  // Such a link had no wait, so its record took a reader who had moved on (#s1317).
-  const waits = record => {
-    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record };
-    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
-    hashWait.record = record;
-    return true;
-  };
+  // #s277: a link whose record is still on its way waits for it, from the first look, and lands once it is
+  // here. `record` is null while no index names it: the session hasn't written it yet, or the head's index
+  // is still coming.
+  const wait = record => { hashWait = hashWait?.identity === identity ? { ...hashWait, record } : { identity, at: performance.now(), record }; };
   if (index < 0) {
     const owed = owedRecordFor(id);
-    if (waits(owed < 0 ? null : owed) && owed >= 0) recordStore.want(owed, owed + 1, 0);
+    wait(owed < 0 ? null : owed);
+    if (owed >= 0) recordStore.want(owed, owed + 1, 0);
     return false;
   }
   for (const rid of chain) recordState.folds.set(rid, false);
   if (!jumpToRecord(index, "hash")) {
-    // Here, but its unit still owes records (#s277): the same wait, which a reader who moves ends.
-    if (!waits(index)) return false;
+    // Here, but its unit still owes records (#s277): the same wait.
+    wait(index);
     const unit = recordState.units[unitAt(index)];
     if (unit?.owed > 0) recordStore.want(unit.from, unit.to + 1, 0);
     return false;
