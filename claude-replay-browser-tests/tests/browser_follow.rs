@@ -4175,7 +4175,10 @@ fn the_session_list_in_a_host_closes_its_layers_on_escape_only_while_the_reader_
 /// the click that shut a pinned one. Each play has a real pointer on the mark and changes the list's
 /// selection, which redraws the marks: in the same task just before the Escape, just after it, and
 /// 200 ms after it, then after the closing click. A pointer that leaves the mark and comes back opens
-/// the flyout as before, and a redraw with nothing shut leaves a hovered flyout open.
+/// the flyout as before, and a redraw with nothing shut leaves a hovered flyout open. With two agents it
+/// is the mark under the pointer that counts, not the one whose flyout was shut: with the pointer between
+/// the marks the next hover opens at once, and a flyout opened from the keyboard and shut leaves the
+/// other mark, under a still pointer, as it was.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer() {
@@ -4187,6 +4190,8 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         "cccccccc-0000-4000-8000-000000000612",
     ];
     list_host_world(&stores, &ids);
+    let codex = "019c8a00-0000-7000-8000-000000000613";
+    stores.codex_session(codex, &harness::codex_tool_session(codex, 1));
     let monitor = Monitor::spawn(Kind::V1, 3153, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -4196,31 +4201,34 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         &tab,
         "window.__host.mount(window.__host.placing); window.__list.compact(true); 'ok'",
     );
-    let mark = "document.querySelector('#sidebarMiniAgents [data-mini-agent]')";
+    let mark = "document.querySelector('#sidebarMiniAgents [data-mini-agent=\"claude\"]')";
+    let other = "document.querySelector('#sidebarMiniAgents [data-mini-agent=\"codex\"]')";
     let open = "!document.getElementById('railFlyout').hidden";
     harness::until(
         &tab,
-        &format!("!!{mark} && {mark}.getBoundingClientRect().width > 0"),
-        "the rail's agent marks drawn in the host's rail",
+        &format!("!!{mark} && !!{other} && {mark}.getBoundingClientRect().width > 0"),
+        "both agents' marks drawn in the host's rail",
         Duration::from_secs(30),
         "document.getElementById('hostRail').innerHTML.slice(0, 200)",
     );
+    // The marks one under the other with room between them, as the app's rail has them.
+    harness::eval(&tab, "(function(){ var s = document.createElement('style'); s.textContent = '#sidebarMiniAgents { display: flex; flex-direction: column; gap: 14px; } #sidebarMiniAgents button { width: 40px; height: 40px; padding: 0; } #sidebarMiniAgents svg { width: 20px; height: 20px; }'; document.head.append(s); return 'ok'; })()");
     // A redraw of the marks by the list itself, and whether it gave the rail a new one.
     harness::eval(
         &tab,
         &format!("window.__redraw = function () {{ var was = {mark}; window.__chosen = !window.__chosen; window.__list.select(window.__chosen ? {:?} : 'none'); window.__redrawn = {mark} !== was; }}; 'ok'", ids[0]),
     );
-    // The middle of the part of it inside the window: the mark's icon is wider than the host's rail.
-    let hover = |js: &str| {
-        let v = harness::probe(
-            &tab,
-            &format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2, (t + b) / 2]; }})()"),
-        );
+    let point = |js: &str| {
+        let v = harness::probe(&tab, js);
         tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point {
             x: v[0].as_f64().unwrap(),
             y: v[1].as_f64().unwrap(),
         })
         .expect("the pointer moves");
+    };
+    // The middle of the part of it inside the window.
+    let hover = |js: &str| {
+        point(&format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2, (t + b) / 2]; }})()"));
     };
     let away = "document.getElementById('hostButton')";
     let until_open = |js: &str, what: &str| {
@@ -4291,6 +4299,61 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         {
             wrong.push(format!("{what}: {seen}"));
         }
+    }
+    let away_and_shut = || {
+        hover(away);
+        until_open(
+            &format!("!({open})"),
+            "the flyout to shut with the pointer away",
+        );
+    };
+    let of = "document.getElementById('railFlyout').getAttribute('aria-label')";
+    let on = "[...document.querySelectorAll('#sidebarMiniAgents :hover')].map(n => n.dataset.miniAgent || '').join('')";
+    // A pinned flyout shut with the pointer between the marks: the mark's next hover is a new one.
+    away_and_shut();
+    harness::eval(&tab, &format!("{mark}.click(); 'ok'"));
+    until_open(open, "a click on the mark to pin its flyout");
+    point(&format!("(function(){{ var a = {mark}.getBoundingClientRect(), b = {other}.getBoundingClientRect(), up = a.top < b.top ? a : b, low = up === a ? b : a; return [(a.left + a.right) / 2, (up.bottom + low.top) / 2]; }})()"));
+    let between = harness::probe(
+        &tab,
+        &format!("({{ on: {on}, inside: document.getElementById('sidebarMiniAgents').matches(':hover') }})"),
+    );
+    harness::eval(&tab, &format!("{escape} 'ok'"));
+    let shut = harness::probe(&tab, &format!("({open})"));
+    hover(mark);
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+    println!("Escape with the pointer between the marks ({between}), then onto the mark: {seen}");
+    if between["on"] != "" || between["inside"] != true || shut != false || seen["open"] != true {
+        wrong.push(format!(
+            "Escape between the marks ({between}, open after it: {shut}), then a hover: {seen}"
+        ));
+    }
+    // A mark's flyout opened from the keyboard and shut, with the pointer still on the other mark.
+    away_and_shut();
+    hover(other);
+    until_open(open, "a hover on the other mark to open its flyout");
+    let first = harness::probe(&tab, of);
+    harness::eval(
+        &tab,
+        &format!("{mark}.focus(); {PRESS}('ArrowRight'); 'ok'"),
+    );
+    let second = harness::probe(&tab, of);
+    harness::eval(
+        &tab,
+        &format!("window.__redrawn = null; {escape} __redraw(); 'ok'"),
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(
+        &tab,
+        &format!("({{ open: {open}, redrawn: window.__redrawn, on: {on} }})"),
+    );
+    println!("{second} from the keyboard over {first}, Escape, a redraw: {seen}");
+    if first == second || seen["open"] != false || seen["redrawn"] != true || seen["on"] != "codex"
+    {
+        wrong.push(format!(
+            "{second} shut with the pointer on the mark of {first}: {seen}"
+        ));
     }
     drop(monitor);
     assert!(

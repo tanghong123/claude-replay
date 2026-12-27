@@ -1078,7 +1078,7 @@ document.addEventListener("keydown", event => { if (!filterSheet.hidden && listE
 // that reached `refreshRailFlyout` before this block ran would find it declared; nothing draws the
 // tree until the mount has returned (the index's first rows, or a host's `redraw` or `select`).
 var lastShownAgents = [];
-var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0, railShut = null;
+var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0, railAt = null, railShut = null;
 // Whether the list is drawn small, as the collapsed sidebar's rail (`compact(on)`, which the host
 // calls): the rail's flyouts open only then.
 var compactOn = false;
@@ -1172,11 +1172,12 @@ function closeRailFlyout(refocus) {
 // The reader shut the flyout (Escape, or a second click on its mark) with the pointer still on the
 // mark: it stays shut until the pointer leaves the mark. A redraw gives the rail new marks, and the
 // browser then reports the still pointer entering the new one, which opened it again (#s1321).
-// `railShut` is the mark's agent, since the mark itself may be gone.
+// `railAt` is the agent of the mark the pointer is on ("filter" for the filter's button), and
+// `railShut` that of the mark that opens nothing: an agent, since the mark itself may be gone, and the
+// one under the pointer, whichever flyout was shut. With the pointer between two marks there is none.
 function shutRailFlyout(refocus) {
-  const kind = railFlyoutFor;
   closeRailFlyout(refocus);
-  if (hovered(railMarks, filterMini)) railShut = kind;
+  railShut = railAt;
 }
 function railFlyoutHover(kind, anchor) {
   if (kind === railShut) return;
@@ -1188,16 +1189,20 @@ function railFlyoutHover(kind, anchor) {
 }
 function railFlyoutLeave(event) {
   // Off the mark, not off its icon onto the rest of it.
-  if (!event.target.parentElement?.closest("[data-mini-agent]")) railShut = null;
+  if (!event.target.parentElement?.closest("[data-mini-agent]")) railShut = railAt = null;
   clearTimeout(railOpenTimer);
   if (railFlyout.hidden || railFlyoutPinned) return;
   clearTimeout(railCloseTimer);
   railCloseTimer = setTimeout(() => closeRailFlyout(false), RAIL_GRACE_MS);
 }
-railMarks.addEventListener("pointerover", event => { const mark = event.target.closest("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); else railShut = null; });
+railMarks.addEventListener("pointerover", event => {
+  const mark = event.target.closest("[data-mini-agent]");
+  railAt = mark ? mark.dataset.miniAgent : null;
+  if (mark) railFlyoutHover(railAt, mark); else railShut = null;
+});
 railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); }, true);
 railMarks.addEventListener("pointerleave", railFlyoutLeave, true);
-filterMini.addEventListener("pointerenter", () => railFlyoutHover("filter", filterMini));
+filterMini.addEventListener("pointerenter", () => { railAt = "filter"; railFlyoutHover(railAt, filterMini); });
 filterMini.addEventListener("pointerleave", railFlyoutLeave);
 railFlyout.addEventListener("pointerenter", () => clearTimeout(railCloseTimer));
 railFlyout.addEventListener("pointerleave", railFlyoutLeave);
