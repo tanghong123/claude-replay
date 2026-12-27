@@ -3121,7 +3121,8 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
 }
 
 /// #s1288: the same page shortened in six steps with its resize events let through, as the app's web view
-/// follows the keyboard up. Red with our own scrolling taken out (`revealInSheet`).
+/// follows the keyboard up. Red at its end, back from the pinch, with our own scrolling (`revealInSheet`)
+/// taken out.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn an_ipad_app_whose_page_shrinks_in_steps_for_the_keyboard_brings_the_note_into_view() {
@@ -3212,7 +3213,8 @@ fn the_ipad_app_s_page_shrinks(world: &str, port: u16, steps: u32) {
     );
     // A line further down than the other cases take. mdrev puts a note's card above its line where
     // the page has no room below it, so the card of a line above the page's new foot comes into view on
-    // its own; one of a line below that foot needs the sheet to scroll.
+    // its own; one of a line below that foot needs the sheet to scroll. As the page shrinks mdrev 1.1.105 does
+    // that itself; back from the pinch, at the end, only our own scrolling does.
     start_a_note(
         &tab,
         "ps.find(function(p){ var r = p.getBoundingClientRect(); return r.top > H * 0.8 && r.bottom < H * 0.92 && /^Berth/.test(p.textContent); })",

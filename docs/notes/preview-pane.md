@@ -156,10 +156,13 @@ lies over the session and by its margin where it is a column
 (`an_ipad_pane_over_the_session_keeps_a_note_above_the_keyboard`, `an_ipad_pane_beside_…`).
 The iOS app has no keyboard over its page: its web view is made shorter, and the note is brought into view as
 the sheet is laid out at its new height. Since mdrev 1.1.104 a card goes above its line where there is no room
-below, so the cases named so far stay green with our scrolling (`revealInSheet`) taken out. What holds it is a
-line below the page's new foot, in `an_ipad_app_whose_page_shrinks_for_the_keyboard_…` (at once, with no resize
-event) and `an_ipad_app_whose_page_shrinks_in_steps_…` (in six steps; #s1288). It keeps the 12px under a card
-that mdrev keeps, or the page moves again after it.
+below, and mdrev 1.1.105 scrolls the sheet itself as the page shrinks, so the cases named so far stay green with
+our scrolling (`revealInSheet`) taken out. What needs ours is the way back from a pinch: the note is brought into
+view again, once, at a scale of 1. Two cases hold that, with a note on a line below the page's new foot (one higher
+up needs no scrolling at all): `an_ipad_app_whose_page_shrinks_for_the_keyboard_…` (at once, with no resize event)
+and `an_ipad_app_whose_page_shrinks_in_steps_…` (in six steps; #s1288). Under mdrev 1.1.101 the first was red without
+ours at the shrink itself. Ours keeps the 12px under a card that mdrev keeps, or the page hops 4px after it; no case
+tells the two apart.
 When the focus leaves its fields, or comes to something that is no field, the layer fits again in the
 next frame, never at once (#s1253): a tap on Save takes the focus at its mousedown, and a sheet grown
 back before the mouseup clamped a document scrolled to its end, moved the note's card from under the
