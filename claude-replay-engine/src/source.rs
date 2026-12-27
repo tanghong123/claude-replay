@@ -888,8 +888,8 @@ impl SeenTail {
 }
 
 /// Removes the directory's records whose transcript is gone in both forms and those that are no
-/// record of this version, and a temporary another process left; returns the rest. Each record's
-/// first line only is read, and one that can't be read now stays.
+/// record, and a temporary another process left; returns the rest. Each record's first line only
+/// is read, and one that can't be read now stays, for the next start's check.
 fn sweep_tails(dir: &Path) -> Vec<SeenTail> {
     let mut kept = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -932,7 +932,9 @@ fn sweep_tails(dir: &Path) -> Vec<SeenTail> {
     kept
 }
 
-/// Removes the oldest of these records while they come to more than `cap` bytes.
+/// Removes the oldest of these records while they come to more than `cap` bytes. One read or
+/// written since it was seen stays, so a run may end over the cap. Between two removals a reader
+/// gets its turn: taken again at once, the lock kept one waiting for hundreds of them.
 fn trim_tails(mut kept: Vec<SeenTail>, cap: u64) {
     kept.sort_by_key(|k| k.meta.modified().ok());
     let mut total: u64 = kept.iter().map(|k| k.meta.len()).sum();
@@ -943,6 +945,7 @@ fn trim_tails(mut kept: Vec<SeenTail>, cap: u64) {
         if record.remove() {
             total -= record.meta.len();
         }
+        std::thread::sleep(std::time::Duration::from_micros(100));
     }
 }
 
@@ -1530,6 +1533,59 @@ pub(crate) mod tests {
         trim_tails(sweep_tails(&store), size);
         let left: Vec<bool> = records.iter().map(|r| r.exists()).collect();
         assert_eq!(left, [false, false, false, true]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The check as the monitor runs it: over 1 GiB the oldest goes, and a record that can't be
+    /// read just then is left as it is. The records are sparse, so they take no room.
+    #[cfg(unix)]
+    #[test]
+    fn the_check_trims_to_the_cap_and_leaves_what_it_cannot_read() {
+        let _one = serial();
+        let dir = scratch("tails-cap");
+        let store = dir.join("tails");
+        std::fs::create_dir_all(&store).unwrap();
+        struct Unname;
+        impl Drop for Unname {
+            fn drop(&mut self) {
+                keep_tails_in(None);
+            }
+        }
+        let _unname = Unname;
+        let records: Vec<PathBuf> = ["old", "new"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let path = dir.join(format!("{name}.jsonl.zst"));
+                std::fs::write(&path, "-").unwrap();
+                let head = TailHead {
+                    v: TAIL_RECORD_V,
+                    path,
+                    compressed_len: 1,
+                    mtime_ns: "1".into(),
+                    len: 0,
+                    head_len: 0,
+                    start: 0,
+                };
+                let record = store.join(format!("{name}.tail"));
+                let line = serde_json::to_string(&head).unwrap();
+                std::fs::write(&record, format!("{line}\n")).unwrap();
+                let file = File::options().write(true).open(&record).unwrap();
+                file.set_len(TAILS_ON_DISK / 2 + 1).unwrap();
+                let when = std::time::Duration::from_secs(100 + i as u64);
+                file.set_modified(SystemTime::UNIX_EPOCH + when).unwrap();
+                record
+            })
+            .collect();
+        // It opens, and no byte of it can be read.
+        let unread = store.join("unread.tail");
+        std::os::unix::fs::symlink(&dir, &unread).unwrap();
+
+        keep_tails_in(Some(store.clone()));
+        check_kept_tails();
+        let left: Vec<bool> = records.iter().map(|r| r.exists()).collect();
+        assert_eq!(left, [false, true], "the two come to more than the cap");
+        assert!(unread.symlink_metadata().is_ok(), "it can't be read now");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
