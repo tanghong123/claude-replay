@@ -553,6 +553,14 @@ test("native patches retain file and hunk headers, signs and source lines", () =
 
 test("approval UI omits persistent grants and unsupported native choices", () => {
   assert.deepEqual(approvalDecisions({ params: { availableDecisions: ["acceptForSession", "decline", { acceptWithExecpolicyAmendment: {} }] } }), ["decline"]);
+  // What Codex 0.180.0 offers for a command (approvals.rs, default_available_decisions): no `decline`, and `cancel` also ends the turn.
+  const offered = (...availableDecisions) => ({ id: 1, method: "item/commandExecution/requestApproval", params: { command: "ls", availableDecisions } });
+  const live = offered("accept", { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["ls"] } }, "cancel");
+  assert.deepEqual(approvalDecisions(live), ["cancel", "accept"]); assert.deepEqual(approvalDecisions(offered("accept", "cancel", "decline")), ["decline", "accept"]);
+  assert.deepEqual(approvalDecisions(offered("accept")), ["accept"]); assert.deepEqual(approvalDecisions(offered("acceptForSession")), []); assert.deepEqual(approvalDecisions({ params: {} }), ["decline", "accept"]);
+  const answers = request => [...requestHtml(request, 0).matchAll(/data-decision="(\w+)" data-testid="([\w-]+)"[^>]*>([^<]+)</g)].map(m => m.slice(1).join(" "));
+  assert.deepEqual(answers(live), ["cancel deny-request Deny and stop", "accept approve-request Allow once"]);
+  assert.deepEqual(answers(offered("accept", "decline")), ["decline deny-request Deny", "accept approve-request Allow once"]);
   const html = requestHtml({ id: 1, method: "item/commandExecution/requestApproval", params: { command: "echo <unsafe>", availableDecisions: ["accept", "decline"] } }, 0);
   assert.match(html, /approve-request/); assert.match(html, /echo &lt;unsafe&gt;/); assert.doesNotMatch(html, /acceptForSession/);
 });

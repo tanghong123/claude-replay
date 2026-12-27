@@ -11,11 +11,13 @@ export function requestKind(request) {
   return "unsupported";
 }
 
-/** Only native decisions advertised by this request are offered. Broader grants are omitted. */
+/** Only native decisions advertised by this request are offered. Broader grants are omitted. Codex (0.180.0) offers `cancel`
+ *  to say no to a command, never `decline`: it denies the command and ends the turn, so the card says that it stops. */
 export function approvalDecisions(request) {
   const advertised = request.params?.availableDecisions;
   const allowed = Array.isArray(advertised) ? advertised.filter(decision => typeof decision === "string") : ["accept", "decline"];
-  return ["decline", "accept"].filter(decision => allowed.includes(decision));
+  const no = ["decline", "cancel"].find(decision => allowed.includes(decision));
+  return [no, "accept"].filter(decision => allowed.includes(decision));
 }
 
 export function questionResponse(request, values) {
@@ -135,5 +137,5 @@ export function requestHtml(request, index, disabled = false) {
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
   const permissions = kind === "permissions" ? `<pre>${escapeText(JSON.stringify(params.permissions || {}, null, 2))}</pre>` : "";
   const allows = kind === "permissions" ? `<ul class="ws-allows">${permissionWords(params.permissions).map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${what ? ` ${inOrder(what)}` : ""}</li>`).join("")}</ul>` : "";
-  return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
+  return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : decision === "cancel" ? "Deny and stop" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
 }

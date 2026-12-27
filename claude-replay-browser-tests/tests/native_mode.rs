@@ -1102,7 +1102,7 @@ fn phone_approval_controls(
             wait(tab, &format!("innerWidth === {width} && !({half})"));
         }
     }
-    for (theme, decision) in [("light", "decline"), ("dark", "accept")] {
+    for (theme, decision) in [("light", "cancel"), ("dark", "accept")] {
         eval(tab, &format!("document.documentElement.dataset.theme={theme:?};document.getElementById('jumpToBottom').classList.add('show');true"));
         native.approval_requested.store(true, Ordering::SeqCst);
         wait(tab, "document.querySelector('#sharedRequests [data-testid=approval-card]')?.checkVisibility() === true");
@@ -1199,7 +1199,7 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
         &r#"window.heldCards = null; Promise.all([import('/codex-workspace/monitor-controls.js'),import('/codex-workspace/requests.js')]).then(async ([{MonitorControls},{markMore}]) => {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
-      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{availableDecisions:['accept','cancel'],command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
         ['item/permissions/requestApproval','Codex requests permissions','Network · Read and write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
       try {
         for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
@@ -1262,7 +1262,7 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
-      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{command:twelve}],
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{availableDecisions:['accept','cancel'],command:twelve}],
         ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}]];
       try {
         for (const [method,says,starts,asks] of kinds) {
