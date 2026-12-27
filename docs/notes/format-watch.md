@@ -556,15 +556,25 @@ then its description and its log). The end comes later, in any order, from the t
   all. They stay in the output, since they say what is missing.
 - `Task id "<task>" was canceled with result:` for a task the agent stopped (`manage_task`), and for a
   command that a signal ended.
-- A task still running when the client goes away leaves nothing.
+- A task still running when the client goes away leaves nothing then. Once the session goes on, the
+  client sends one notice for all of them (#s1337), from `sender=system`: `[Notice] All your subagents
+  and background tasks have been stopped due to <why>.`, or the same of `background tasks` alone, which
+  the installed client holds and no transcript has shown. Two sessions on diablo have the first, right
+  after the next prompt: one whose only sub-agent had reported by then, one that had run nothing. It
+  ends each command then running as cancelled, its sentence under the row. The first also ends each
+  sub-agent's open round, which a message to that sub-agent opens again; under the second the
+  client resumes them itself. Another wording of `[Notice] All your …` is reported.
 
 The end is a row where it arrived, with the exit code, the time and the output under it
 (`Block::TaskDelivery`, as Claude Code's is, #s1221, and for its reason): nothing goes on the call,
 whose turn may have closed by then, and `--json` has no line of it. The call's own card says only that
 it went to the background.
 The time and the code are read above the output's own line alone, so a command that prints such words
-says nothing of its end. Another wording is reported and claims no outcome: that is any end of a
-command that wasn't canceled and gives no exit code we can read (#s1331). The cases are at the end of
+says nothing of its end. Another wording is reported and claims no outcome (#s1331, #s1335): the end of
+a command told as finished whose exit code or time we can't read, and any other message of a task's
+whose first line opens with `Task` and names it, in quotes. That second kind draws no row, so the call
+goes on reading as in the background. What a task sends without naming itself so is not reported, nor
+what one agent writes to another. The cases are at the end of
 `claude-replay-agents/tests/antigravity_subagents.rs`, and
 `an_antigravity_background_end_worded_another_way_is_reported`.
 

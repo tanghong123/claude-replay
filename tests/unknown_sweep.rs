@@ -1119,8 +1119,8 @@ fn an_antigravity_exit_code_is_known_only_as_a_whole_number() {
 }
 
 /// #s1279: the end of a command an Antigravity session ran in the background is read by its wording,
-/// so another wording must show here. Those measured are no news, and neither is a message that
-/// tells no task's end.
+/// so another wording must show here (#s1331, #s1335). Those measured are no news, and neither is a
+/// message in which the task says nothing of itself.
 #[test]
 fn an_antigravity_background_end_worded_another_way_is_reported() {
     let root = scratch("antigravity-background-end");
@@ -1129,7 +1129,7 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         .join(SID)
         .join(".system_generated/logs");
     std::fs::create_dir_all(&logs).unwrap();
-    let swept = |text: &str| -> Vec<serde_json::Value> {
+    let swept_from = |sender: &str, text: &str| -> Vec<serde_json::Value> {
         let task = format!("{SID}/task-1");
         let step = |step: u32, kind: &str, source: &str, status: &str, content: &str| {
             serde_json::json!({"step_index": step, "type": kind, "source": source, "status": status,
@@ -1141,7 +1141,7 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         let lines = [
             planner,
             step(1, "GENERIC", "MODEL", "RUNNING", &format!("Created At: x\nTool is running as a background task with task id: {task}\nTask Description: x\nTask logs are available at: file:///x.log")),
-            step(2, "SYSTEM_MESSAGE", "SYSTEM", "DONE", &format!("<SYSTEM_MESSAGE>\n[Message] timestamp=x sender={task} priority=x content={}\n</SYSTEM_MESSAGE>", text.replace("TASK", &task))),
+            step(2, "SYSTEM_MESSAGE", "SYSTEM", "DONE", &format!("<SYSTEM_MESSAGE>\n[Message] timestamp=x sender={sender} priority=x content={}\n</SYSTEM_MESSAGE>", text.replace("TASK", sender))),
         ];
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(logs.join("transcript.jsonl"), text).unwrap();
@@ -1150,18 +1150,58 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         assert!(err.contains("scanning 1 transcript(s)"), "{err}");
         rows(&out)
     };
+    let swept = |text: &str| swept_from(&format!("{SID}/task-1"), text);
     const BODY: &str = "Duration: 5s\nCommand exited with code 3.\n\nNo output from the command.";
     for known in [
         format!("Task id \"TASK\" finished with result:\n{BODY}"),
         "Task id \"TASK\" was canceled with result:\nTool execution was canceled".to_string(),
+        "Task id \"TASK\" finished with result:\nDuration: 0s\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
         "Something else the client says.".to_string(),
+        // Another task's name, and this one's below the first line, as a text it quotes would have it.
+        "Task id \"another/task-9\" finished.".to_string(),
+        "Something else the client says.\nTask id \"TASK\" finished.".to_string(),
+        "The log of task \"TASK\" is long.".to_string(),
     ] {
         assert_eq!(swept(&known), Vec::<serde_json::Value>::new(), "{known}");
     }
+    // The client's notice that it stopped everything, and one worded another way (#s1337).
+    for (notice, reported) in [
+        (
+            "[Notice] All your background tasks have been stopped due to it.",
+            false,
+        ),
+        (
+            "[Notice] All your subagents and background tasks have been stopped due to it.",
+            false,
+        ),
+        ("[Notice] Something else.", false),
+        ("[Notice] All your tasks went away.", true),
+    ] {
+        let found = swept_from("system", notice);
+        assert_eq!(!found.is_empty(), reported, "{notice}: {found:?}");
+    }
+    // One agent's words to another, sent under its conversation's id.
+    let words = "Task 2: check the parser too, and send what you find to \"TASK\".";
+    assert_eq!(swept_from(SID, words), Vec::<serde_json::Value>::new());
+    const OTHER_WORDS: &str =
+        "SYSTEM_MESSAGE of a background task that neither finished nor was canceled";
     for (odd, name) in [
         (
             format!("Task id \"TASK\" was put aside with result:\n{BODY}"),
-            "SYSTEM_MESSAGE of a background task that neither finished nor was canceled",
+            OTHER_WORDS,
+        ),
+        ("Task id \"TASK\" finished.".to_string(), OTHER_WORDS),
+        (
+            "Task id \"TASK\" was killed by signal 9.".to_string(),
+            OTHER_WORDS,
+        ),
+        (
+            format!("Task id \"TASK\" finished with output:\n{BODY}"),
+            OTHER_WORDS,
+        ),
+        (
+            format!("Task \"TASK\" finished with result:\n{BODY}"),
+            OTHER_WORDS,
         ),
         (
             "Task id \"TASK\" finished with result:\nIt ended.".to_string(),
@@ -1174,6 +1214,15 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         ),
         (
             "Task id \"TASK\" finished with result:\nDuration: 5s\nCommand exited with code 4294967295.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        // The exit code as measured, and a time that can't be read, or none.
+        (
+            "Task id \"TASK\" finished with result:\nDuration: 1.5s\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
+            "SYSTEM_MESSAGE of a background command's end in another shape",
+        ),
+        (
+            "Task id \"TASK\" finished with result:\nCommand exited with code 0.\n\nNo output from the command.".to_string(),
             "SYSTEM_MESSAGE of a background command's end in another shape",
         ),
     ] {

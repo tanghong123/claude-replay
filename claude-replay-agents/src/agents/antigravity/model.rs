@@ -320,10 +320,11 @@ struct Report<'a> {
 /// conversation id is taken (a quoted one goes to the cancel's branch, which refuses it). Once a
 /// send can put a child back to work, a round that ends this way would otherwise leave it running
 /// for good. Whether the CLI also sends one after a round the child reported is not known, so the
-/// linker lets one end only a round still open. Two cases it cannot tell: a round a broadcast to
+/// linker lets one end only a round still open. Three cases it cannot tell: a round a broadcast to
 /// `@children` started is not open (one call resumes one agent), so its idle notice, and the
-/// response it carries, draw nothing; and a notice of round N that arrives after the send that
-/// opens round N+1 ends N+1 early (#s921).
+/// response it carries, draw nothing; a notice of round N that arrives after the send that
+/// opens round N+1 ends N+1 early (#s921); and an idle notice that arrives after the one that
+/// everything was stopped ([`all_stopped`]) draws nothing either, its round being closed.
 fn report(content: &str) -> Option<Report<'_>> {
     let (sender, text) = message(content)?;
     if sender != "system" {
@@ -454,17 +455,30 @@ struct TaskEnd<'a> {
 /// diablo, agy 1.6.4, 2026-12-26, eight tasks of made-up commands: the task itself is the sender,
 /// and the text is `Task id "<task>" finished with result:` for a command that ended with any exit
 /// code, or `Task id "<task>" was canceled with result:` for one the agent stopped (`manage_task`)
-/// and for one that a signal ended. The client words both by one format, so another wording between
-/// the id and `with result:` is one we have not seen: it is reported and nothing is read from it.
-/// A task still running when the client goes away leaves no record of its end.
+/// and for one that a signal ended. Whatever else a task says of itself, which is a first line that
+/// opens with `Task` and names it in quotes, is a wording we have not seen, an end told in other words
+/// among them (#s1335): it is reported and nothing is read from it. Only a task's own message is: an
+/// agent writes to another in words of its own, under its conversation's id. A task still running when
+/// the client goes away is ended by the notice it sends once the session goes on (`all_stopped`).
 fn task_end(content: &str) -> Option<TaskEnd<'_>> {
     let (task, text) = message(content)?;
-    let rest = text.strip_prefix("Task id \"")?.strip_prefix(task)?;
-    let (how, text) = rest.strip_prefix("\" ")?.split_once(" with result:")?;
-    let canceled = match how {
-        "finished" => false,
-        "was canceled" => true,
-        _ => {
+    let measured = text
+        .strip_prefix("Task id \"")
+        .and_then(|rest| rest.strip_prefix(task)?.strip_prefix("\" "))
+        .and_then(|rest| {
+            [
+                ("finished with result:", false),
+                ("was canceled with result:", true),
+            ]
+            .into_iter()
+            .find_map(|(words, canceled)| Some((rest.strip_prefix(words)?, canceled)))
+        });
+    let Some((text, canceled)) = measured else {
+        let first = text.lines().next().unwrap_or_default();
+        let by_a_task = task
+            .rsplit_once("/task-")
+            .is_some_and(|(_, step)| step.parse::<u64>().is_ok());
+        if by_a_task && first.starts_with("Task ") && first.contains(&format!("\"{task}\"")) {
             note_unknown(
                 "antigravity",
                 UnknownAt::RecordType,
@@ -472,8 +486,8 @@ fn task_end(content: &str) -> Option<TaskEnd<'_>> {
                 None,
                 None,
             );
-            return None;
         }
+        return None;
     };
     Some(TaskEnd {
         task,
@@ -482,8 +496,56 @@ fn task_end(content: &str) -> Option<TaskEnd<'_>> {
     })
 }
 
+/// The client's notice that it stopped everything a session had running, sent once the session goes
+/// on after the client went away.
+#[derive(Debug, PartialEq)]
+struct AllStopped<'a> {
+    /// Whether the sub-agents were stopped too, until a message to one opens it again.
+    children: bool,
+    /// The notice's own sentence, which says why.
+    said: &'a str,
+}
+
+/// Read a `SYSTEM_MESSAGE` step's `content` for that notice (#s1337). The sender is `system`, and the
+/// installed client (agy 1.6.4) holds two wordings: `[Notice] All your subagents and background tasks
+/// have been stopped due to <why>. If you want a subagent to continue working, …`, which two sessions
+/// on diablo have right after the next prompt, neither with a command running; and `[Notice] All your
+/// background tasks have been stopped due to <why>. Interrupted subagents are being resumed
+/// automatically …`, seen in none. The client's own reader of a transcript takes either as the end of
+/// every command it keeps a list of, which leaves out those started as daemons. Here it ends those
+/// too, as the notice says all.
+fn all_stopped(content: &str) -> Option<AllStopped<'_>> {
+    let (sender, text) = message(content)?;
+    let rest = (sender == "system")
+        .then(|| text.strip_prefix("[Notice] All your "))
+        .flatten()?;
+    let tasks = rest.strip_prefix("subagents and ");
+    if !tasks
+        .unwrap_or(rest)
+        .starts_with("background tasks have been stopped")
+    {
+        note_unknown(
+            "antigravity",
+            UnknownAt::RecordType,
+            "SYSTEM_MESSAGE notice about all of a session's tasks in another shape",
+            None,
+            None,
+        );
+        return None;
+    }
+    let line = text.lines().next().unwrap_or_default();
+    let said = [" If you want a subagent", " Interrupted subagents are"]
+        .into_iter()
+        .find_map(|next| line.split_once(next))
+        .map_or(line, |(said, _)| said);
+    Some(AllStopped {
+        children: tasks.is_some(),
+        said: said.strip_prefix("[Notice] ").unwrap_or(said).trim_end(),
+    })
+}
+
 /// A duration as Go writes one, which is how the client says how long a task ran: `26s`, `3m5s`,
-/// `1h0m2s`.
+/// `1h0m2s`. `None` for one worded another way; no time at all, `0s`, reads as zero.
 fn go_duration(text: &str) -> Option<ToolDuration> {
     let (mut secs, mut digits) = (0u64, String::new());
     for c in text.trim().chars() {
@@ -500,7 +562,7 @@ fn go_duration(text: &str) -> Option<ToolDuration> {
         let n: u64 = std::mem::take(&mut digits).parse().ok()?;
         secs = secs.checked_add(n.checked_mul(unit)?)?;
     }
-    (digits.is_empty() && secs > 0).then_some(ToolDuration { secs, nanos: 0 })
+    (digits.is_empty() && !text.trim().is_empty()).then_some(ToolDuration { secs, nanos: 0 })
 }
 
 /// The row a background task's end makes, as Claude Code's is (#s1221): it stands where the end
@@ -530,17 +592,18 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         None => (&lines[..0], &lines[..]),
     };
     let said = |line: &str, key: &str| line.trim().strip_prefix(key).map(str::to_owned);
-    let duration = head
+    let time = head
         .iter()
         .find_map(|line| said(line, "Duration: "))
         .and_then(|d| go_duration(&d));
+    let duration = time.filter(|d| d.secs > 0);
     let exit_code = head
         .iter()
         .find_map(|line| said(line, "Command exited with code "))
         .and_then(|code| code.trim_end_matches('.').parse::<i32>().ok());
-    // Every end measured of a command that was not canceled gives its exit code, so one without a
-    // code we can read is worded another way, wherever in it the wording differs.
-    if exit_code.is_none() && task.command && !end.canceled {
+    // Every end measured of a command that was not canceled gives its exit code and its time, so one
+    // without a code or a time we can read is worded another way, wherever in it the wording differs.
+    if (exit_code.is_none() || time.is_none()) && task.command && !end.canceled {
         note_unknown(
             "antigravity",
             UnknownAt::RecordType,
@@ -566,6 +629,25 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         .collect::<Vec<_>>()
         .join("\n");
     let output = strip_ansi(&output).trim_matches('\n').to_string();
+    delivery(
+        task,
+        // The row's head when the client gave the task no description.
+        match end.canceled {
+            true => "A background task was canceled",
+            false => "A background task ended",
+        },
+        (status, exit_code, duration),
+        Some(output).filter(|o| !o.trim().is_empty() && o.trim() != "Tool execution was canceled"),
+    )
+}
+
+/// The row of a background task that ended so: `(status, exit_code, duration)`.
+fn delivery(
+    task: BackgroundTask,
+    line: &str,
+    (status, exit_code, duration): (ToolStatus, Option<i32>, Option<ToolDuration>),
+    output: Option<String>,
+) -> TaskDelivery {
     let execution = ToolExecution {
         status: Some(status),
         exit_code,
@@ -576,16 +658,10 @@ fn background_end(task: BackgroundTask, end: &TaskEnd<'_>) -> TaskDelivery {
         wait: None,
     };
     TaskDelivery {
-        // The row's head when the client gave the task no description.
-        line: match end.canceled {
-            true => "A background task was canceled",
-            false => "A background task ended",
-        }
-        .into(),
+        line: line.into(),
         description: Some(task.description).filter(|d| !d.is_empty()),
         execution: Some(execution),
-        output: Some(output)
-            .filter(|o| !o.trim().is_empty() && o.trim() != "Tool execution was canceled"),
+        output,
         // The client's own words over a cut output say what is missing: its middle, not its start.
         cut: false,
         full_output: None,
@@ -686,6 +762,36 @@ impl LinePreprocessor for ResultLinker {
                         Message::LineStart(timestamp(&value)),
                         Message::TaskDelivery(Box::new(row)),
                     ]);
+                }
+                // #s1337: the end of all of them, and of each sub-agent's open round when it says so.
+                if let Some(all) = field(&value, "content").and_then(all_stopped) {
+                    let mut out = vec![Message::LineStart(timestamp(&value))];
+                    out.extend(self.tasks.drain(..).map(|task| {
+                        let how = (ToolStatus::Cancelled, None, None);
+                        let line = "A background task was stopped";
+                        Message::TaskDelivery(Box::new(delivery(
+                            task,
+                            line,
+                            how,
+                            Some(all.said.into()),
+                        )))
+                    }));
+                    for (id, role) in self.children.iter().filter(|_| all.children) {
+                        if self.ended.contains(id) {
+                            continue;
+                        }
+                        self.ended.push(id.clone());
+                        out.push(Message::Completion {
+                            tool_use_id: String::new(),
+                            task_id: id.clone(),
+                            status: Some(AgentStatus::Stopped),
+                            description: role.clone(),
+                            result: None,
+                        });
+                    }
+                    if out.len() > 1 {
+                        return PreprocessedLine::Messages(out);
+                    }
                 }
                 let reported = field(&value, "content")
                     .and_then(report)
