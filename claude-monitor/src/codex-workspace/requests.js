@@ -43,30 +43,42 @@ const wordOf = (table, key) => typeof key === "string" && Object.hasOwn(table, k
 /** Whether a value has these fields alone. One it has beside them has no words, so all of it goes as it was sent. */
 const hasOnly = (value, ...names) => !!value && typeof value === "object" && Object.entries(value).every(([name, item]) => names.includes(name) || item === null || item === undefined);
 
-// What a reader can't see, or can't tell from a plain space: controls, marks that turn the text round, spaces of other kinds.
-const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
+// What a reader can't see, or can't tell from a plain space: controls, marks that turn the text round, spaces of other kinds,
+// and the letters and symbols that are blank by their names.
+const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{13441}\u{13442}\u{16fe4}\u{1d159}\u{1da7f}\u{1da80}]/gu;
 const unseenSaid = text => text.replace(UNSEEN, mark => mark.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 
 /** A path as it is; in quotes, what can't be seen written out, where a reader could take it for another path or for words of
- *  ours; null when it names nothing. No two paths read the same: only a quoted one starts with a quote. `starts` says how
- *  a plain one may begin: a folder of the project is named from there, after words that say so. */
+ *  ours; null when it names nothing. No two paths have one saying: only a quoted one starts with a quote. Letters that look
+ *  alike still do. `starts` says how a plain one may begin: a folder of the project is named from there, after words that
+ *  say so. */
 function pathSaid(path, starts = /^(?:[/~.*\\]|[A-Za-z]:)/) {
   if (typeof path !== "string" || !path) return null;
   const plain = starts.test(path) && !/\s$|\s\s| · /.test(path) && path.search(UNSEEN) < 0;
   return plain ? path : unseenSaid(JSON.stringify(path));
 }
 
+// Codex takes such a subpath from the root or from a folder above, so it names no folder of the project.
+const ELSEWHERE = /^(?:[/\\]|[A-Za-z]:)|(?:^|[/\\])\.\.(?:[/\\]|$)/;
 /** The place an entry names, null when there are no words for all of it. */
 function placeOf(path) {
   if (path?.type === "path") return hasOnly(path, "type", "path") ? pathSaid(path.path) : null;
   if (path?.type === "glob_pattern") return hasOnly(path, "type", "pattern") ? pathSaid(path.pattern) : null;
   const place = path?.type === "special" && hasOnly(path, "type", "value") ? path.value : null;
-  if (place?.kind === "unknown") return hasOnly(place, "kind", "path") ? pathSaid(place.path) : null;
   const words = wordOf(PLACES, place?.kind), below = place?.kind === "project_roots" ? place.subpath ?? "" : "";
   if (!words || !hasOnly(place, "kind", ...(place.kind === "project_roots" ? ["subpath"] : []))) return null;
-  const folder = pathSaid(below, /^[^\s"]/);
+  const folder = ELSEWHERE.test(below) ? null : pathSaid(below, /^[^\s"]/);
   return below === "" ? words : folder && `${words}, ${folder}`;
 }
+
+// The digits of scripts written from right to left; then the letters of such a script, with their marks and a single space
+// between two, or such digits.
+const DIGIT = "[\\u0600-\\u0605\\u0660-\\u0669\\u066b\\u066c\\u06dd\\u0890\\u0891\\u08e2\\u{10d30}-\\u{10d39}\\u{10d40}-\\u{10d49}\\u{10e60}-\\u{10e7e}]";
+const LETTER = `(?!${DIGIT}|\\p{M})[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufeff\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}]`, WORD = `${LETTER}(?:${LETTER}|\\p{M})*`;
+const TURNED = new RegExp(`${WORD}(?: ${WORD})*|${DIGIT}+`, "gu");
+/** What an entry names, its parts in the order they are written: beside such letters a number or a slash would change its
+ *  place, and two paths draw as one. */
+const inOrder = text => `<bdi dir="ltr">${escapeText(text).replace(TURNED, "<bdi>$&</bdi>")}</bdi>`;
 
 /** What a request for permissions asks for (#s1301), as `[verb, what]`: the network, then what may be written, read and
  *  is kept out of. What there are no words for comes as it was sent, before all of it: nothing asked for goes unsaid. */
@@ -122,6 +134,6 @@ export function requestHtml(request, index, disabled = false) {
   }
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
   const permissions = kind === "permissions" ? `<pre>${escapeText(JSON.stringify(params.permissions || {}, null, 2))}</pre>` : "";
-  const allows = kind === "permissions" ? `<ul class="ws-allows">${permissionWords(params.permissions).map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${what ? ` <bdi>${escapeText(what)}</bdi>` : ""}</li>`).join("")}</ul>` : "";
+  const allows = kind === "permissions" ? `<ul class="ws-allows">${permissionWords(params.permissions).map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${what ? ` ${inOrder(what)}` : ""}</li>`).join("")}</ul>` : "";
   return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
 }
