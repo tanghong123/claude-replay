@@ -8147,7 +8147,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   try { html = renderUnit(unit, state).html; }
   finally { globalThis.document = saved; }
   assert.match(html, /<section class="process-surface process-failed closed"/, "a folded section");
-  assert.match(html, /<span class="process-surface-preview"><span>[^<]*<\/span><\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count">/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
+  assert.match(html, /<span class="process-surface-preview"><span class="process-surface-words">[^<]*<\/span><\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count"><span class="process-surface-words">[^<]*<\/span><\/span>/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
   const counted = html;
   const quiet = { ...unit, views: [{ index: 5, view: clean }] };
   globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };

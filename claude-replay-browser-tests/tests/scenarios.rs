@@ -37537,7 +37537,7 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                phone = document.getElementById('sessionView').classList.contains('pl-max-w-620'), \
                text = function (e) { var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }, \
                box = function (e) { return e.getBoundingClientRect(); }, shown = function (e) { return e.getClientRects().length > 0; }, \
-               was = { fail: at('process-fail').outerHTML, events: at('process-surface-count').textContent, turn: at('process-surface-label').dataset.turnLabel, style: inner.style.cssText, closed: s.classList.contains('closed') }, \
+               was = { fail: at('process-fail').outerHTML, events: at('process-surface-count').innerHTML, turn: at('process-surface-label').dataset.turnLabel, style: inner.style.cssText, closed: s.classList.contains('closed') }, \
                tallies = ['1 failed', '12 failed', '10 cancelled', '1 failed · 1 declined', '2 failed · 1 declined', '10 declined · 10 cancelled', '1 failed · 2 blocked · 1 declined', \
                  '10 failed · 12 blocked · 10 declined', '3 failed · 1 cancelled · 1 blocked · 1 declined', '12 failed · 1 cancelled · 1 blocked · 1 declined · 1 killed'], \
                seen = { read: 0, wrong: 0, first: [], from: {}, least: null }; \
@@ -37545,7 +37545,7 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
              var n = tally.split(' · ').reduce(function (all, one) { return all + parseInt(one, 10); }, 0), ids = []; while (ids.length < n) ids.push('b' + ids.length); \
              [[n + ' events', '04'], [n + 40 + ' events · 12 updates · 3 earlier still loading', '123']].forEach(function (side, long) { \
                at('process-fail').outerHTML = window.__failJump('process-fail', ids, tally, 'this section', 'button', true); \
-               at('process-surface-count').textContent = side[0]; at('process-surface-label').dataset.turnLabel = side[1]; \
+               (at('process-surface-count').firstElementChild || at('process-surface-count')).textContent = side[0]; at('process-surface-label').dataset.turnLabel = side[1]; \
                var chip = at('process-fail'), words = chip.querySelector('.fail-words'), short = chip.querySelector('.fail-sum'), events = at('process-surface-count'); \
                chip.style.cssText = 'position:absolute'; words.style.display = 'inline'; short.style.display = 'none'; events.style.cssText = 'display:block;position:absolute'; \
                var pill = box(chip).width, count = text(events).width; \
@@ -37566,9 +37566,10 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                  if (box(label).width < 30) bad.push('no turn'); \
                  if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
                  if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
-                 [['name', at('process-surface-preview').firstElementChild], ['events', events]].forEach(function (o) { var b = o[1] && box(o[1]); \
-                   if (b && b.width > 0 && b.width < 18.5 && text(o[1]).width > b.width + 0.5) bad.push('a cut letter of the ' + o[0] + ' in ' + Math.round(b.width) + 'px'); }); \
-                 var name = at('process-surface-preview'); if (box(name).width >= 19 && !(box(name.firstElementChild).width > 0)) bad.push('no name in ' + Math.round(box(name).width) + 'px'); \
+                 [['name', at('process-surface-preview')], ['events', events]].forEach(function (o) { \
+                   var it = o[1].firstElementChild || o[1], a = box(it), b = box(o[1]), drawn = a.top < b.bottom - 1 ? Math.min(a.right, b.right) - a.left : 0; \
+                   if (drawn > 0 && drawn < 18.5 && text(it).width > drawn + 0.5) bad.push('a cut letter of the ' + o[0] + ' in ' + Math.round(drawn) + 'px'); \
+                   if (b.width >= 19.5 && drawn < 18.5) bad.push('no ' + o[0] + ' in ' + Math.round(b.width) + 'px'); }); \
                  var room = head.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.gridTemplateColumns) - box(label).width - 25 - 5 * parseFloat(css.columnGap); \
                  if (!phone && box(label).width > 100 && room >= pill + count + 0.5 && form[0] !== words) bad.push('the short form with room for the words'); \
                  seen.read++; \
@@ -37577,7 +37578,7 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                  if (bad.length) { seen.wrong++; if (seen.first.length < 6 || which !== seen.last) seen.first.push([tally, side[0], closed ? 'folded' : 'open', 'column ' + column, 'head ' + Math.round(head.width), \
                    'label ' + Math.round(box(label).width), 'control ' + Math.round(c.width), 'events ' + Math.round(box(events).width), bad.join(', ')].join(' | ')); seen.last = which; } \
                }); }); inner.style.cssText = was.style; }); }); \
-           at('process-fail').outerHTML = was.fail; at('process-surface-count').textContent = was.events; at('process-surface-label').dataset.turnLabel = was.turn; s.classList.toggle('closed', was.closed); \
+           at('process-fail').outerHTML = was.fail; at('process-surface-count').innerHTML = was.events; at('process-surface-label').dataset.turnLabel = was.turn; s.classList.toggle('closed', was.closed); \
            return seen; }; 1",
     );
     let mut wrong = Vec::new();

@@ -1672,7 +1672,6 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
 }
 .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) max-content minmax(0,max-content) 25px}
-.process-surface-summary:has(>.process-fail)>.process-surface-count{overflow:hidden;text-overflow:ellipsis}
 .process-fail>.fail-sum{display:none}
 @media(max-width:620px){.process-fail>.fail-words{display:none}.process-fail>.fail-sum{display:inline}}
 /* #s1267: on a phone held sideways beside the open pane the head is as narrow as an upright phone's, in a window that is
@@ -1694,11 +1693,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
   .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
 }
-/* #s1332: the name of what the section holds has what the count of failures leaves, 6px of it beside an open pane on a
-   phone held sideways, where it showed half a letter. It is drawn from two letters and an ellipsis on, or not at all. */
-.process-surface-preview{container:process-name/inline-size}
-.process-surface-preview>span{display:block;overflow:hidden;text-overflow:ellipsis}
-@container process-name (max-width:18.8px){.process-surface-preview>span{display:none}}
+/* #s1332: the name of what the section holds, and beside a count of failures its events, have what the rest of the head
+   leaves: 6px of the name beside an open pane on a phone held sideways, where it showed half a letter. Each is drawn from
+   two letters and an ellipsis on, or not at all: with less room it wraps below its own line, which is clipped. */
+.process-surface-preview,.process-surface-summary:has(>.process-fail)>.process-surface-count{height:20px;white-space:normal;overflow:hidden}
+.process-surface-preview::before,.process-surface-count::before{content:"";display:inline-block}
+.process-surface-words{display:inline-block;vertical-align:top;min-width:19px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
 /* The control clips nothing: it would clip its own 44px on a phone (its `::after`), and a finger off
    its centre met nothing. */
