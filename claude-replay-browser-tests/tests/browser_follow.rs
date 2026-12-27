@@ -4179,6 +4179,12 @@ fn the_session_list_in_a_host_closes_its_layers_on_escape_only_while_the_reader_
 /// is the mark under the pointer that counts, not the one whose flyout was shut: with the pointer between
 /// the marks the next hover opens at once, and a flyout opened from the keyboard and shut leaves the
 /// other mark, under a still pointer, as it was.
+///
+/// #s1338: a pointer that rests is no hover, whatever is drawn under it. A session chosen with Enter
+/// shuts the flyout, and the redraw of its choice doesn't open it over the session; a flyout opened from
+/// the keyboard is not taken over by the other mark at the next redraw; and when the agents change places
+/// after an Escape, as new activity makes them, the mark that comes under the pointer opens nothing. A
+/// hover whose flyout is still to come when the marks are drawn anew gets it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer() {
@@ -4229,6 +4235,10 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
     // The middle of the part of it inside the window.
     let hover = |js: &str| {
         point(&format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2, (t + b) / 2]; }})()"));
+    };
+    // Its corner, off the icon: from the middle a move within the mark.
+    let nudge = |js: &str| {
+        point(&format!("(function(){{ var r = ({js}).getBoundingClientRect(); return [r.left + 3, r.top + 3]; }})()"));
     };
     let away = "document.getElementById('hostButton')";
     let until_open = |js: &str, what: &str| {
@@ -4355,10 +4365,135 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
             "{second} shut with the pointer on the mark of {first}: {seen}"
         ));
     }
+    // A session chosen with Enter while the pointer rests on the mark: the list draws the marks anew.
+    let marks = "[...document.querySelectorAll('#sidebarMiniAgents [data-mini-agent]')].map(n => n.dataset.miniAgent).join(' ')";
+    away_and_shut();
+    harness::eval(&tab, "window.__list.select('none'); 'ok'");
+    hover(mark);
+    until_open(open, "a hover on the mark to open its flyout");
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var was = {mark}, row = [...document.querySelectorAll('#railFlyout [data-session]')].find(n => n.dataset.session === {:?}); (row.closest('[role=treeitem]') || row).focus(); {PRESS}('Enter'); window.__redrawn = {mark} !== was; return 'ok'; }})()", ids[1]),
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let still = harness::probe(&tab, &format!("({open})"));
+    nudge(mark);
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(
+        &tab,
+        &format!("({{ open: {open}, redrawn: window.__redrawn, on: {on}, opened: window.__host.opened.map(e => e.id).pop() || null }})"),
+    );
+    println!("a session chosen with Enter: open {still}, then {seen}");
+    if still != false
+        || seen["open"] != false
+        || seen["redrawn"] != true
+        || seen["on"] != "claude"
+        || seen["opened"] != ids[1]
+    {
+        wrong.push(format!(
+            "a session chosen with Enter, the pointer on the mark: open {still}, then {seen}"
+        ));
+    }
+    // A flyout opened from the keyboard with the pointer on the other mark, and a redraw. From no
+    // selection: another session of the same agent's leaves the marks as they were.
+    away_and_shut();
+    harness::eval(
+        &tab,
+        "window.__list.select('none'); window.__chosen = false; 'ok'",
+    );
+    hover(other);
+    until_open(open, "a hover on the other mark to open its flyout");
+    harness::eval(
+        &tab,
+        &format!("{mark}.focus(); {PRESS}('ArrowRight'); 'ok'"),
+    );
+    let keyed = harness::probe(&tab, of);
+    harness::eval(&tab, "window.__redrawn = null; __redraw(); 'ok'");
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(
+        &tab,
+        &format!("({{ open: {open}, of: {of}, redrawn: window.__redrawn, on: {on} }})"),
+    );
+    println!("{keyed} from the keyboard, then a redraw: {seen}");
+    if seen["open"] != true
+        || seen["of"] != keyed
+        || seen["redrawn"] != true
+        || seen["on"] != "codex"
+    {
+        wrong.push(format!(
+            "{keyed} opened from the keyboard, a redraw under the other mark: {seen}"
+        ));
+    }
+    harness::eval(&tab, &format!("{escape} 'ok'"));
+    // A redraw 60 ms into a hover, before its flyout opens.
+    away_and_shut();
+    harness::eval(&tab, "window.__redrawn = null; document.getElementById('sidebarMiniAgents').addEventListener('pointerover', function () { setTimeout(window.__redraw, 60); }, { once: true }); 'ok'");
+    hover(mark);
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(
+        &tab,
+        &format!("({{ open: {open}, redrawn: window.__redrawn, on: {on} }})"),
+    );
+    println!("a redraw before a hover's flyout opened: {seen}");
+    if seen["open"] != true || seen["redrawn"] != true || seen["on"] != "claude" {
+        wrong.push(format!(
+            "a redraw 60 ms into a hover, its flyout to come: {seen}"
+        ));
+    }
+    // The agents change places after an Escape: the lower one's session has new activity.
+    away_and_shut();
+    let before = harness::probe(&tab, marks);
+    let claude_first = before == "claude codex";
+    let (first, second) = if claude_first {
+        (mark, "codex")
+    } else {
+        (other, "claude")
+    };
+    hover(first);
+    until_open(open, "a hover on the upper mark to open its flyout");
+    harness::eval(&tab, &format!("{escape} 'ok'"));
+    if claude_first {
+        stores.codex_session(codex, &harness::codex_tool_session(codex, 2));
+    } else {
+        stores.claude_session(
+            ids[0],
+            &(harness::user_at("one more errand", &harness::now_minus(5))
+                + &harness::assistant_at("done", &harness::now_minus(4))),
+        );
+    }
+    harness::until(
+        &tab,
+        &format!("{marks} !== {before}"),
+        "the agents to change places",
+        Duration::from_secs(30),
+        marks,
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let still = harness::probe(&tab, &format!("({open})"));
+    nudge(if claude_first { other } else { mark });
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+    println!("{before} change places after an Escape: open {still}, then {seen}");
+    if still != false || seen["open"] != false || seen["on"] != second {
+        wrong.push(format!(
+            "{before} change places after an Escape, the pointer still: open {still}, then {seen}"
+        ));
+    }
+    // And that mark's own first hover opens it.
+    hover(away);
+    hover(if claude_first { other } else { mark });
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+    println!("then away and back onto it: {seen}");
+    if seen["open"] != true || seen["on"] != second {
+        wrong.push(format!(
+            "a real hover on the mark that had come under the pointer: {seen}"
+        ));
+    }
     drop(monitor);
     assert!(
         wrong.is_empty(),
-        "a flyout the reader shut stays shut until the pointer leaves its mark: {wrong:#?}"
+        "a flyout the reader shut stays shut until the pointer leaves its mark, and a pointer that rests opens none: {wrong:#?}"
     );
 }
 

@@ -386,6 +386,11 @@ hover until the pointer has left it. It is the mark under the pointer, not the o
 the pointer between two marks nothing is kept, or the next hover would do nothing, and a flyout opened from the
 keyboard and shut leaves the mark under the pointer, another agent's, as it was
 (`a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer`).
+A pointer that rests is no hover at all (#s1338): the browser reports it entering whatever is drawn under it, at the
+very point it was, and `railRests` knows it by that. Then what is open stays open (another agent's flyout, opened from
+the keyboard, was taken over by the mark under the pointer), and nothing opens (a session chosen with Enter had the
+flyout back over it, and agents that changed places after an Escape opened the one that came under the pointer), but
+for a flyout a hover had just asked for when the marks were drawn anew.
 A host that places the flyout in its own page keeps it out of the page's flow: in the flow it made the test's
 page scroll, the scrollbar moved the marks off the pointer, and the flyout opened and shut every 430 ms, which
 is what made the Escape case fail now and then.

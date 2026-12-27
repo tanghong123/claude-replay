@@ -1078,7 +1078,7 @@ document.addEventListener("keydown", event => { if (!filterSheet.hidden && listE
 // that reached `refreshRailFlyout` before this block ran would find it declared; nothing draws the
 // tree until the mount has returned (the index's first rows, or a host's `redraw` or `select`).
 var lastShownAgents = [];
-var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0, railAt = null, railShut = null;
+var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0, railAt = null, railShut = null, railPoint = null;
 // Whether the list is drawn small, as the collapsed sidebar's rail (`compact(on)`, which the host
 // calls): the rail's flyouts open only then.
 var compactOn = false;
@@ -1177,9 +1177,18 @@ function closeRailFlyout(refocus) {
 // one under the pointer, whichever flyout was shut. With the pointer between two marks there is none.
 function shutRailFlyout(refocus) {
   closeRailFlyout(refocus);
-  railShut = railAt;
+  railShut = hovered(railMarks, filterMini) ? railAt : null;
 }
-function railFlyoutHover(kind, anchor) {
+// Whether the pointer rests: it is where it was last seen on the rail (`railPoint`, until it leaves a
+// mark). The browser reports a still pointer entering whatever is drawn under it, a new mark or
+// another agent's, and that is no hover (#s1338). A finger that comes down where it did before is one.
+function railRests(event) {
+  return event.pointerType !== "touch" && !!railPoint && Math.abs(event.clientX - railPoint.x) < 1 && Math.abs(event.clientY - railPoint.y) < 1;
+}
+// Under a pointer that rests, what is open stays open and what is shut stays shut; a flyout that a hover
+// had just asked for still comes, as its timer goes on.
+function railFlyoutHover(kind, anchor, rests) {
+  if (rests) { clearTimeout(railCloseTimer); return; }
   if (kind === railShut) return;
   railShut = null;
   clearTimeout(railCloseTimer);
@@ -1189,30 +1198,35 @@ function railFlyoutHover(kind, anchor) {
 }
 function railFlyoutLeave(event) {
   // Off the mark, not off its icon onto the rest of it.
-  if (!event.target.parentElement?.closest("[data-mini-agent]")) railShut = railAt = null;
+  if (!railRests(event) && !event.target.parentElement?.closest("[data-mini-agent]")) railShut = railAt = railPoint = null;
   clearTimeout(railOpenTimer);
   if (railFlyout.hidden || railFlyoutPinned) return;
   clearTimeout(railCloseTimer);
   railCloseTimer = setTimeout(() => closeRailFlyout(false), RAIL_GRACE_MS);
 }
 railMarks.addEventListener("pointerover", event => {
-  const mark = event.target.closest("[data-mini-agent]");
+  const mark = event.target.closest("[data-mini-agent]"), rests = railRests(event);
+  railPoint = { x: event.clientX, y: event.clientY };
   railAt = mark ? mark.dataset.miniAgent : null;
-  if (mark) railFlyoutHover(railAt, mark); else railShut = null;
+  // Another agent's mark came under it: that one stays shut now.
+  if (rests && railShut) railShut = railAt;
+  if (mark) railFlyoutHover(railAt, mark, rests); else railShut = null;
 });
-railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); }, true);
+railMarks.addEventListener("pointermove", event => { railPoint = { x: event.clientX, y: event.clientY }; });
+railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark, railRests(event)); }, true);
 railMarks.addEventListener("pointerleave", railFlyoutLeave, true);
 filterMini.addEventListener("pointerenter", () => { railAt = "filter"; railFlyoutHover("filter", filterMini); });
 filterMini.addEventListener("pointerleave", railFlyoutLeave);
 railFlyout.addEventListener("pointerenter", () => clearTimeout(railCloseTimer));
 railFlyout.addEventListener("pointerleave", railFlyoutLeave);
-// Rows answer as the tree's rows do; choosing a session is the end of the errand.
+// Rows answer as the tree's rows do; choosing a session is the end of the errand, with the pointer
+// still on the mark too, when it was chosen from the keyboard (#s1338).
 railFlyout.addEventListener("click", event => {
   if (railFlyoutFor === "filter") return;
   railFlyoutPinned = true;
   const chose = event.target.closest("[data-session]") && !event.target.closest("[data-ignore-op], [data-family-toggle]");
   tree.onclick(event);
-  if (chose) closeRailFlyout(false);
+  if (chose) shutRailFlyout(false);
 });
 railFlyout.addEventListener("keydown", event => {
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); shutRailFlyout(true); return; }
