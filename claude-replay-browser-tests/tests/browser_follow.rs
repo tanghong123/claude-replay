@@ -21027,6 +21027,14 @@ fn the_app_shell_says_when_a_quiet_session_last_wrote() {
         }),
         "a session that is over",
     );
+    let ink = || {
+        eval(
+            &tab,
+            "getComputedStyle(document.getElementById('statusChip')).color",
+            false,
+        )
+    };
+    let over = ink();
     let listed = eval(
         &tab,
         "fetch('/api/sessions').then(function (r) { return r.json(); })",
@@ -21059,6 +21067,8 @@ fn the_app_shell_says_when_a_quiet_session_last_wrote() {
         })
     };
     shows(says("Last updated 12 min ago"), "a session gone quiet");
+    // #s1303: as idle, so in the colour of one that is over, not of one at work.
+    assert_eq!(ink(), over, "the colour of the words in the header");
     // The page's clock goes on, and the next poll of the same answer says so.
     for (minutes, words) in [
         (1, "Last updated 13 min ago"),

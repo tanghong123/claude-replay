@@ -171,6 +171,9 @@ Held sideways in shared-Codex mode, the card that asks to run a command has the 
 decisions on one row (#s1271). The card's box is `32dvh`, 93px under Safari's bars: one line of the command and one row
 of 44px fill it, and the title in a row of its own under the decisions was cut by its foot.
 A card that asks for permissions is laid out the same way, its permissions run together on the command's lines (#s1298).
+They are said in words (#s1301, `permissionWords`): the network, then each path that may be written, then read, and
+first of all, as it was sent, whatever there are no words for. The request as it was sent stands last, under the decisions.
+A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
 right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
 `phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
