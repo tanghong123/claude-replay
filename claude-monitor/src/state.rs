@@ -565,11 +565,13 @@ impl StateTracker {
     fn unmatched(&mut self, f: &RowFacts, now: u64) -> Unmatched {
         let content = self.content_facts(f);
         let unfinished = content.unfinished();
-        let works = content.pending.iter().any(|t| !t.interactive);
-        // While a sub-agent works, the call that started it is open and the session's own transcript
-        // is still: up to 19 minutes, measured, with the sub-agent's own never still for longer than
-        // 126 s. So the latest dated record of either says how long the work is quiet. It can change
-        // the verdict only once the transcript alone would end the work.
+        // An open question is a wait however long the files are still.
+        let works = unfinished && !content.pending.iter().any(|t| t.interactive);
+        // While a sub-agent works, the session's own transcript is still: up to 19 minutes, measured,
+        // with the sub-agent's own never still for longer than 126 s. The call that started it is open
+        // then as a rule, but a turn left at half an answer has a sub-agent at work as well (#s1300). So
+        // the latest dated record of either says how long the work is quiet. It can change the verdict
+        // only once the transcript alone would end the work.
         let quiet_secs = if works && f.quiet_secs >= STALL_AFTER_SECS {
             self.background
                 .entry(f.sid.clone())
@@ -1303,6 +1305,30 @@ mod tests {
                 None,
                 "it waits on no background work"
             );
+        }
+        // #s1300: with no call open, the turn at half an answer or its prompt not taken up yet, the
+        // sub-agent's records count as well. A turn that ended is judged by its own end.
+        let thinking = (AgentState::Busy, StateReason::Thinking);
+        let starting = (AgentState::Busy, StateReason::Starting);
+        let done = (AgentState::Idle, StateReason::Done);
+        for (stop, sub_agent, says) in [
+            (Some("null"), 20, thinking),
+            (Some("null"), 700, QUIET),
+            (None, 20, starting),
+            (None, 700, QUIET),
+            (Some(r#""end_turn""#), 20, done),
+        ] {
+            let q = Qoder::new("app-sub-no-call", "app", 900);
+            if let Some(stop) = stop {
+                q.says(stop, r#"{"type":"text","text":"Counting."}"#, 900);
+            }
+            q.sub_agent_says(sub_agent);
+            let what = format!("no call open, stop {stop:?}, sub-agent {sub_agent} s");
+            let row = q.row(900, true);
+            let mut tr = StateTracker::default();
+            assert_eq!(q.verdict_in(&mut tr, &row), says, "{what}");
+            let last = (says == QUIET).then(|| q.now - sub_agent);
+            assert_eq!(tr.last_record("s1"), last, "{what}");
         }
         // The next tick reads what the sub-agent wrote since the last.
         let q = Qoder::new("app-sub-next", "app", 900);
