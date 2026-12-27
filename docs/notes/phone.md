@@ -223,7 +223,8 @@ wider one the head's own width chooses (the container `process-head`), by how ma
 (`data-kinds`), so beside the open pane on a small phone held sideways it is as on one held upright: the ✕ and the number, with
 the count of events hidden. Where the head is wider than 337px, as on a larger phone held sideways, one kind of failure
 still has room in words. Neither form is ever cut: a long count of events gives way to the words, in an ellipsis, and
-a head of 250px or less says "Turn 04" without "Agent process". A new word for a failure (`tool-head.js`) means
+a head of 250px or less says "Turn 04" without "Agent process". The name of what the section holds has what is left: it
+is drawn from two letters and an ellipsis on, or not at all (#s1332). A new word for a failure (`tool-head.js`) means
 measuring those widths again. `app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width` holds it.
 
 **A table keeps its words whole and scrolls in its own box** (#s1205), at every width. A cell broke its

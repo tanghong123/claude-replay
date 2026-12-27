@@ -2098,6 +2098,11 @@
 :where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
 :where(#sessionView) .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
 }
+:where(#sessionView) .process-surface-preview{container:process-name/inline-size}
+:where(#sessionView) .process-surface-preview>span{display:block;overflow:hidden;text-overflow:ellipsis}
+@container process-name (max-width:18.8px){
+:where(#sessionView) .process-surface-preview>span{display:none}
+}
 :where(#sessionView) .process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
 :where(#sessionView) .process-fail:focus-visible,:where(#sessionView) .renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){

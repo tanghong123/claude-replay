@@ -37566,6 +37566,9 @@ fn app_shell_a_section_heads_count_of_failed_calls_is_whole_at_every_width() {
                  if (box(label).width < 30) bad.push('no turn'); \
                  if (text(label).right > c.left + 0.5 || box(label).right > c.left + 0.5) bad.push('the turn runs under it'); \
                  if (box(last).right > card.right + 0.5 || box(last).width < 20) bad.push('the arrows are past the card'); \
+                 [['name', at('process-surface-preview').firstElementChild], ['events', events]].forEach(function (o) { var b = o[1] && box(o[1]); \
+                   if (b && b.width > 0 && b.width < 18.5 && text(o[1]).width > b.width + 0.5) bad.push('a cut letter of the ' + o[0] + ' in ' + Math.round(b.width) + 'px'); }); \
+                 var name = at('process-surface-preview'); if (box(name).width >= 19 && !(box(name.firstElementChild).width > 0)) bad.push('no name in ' + Math.round(box(name).width) + 'px'); \
                  var room = head.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.gridTemplateColumns) - box(label).width - 25 - 5 * parseFloat(css.columnGap); \
                  if (!phone && box(label).width > 100 && room >= pill + count + 0.5 && form[0] !== words) bad.push('the short form with room for the words'); \
                  seen.read++; \

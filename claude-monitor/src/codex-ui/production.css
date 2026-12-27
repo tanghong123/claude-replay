@@ -1694,6 +1694,11 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   .process-surface-summary:has(>.process-fail)>.process-surface-label{font-size:0}
   .process-surface-summary:has(>.process-fail)>.process-surface-label:after{margin-left:0;padding-left:0;border-left:0;font-size:9.5px}
 }
+/* #s1332: the name of what the section holds has what the count of failures leaves, 6px of it beside an open pane on a
+   phone held sideways, where it showed half a letter. It is drawn from two letters and an ellipsis on, or not at all. */
+.process-surface-preview{container:process-name/inline-size}
+.process-surface-preview>span{display:block;overflow:hidden;text-overflow:ellipsis}
+@container process-name (max-width:18.8px){.process-surface-preview>span{display:none}}
 .process-fail{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
 /* The control clips nothing: it would clip its own 44px on a phone (its `::after`), and a finger off
    its centre met nothing. */
