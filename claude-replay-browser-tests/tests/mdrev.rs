@@ -3112,7 +3112,8 @@ fn an_ipad_app_review_sheet_follows_the_page_moving_under_it_while_the_reader_ty
 /// its own box. Red on 4ab42eb9, which keyed and fitted on the events. Then the reader scrolls the sheet
 /// away while typing: the page's next event at the same height and a pinch leave it there (the review
 /// of b1496fab: its key read the visual viewport's height, which a pinch changes), and back at a scale
-/// of 1 the note is brought into view once.
+/// of 1 the note is brought into view once. Red on mdrev 1.1.104 (#s1288), which hid the note's card while the page
+/// changed size, so the browser took the focus from its field and nothing brought the note back.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
@@ -3120,8 +3121,7 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
 }
 
 /// #s1288: the same page shortened in six steps with its resize events let through, as the app's web view
-/// follows the keyboard up. mdrev 1.1.104 hid the note's card while the page changed size, so the browser
-/// took the focus from its field and nothing brought the note back (mdviewer#s7861): red on it.
+/// follows the keyboard up. Red with our own scrolling taken out (`revealInSheet`).
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn an_ipad_app_whose_page_shrinks_in_steps_for_the_keyboard_brings_the_note_into_view() {
