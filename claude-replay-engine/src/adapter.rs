@@ -299,6 +299,19 @@ pub struct BackgroundWork {
     pub outputs: Vec<std::path::PathBuf>,
 }
 
+/// Which client wrote a session into a store that more than one writes into (#s1282): what
+/// [`TranscriptAdapter::written_by`] answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SessionWriter {
+    /// The agent's [desktop app](TranscriptAdapter::desktop_app).
+    DesktopApp,
+    /// The agent's CLI, which has a process of its own for each session.
+    Cli,
+    /// The transcript doesn't say.
+    #[default]
+    NotSaid,
+}
+
 /// Insert each roster's members after the block that launched it.
 ///
 /// The launching block stays: a workflow call is a real tool call and reads as one. Its members
@@ -447,8 +460,9 @@ pub trait TranscriptAdapter: Sync {
         None
     }
     /// The files the background work of the session at `path` writes to (#s1269) — see
-    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, so it
-    /// lists folders and opens no file. Default: nothing, no I/O.
+    /// [`BackgroundWork`]. Asked on every tick of a list while the session waits on that work, or has
+    /// a call open and a process that can't be known (#s1282), so it lists folders and opens no file.
+    /// Default: nothing, no I/O.
     fn background_work(&self, _path: &Path) -> BackgroundWork {
         BackgroundWork::default()
     }
@@ -621,6 +635,33 @@ pub trait TranscriptAdapter: Sync {
     /// signals, never to a wrong answer.
     fn turn_ended(&self, _raw_line: &str) -> Option<bool> {
         None
+    }
+    /// Whether this raw transcript line is the person STOPPING the turn (#s1282): the line the
+    /// client writes when they interrupt the agent. Asked of a line [`turn_ended`](Self::turn_ended)
+    /// has an opinion on. It ends the turn of a session whose process can't be known
+    /// ([`SessionProcess::Unknown`](crate::state::SessionProcess::Unknown)), and says nothing about
+    /// any other. Default: no line is.
+    fn turn_stopped(&self, _raw_line: &str) -> bool {
+        false
+    }
+    /// The desktop app that runs sessions of this agent in processes they all share (#s1282): how the
+    /// path of its program ends. While it runs, no process can be matched to a session it wrote
+    /// ([`written_by`](Self::written_by)). Default: none.
+    fn desktop_app(&self) -> Option<&'static str> {
+        None
+    }
+    /// Which client wrote the session at `path` (#s1282), when this agent's
+    /// [`desktop_app`](Self::desktop_app) and a client with a process for each session write into the
+    /// same store. Asked only while that app runs, or another process of this agent is in the
+    /// session's folder (#s1296). Default: not said, no I/O.
+    fn written_by(&self, _path: &Path) -> SessionWriter {
+        SessionWriter::NotSaid
+    }
+    /// Whether the open-call scan reads this agent's calls whatever form their ids have (#s1282):
+    /// they are in Claude's format, but the id is the model provider's. Default: no, and a call in that
+    /// format is known by Anthropic's `toolu_` alone.
+    fn calls_have_any_id(&self) -> bool {
+        false
     }
     /// Which of a tail window's raw lines were written BESIDE the conversation (#s68, #s70) —
     /// a command the client ran itself and what it printed, which neither open a turn nor

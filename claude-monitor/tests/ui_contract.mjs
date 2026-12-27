@@ -2010,7 +2010,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 {
   // `failed` joined in #249: a turn the API killed, as against `error`, a turn that ran a tool
   // that failed and then ended anyway.
-  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "background-work", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet"];
+  const engineReasons = ["exited", "exited-mid-work", "question", "plan-approval", "queued-prompt", "tool", "background-work", "thinking", "permission", "ended-question", "error", "failed", "done", "starting", "stalled", "fleet", "quiet"];
   assert.deepEqual([...REASONS].sort(), [...engineReasons].sort(), "the table lists exactly the engine's reasons (StateReason::as_str)");
   for (const reason of engineReasons) {
     const { label } = displayState({ agentState: "idle", stateReason: reason });
@@ -2038,6 +2038,27 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(sessionBucket(backgroundWork), "active");
   assert.equal(needsPerson(backgroundWork), false);
   assert.deepEqual(denoteState(backgroundWork), { label: "Running", tone: "busy" });
+  // #s1286 (Hong's choice on #s1283): a session that may be working, stopped or stuck, and nobody can
+  // tell, says when it last wrote. It is idle, needs nobody and lights no head, and its unfinished turn
+  // is never marked as a new result, read or not.
+  {
+    const at = Date.parse("2026-12-26T12:00:00Z") / 1000;
+    const quiet = { agentState: "idle", stateReason: "quiet", stateDetail: "", lastRecordAt: "2026-12-26T12:00:00Z", activityTs: at };
+    const says = (minutes, row = quiet) => displayState(row, at + minutes * 60).label;
+    assert.deepEqual([12, 12.99, 59.99, 60, 119, 120, 1439, 1440, 2879, 2880].map(m => says(m)), [
+      "Last updated 12 min ago", "Last updated 12 min ago", "Last updated 59 min ago", "Last updated 1 hour ago", "Last updated 1 hour ago",
+      "Last updated 2 hours ago", "Last updated 23 hours ago", "Last updated 1 day ago", "Last updated 1 day ago", "Last updated 2 days ago"
+    ]);
+    for (const [why, minutes, row] of [
+      ["no time", 12, { ...quiet, lastRecordAt: null }],
+      ["a field that is absent", 12, { agentState: "idle", stateReason: "quiet" }],
+      ["a time that can't be read", 12, { ...quiet, lastRecordAt: "yesterday" }],
+      ["another machine's clock, ahead", -3, quiet]
+    ]) assert.equal(says(minutes, row), "Last updated a while ago", why);
+    assert.match(displayState({ ...quiet, lastRecordAt: new Date(Date.now() - 12.5 * 60000).toISOString() }).label, /^Last updated 12 min ago$/, "counted from the clock when no time is given");
+    assert.deepEqual([sessionBucket(quiet), needsPerson(quiet), needsYou([quiet])], ["idle", false, null]);
+    assert.deepEqual([denoteState(quiet, 0), denoteState(quiet, at + 1)], [null, null]);
+  }
   // #s1227: a row's hover joins only what is there. The list's own function, run over stubs of the
   // machine it asks about: a state with no detail ends in its words, and one with a detail, or on a
   // machine that does not answer, reads as it always did.
@@ -2092,7 +2113,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(needsPerson({ agentState: "idle", stateReason: reason }), bucket === "blocked", `${reason}: needs attention iff blocked`);
   }
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "blocked").sort(), ["ended-question", "error", "exited-mid-work", "failed", "permission", "plan-approval", "question", "stalled"], "blocked = the wait reasons and the idle reasons that cut the agent's work short");
-  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "idle").sort(), ["done", "exited"], "idle = finished with nothing owed — a turn that ended with an answer is idle, not blocked");
+  assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "idle").sort(), ["done", "exited", "quiet"], "idle = finished with nothing owed — a turn that ended with an answer is idle, not blocked — or gone quiet, which asks for nobody");
   assert.deepEqual(REASONS.filter(r => REASON_BUCKETS[r] === "active").sort(), ["background-work", "fleet", "queued-prompt", "starting", "thinking", "tool"], "active = busy");
   assert.equal(sessionBucket({ agentState: "wait", stateReason: "never-heard-of" }), "blocked", "an unknown wait reason still blocks");
   assert.equal(sessionBucket({ agentState: "busy", stateReason: "never-heard-of" }), "active");
@@ -5776,7 +5797,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
   assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing, pin: "drop" \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988), the follow pin kept dropped, the true end included (#s1075)");
-  assert.match(classic, /setTimeout\(function \(\) \{ goToId\(hid, "drop"\); paintBadge\(\); \}, 150\);/, "the classic page's deep link never takes the follow pin, the true end included (#s1075)");
+  assert.match(classic, /function landOnLink\(\) \{\n[^}]*?\n\s*goToId\(id, "drop"\);\n\s*paintBadge\(\);\n\s*\}/, "the classic page\x27s deep link never takes the follow pin, the true end included (#s1075)");
+  assert.match(classic, /setTimeout\(function \(\) \{ pendingLink = \{ id: hid, at: performance\.now\(\) \}; landOnLink\(\); \}, 150\);/, "…it is looked for once the page has run…");
+  assert.match(classic, /spy\(\);\n\s*landOnLink\(\);\n\s*\}\n\s*var newCount = 0;/, "…and again at each apply, so a record that comes later is landed on (#s1305)…");
+  assert.match(classic, /consume\(t\); spy\(\); landOnLink\(\);/, "…an exported bundle\x27s own read of its records included");
   assert.match(classic, /withChain\(records\[ti\], id, function \(n\) \{ if \(isFoldRec\(n\)\) \{ n\.open = 1; if \(n\.id\) userFolds\[n\.id\] = 1; \} \}\);/, "the chain goToId opens is kept as the reader's own, so a live update's re-emission of the turn does not shut it over the landing (#s1075, as the app shell's revealNavigationContext keeps it in its folds)");
   assert.match(classic, /eachFoldRec\(function \(b\) \{ if \(b\.id\) savedFolds\[b\.id\] = b\.open \? "1" : "0"; \}\);\n\s*savedUserFolds = Object\.assign\(\{\}, userFolds\);/, "…so setting the filter snapshots those overrides with the folds, since its own landing writes there (#s1075 review)");
   assert.match(classic, /if \(savedUserFolds\) \{ userFolds = savedUserFolds; savedUserFolds = null; \}/, "…clearing it puts them back, so a fold the filter opened stays shut after a reload, as the app shell's clear puts back its whole folds map (#s1075 review)");

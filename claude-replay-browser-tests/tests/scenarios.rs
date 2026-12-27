@@ -17526,6 +17526,123 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
     scenario_collapse_all_after_a_deep_link_into_a_nested_record(&page.tab, Surface::AppShell);
 }
 
+/// #s1305: a link is followed when its record arrives, however late. The classic page looked for it
+/// once, 150ms after it ran, so records that took longer left the reader at the top with the link
+/// lost: the case above failed so on a busy machine. The records are held back here until the page has
+/// looked, on the live page and on an exported bundle a plain file server gives, which reads its records
+/// with a fetch of its own. A reader who moved while they were on their way is left where they are.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_link_lands_when_its_record_comes_late() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-deeplink-late-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    let (tab, surface) = (&page.tab, Surface::Classic);
+    let (_scope, kids, _parked) = park_inside_a_nested_record(tab, surface);
+    let id = eval(
+        tab,
+        &format!("(document.querySelectorAll('{kids}')[0] || {{}}).id || ''"),
+    );
+    let id = id.as_str().unwrap_or_default().to_string();
+    assert!(!id.is_empty(), "the premise: the nested call has an id");
+    let url = eval(tab, "location.href.split('#')[0]");
+    let live = format!("{}#{id}", url.as_str().unwrap_or_default());
+    // The same session as an exported bundle, on a server that only hands out its files.
+    let output = fx.base.join("bundle");
+    claude_replay_html::dump_all_html(
+        &Args {
+            dump_all_html: Some(Some(output.to_string_lossy().into_owned())),
+            no_cache: true,
+            ..Default::default()
+        },
+        &fx.path,
+    )
+    .unwrap();
+    let handler: claude_replay_html::RouteHandler = std::sync::Arc::new(move |req| {
+        if req.name != "index.html" && req.name != format!("{SID}.jsonl") {
+            return claude_replay_html::HttpResponse::not_found("no such fixture");
+        }
+        claude_replay_html::HttpResponse::ok(
+            if req.name == "index.html" {
+                "text/html; charset=utf-8"
+            } else {
+                "application/x-ndjson"
+            },
+            std::fs::read(output.join(req.name)).unwrap(),
+        )
+    });
+    let port = claude_replay_html::spawn_listener(0, handler).unwrap();
+    let bundle = format!("http://127.0.0.1:{port}/index.html#{id}");
+    // Left at the tail, so there is no place of the reader's to reopen at.
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the tail before leaving");
+    settle();
+    use headless_chrome::protocol::cdp::Page;
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: r#"(function(){ var real = window.fetch, held = new Promise(function (r) { window.__letRecordsCome = r; }); window.__recordsAsked = 0; window.fetch = function (input, init) { if (!/(^|\/)records\?|\.jsonl$/.test(String(input && input.url || input))) return real.call(this, input, init); window.__recordsAsked++; var self = this; return held.then(function () { return real.call(self, input, init); }); }; })();"#.to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the records are held");
+    let at_js = format!(
+        "(function(){{ var e = document.getElementById('{id}'), r = e && e.getBoundingClientRect(); return {{ items: document.querySelectorAll('[data-unit-key]').length, y: Math.round(scrollY), row: r ? Math.round(r.top) : null, rowH: r ? Math.round(r.height) : null }}; }})()"
+    );
+    for (link, moved) in [
+        (&live, false),
+        (&live, true),
+        (&bundle, false),
+        (&bundle, true),
+    ] {
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(link).unwrap();
+        tab.wait_until_navigated().unwrap();
+        // The page has run, has asked for its records, and has looked for the link's 150ms later.
+        until(
+            tab,
+            "window.__recordsAsked > 0 && performance.now() > performance.timing.domContentLoadedEventEnd - performance.timing.navigationStart + 1000",
+            "the page to have looked for its link before any record is here",
+            Duration::from_secs(20),
+            &at_js,
+        );
+        let before = harness::probe(tab, &at_js);
+        assert_eq!(
+            before["items"], 0,
+            "the premise: no record yet on {link}: {before}"
+        );
+        if moved {
+            scroll_by(tab, surface, 240);
+            settle();
+        }
+        eval(tab, "window.__letRecordsCome(); 1");
+        if moved {
+            until(
+                tab,
+                &format!("(function(){{ return {at_js}.items > 0; }})()"),
+                "the records to come",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            settle();
+            settle();
+            let after = harness::probe(tab, &at_js);
+            assert!(
+                after["y"].as_f64().unwrap_or(f64::NAN) <= 240.0,
+                "a reader who moved while the records were on their way is left there, on {link}: {after}"
+            );
+        } else {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.rowH > 0 && x.row > 0 && x.row < innerHeight / 2; }})()"),
+                &format!("a link to land once its record is here: {link}"),
+                Duration::from_secs(20),
+                &at_js,
+            );
+        }
+    }
+}
+
 // ── scenario: a record under the bar over the view's top (#s986) ─────────────────────────────
 
 /// How far down from the view's top a bar laid over it covers, as page script, read from the page's
@@ -22942,6 +23059,293 @@ fn full_target_screenshots(tab: &headless_chrome::Tab, view: &str, calls: &[&str
             std::fs::write(dir.join(file), png).unwrap();
         }
     }
+}
+
+/// What `app_shell_a_folded_failed_call_shows_the_start_of_its_target` asks of the page. `read` measures folded rows
+/// as they are drawn and then as the grid alone draws them, which is how they were before #s1272; `sweep` draws, with the page's
+/// own modules, a row of every name, state and target, by itself and in a run, at the view's own width and at each of `widths`.
+const FOLDED_LAB: &str = r#"(function () {
+  var words = function (e) { var r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+  var once = function (row) {
+    var h = row.querySelector(':scope>.renderer-head'), q = function (s) { return h.querySelector(':scope>' + s); }, inner = parseFloat(getComputedStyle(h).paddingRight);
+    var box = h.getBoundingClientRect(), name = words(q('.renderer-title')), target = q('.renderer-target').getBoundingClientRect(), s = q('.renderer-state'), pill = s.getBoundingClientRect(), word = row.dataset.stateWord || '', faults = [], seen = !word;
+    var fault = function (says, bad) { if (bad) faults.push(says); };
+    fault('the name is cut or broken', q('.renderer-title').scrollWidth > q('.renderer-title').clientWidth + 1 || name.height > 24);
+    fault('the head is taller than a line', box.height > 34);
+    if (!s.getClientRects().length) return { name: Math.round(name.width), target: Math.round(target.width), state: 0, faults: faults };
+    fault('the state is over the name', pill.left < name.right - 1);
+    fault('the state is over the target', target.width > 0 && pill.left < target.right - 1);
+    fault('the state is past the row', pill.right > box.right - inner + 1);
+    fault('the state ends short of the row', pill.right < box.right - inner - 1.5);
+    var walk = document.createTreeWalker(s, 4);
+    while (word && walk.nextNode()) { var i = walk.currentNode.data.indexOf(word); if (i < 0) continue; var r = document.createRange(); r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + word.length); r = r.getBoundingClientRect();
+      seen = r.width > 0 && r.left >= pill.left - 1 && r.right <= pill.right - 6 && r.top >= pill.top - 1 && r.bottom <= pill.bottom + 1; break; }
+    fault('the failure\'s word is out of sight', !seen);
+    return { name: Math.round(name.width), target: Math.round(target.width), state: Math.round(pill.width), faults: faults };
+  };
+  // Each step is asked of every row before any is measured, so the page lays them out once a step.
+  var read = function (rows) {
+    var heads = rows.map(function (r) { return r.querySelector(':scope>.renderer-head'); }), states = heads.map(function (h) { return h.querySelector(':scope>.renderer-state'); });
+    var flex = heads.map(function (h) { return getComputedStyle(h).display === 'flex'; }), now = rows.map(once);
+    heads.forEach(function (h) { h.style.display = 'grid'; }); var grid = rows.map(once); heads.forEach(function (h) { h.style.display = ''; });
+    // The least a state can be: its word, in its padding.
+    states.forEach(function (s) { s.style.cssText = 'flex:none;width:min-content'; }); var least = states.map(function (s) { return Math.round(s.getBoundingClientRect().width); }); states.forEach(function (s) { s.style.cssText = ''; });
+    return rows.map(function (row, i) { var h = heads[i], name = h.querySelector('.renderer-title').textContent, target = h.querySelector('.renderer-target').textContent;
+      return { row: name + ' [' + states[i].textContent.trim() + ']' + (h.querySelector('.wait') ? ' waited' : '') + (target ? '' : ' of nothing') + (row.parentElement.closest('.renderer') ? ' in a run' : ''),
+        letters: name.length, word: row.dataset.stateWord || '', empty: !target, head: Math.round(h.getBoundingClientRect().width), flex: flex[i], now: now[i], grid: grid[i], least: least[i] }; });
+  };
+  var real = function (tool) { return [].slice.call(document.querySelectorAll('.renderer[data-record-id]')).filter(function (r) { var h = r.querySelector(':scope>button.renderer-head'); return h && h.getClientRects().length && h.querySelector('.renderer-title').textContent === tool; })[0]; };
+  var sweep = function (tools, target, widths) {
+    var ends = [['fail', '2 lines', 'failed'], ['fail', '2 lines', 'failed', '14s'], ['fail', '2 lines', 'failed', 'exit 3', '1m 30s'], ['fail', '1 lines', 'blocked', '1s'], ['fail', '1 lines', 'declined'], ['fail', 'failed'], ['', '1,200 lines', '12m 30s'], ['', '2 lines']];
+    var ids = [], calls = function (where) { var all = [], add = function (tool, i, waited, what) { var id = ['folded', where, tool, i, waited, !what].join('-'); ids.push(id);
+        all.push({ t: 'block', id: id, kind: 'tool', tool: tool, fold: true, open: 0, body: [{ p: 'text', text: 'ok' }], head: { name: tool, target: what, chips: ends[i].slice(1).map(function (x) { return { c: ends[i][0], x: x }; }).concat(waited ? [{ c: 'wait', x: 'waited 12s' }] : []) } }); };
+      tools.forEach(function (tool) { ends.forEach(function (end, i) { add(tool, i, false, target); add(tool, i, true, target); add(tool, i, false, ''); }); }); return all; };
+    var records = calls('alone').concat([{ t: 'block', id: 'folded-run', kind: 'act', fold: true, open: 0, head: { target: 'Ran the counts' }, body: [{ p: 'blocks', items: calls('run') }] }]);
+    var state = { processFolds: new Map([['folded', false]]), processExpanded: new Set(['folded']), processBulk: new Map(), processChosen: new Set(), folds: new Map([['folded-run', false]]), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(), noLinks: true };
+    var root = window.__mods[0].renderUnit({ type: 'process', key: 'folded', turn: 1, from: 1, to: 1, owed: 0, views: records.map(function (r, i) { return { index: i, view: window.__mods[1].viewRecord(r) }; }) }, state);
+    document.querySelector('.process-surface:not(.closed)').closest('.virtual-window>*').after(root);
+    var rows = ids.map(function (id) { return root.querySelector('[data-record-id="' + id + '"]'); }), own = read(rows), at = [];
+    widths.forEach(function (w) { rows.forEach(function (r) { r.style.width = w + 'px'; }); at = at.concat(read(rows)); });
+    root.remove();
+    return { own: own, at: at };
+  };
+  return { read: read, real: real, sweep: sweep };
+})()"#;
+
+/// #s1272 (the iPhone walk of v1.710.0's landing): folded beside the open pane on a phone held sideways, a failed call
+/// whose name has 17 letters ("garden_count_nest · 2 lines · failed") showed 4px of what it acted on. The state gives
+/// way for it, down to its word, until the target has 64px, about eight letters; a narrower row leaves the target what
+/// the name and the word don't take. Held on the session's own calls, one by itself and one in a run, and on rows of
+/// names of 4, 8, 12 and 17 letters with every kind of state at every width a row can have there. Each row is compared
+/// with how the grid alone draws it: the target is never narrower, a row that had 64px is as it was, and nothing is in a
+/// worse place. A name of 18 letters, a call that didn't fail and one that acted on nothing are drawn as they were.
+/// A view of 620px or less draws no state but a refused call's, and a phone upright or the pane shut has the grid's rows.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_folded_failed_call_shows_the_start_of_its_target() {
+    let _serial = serial();
+    let base = base("folded-target-app");
+    let stores = Stores::new(&base);
+    let call = |id: &str, tool: &str, ago: u64| {
+        let asked = serde_json::json!({"type": "assistant", "timestamp": now_minus(ago), "message": {"id": format!("msg-{id}"), "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": tool, "input": {"command": COUNT_NESTS}}]}});
+        let failed = serde_json::json!({"type": "user", "timestamp": now_minus(ago), "message": {"role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "no such plot\ntry the north one"}]}});
+        format!("{asked}\n{failed}\n")
+    };
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the nests again.", &now_minus(200));
+    t += &call("alone", "garden_count_nest", 190);
+    t += &assistant_at("That failed, so I list them first.", &now_minus(172));
+    t += &harness::bash_call_at("ls plots", "ls", &now_minus(170));
+    t += &tool_result_text("ls", "north\\nsouth", &now_minus(169));
+    t += &call("nested", "mcp__plots__count", 160);
+    t += &harness::bash_call_at("ls nests", "ls-again", &now_minus(150));
+    t += &tool_result_text("ls-again", "north\\nsouth", &now_minus(149));
+    t += &assistant_at("The south count needs you.", &now_minus(110));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 13,
+    };
+    let target = serde_json::to_string(COUNT_NESTS).unwrap();
+    let mut wrong = Vec::new();
+    // `floor`: the least the session's own two calls show of their target there, by itself and in a run; 0 is the grid's.
+    for (view, size, insets, pane, floor, port) in [
+        (
+            "sideways, the pane open",
+            (874, 402),
+            Some((0, 62, 21, 62)),
+            true,
+            [60, 40],
+            9640,
+        ),
+        (
+            "a large phone sideways, the pane open",
+            (956, 440),
+            Some((0, 62, 21, 62)),
+            true,
+            [64, 64],
+            9641,
+        ),
+        (
+            "a small phone sideways, the pane open",
+            (667, 375),
+            None,
+            true,
+            [20, 0],
+            9642,
+        ),
+        (
+            "the smallest sideways, the pane open",
+            (568, 320),
+            None,
+            true,
+            [0, 0],
+            9643,
+        ),
+        (
+            "sideways, the pane shut",
+            (874, 402),
+            Some((0, 62, 21, 62)),
+            false,
+            [0, 0],
+            9644,
+        ),
+        ("upright", (402, 874), None, false, [0, 0], 9645),
+    ] {
+        let page = open_page_as(
+            Surface::AppShell,
+            &fx,
+            port,
+            "mountall=1",
+            Some(size),
+            false,
+        );
+        let tab = &page.tab;
+        if let Some(insets) = insets {
+            harness::safe_area(tab, insets);
+        }
+        if pane {
+            if size.0 >= 900 {
+                eval(
+                    tab,
+                    "(function(){ document.getElementById('drawerHandle').click(); return 1; })()",
+                );
+                settle();
+            }
+            eval(
+                tab,
+                "(function(){ document.querySelector('#previewBtn').click(); return 1; })()",
+            );
+            harness::until(
+                tab,
+                "Math.abs(document.querySelector('#sessionView>.workspace').getBoundingClientRect().width - innerWidth / 2) <= 2",
+                "the session at half the width, beside the pane",
+                Duration::from_secs(5),
+                "document.querySelector('#sessionView>.workspace').getBoundingClientRect().width + ' of ' + innerWidth",
+            );
+        }
+        jump_to_end(tab, Surface::AppShell);
+        await_tail(tab, Surface::AppShell, "the view to land at the tail");
+        settle();
+        eval(
+            tab,
+            "(function(){ var at = function (n) { return performance.getEntriesByType('resource').map(function (e) { return e.name; }).filter(function (u) { return u.indexOf('/' + n) > 0; })[0]; }; \
+               Promise.all([import(at('components.js')), import(at('view-model.js'))]).then(function (m) { window.__mods = m; }, function (e) { window.__mods = String(e); }); return 1; })()",
+        );
+        harness::until(
+            tab,
+            "Array.isArray(window.__mods)",
+            "the page's own modules",
+            Duration::from_secs(10),
+            "String(window.__mods)",
+        );
+        eval(
+            tab,
+            &format!("(function(){{ window.__folded = {FOLDED_LAB}; return 1; }})()"),
+        );
+        // Every fold is opened, and no call: the two stay folded rows.
+        for _ in 0..12 {
+            let left = eval(
+                tab,
+                "(function(){ var shut = document.querySelector('.process-surface.closed [data-process-toggle], .renderer.closed[data-renderer-kind=activity]>.renderer-head'); if (shut) shut.click(); return shut ? 1 : 0; })()",
+            );
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        let mut check = |says: &str, ok: bool, seen: String| {
+            if !ok {
+                wrong.push(format!("{view}: {says}: {seen}"));
+            }
+        };
+        let px = |row: &serde_json::Value, how: &str, part: &str| row[how][part].as_i64().unwrap();
+        let real = harness::probe(
+            tab,
+            "['garden_count_nest', 'mcp__plots__count'].map(function (tool) { var r = __folded.real(tool); return r ? __folded.read([r])[0] : null; })",
+        );
+        eprintln!("s1272 {view}: {real}");
+        check(
+            "one of the calls is by itself and one in a run",
+            real[0]["row"] == "garden_count_nest [2 lines · failed]"
+                && real[1]["row"] == "mcp__plots__count [2 lines · failed] in a run",
+            real.to_string(),
+        );
+        for (row, floor) in real.as_array().unwrap().iter().zip(floor) {
+            check(
+                "the session's own call shows the start of its target",
+                row["row"].is_string()
+                    && px(row, "now", "target") >= floor
+                    && row["now"]["faults"] == serde_json::json!([]),
+                row.to_string(),
+            );
+        }
+        let drawn = harness::probe(
+            tab,
+            &format!("__folded.sweep(['Bash', 'WebFetch', 'NotebookEdit', 'garden_count_nest', 'mcp__garden__count'], {target}, [230, 240, 250, 260, 270, 280, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 400, 420, 450, 500, 560])"),
+        );
+        let (own, at) = (
+            drawn["own"].as_array().cloned().unwrap_or_default(),
+            drawn["at"].as_array().cloned().unwrap_or_default(),
+        );
+        check(
+            "every kind of row is drawn at every width",
+            own.len() == 240 && at.len() == 240 * 22,
+            format!("{} and {}", own.len(), at.len()),
+        );
+        // Beside the pane, and only there, where the view draws a failure's state.
+        let here = pane && size.0 > 620;
+        let mut faults = std::collections::BTreeMap::<&str, Vec<String>>::new();
+        for row in own.iter().chain(&at) {
+            let mut fault = |says: &'static str, bad: bool| {
+                if bad {
+                    faults.entry(says).or_default().push(row.to_string());
+                }
+            };
+            let changes = here
+                && row["word"] != ""
+                && row["empty"] == false
+                && row["letters"].as_i64() < Some(18);
+            fault("drawn by the rule, or not, wrongly", row["flex"] != changes);
+            let (now, was) = (px(row, "now", "target"), px(row, "grid", "target"));
+            fault("the target is narrower than it was", now < was - 1);
+            fault(
+                "a row that had room is not as it was",
+                (was >= 65 || !changes)
+                    && (now - was).abs()
+                        + (px(row, "now", "state") - px(row, "grid", "state")).abs()
+                        > 1,
+            );
+            fault(
+                "the target is short of its 64px while the state has more than its word",
+                changes && now < 63 && px(row, "now", "state") > row["least"].as_i64().unwrap() + 1,
+            );
+            let had = row["grid"]["faults"].as_array().unwrap();
+            fault(
+                "a part is in a worse place than it was",
+                row["now"]["faults"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| !had.contains(f)),
+            );
+        }
+        for (says, rows) in faults {
+            check(
+                says,
+                false,
+                format!(
+                    "{} rows, such as {:?}",
+                    rows.len(),
+                    rows.iter().step_by(1 + rows.len() / 4).collect::<Vec<_>>()
+                ),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// #s1252 (the iPhone walk of PRs 381 and 382): a send of several files has Open all in its row, and beside the open

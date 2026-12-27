@@ -153,13 +153,14 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `id` | string | the session's id, the key every other route takes |
 | `name` | string | its title |
 | `agent` | string, open set | `claude`, `codex`, `qoderwork`, `qoder`, `qwenwork`, … |
-| `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows |
+| `state` | `"growing"`, `"idle"` or `"finished"` | whether its process runs and its transcript grows; `finished` also when no process could be matched to it; never `growing` while `stateReason` is `quiet` |
 | `agentState` | `"busy"`, `"wait"` or `"idle"` | what the agent is doing |
-| `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, and `idle` |
+| `stateReason` | string, open set | why: `thinking`, `tool`, `background-work` (the session waits for its own background commands or helpers, and nobody has to act), `question`, `plan-approval`, `permission`, `queued-prompt`, `done`, `exited`, `exited-mid-work`, `ended-question`, `error`, `failed`, `starting`, `fleet`, `stalled`, `quiet` (no process can be matched to the session, its turn isn't finished, and nothing was written for ten minutes: it may be working, stopped or stuck, below), and `idle` |
 | `stateDetail` | string | a line for a person. Until the server's first verdict on a session it sends `exited`, `starting` or `idle` with the detail `state derivation is stabilizing` |
 | `stateConfidence` | `"observed"` or `"inferred"` | |
 | `stateSince` | RFC 3339 string or null | |
 | `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
+| `lastRecordAt` | RFC 3339 string or null, optional | while `stateReason` is `quiet`, the date of the last record the session or one of its sub-agents wrote; null for any other reason, and when nothing says. The page counts "Last updated 12 min ago" from it |
 | `activityTs` | number, epoch seconds | the last activity |
 | `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
 | `startTs` | number, optional | the first event |
@@ -187,6 +188,26 @@ Also sent, for the attention report rather than the parts: `conf`, `visited`,
 `ambig`, `pidSource`, `sock`, `turns`, `tools`, `subs`, `child`,
 `costSubsPartial` and `stateSource`. They are part of the contract all the same: removing one
 moves the version.
+
+**A session whose process can't be known** (#s1282). A desktop app can run all its sessions in processes
+they share, so that no process is matched to one of them. While the Qoder desktop app runs, the server reads
+a session it wrote by the session's files, if the session wrote since the app started. So it does with a
+session of any agent whose folder holds a second process of that agent that doesn't say which session it runs,
+started before the session last wrote (#s1296): the first is matched to the folder's newest session, and the
+second may run this one, or any other of the folder's that it could. The row has no `pid`:
+
+- it is `wait` while a question or a plan it put to the person is open, however long ago;
+- it is `busy` while a call is open or the turn has not ended, until ten minutes after the last dated
+  record of its transcript or its sub-agents'. It is never `permission`;
+- it is `idle` after that, with the reason `quiet` and the date in `lastRecordAt` (#s1286), for as long as
+  the app, or that process, runs: it may be working, stopped or stuck, and nothing says which, so nobody
+  is asked to act. A turn the person stopped is `exited` at once, and a turn that ended has its own reason
+  (`done`, `ended-question`, `failed`, …) for an hour.
+
+`state` can be `finished` on such a row while `agentState` is `busy` or `wait`: read `agentState`. With the
+app closed, or started since the session's last record, the session has no process, and reads as any other.
+A Qoder session of a client too old to write which client it is has no such reading: while the app runs it is
+`exited` with no process, whatever is open in it.
 
 **Whether a background wait still moves** (#s1269). A session that hangs inside its wait goes on
 reading `background-work`, as a healthy one does. `backgroundMovedAt` tells them apart, for a program

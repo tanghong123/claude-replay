@@ -1959,10 +1959,9 @@ fn cmd_handoff_wait(
                 .and_then(|t| t.elapsed().ok())
                 .map(|idle| idle.as_secs() < GRACE_SECS)
                 .unwrap_or(false);
-            let inflight = activity_root
-                .as_deref()
-                .map(inflight_tool_in_tail)
-                .unwrap_or(false);
+            let inflight = agent
+                .zip(activity_root.as_deref())
+                .is_some_and(|(agent, root)| inflight_tool_in_tail(agent, root));
             if !tree_recent && !inflight {
                 handoff_log(
                     config,
@@ -2386,8 +2385,14 @@ mod tests {
 "
             ),
         );
-        assert!(inflight_tool_in_tail(&c_open), "dangling claude tool_use");
-        assert!(!inflight_tool_in_tail(&c_closed), "closed claude tool_use");
+        assert!(
+            inflight_tool_in_tail(Agent::CLAUDE, &c_open),
+            "dangling claude tool_use"
+        );
+        assert!(
+            !inflight_tool_in_tail(Agent::CLAUDE, &c_closed),
+            "closed claude tool_use"
+        );
         // Parallel calls on ONE line: one closed, one still out → in flight.
         let c_par = w(
             "c-par.jsonl",
@@ -2401,7 +2406,7 @@ mod tests {
             ),
         );
         assert!(
-            inflight_tool_in_tail(&c_par),
+            inflight_tool_in_tail(Agent::CLAUDE, &c_par),
             "one of two parallel calls still out"
         );
         // Codex: dangling function_call → in flight; with its output → closed.
@@ -2425,11 +2430,11 @@ mod tests {
             ),
         );
         assert!(
-            inflight_tool_in_tail(&x_open),
+            inflight_tool_in_tail(Agent::CODEX, &x_open),
             "dangling codex function_call"
         );
         assert!(
-            !inflight_tool_in_tail(&x_closed),
+            !inflight_tool_in_tail(Agent::CODEX, &x_closed),
             "closed codex function_call"
         );
         let _ = std::fs::remove_dir_all(&dir);

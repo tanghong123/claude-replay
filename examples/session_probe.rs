@@ -201,6 +201,14 @@ fn transcript_of(id: &str) -> Option<PathBuf> {
     None
 }
 
+/// The agent whose store holds the transcript, and Claude for one outside every store.
+fn owner(transcript: &Path) -> claude_replay_core::Agent {
+    claude_replay_core::adapters()
+        .iter()
+        .find(|a| a.store_contains(transcript))
+        .map_or(claude_replay_core::Agent::CLAUDE, |a| a.agent())
+}
+
 fn main() {
     let want = std::env::args().nth(1);
     let procs = agent_processes();
@@ -224,7 +232,9 @@ fn main() {
                 .as_deref()
                 .and_then(latest_tree_activity)
                 .and_then(|t| SystemTime::now().duration_since(t).ok()),
-            inflight: path.as_deref().is_some_and(inflight_tool_in_tail),
+            inflight: path
+                .as_deref()
+                .is_some_and(|p| inflight_tool_in_tail(owner(p), p)),
             agent: path
                 .as_deref()
                 .and_then(|p| p.to_str())

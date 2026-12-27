@@ -19,6 +19,10 @@ when that is not the turn it kept (#s1040). The kept turn is only compared, neve
 is still in it, so naming the held record's new turn would serve neither the landing nor the bar's
 position rule, which then decides.
 
+**A link is followed when its record arrives** (#s1305): both pages look for it again at each apply, the app shell in
+`landOnHash`, the classic page in `landOnLink`, until it is here or the reader has moved. The classic page looked once,
+150ms after it ran, and records that took longer left the reader at the top with the link lost. An exported bundle on a
+plain file server reads its records with a fetch of its own, which looks for the link too.
 **A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the
 owner chose option A): the app shell's first pull asks for the last 512 KB of the committed log
 (`tail=`, honoured on a log over twice that), draws it, and reads the head behind it. Until it lands,

@@ -316,3 +316,57 @@ rewrites (`the_session_list_says_which_agents_it_read_without_a_session` and
 
 **The list is not drawn under a finger** (#s1105): a refresh that rewrote the tree just after a tap
 cost an iPad that tap's click. `page-performance.md` has the hold, its window and cap, and its cases.
+
+**A desktop app's session is judged by its files while the app runs** (#s1282). The Qoder desktop app runs
+all its sessions in processes they share, so the scan matches none to a session, and "none matched" read as
+"none runs": a session at work said Done or Exited abnormally. The process is now one of three
+(`SessionProcess` in the engine's `state.rs`): alive, gone, or not to be known. The third holds in two cases.
+One is a session beside a second process of its folder that names no session (#s1296, any agent's, with no
+app: `sessions-and-processes.md`, "Two processes that name no session, in one folder"). The other holds while
+the app runs, by its program's path (`desktop_app`), and only for a session the app wrote (`written_by`) and
+has written since it started: the Qoder CLI writes into the same store and has a process for each session,
+so its sessions keep rule 1 beside the running app. The newest prompt's `businessIdentity.product` tells
+them apart, "app" or "cli" (counted over 72 sessions of both, 2026-12-26: 15 carry it, and it is right in
+all 15). Clients before 1.1.86 (the app's) and 1.1.88 (the CLI's) write none, so nothing says whose those
+sessions are (`SessionWriter::NotSaid`). They keep rule 1, and while the app runs a call left open in one is
+not reported: at work or cut off, nobody can tell, and "Exited abnormally" would ask for a person all
+through its work. The app's own process, when a session's folder happens to match it,
+counts as no match, but for a session that doesn't say whose it is, which reads on as it did.
+For such a session `derive_state` has three rules of its own: the person's stop ends the turn
+(`turn_stopped`; a live session reads it as a new word), a quiet call is never guessed to wait for a
+permission, and after ten quiet minutes an open call or an unfinished turn is `quiet` (#s1286, below), never
+stalled or `exited-mid-work`, which ask for a person. Quiet is measured by
+records' own dates, the sub-agents' included (`StateTracker::unmatched`, reading them as a background wait's
+are read, #s1269), whether or not a call is open (#s1300): with a sub-agent at work the session's own
+transcript was still for 13 and 19 minutes. An
+open question is still read after an hour, where any other session with no process is not read at all. What
+it can't tell: a command that runs for more than ten minutes and writes nothing reads as quiet until its
+result comes. The app keeps a table of its running turns in a database of its own; it is not read (#s1281).
+A Qoder call is read whatever form its id has (`calls_have_any_id`, `calls_of_another_form` in
+`liveness.rs`): the scan knew only Anthropic's `toolu_…`, and all but 44 of 17,370 calls in Qoder's store
+are `call_…` or `fc_…`, so no Qoder session, the CLI's included, had an open call, question or plan.
+QoderWork and Qwenwork are not switched on: their stores hold such ids too (one Qwenwork store has 2,833
+`msg_…` and 8 `fc_…`, and no other), and a session of theirs at work that is matched to no process would say
+Exited abnormally. A Qoder API error ends its turn whatever its `stop_reason` says, for the CLI's sessions
+too: clients 1.1.86 and 1.1.87 write null there, and the turn read as starting.
+
+**What such a session says once it is quiet** (#s1286, Hong's choice on #s1283: "Say "Last updated 12 min
+ago", as idle"). It may be working, stopped or stuck, and nobody can tell, so it has a reason of its own,
+`quiet`, and its row says when it last wrote. The words count from `lastRecordAt`, the last dated record of
+the transcript or a sub-agent's (the read of #s1269, `StateTracker::last_record`), never from a file time.
+The page works out the minutes at each poll, so no event is written as they pass; a row with no such time
+says "a while ago". It holds past the hour after which any other session with no process is `exited` and
+not read, as long as the app, or the process beside it (#s1296), that may run it does: Done is the word he
+chose against. The row has no mark:
+the green "New result" would promise one. Its `state` is never `growing`, whatever its files' times say, so
+its group doesn't count it at work and its family isn't said to have a running fork (`still_quiet_rows`: the
+scan calls any row with an open call `growing` for half an hour by those times).
+(`the_app_shell_says_when_a_quiet_session_last_wrote` holds the page's half in Chrome.)
+
+**A desktop app started again does not take its old sessions up** (#s1282), as far as the list knows: a
+session whose last dated record is older than the app's first process (`Proc::started`) is gone by rule 1,
+and its file is not read. Whether a question left open when the app was closed can still be answered after
+it is opened again is not known. One machine was looked at (2026-12-27, types and times of records alone):
+the four questions in its Qoder store were answered within 34 minutes, in October and November, before the
+first of the app's starts that its log folder still names; and over those 14 starts, 2026-11-19 to 12-24, no
+call of the app's 19 sessions stayed open. So nothing there says either way.

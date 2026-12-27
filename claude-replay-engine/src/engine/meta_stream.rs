@@ -729,7 +729,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v155: #s1274 — an Antigravity command's result is read by the `exit_code` key agy 1.6.4 writes
 /// on it, before its header sentence. A v154 fold holds Unknown with no exit code for one whose
 /// header it did not recognise, so it is folded again.
-pub const FOLD_VERSION: u16 = 155;
+///
+/// v156: agent-metrics#s2875 — a Claude reply whose client tags the replies it copies (2.1.326 on)
+/// and that carries no tag is the session's own, whatever session its `session_id` names, so a
+/// session continued from another counts its own calls. A v155 stream's persisted deltas priced
+/// them in neither session.
+pub const FOLD_VERSION: u16 = 156;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

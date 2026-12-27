@@ -471,7 +471,7 @@
 @keyframes sv-primary-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--primary) 28%,transparent)}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
 :where(#sessionView) .status-chip.busy{color:var(--primary)}
 :where(#sessionView) .status-chip.wait,:where(#sessionView) .status-chip.question,:where(#sessionView) .status-chip.ended-question{color:var(--attention)}
-:where(#sessionView) .status-chip.idle.done,:where(#sessionView) .status-chip.idle.exited{color:var(--sub)}
+:where(#sessionView) .status-chip.idle.done,:where(#sessionView) .status-chip.idle.exited,:where(#sessionView) .status-chip.idle.quiet{color:var(--sub)}
 :where(#sessionView) .status-chip.idle.error,:where(#sessionView) .status-chip.idle.failed,:where(#sessionView) .status-chip.idle.stalled,:where(#sessionView) .status-chip.idle.exited-mid-work{color:var(--danger)}
 :where(#sessionView) .status-chip.unread{color:var(--success)}
 :where(#sessionView) .turn.user .body{background:var(--prompt-bg);color:#2f3b50;box-shadow:inset 0 0 0 1px rgba(70,112,164,.07)}
@@ -2034,6 +2034,9 @@
 #sessionView:where(.pl-coarse.pl-max-h-500) .renderer>.renderer-head>.renderer-change>span:not(.wait,.failcount){min-width:var(--badge-min,auto);overflow:var(--badge-over,visible);text-overflow:ellipsis}
 #sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}
 #sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])[data-state-word]>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>.failcount~span:not(.wait))):has(>.renderer-change>:is(span,button):not(.wait))>.renderer-state{min-width:min-content}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty)){display:flex}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty))>.renderer-target{flex:1 1000000 64px}
+#sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer[data-state-word]:not([data-target="full"],[data-title])>.renderer-head:not(:has(>.renderer-open-all,>.renderer-change>:not(.wait),>.renderer-target>bdi:empty))>.renderer-state{flex:1000000 1 min-content;max-width:fit-content}
 #sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all){display:flex}
 #sessionView:where(.pl-coarse.pl-max-h-500) .renderer>.renderer-head>.renderer-open-all{flex:none}
 #sessionView:where(.pl-coarse.pl-max-h-500):not(.preview-off,.pl-max-w-620) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-open-all)>.renderer-state{flex:0 1000000 auto;margin-inline-start:auto}

@@ -1268,6 +1268,25 @@ pub fn peer_record(from: &str, body: &str, ts: &str) -> String {
     )
 }
 
+/// An executable at `path`, `body` its text, for a test to run (#s1287). A `cp` child writes
+/// the file, never this process: on Linux a file that any process holds open for writing
+/// refuses to run, and a test that starts a child while another test writes hands that child
+/// a copy of the descriptor (#s241). `tests/written_scripts.rs` finds the usual spelling of the
+/// old way, in every crate; its head says which it reads, and any other is the author's to avoid.
+pub fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, body).unwrap();
+    let copied = std::process::Command::new("cp")
+        .arg(&draft)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(copied.success(), "cp to {}", path.display());
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 // ── stores ──────────────────────────────────────────────────────────────────────────────────
 
 /// A hermetic world of agent stores under a case's scratch root. Every store env var the
@@ -1298,13 +1317,10 @@ impl Stores {
         // machine's real herdr. It answers from fixture files beside it — `herdr-sessions.json`
         // for `session list`, `herdr-snapshot.json` for `api snapshot` — and with nothing else.
         let standin = root.join("herdr-standin");
-        std::fs::write(
+        write_script(
             &standin,
             "#!/bin/sh\nhere=$(dirname \"$0\")\ncase \"$1 $2\" in\n  \"session list\") cat \"$here/herdr-sessions.json\" 2>/dev/null || echo '{\"sessions\":[]}' ;;\n  \"api snapshot\") cat \"$here/herdr-snapshot.json\" 2>/dev/null || echo '{}' ;;\n  *) echo '[]' ;;\nesac\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&standin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Stores { root }
     }
 
@@ -4183,8 +4199,9 @@ pub fn opened_tab(
 }
 
 /// Poll a boolean JS predicate until true, or PANIC with `what`, a diagnostic and the
-/// renderer's verdict — never a vacuous return. `diag` is a JS expression evaluated on timeout
-/// (a string).
+/// renderer's verdict — never a vacuous return. `diag` is a JS expression evaluated on timeout:
+/// a string, or an object, which is printed as JSON ([`eval`] answers null for one, so a timeout
+/// used to say "seen: null" whatever the page showed, #s1305).
 pub fn until(tab: &headless_chrome::Tab, js: &str, what: &str, timeout: Duration, diag: &str) {
     let t0 = Instant::now();
     while t0.elapsed() < timeout {
@@ -4193,7 +4210,10 @@ pub fn until(tab: &headless_chrome::Tab, js: &str, what: &str, timeout: Duration
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let seen = eval(tab, diag);
+    let seen = match eval(tab, diag) {
+        serde_json::Value::Null => probe(tab, diag),
+        seen => seen,
+    };
     let renderer = renderer_verdict(tab);
     panic!("timed out waiting for {what}; seen: {seen}; {renderer}");
 }

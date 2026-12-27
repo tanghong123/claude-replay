@@ -4514,11 +4514,7 @@ fn the_detached_tab_reads_subscribes_and_notifies_through_draft_8() {
         people = fake.join("people.json").display().to_string(),
     );
     let notifier = fake.join("mdrev-notify-fake");
-    std::fs::write(&notifier, script).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&notifier, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    harness::write_script(&notifier, &script);
     let path = format!(
         "{}:{}",
         fake.display(),
