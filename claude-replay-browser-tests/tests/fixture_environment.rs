@@ -1949,6 +1949,40 @@ fn a_browser_outlives_a_call_that_says_nothing_for_longer_than_the_crates_idle_t
     );
 }
 
+/// A wait that gives up says what its diagnostic held, an object as well as a string (#s1305): an
+/// object came back as null, so a case that failed once in a whole suite left "seen: null" and
+/// nothing to go on.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_wait_that_gives_up_says_what_an_object_diagnostic_held() {
+    let _serial = harness::serial();
+    let (_browser, tab) = harness::chrome_tab();
+    let said = |diag: &str| {
+        let gave_up = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let bound = std::time::Duration::from_millis(300);
+            harness::until(&tab, "false", "what never comes", bound, diag)
+        }))
+        .expect_err("a wait on `false` gives up");
+        *gave_up
+            .downcast::<String>()
+            .expect("until panics with a formatted message")
+    };
+    for (diag, wants) in [
+        (
+            "({ row: 7, err: 'gone' })",
+            r#"seen: {"err":"gone","row":7}"#,
+        ),
+        ("'row 7'", r#"seen: "row 7""#),
+        ("document.querySelector('#nowhere')", "seen: null"),
+    ] {
+        let message = said(diag);
+        assert!(
+            message.contains(wants),
+            "a wait given {diag} says {wants}: {message}"
+        );
+    }
+}
+
 /// #s842: [`harness::frame_then`] answers on a page that never paints a frame, where the shape
 /// six cases used to write inline waits for ever.
 ///

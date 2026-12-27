@@ -4199,8 +4199,9 @@ pub fn opened_tab(
 }
 
 /// Poll a boolean JS predicate until true, or PANIC with `what`, a diagnostic and the
-/// renderer's verdict — never a vacuous return. `diag` is a JS expression evaluated on timeout
-/// (a string).
+/// renderer's verdict — never a vacuous return. `diag` is a JS expression evaluated on timeout:
+/// a string, or an object, which is printed as JSON ([`eval`] answers null for one, so a timeout
+/// used to say "seen: null" whatever the page showed, #s1305).
 pub fn until(tab: &headless_chrome::Tab, js: &str, what: &str, timeout: Duration, diag: &str) {
     let t0 = Instant::now();
     while t0.elapsed() < timeout {
@@ -4209,7 +4210,10 @@ pub fn until(tab: &headless_chrome::Tab, js: &str, what: &str, timeout: Duration
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let seen = eval(tab, diag);
+    let seen = match eval(tab, diag) {
+        serde_json::Value::Null => probe(tab, diag),
+        seen => seen,
+    };
     let renderer = renderer_verdict(tab);
     panic!("timed out waiting for {what}; seen: {seen}; {renderer}");
 }
