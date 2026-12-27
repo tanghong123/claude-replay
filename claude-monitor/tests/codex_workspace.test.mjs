@@ -572,7 +572,7 @@ test("permission decisions are limited to the current turn and preserve requeste
 test("a request for permissions is said in words, and nothing it asks for goes unsaid", () => {
   const words = permissions => permissionWords(permissions).map(item => item.filter(Boolean).join(" "));
   // The network first, then what may be written, read and is kept out of, in whatever order they came.
-  assert.deepEqual(words({ fileSystem: { read: ["/shared/ringing"], write: ["/shared/2026", "/w"] }, network: { enabled: true } }), ["Network", "Write /shared/2026", "Write /w", "Read /shared/ringing"]);
+  assert.deepEqual(words({ fileSystem: { read: ["/shared/ringing"], write: ["/shared/2026", "/w"] }, network: { enabled: true } }), ["Network", "Read and write /shared/2026", "Read and write /w", "Read /shared/ringing"]);
   assert.deepEqual(words({ network: { enabled: true }, fileSystem: null }), ["Network"]);
   assert.deepEqual(words({ network: null, fileSystem: { read: ["/r"], write: null } }), ["Read /r"]);
   assert.deepEqual(words({ network: { enabled: false } }), ["No network"]);
@@ -580,7 +580,7 @@ test("a request for permissions is said in words, and nothing it asks for goes u
   const entry = (access, path) => ({ access, path }), special = value => ({ type: "special", value });
   assert.deepEqual(words({ fileSystem: { read: ["/r"], write: null, entries: [entry("read", { type: "path", path: "/r" }), entry("write", { type: "glob_pattern", pattern: "/w/**/*.log" }), entry("deny", { type: "path", path: "/keys" }),
     entry("write", special({ kind: "root" })), entry("read", special({ kind: "minimal" })), entry("write", special({ kind: "project_roots", subpath: "out" })), entry("write", special({ kind: "tmpdir" })), entry("write", special({ kind: "slash_tmp" })), entry("read", special({ kind: "unknown", path: "/odd", subpath: null }))] } }),
-    ["Write /w/**/*.log", "Write every folder on this computer", "Write the project's folders, out", "Write the temporary folder", "Write /tmp", "Read /r", "Read the system folders a command needs", "Read /odd", "Keep out of /keys"]);
+    ["Read and write /w/**/*.log", "Read and write every folder on this computer", "Read and write the project's folders, out", "Read and write the temporary folder", "Read and write /tmp", "Read /r", "Read the system folders a command needs", "Read /odd", "Keep out of /keys"]);
   // What there are no words for is shown as it was sent, first.
   assert.deepEqual(words({ network: { enabled: true, hosts: ["a.example"] }, camera: true, fileSystem: { globScanMaxDepth: 3, read: [7], entries: [entry("own", { type: "path", path: "/x" }), entry("read", { type: "drive", path: "Z" }), entry("read", special({ kind: "constructor" }))] } }),
     ['Also {"network":{"hosts":["a.example"]}}', 'Also {"camera":true}', 'Also {"fileSystem":{"globScanMaxDepth":3}}', 'Also {"fileSystem":{"read":[7]}}', 'Also {"fileSystem":{"entries":[{"access":"own","path":{"type":"path","path":"/x"}}]}}',
@@ -588,10 +588,41 @@ test("a request for permissions is said in words, and nothing it asks for goes u
   assert.deepEqual(words("all"), ['Also "all"']);
   for (const none of [undefined, null, {}, { network: null, fileSystem: null }, { fileSystem: { read: [], write: null } }]) assert.deepEqual(words(none), ["Nothing is named"]);
   const html = requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { reason: "The count reads the log.", permissions: { fileSystem: { write: ["/a<b>"] }, network: { enabled: true } } } }, 0);
-  assert.match(html, /<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Write<\/b> <bdi>\/a&lt;b&gt;<\/bdi><\/li><\/ul><p>The count reads the log\./);
+  assert.match(html, /<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Read and write<\/b> <bdi>\/a&lt;b&gt;<\/bdi><\/li><\/ul><p>The count reads the log\./);
   assert.match(html, /resolves this request\.<\/small><pre>\{\n  (&quot;|")fileSystem/, "the request as it was sent stands last");
   assert.equal(html.split("The count reads the log.").length, 2, "the reason is said once");
   assert.doesNotMatch(requestHtml({ id: 1, method: "item/commandExecution/requestApproval", params: { command: "ls" } }, 0), /ws-allows/);
+});
+
+test("a field, a type or a shape a request for permissions has no words for is shown as it was sent, wherever it stands", () => {
+  const words = permissions => permissionWords(permissions).map(item => item.filter(Boolean).join(" "));
+  const path = { type: "path", path: "/w" }, special = value => ({ access: "write", path: { type: "special", value } });
+  // Allow sends all of it back, so a field inside an entry, its path or its place is as good as one beside them.
+  for (const entry of [{ access: "write", path: { ...path, followSymlinks: true } }, { access: "write", path, scope: "session" }, { access: "read", path: { type: "glob_pattern", pattern: "/w/*", depth: 0 } },
+    special({ kind: "slash_tmp", path: "/Users" }), special({ kind: "project_roots", subpath: { up: 1 } }), special({ kind: "project_roots", root: "/x" }), special({ kind: "unknown", path: "/odd", subpath: "in" }), { ...special({ kind: "root" }), path: { type: "special", value: { kind: "root" }, except: ["/etc"] } },
+    special({ kind: ["root"] }), { access: ["write"], path }, { access: "write", path: { type: "path", path: "" } }, { access: "write", path: { type: "glob_pattern", pattern: "" } }, special({ kind: "unknown", path: "" }), { access: "write" }, null, "/w"])
+    assert.deepEqual(words({ fileSystem: { entries: [entry] } }), [`Also ${JSON.stringify({ fileSystem: { entries: [entry] } })}`]);
+  // A field that is null says nothing, as Codex sends one it leaves out.
+  assert.deepEqual(words({ fileSystem: { entries: [{ access: "write", path: { ...path, scope: null }, until: null }] } }), ["Read and write /w"]);
+  for (const permissions of [{ network: { enabled: "yes" } }, { fileSystem: { read: "/r" } }, { fileSystem: { write: { all: true } } }, { network: true }, { fileSystem: ["/w"] }, { fileSystem: { read: [""] } }, { fileSystem: { write: [""] } }])
+    assert.deepEqual(words(permissions), [`Also ${JSON.stringify(permissions)}`]);
+  assert.deepEqual(words(["/w"]), ['Also ["/w"]']);
+  // Kept out of a place that may be written: both are said. And a long request is said to its end.
+  assert.deepEqual(words({ fileSystem: { write: ["/w"], entries: [{ access: "deny", path }] } }), ["Read and write /w", "Keep out of /w"]);
+  const many = Array.from({ length: 60 }, (_, at) => `/plot-${at}`);
+  assert.deepEqual(words({ fileSystem: { read: many } }), many.map(name => `Read ${name}`));
+});
+
+test("a path on a permissions card reads as itself, never as another path or as words of ours", () => {
+  const said = path => { const [[verb, what], ...more] = permissionWords({ fileSystem: { read: [path] } }); assert.equal(verb, "Read"); assert.equal(more.length, 0); return what; };
+  for (const plain of ["/shared/ringing/2026", "/a b/c", "~/notes", "./out", "**/*.env", "C:\\Users\\hide", "\\\\host\\share", "/数据/海燕", "/été", "/a \"b\""]) assert.equal(said(plain), plain);
+  const quoted = { "/a  b": '"/a  b"', "/a\nNetwork": '"/a\\nNetwork"', "/end ": '"/end "', " /w": '" /w"', "/x/\u202egpj.sh": '"/x/\\u202egpj.sh"', "/a\u00a0b": '"/a\\u00a0b"', "/a\u3000b": '"/a\\u3000b"', "/a\u200bb": '"/a\\u200bb"', "/a\u3164": '"/a\\u3164"',
+    "/a\u{e0041}": '"/a\\udb40\\udc41"', "/a\u2028b": '"/a\\u2028b"', "/a\u007fb": '"/a\\u007fb"', "/a\ud800": '"/a\\ud800"', '"/end "': '"\\"/end \\""', "/w · Read /r": '"/w · Read /r"', "the temporary folder": '"the temporary folder"', src: '"src"' };
+  for (const [path, want] of Object.entries(quoted)) { assert.equal(said(path), want); assert.equal(JSON.parse(want), path, "the quoted form is the path's own JSON"); }
+  assert.equal(new Set(Object.keys(quoted).map(said)).size, Object.keys(quoted).length);
+  // The same marks inside what is shown as it was sent.
+  assert.deepEqual(permissionWords({ fileSystem: { entries: [{ access: "write", path: { type: "path", path: "/x/\u202egpj.sh" }, scope: "\u00a0" }] } }), [["Also", '{"fileSystem":{"entries":[{"access":"write","path":{"type":"path","path":"/x/\\u202egpj.sh"},"scope":"\\u00a0"}]}}']]);
+  assert.deepEqual(permissionWords("\u202e"), [["Also", '"\\u202e"']]);
 });
 
 test("a card's box is marked while its text goes on past its foot, and written to only when that changes", () => {

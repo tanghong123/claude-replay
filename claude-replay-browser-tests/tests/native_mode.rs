@@ -639,6 +639,8 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
     );
     if mobile {
         phone_approval_controls(&tab, &native, &root);
+    } else {
+        cards_wrap(&tab, "on a desktop");
     }
     if mobile {
         let geometry = probe(&tab, "(() => {const r=document.getElementById('composer').getBoundingClientRect(); return {left:r.left,right:r.right,width:innerWidth};})()");
@@ -1077,6 +1079,7 @@ fn phone_approval_controls(
     if width > height {
         phone(tab, width, 292);
         cards_held_sideways(tab, "shut");
+        cards_wrap(tab, "sideways");
         // From 900px a column takes the list, and the pane covers the whole session beside it. Then a small phone with no
         // cutout, whose half breaks the title and the decisions' labels into lines, and a phone with Display Zoom on, whose
         // half is the narrowest: there the decisions leave the title the width of its longest word.
@@ -1197,7 +1200,7 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
-        ['item/permissions/requestApproval','Codex requests permissions','Network · Write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
+        ['item/permissions/requestApproval','Codex requests permissions','Network · Read and write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}]];
       try {
         for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
           document.documentElement.dataset.theme=shade;
@@ -1290,6 +1293,45 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
         );
     }
     phone(tab, width, height);
+}
+/// The text of a card wraps wherever it must, so no box of it moves sideways and the card is as wide as its room
+/// (#s1304's review). With the arrow a box had a bar at its foot, which takes a line of the text where bars take room, as on
+/// a Linux desktop; and one long name with no break took the decisions off to the right on a phone held sideways. A path
+/// with two spaces shows both.
+fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
+    eval(
+        tab,
+        r#"window.wrapCards = null; import('/codex-workspace/monitor-controls.js').then(({MonitorControls}) => {
+      const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending;
+      const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
+      const folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`), unbroken='petrel'.repeat(60);
+      const command='item/commandExecution/requestApproval', permissions='item/permissions/requestApproval';
+      const kinds=[['many folders',permissions,{reason:'The count reads the ringing log.',permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['a long name',permissions,{reason:unbroken,permissions:{fileSystem:{write:['/shared/'+unbroken,...folders]}}}],
+        ['two spaces',permissions,{permissions:{fileSystem:{write:['/shared/ringing  2026']}}}],
+        ['a long command',command,{command:Array.from({length:14},(_,i)=>`count --plot ${i+1}`).join('\\n')}],
+        ['a command of one word',command,{command:unbroken+unbroken}]];
+      try {
+        for (const [kind,method,asks] of kinds) {
+          controller.state.pending=[{id:9,requestToken:'wrap'+kind,method,canRespond:true,params:{threadId:'synthetic',...asks}}];
+          controller.paintPending();
+          const card=requests.querySelector('.ws-request'), boxes=[...card.querySelectorAll('.ws-allows,pre')], panel=requests.getBoundingClientRect(), first=boxes[0];
+          const still=boxes.every(b=>{const s=getComputedStyle(b);return b.scrollWidth<=b.clientWidth && b.offsetHeight-b.clientHeight===parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth);});
+          const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===2 && decisions.every(r=>r.left>=panel.left && r.right<=panel.right);
+          const more=first.hasAttribute('data-more'), goes=first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
+          cards.push({kind,still,wide,within,more,goes,boxes:boxes.map(b=>[b.scrollWidth,b.clientWidth,b.offsetHeight,b.clientHeight]),pass:still && wide.every(w=>w<=0) && within && more===goes && (kind!=='many folders' || more) && said===(kind==='two spaces')});
+        }
+        window.wrapCards=cards;
+      } finally {requests.innerHTML=saved;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
+    }).catch(error=>{window.wrapCardsError=String(error)});true"#,
+    );
+    until(
+        tab,
+        "window.wrapCards?.length===5 && window.wrapCards.every(c=>c.pass)",
+        &format!("a card's text wraps and moves nothing sideways, {how}"),
+        Duration::from_secs(10),
+        "JSON.stringify({wrong:window.wrapCards?.filter(c=>!c.pass),error:window.wrapCardsError})",
+    );
 }
 /// Chrome models viewport geometry and touch events; iOS keyboard/hover acceptance
 /// still requires a device or simulator and is not inferred from these checks.

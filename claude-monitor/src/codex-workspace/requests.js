@@ -36,14 +36,36 @@ export function permissionResponse(request, allow) {
 
 // Codex's special places (its app-server schema, FileSystemSpecialPath, 0.180.0), as a person says them.
 const PLACES = { root: "every folder on this computer", minimal: "the system folders a command needs", project_roots: "the project's folders", tmpdir: "the temporary folder", slash_tmp: "/tmp" };
-const VERBS = { write: "Write", read: "Read", deny: "Keep out of" };
+// What may be written may be read too: Codex's sandbox lets a command do both.
+const VERBS = { write: "Read and write", read: "Read", deny: "Keep out of" };
+const wordOf = (table, key) => typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null;
 
-/** The place an entry names, null when there are no words for it. */
+/** Whether a value has these fields alone. One it has beside them has no words, so all of it goes as it was sent. */
+const hasOnly = (value, ...names) => !!value && typeof value === "object" && Object.entries(value).every(([name, item]) => names.includes(name) || item === null || item === undefined);
+
+// What a reader can't see, or can't tell from a plain space: controls, marks that turn the text round, spaces of other kinds.
+const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
+const unseenSaid = text => text.replace(UNSEEN, mark => mark.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+
+/** A path as it is; in quotes, what can't be seen written out, where a reader could take it for another path or for words of
+ *  ours; null when it names nothing. No two paths read the same: only a quoted one starts with a quote. `starts` says how
+ *  a plain one may begin: a folder of the project is named from there, after words that say so. */
+function pathSaid(path, starts = /^(?:[/~.*\\]|[A-Za-z]:)/) {
+  if (typeof path !== "string" || !path) return null;
+  const plain = starts.test(path) && !/\s$|\s\s| · /.test(path) && path.search(UNSEEN) < 0;
+  return plain ? path : unseenSaid(JSON.stringify(path));
+}
+
+/** The place an entry names, null when there are no words for all of it. */
 function placeOf(path) {
-  if (path?.type === "path") return typeof path.path === "string" ? path.path : null;
-  if (path?.type === "glob_pattern") return typeof path.pattern === "string" ? path.pattern : null;
-  const place = path?.type === "special" ? path.value : null, named = Object.hasOwn(PLACES, place?.kind || "") ? PLACES[place.kind] : place?.kind === "unknown" ? place.path : null;
-  return typeof named === "string" ? named + (place.subpath ? `, ${place.subpath}` : "") : null;
+  if (path?.type === "path") return hasOnly(path, "type", "path") ? pathSaid(path.path) : null;
+  if (path?.type === "glob_pattern") return hasOnly(path, "type", "pattern") ? pathSaid(path.pattern) : null;
+  const place = path?.type === "special" && hasOnly(path, "type", "value") ? path.value : null;
+  if (place?.kind === "unknown") return hasOnly(place, "kind", "path") ? pathSaid(place.path) : null;
+  const words = wordOf(PLACES, place?.kind), below = place?.kind === "project_roots" ? place.subpath ?? "" : "";
+  if (!words || !hasOnly(place, "kind", ...(place.kind === "project_roots" ? ["subpath"] : []))) return null;
+  const folder = pathSaid(below, /^[^\s"]/);
+  return below === "" ? words : folder && `${words}, ${folder}`;
 }
 
 /** What a request for permissions asks for (#s1301), as `[verb, what]`: the network, then what may be written, read and
@@ -51,18 +73,18 @@ function placeOf(path) {
 export function permissionWords(permissions) {
   const said = { other: [], network: [], write: [], read: [], deny: [] };
   const add = (kind, verb, what) => { if (!said[kind].some(item => item[0] === verb && item[1] === what)) said[kind].push([verb, what]); };
-  const asSent = (...path) => add("other", "Also", JSON.stringify(path.slice(0, -1).reduceRight((value, name) => ({ [name]: value }), path.at(-1))));
+  const asSent = (...path) => add("other", "Also", unseenSaid(JSON.stringify(path.slice(0, -1).reduceRight((value, name) => ({ [name]: value }), path.at(-1)))));
   const entries = value => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value).filter(([, item]) => item !== null && item !== undefined) : null;
-  if (permissions !== null && permissions !== undefined && !entries(permissions)) add("other", "Also", JSON.stringify(permissions));
+  if (permissions !== null && permissions !== undefined && !entries(permissions)) add("other", "Also", unseenSaid(JSON.stringify(permissions)));
   for (const [name, value] of entries(permissions) || []) {
     const parts = entries(value);
     if (!parts || !["network", "fileSystem"].includes(name)) { asSent(name, value); continue; }
     for (const [part, item] of parts) {
       if (name === "network" && part === "enabled" && typeof item === "boolean") add("network", item ? "Network" : "No network", "");
-      else if (name === "fileSystem" && ["read", "write"].includes(part) && Array.isArray(item)) for (const path of item) { if (typeof path === "string") add(part, VERBS[part], path); else asSent(name, part, [path]); }
+      else if (name === "fileSystem" && ["read", "write"].includes(part) && Array.isArray(item)) for (const path of item) { const what = pathSaid(path); if (what) add(part, VERBS[part], what); else asSent(name, part, [path]); }
       else if (name === "fileSystem" && part === "entries" && Array.isArray(item)) for (const entry of item) {
-        const place = placeOf(entry?.path);
-        if (place !== null && Object.hasOwn(VERBS, entry.access)) add(entry.access, VERBS[entry.access], place); else asSent(name, part, [entry]);
+        const place = placeOf(entry?.path), verb = wordOf(VERBS, entry?.access);
+        if (place && verb && hasOnly(entry, "access", "path")) add(entry.access, verb, place); else asSent(name, part, [entry]);
       }
       else asSent(name, part, item);
     }
