@@ -223,7 +223,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
    so such a box never moves sideways: its bar took a line of the text where bars take room, as the arrow brought one.
    The arrow is as wide as the strip: Chrome adds the difference to what the box holds. */
 .ws-request :is(.ws-allows,pre){padding-inline-end:20px}
-.ws-request :is(.ws-allows,pre,p){overflow-wrap:anywhere}
+.ws-request :is(.ws-allows,pre,p,fieldset){overflow-wrap:anywhere}
 .ws-allows bdi{white-space:pre-wrap}
 .ws-request :is(.ws-allows,pre)[data-more]::after{content:"\25BE" / "More below";position:sticky;bottom:0;display:block;box-sizing:border-box;width:20px;height:16px;overflow:hidden;margin:-16px -20px 0 auto;font:700 18px/16px system-ui,sans-serif;text-align:center;color:var(--ink)}
 

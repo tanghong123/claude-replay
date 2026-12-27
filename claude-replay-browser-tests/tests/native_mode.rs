@@ -1314,15 +1314,16 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
         ['two spaces',permissions,{permissions:{fileSystem:{write:['/shared/ringing  2026']}}}],
         ['a long command',command,{command:Array.from({length:14},(_,i)=>`count --plot ${i+1}`).join('\n')}],
         ['a command of one word',command,{command:unbroken+unbroken}],
-        ['letters from right to left',permissions,{permissions:{fileSystem:{write:turned}}}]];
+        ['letters from right to left',permissions,{permissions:{fileSystem:{write:turned}}}],
+        ['a question of one word','item/tool/requestUserInput',{questions:[{id:'q',header:unbroken,question:unbroken,options:[{label:unbroken,description:unbroken},{label:'North',description:'The north plot'}]}]}]];
       try {
         for (const [kind,method,asks] of kinds) {
           controller.state.pending=[{id:9,requestToken:'wrap'+kind,method,canRespond:true,params:{threadId:'synthetic',...asks}}];
           controller.paintPending();
-          const card=requests.querySelector('.ws-request'), boxes=[...card.querySelectorAll('.ws-allows,pre')], panel=requests.getBoundingClientRect(), first=boxes[0];
+          const card=requests.querySelector('.ws-request'), asked=card.matches('.ws-questions'), boxes=[...card.querySelectorAll(asked?'fieldset,legend,.ws-question-option':'.ws-allows,pre')], panel=requests.getBoundingClientRect(), first=boxes[0];
           const still=boxes.every(b=>{const s=getComputedStyle(b);return b.scrollWidth<=b.clientWidth && b.offsetHeight-b.clientHeight===parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth);});
-          const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===2 && decisions.every(r=>r.left>=panel.left && r.right<=panel.right);
-          const more=first.hasAttribute('data-more'), goes=first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
+          const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll(asked?'[type=submit],input':'[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===(asked?4:2) && decisions.every(r=>r.width>=12 && r.left>=panel.left && r.right<=panel.right);
+          const more=first.hasAttribute('data-more'), goes=!asked && first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
           cards.push({kind,still,wide,within,more,goes,boxes:boxes.map(b=>[b.scrollWidth,b.clientWidth,b.offsetHeight,b.clientHeight]),pass:still && wide.every(w=>w<=0) && within && more===goes && (kind!=='many folders' || more) && said===(kind==='two spaces') && (kind!=='letters from right to left' || [...card.querySelectorAll('.ws-allows li>bdi')].filter(ordered).length===turned.length)});
         }
         window.wrapCards=cards;
@@ -1331,7 +1332,7 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
     );
     until(
         tab,
-        "window.wrapCards?.length===6 && window.wrapCards.every(c=>c.pass)",
+        "window.wrapCards?.length===7 && window.wrapCards.every(c=>c.pass)",
         &format!("a card's text wraps and moves nothing sideways, {how}"),
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.wrapCards?.filter(c=>!c.pass),error:window.wrapCardsError})",
