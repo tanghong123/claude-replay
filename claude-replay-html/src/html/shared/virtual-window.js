@@ -516,6 +516,10 @@ class VirtualWindow {
     // reader's behalf), never a press or a pointer's drag over the text: what `movedByReader` asks
     // (#s886), since a click on a control that relays the page is no move of theirs.
     this.lastMoveInput = -1e9;
+    // When words of the text were last picked out (`readerLeft`, #s1336). Noted as it happens: the rows
+    // are drawn anew as records land, and the pick is gone with them before anybody could ask for it.
+    // It is told too of a pick that only moved with its rows, so it counts together with an input.
+    this.lastPick = -1e9;
     // A move a transaction met before its scroll event while the reader was not moving the view
     // (`confirmFollow`, #s481): `{at}` until the event arrives, which says whose it was.
     this.unheard = null;
@@ -649,6 +653,11 @@ class VirtualWindow {
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
     for (const type of ["pointerup", "pointercancel", "mouseup"]) addEventListener(type, () => this.endDrag(), { passive: true, capture: true });
     addEventListener("blur", () => this.endDrag());
+    const doc = this.mount.ownerDocument;
+    doc?.addEventListener?.("selectionchange", () => {
+      const picked = doc.getSelection();
+      if (picked && !picked.isCollapsed && this.mount.contains(picked.anchorNode)) this.lastPick = performance.now();
+    }, { passive: true });
     // #s947: the touch glide, for a page that asks for it (`touchGlide`). Both pages ask (the app
     // shell since #s984, in place of its own copy in its `Viewport`, #372, #s943); every method below
     // that reads the glide still reads it only where `glides` is set. `touchGlide` may be a test of a
@@ -1427,6 +1436,15 @@ class VirtualWindow {
     // reader's, though their last touch came before `P` was read.
     if (this.gliding()) return true;
     return this.lastMoveInput >= position.seen || performance.now() - this.lastMoveInput < this.userIntentMs;
+  }
+
+  /** Has the reader gone on to something else since `since`, when they asked for a place that was not
+   *  here yet (#s1336)? They have once they moved the view, or picked out words of the text, which a
+   *  move would take from under them. A press that does neither (a tap on the text, a fold opened)
+   *  hasn't: they are still taken where they asked to go. */
+  readerLeft(since) {
+    if (this.dragging || this.lastMoveInput > since) return true;
+    return this.lastPick > since && this.lastUserInput > since;
   }
 
   /** Is the reader moving the view right now? While a thumb is held, and for `userIntentMs` after

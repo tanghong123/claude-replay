@@ -1259,7 +1259,7 @@ function dropTouchHold() {
   touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0; touchOver = false;
 }
 // #s276: a turn the reader chose in the Turns pane while its records were still on their way: it is
-// landed on once they arrive, unless the reader has moved since (`at` against the engine's input).
+// landed on once they arrive, unless the reader has gone on since (`at`, the engine's `readerLeft`).
 let heldTurnJump = null;
 // #s278: the server's answers while a records-by-turn head is out (`remoteFound`) — the text search's
 // and the filter's, apart, so neither throws the other's away — and a step asked for before the
@@ -1323,7 +1323,7 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   landOnHash();
   // A held turn goes when the records under it are rewritten (a resync) or the reader moved;
   // otherwise it is landed on as soon as `jumpToRecord` takes it, which it refuses while pending.
-  if (heldTurnJump && ((!prepended && changedFrom <= heldTurnJump.record) || viewport.lastUserInput > heldTurnJump.at)) heldTurnJump = null;
+  if (heldTurnJump && ((!prepended && changedFrom <= heldTurnJump.record) || viewport.readerLeft(heldTurnJump.at))) heldTurnJump = null;
   landHeldJump();
   // What arrived since the last apply is "new" only once the session is OPEN (#84): the first
   // apply after a reset is the session's own content — a re-open restored to a remembered
@@ -1475,7 +1475,7 @@ function fillMustWait({ from, to }) {
 function applyFill(fill) {
   // A held jump the reader has moved away from goes first, or the fill's own transaction would ask
   // for its turn again (#s285: once the background read is over nothing else reads it).
-  if (heldTurnJump && viewport.lastUserInput > heldTurnJump.at) heldTurnJump = null;
+  if (heldTurnJump && viewport.readerLeft(heldTurnJump.at)) heldTurnJump = null;
   // Units that did not come out as their placeholders were: the index and the log disagree, and
   // nothing may be renamed (framework I12) — the session starts over.
   if (!rewriteInPlace(fill)) { recordStore.recover(); return false; }
@@ -1622,7 +1622,7 @@ async function findTaskRecord(task, key) {
   if (unmounted || taskFind !== mine || recordState.session !== session) return;
   taskFind = null;
   // The reader moved on while it was asked: they are not taken back.
-  if (viewport.lastUserInput > mine.at) return;
+  if (viewport.readerLeft(mine.at)) return;
   // The head landed meanwhile: the page's own target is whole now.
   if (!recordStore.head) { const target = recordState.taskTargets.get(key); if (target != null) jumpOrFetch(target, "task"); return; }
   if (recordStore.head !== head) return;
@@ -1656,10 +1656,9 @@ function landOnHash() {
   if (!id) { landedHash = ""; return false; }
   const identity = `${recordState.session}:${id}`;
   if (identity === landedHash) return true;
-  // A reader who has moved since the link began to wait ends the wait; a press on the text, which moves
-  // nothing, doesn't. Asked before the record is looked for: the look that finds it may be the first since
-  // they moved (#s1317).
-  if (hashWait?.identity === identity && viewport.lastMoveInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
+  // A reader who has gone on since the link began to wait ends the wait (`readerLeft`). Asked before the
+  // record is looked for: the look that finds it may be the first since they moved (#s1317).
+  if (hashWait?.identity === identity && viewport.readerLeft(hashWait.at)) { landedHash = identity; hashWait = null; return false; }
   // Any record lands (#116, the classic page's `#b7`): a tool call nested in an activity too —
   // its chain opens first, the jump lands the record that holds it, then the row itself is
   // brought to the top and flashed.
@@ -3493,11 +3492,11 @@ function askRemote(mine, q, head, owed) {
       if (!recordState.search && recordState.landed != null) { const at = activeMatches().indexOf(recordState.landed); if (at >= 0) recordState.match = at; }
     }
     // The step asked for while this answer was out, unless something new is typed or the reader
-    // has moved since.
+    // has gone on since.
     const asked = stepWhenFound;
     if (!asked || asked.slot !== mine) return;
     stepWhenFound = null;
-    if (!recordState.pendingSearch && viewport.lastUserInput <= asked.at) stepSearch(asked.delta);
+    if (!recordState.pendingSearch && !viewport.readerLeft(asked.at)) stepSearch(asked.delta);
   };
   mine.tries++;
   backend().fetch(`/search?session=${encodeURIComponent(recordState.session)}&epoch=${head.epoch}&upto=${owed.upto}&q=${encodeURIComponent(JSON.stringify(q))}`, { cache: "no-store" })

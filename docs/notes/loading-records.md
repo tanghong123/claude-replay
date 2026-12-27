@@ -20,9 +20,12 @@ is still in it, so naming the held record's new turn would serve neither the lan
 position rule, which then decides.
 
 **A link is followed when its record arrives** (#s1305): both pages look for it again at each apply, the app shell in
-`landOnHash`, the classic page in `landOnLink`, until it is here or the reader has moved. The app shell let go of a link
-only once an index named its record, so one to a turn not written yet took a reader who had moved on (#s1317). The
-classic page looked once,
+`landOnHash`, the classic page in `landOnLink`, until it is here or the reader has gone on. The app shell let go of a link
+only once an index named its record, so one to a turn not written yet took a reader who had moved on (#s1317). **What counts
+as gone on** is one rule for every place a reader is still to be taken to (#s1336: a link, a turn or a hit on its way, a step
+waiting for the server, a task's jump), the engine's `readerLeft`: they moved the view, or picked out words of the text,
+which is noted as they do it, since the rows are drawn anew as records land and the pick is gone with them. A plain press
+moves nothing and leaves the place to come. The classic page looked once,
 150ms after it ran, and records that took longer left the reader at the top with the link lost. An exported bundle on a
 plain file server reads its records with a fetch of its own, which looks for the link too.
 **A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the
@@ -139,7 +142,7 @@ grammar, which stays the page's); the page counts the rest and sums (`remoteFoun
 filter keep an answer each, dropped with the index; "Searching…" until it lands, and after five failed
 asks, a 409 included, "earlier turns not searched"), the filter's matches include records still on
 their way, a step onto an unfetched hit reads its turn and lands on its mark (`landHeldJump`), and a
-step while the answer is out waits for that answer unless the reader moves or starts another search
+step while the answer is out waits for that answer unless the reader goes on or starts another search
 (`stepWhenFound`); any search a control starts submits the box as it stands. The server's matcher
 (`html_export/search_match.rs`) is `shared/search.js`'s matching half ported literally, and
 `parity_with_the_page` runs both (node) over the rendering audit's corpus and edge records for 4,000+

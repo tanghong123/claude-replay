@@ -2540,7 +2540,7 @@
   var pendingLink = null;
   function landOnLink() {
     if (!pendingLink) return;
-    var id = pendingLink.id, moved = vw.lastUserInput > pendingLink.at;
+    var id = pendingLink.id, moved = vw.readerLeft(pendingLink.at);
     if (!moved && idIndex[id] == null) return;
     pendingLink = null;
     if (moved) return;

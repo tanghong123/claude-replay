@@ -17530,7 +17530,8 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
 /// once, 150ms after it ran, so records that took longer left the reader at the top with the link
 /// lost: the case above failed so on a busy machine. The records are held back here until the page has
 /// looked, on the live page and on an exported bundle a plain file server gives, which reads its records
-/// with a fetch of its own. A reader who moved while they were on their way is left where they are.
+/// with a fetch of its own. A reader who moved while they were on their way is left where they are; a
+/// press on the page moves nothing, and the link still lands (#s1336).
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_link_lands_when_its_record_comes_late() {
@@ -17588,12 +17589,14 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
     let at_js = format!(
         "(function(){{ var e = document.getElementById('{id}'), r = e && e.getBoundingClientRect(); return {{ items: document.querySelectorAll('[data-unit-key]').length, y: Math.round(scrollY), row: r ? Math.round(r.top) : null, rowH: r ? Math.round(r.height) : null }}; }})()"
     );
-    for (link, moved) in [
-        (&live, false),
-        (&live, true),
-        (&bundle, false),
-        (&bundle, true),
+    for (link, reader) in [
+        (&live, "waits"),
+        (&live, "presses"),
+        (&live, "moves"),
+        (&bundle, "waits"),
+        (&bundle, "moves"),
     ] {
+        let moved = reader == "moves";
         tab.navigate_to("about:blank").unwrap();
         tab.wait_until_navigated().unwrap();
         tab.navigate_to(link).unwrap();
@@ -17615,6 +17618,10 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
             scroll_by(tab, surface, 240);
             settle();
         }
+        if reader == "presses" {
+            let at = harness::probe(tab, "({ x: innerWidth / 2, y: innerHeight / 2 })");
+            harness::mouse_click(tab, at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+        }
         eval(tab, "window.__letRecordsCome(); 1");
         if moved {
             until(
@@ -17635,7 +17642,7 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
             until(
                 tab,
                 &format!("(function(){{ var x = {at_js}; return x.rowH > 0 && x.row > 0 && x.row < innerHeight / 2; }})()"),
-                &format!("a link to land once its record is here: {link}"),
+                &format!("a link to land once its record is here, for a reader who {reader}: {link}"),
                 Duration::from_secs(20),
                 &at_js,
             );
