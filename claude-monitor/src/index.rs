@@ -11377,6 +11377,8 @@ n/Users/x/proj
             .unwrap()
             .as_secs();
         const NAMED: &str = "--resume 11111111-2222-4333-8444-555555555555";
+        const OTHER_AGENT: &str = "another agent's";
+        const HOLDS_D: &str = "--holds-d-open";
         // The processes (arguments, seconds since the start), what sets session `b` apart, and who may be run.
         type Case<'a> = (&'a [(&'a str, Option<u64>)], &'a str, &'a [&'a str]);
         let cases: &[Case] = &[
@@ -11398,6 +11400,11 @@ n/Users/x/proj
             // Neither of these is a process nothing is known of.
             (&[("", Some(300)), (NAMED, Some(600))], "", &[]),
             (&[("", Some(300)), ("-p count", Some(600))], "", &[]),
+            // Nor may these run a session of this folder: another agent's process, a helper, and one that
+            // holds another folder's session open.
+            (&[("", Some(300)), (OTHER_AGENT, Some(600))], "", &[]),
+            (&[("", Some(300)), ("daemon run", Some(600))], "", &[]),
+            (&[("", Some(300)), (HOLDS_D, Some(600))], "", &[]),
             // `b` is one of them only where it may be.
             (&[("", Some(300)), ("", Some(600))], "a worker", &["c"]),
             (&[("", Some(300)), ("", Some(600))], "elsewhere", &["c"]),
@@ -11411,24 +11418,37 @@ n/Users/x/proj
             ),
         ];
         for agent in [Agent::QODER, Agent::CLAUDE] {
-            let exe = if agent == Agent::QODER {
-                "/Users/kit/.qoder/bin/qodercli"
+            let (qoder, claude) = ("/Users/kit/.qoder/bin/qodercli", "/opt/homebrew/bin/claude");
+            let (exe, other) = if agent == Agent::QODER {
+                (qoder, claude)
             } else {
-                "/opt/homebrew/bin/claude"
+                (claude, qoder)
             };
             for (held, b, may_run) in cases {
                 let ps: String = held
                     .iter()
                     .enumerate()
-                    .map(|(i, (args, _))| format!("{} {exe} {args}\n", 800 + i))
+                    .map(|(i, (args, _))| match *args {
+                        OTHER_AGENT => format!("{} {other}\n", 800 + i),
+                        _ => format!("{} {exe} {args}\n", 800 + i),
+                    })
                     .collect();
                 let mut st = State {
                     procs: parse_ps(&ps),
                     ..State::default()
                 };
-                for (p, (_, age)) in st.procs.iter_mut().zip(*held) {
+                for (p, (args, age)) in st.procs.iter_mut().zip(*held) {
                     p.cwd = Some("/w/terns".into());
                     p.started = age.map(|age| now - age);
+                    if *args == HOLDS_D {
+                        p.open_jsonl = vec!["/store/d.jsonl".into()];
+                    }
+                }
+                if held.iter().any(|(args, _)| *args == HOLDS_D) {
+                    let mut row = growth_row("/w/skuas", false);
+                    row.agent = agent;
+                    row.path = "/store/d.jsonl".into();
+                    st.rows.insert("d".into(), row);
                 }
                 for (sid, age) in [("a", 10), ("b", 20), ("c", 30)] {
                     let mut row = growth_row("/w/terns", false);
@@ -11458,7 +11478,7 @@ n/Users/x/proj
                 assert_eq!(found, *may_run, "{}: {held:?}, b {b}", agent.label());
                 let linked: Vec<&str> = facts
                     .iter()
-                    .filter(|f| f.pid.is_some())
+                    .filter(|f| f.pid.is_some() && f.sid != "d")
                     .map(|f| f.sid.as_str())
                     .collect();
                 assert_eq!(linked, ["a"], "{}: {held:?}, b {b}", agent.label());

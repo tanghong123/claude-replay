@@ -33,8 +33,9 @@ such a session is no candidate in the directory and proves nothing by growing. W
 transcript. One taken up in the CLI is the CLI's from its first prompt there that names its client, and until
 then takes no process. A CLI before 1.1.88 names none, so a session of the app's taken up in one stays the
 app's by its files: with the app closed, a call open in it says Exited abnormally though that CLI runs it. That
-takes a new app and an old CLI, and nothing in the file tells it from a turn the app left cut off. A session
-whose file names no client at all is matched as a CLI's is. A process that names the session in its argv is its
+takes a new app and an old CLI, and what is read today doesn't tell it from a turn the app left cut off: the
+newest prompt then names no client and is passed over. No such file has been seen, so whether another key would
+tell isn't known. A session whose file names no client at all is matched as a CLI's is. A process that names the session in its argv is its
 own whoever wrote it. The app's own process is the last a folder's session is matched to: beside a `qodercli`
 it had won by its lower pid.
 **Two processes that name no session, in one folder** (#s1296, `beside_the_newest`): the newest session takes
@@ -44,8 +45,11 @@ app's session is judged by its files"). A first version gave each process to one
 session at work still said Exited abnormally once a newer one had ended its turn. The price: a turn cut off in
 that folder says "Last updated …" in place of Exited abnormally, and a question left open says it waits, for as
 long as the second process runs. Such a row has no `pid` and no compose box. Before, it read as run by nothing. A
-session last written before every process left over started still does. This holds for any agent, but a Claude
-Code or a Codex process says which session it runs, so today it is Qoder's CLI that it is for. How often a
+session last written before every process left over started still does. One whose turn ended with a question or a
+failure keeps that word for an hour after it was quit, where alone in the folder it says it has exited. This holds
+for any agent, but a Claude Code or a Codex process says which session it runs, so today it is Qoder's CLI that it
+is for. One exception: when the `ps` that verifies Claude Code's records gives no answer (`claude_registry::scan`),
+none of its processes says so until the next look that works, ten seconds on. How often a
 `qodercli` runs plain beside another isn't measured: none of our machines runs one (2026-12-26).
 **A conversation MOVED to a new session keeps its pane** (#s294): Claude Code 2.1.312 moves an idle
 interactive session into a daemon background job under a new id with nothing typed, and ends the old
