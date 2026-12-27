@@ -456,8 +456,9 @@ struct TaskEnd<'a> {
 /// code, or `Task id "<task>" was canceled with result:` for one the agent stopped (`manage_task`)
 /// and for one that a signal ended. Whatever else a task says of itself, which is a first line that
 /// opens with `Task` and names it in quotes, is a wording we have not seen, an end told in other words
-/// among them (#s1335): it is reported and nothing is read from it. A task still running when the
-/// client goes away leaves no record of its end.
+/// among them (#s1335): it is reported and nothing is read from it. Only a task's own message is: an
+/// agent writes to another in words of its own, under its conversation's id. A task still running when
+/// the client goes away leaves no record of its end.
 fn task_end(content: &str) -> Option<TaskEnd<'_>> {
     let (task, text) = message(content)?;
     let measured = text
@@ -473,7 +474,10 @@ fn task_end(content: &str) -> Option<TaskEnd<'_>> {
         });
     let Some((text, canceled)) = measured else {
         let first = text.lines().next().unwrap_or_default();
-        if first.starts_with("Task ") && first.contains(&format!("\"{task}\"")) {
+        let by_a_task = task
+            .rsplit_once("/task-")
+            .is_some_and(|(_, step)| step.parse::<u64>().is_ok());
+        if by_a_task && first.starts_with("Task ") && first.contains(&format!("\"{task}\"")) {
             note_unknown(
                 "antigravity",
                 UnknownAt::RecordType,

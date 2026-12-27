@@ -1129,7 +1129,7 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         .join(SID)
         .join(".system_generated/logs");
     std::fs::create_dir_all(&logs).unwrap();
-    let swept = |text: &str| -> Vec<serde_json::Value> {
+    let swept_from = |sender: &str, text: &str| -> Vec<serde_json::Value> {
         let task = format!("{SID}/task-1");
         let step = |step: u32, kind: &str, source: &str, status: &str, content: &str| {
             serde_json::json!({"step_index": step, "type": kind, "source": source, "status": status,
@@ -1141,7 +1141,7 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         let lines = [
             planner,
             step(1, "GENERIC", "MODEL", "RUNNING", &format!("Created At: x\nTool is running as a background task with task id: {task}\nTask Description: x\nTask logs are available at: file:///x.log")),
-            step(2, "SYSTEM_MESSAGE", "SYSTEM", "DONE", &format!("<SYSTEM_MESSAGE>\n[Message] timestamp=x sender={task} priority=x content={}\n</SYSTEM_MESSAGE>", text.replace("TASK", &task))),
+            step(2, "SYSTEM_MESSAGE", "SYSTEM", "DONE", &format!("<SYSTEM_MESSAGE>\n[Message] timestamp=x sender={sender} priority=x content={}\n</SYSTEM_MESSAGE>", text.replace("TASK", sender))),
         ];
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(logs.join("transcript.jsonl"), text).unwrap();
@@ -1150,6 +1150,7 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         assert!(err.contains("scanning 1 transcript(s)"), "{err}");
         rows(&out)
     };
+    let swept = |text: &str| swept_from(&format!("{SID}/task-1"), text);
     const BODY: &str = "Duration: 5s\nCommand exited with code 3.\n\nNo output from the command.";
     for known in [
         format!("Task id \"TASK\" finished with result:\n{BODY}"),
@@ -1159,9 +1160,13 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
         // Another task's name, and this one's below the first line, as a text it quotes would have it.
         "Task id \"another/task-9\" finished.".to_string(),
         "Something else the client says.\nTask id \"TASK\" finished.".to_string(),
+        "The log of task \"TASK\" is long.".to_string(),
     ] {
         assert_eq!(swept(&known), Vec::<serde_json::Value>::new(), "{known}");
     }
+    // One agent's words to another, sent under its conversation's id.
+    let words = "Task 2: check the parser too, and send what you find to \"TASK\".";
+    assert_eq!(swept_from(SID, words), Vec::<serde_json::Value>::new());
     const OTHER_WORDS: &str =
         "SYSTEM_MESSAGE of a background task that neither finished nor was canceled";
     for (odd, name) in [
