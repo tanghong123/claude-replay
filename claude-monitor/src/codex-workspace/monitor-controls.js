@@ -1,6 +1,6 @@
 import { GatewayApi, GatewayError, createActionId, readAllPages, WorkspaceRecovery, applyWorkspaceEvent, preserveUncertainActionError } from "./api.js";
 import { activeTurn, applySnapshot, effectiveCapabilities, escapeText, freshWorkspace, modelOptions, reduceEvent, selectedCapabilities, textOfInput } from "./model.js";
-import { requestHtml, requestResponsePayload, questionResponse, permissionResponse } from "./requests.js";
+import { markMore, requestHtml, requestResponsePayload, questionResponse, permissionResponse } from "./requests.js";
 import { ImageAttachmentDrafts, IMAGE_TYPES } from "./attachments.js";
 import { monitorSessionId, nativeSessionGroups, nativeSessionTree, nativeProjectTree } from "./monitor-model.js";
 import { OutgoingMessages } from "./outgoing.js";
@@ -111,6 +111,9 @@ export class MonitorControls {
     this.outgoingRoot = make("section", "shared-outgoing"); this.outgoingRoot.id = "sharedOutgoing"; this.outgoingRoot.setAttribute("aria-label", "Outgoing messages"); this.runtimePanel.append(this.outgoingRoot);
     this.outgoingRoot.onclick = event => { const check = event.target.closest("[data-check-outgoing]"); if (check) { this.run(() => this.checkOutgoing(check.dataset.checkOutgoing)); return; } const button = event.target.closest("[data-dismiss-outgoing]"); if (button) { this.run(() => this.reviewOutgoing(button.dataset.dismissOutgoing)); } };
     this.requests = make("section", "shared-requests"); this.requests.id = "sharedRequests"; this.runtimePanel.append(this.requests);
+    // A card's text can go on past its foot (#s1301): said as it is painted, and anew when it is scrolled or a turn or the pane gives it another width.
+    this.requests.addEventListener("scroll", () => markMore(this.requests), { capture: true, passive: true });
+    new ResizeObserver(() => markMore(this.requests)).observe(this.requests);
     this.queue = make("section", "shared-queue"); this.queue.id = "sharedQueue"; this.runtimePanel.append(this.queue);
     this.queue.onclick = event => {
       const button = event.target.closest("[data-queue-id]");
@@ -742,6 +745,7 @@ export class MonitorControls {
       const liveTokens = new Set((this.state.pending || []).map(request => request.requestToken));
       for (const token of this.requestDrafts.keys()) if (!liveTokens.has(token)) this.requestDrafts.delete(token);
       this.requestsKey = tokenKey; this.requests.innerHTML = (this.state.pending || []).map((request, index) => requestHtml(request, index, !this.canControl())).join("");
+      markMore(this.requests);
       for (const form of this.requests.querySelectorAll("[data-request-token]")) {
         const values = this.requestDrafts.get(form.dataset.requestToken);
         for (const input of form.querySelectorAll("[data-question-id]")) {

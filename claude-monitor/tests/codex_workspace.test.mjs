@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { modelOptions, selectedCapabilities, effectiveCapabilities, textOfInput, threadRecords, patchRows, freshWorkspace, applySnapshot, reduceEvent, activeTurn } from "../src/codex-workspace/model.js";
-import { approvalDecisions, permissionResponse, questionResponse, requestResponsePayload, requestHtml, requestKind } from "../src/codex-workspace/requests.js";
+import { approvalDecisions, markMore, permissionResponse, permissionWords, questionResponse, requestResponsePayload, requestHtml, requestKind } from "../src/codex-workspace/requests.js";
 import { GatewayApi, GatewayError, WorkspaceRecovery, applyWorkspaceEvent, preserveUncertainActionError, readAllPages } from "../src/codex-workspace/api.js";
 import { Projection, viewRecord } from "../src/codex-ui/view-model.js";
 
@@ -567,6 +567,40 @@ test("permission decisions are limited to the current turn and preserve requeste
   const request = { params: { permissions: { fileSystem: { write: ["/allowed"] } } } };
   assert.deepEqual(permissionResponse(request, false), { permissions: {}, scope: "turn" });
   assert.deepEqual(permissionResponse(request, true), { permissions: request.params.permissions, scope: "turn" });
+});
+
+test("a request for permissions is said in words, and nothing it asks for goes unsaid", () => {
+  const words = permissions => permissionWords(permissions).map(item => item.filter(Boolean).join(" "));
+  // The network first, then what may be written, read and is kept out of, in whatever order they came.
+  assert.deepEqual(words({ fileSystem: { read: ["/shared/ringing"], write: ["/shared/2026", "/w"] }, network: { enabled: true } }), ["Network", "Write /shared/2026", "Write /w", "Read /shared/ringing"]);
+  assert.deepEqual(words({ network: { enabled: true }, fileSystem: null }), ["Network"]);
+  assert.deepEqual(words({ network: null, fileSystem: { read: ["/r"], write: null } }), ["Read /r"]);
+  assert.deepEqual(words({ network: { enabled: false } }), ["No network"]);
+  // The newer shape, every kind of place it has; a path both shapes name is said once.
+  const entry = (access, path) => ({ access, path }), special = value => ({ type: "special", value });
+  assert.deepEqual(words({ fileSystem: { read: ["/r"], write: null, entries: [entry("read", { type: "path", path: "/r" }), entry("write", { type: "glob_pattern", pattern: "/w/**/*.log" }), entry("deny", { type: "path", path: "/keys" }),
+    entry("write", special({ kind: "root" })), entry("read", special({ kind: "minimal" })), entry("write", special({ kind: "project_roots", subpath: "out" })), entry("write", special({ kind: "tmpdir" })), entry("write", special({ kind: "slash_tmp" })), entry("read", special({ kind: "unknown", path: "/odd", subpath: null }))] } }),
+    ["Write /w/**/*.log", "Write every folder on this computer", "Write the project's folders, out", "Write the temporary folder", "Write /tmp", "Read /r", "Read the system folders a command needs", "Read /odd", "Keep out of /keys"]);
+  // What there are no words for is shown as it was sent, first.
+  assert.deepEqual(words({ network: { enabled: true, hosts: ["a.example"] }, camera: true, fileSystem: { globScanMaxDepth: 3, read: [7], entries: [entry("own", { type: "path", path: "/x" }), entry("read", { type: "drive", path: "Z" }), entry("read", special({ kind: "constructor" }))] } }),
+    ['Also {"network":{"hosts":["a.example"]}}', 'Also {"camera":true}', 'Also {"fileSystem":{"globScanMaxDepth":3}}', 'Also {"fileSystem":{"read":[7]}}', 'Also {"fileSystem":{"entries":[{"access":"own","path":{"type":"path","path":"/x"}}]}}',
+      'Also {"fileSystem":{"entries":[{"access":"read","path":{"type":"drive","path":"Z"}}]}}', 'Also {"fileSystem":{"entries":[{"access":"read","path":{"type":"special","value":{"kind":"constructor"}}}]}}', "Network"]);
+  assert.deepEqual(words("all"), ['Also "all"']);
+  for (const none of [undefined, null, {}, { network: null, fileSystem: null }, { fileSystem: { read: [], write: null } }]) assert.deepEqual(words(none), ["Nothing is named"]);
+  const html = requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { reason: "The count reads the log.", permissions: { fileSystem: { write: ["/a<b>"] }, network: { enabled: true } } } }, 0);
+  assert.match(html, /<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Write<\/b> <bdi>\/a&lt;b&gt;<\/bdi><\/li><\/ul><p>The count reads the log\./);
+  assert.match(html, /resolves this request\.<\/small><pre>\{\n  (&quot;|")fileSystem/, "the request as it was sent stands last");
+  assert.equal(html.split("The count reads the log.").length, 2, "the reason is said once");
+  assert.doesNotMatch(requestHtml({ id: 1, method: "item/commandExecution/requestApproval", params: { command: "ls" } }, 0), /ws-allows/);
+});
+
+test("a card's box is marked while its text goes on past its foot, and written to only when that changes", () => {
+  let writes = 0;
+  const box = (scrollHeight, clientHeight, scrollTop, marked) => ({ scrollHeight, clientHeight, scrollTop, marked, hasAttribute() { return this.marked; }, toggleAttribute(name, on) { assert.equal(name, "data-more"); writes++; this.marked = on; } });
+  const boxes = [box(48, 16, 0, false), box(48, 16, 31.5, true), box(16, 16, 0, false), box(48, 16, 8, true)];
+  markMore({ querySelectorAll: () => boxes });
+  assert.deepEqual(boxes.map(item => item.marked), [true, false, false, true]);
+  assert.equal(writes, 2);
 });
 
 test("HTTP actions use same-origin pairing, no cache, and a stable explicit receipt ID", async () => {

@@ -34,6 +34,51 @@ export function permissionResponse(request, allow) {
   return { permissions: allow ? request.params?.permissions || {} : {}, scope: "turn" };
 }
 
+// Codex's special places (its app-server schema, FileSystemSpecialPath, 0.180.0), as a person says them.
+const PLACES = { root: "every folder on this computer", minimal: "the system folders a command needs", project_roots: "the project's folders", tmpdir: "the temporary folder", slash_tmp: "/tmp" };
+const VERBS = { write: "Write", read: "Read", deny: "Keep out of" };
+
+/** The place an entry names, null when there are no words for it. */
+function placeOf(path) {
+  if (path?.type === "path") return typeof path.path === "string" ? path.path : null;
+  if (path?.type === "glob_pattern") return typeof path.pattern === "string" ? path.pattern : null;
+  const place = path?.type === "special" ? path.value : null, named = Object.hasOwn(PLACES, place?.kind || "") ? PLACES[place.kind] : place?.kind === "unknown" ? place.path : null;
+  return typeof named === "string" ? named + (place.subpath ? `, ${place.subpath}` : "") : null;
+}
+
+/** What a request for permissions asks for (#s1301), as `[verb, what]`: the network, then what may be written, read and
+ *  is kept out of. What there are no words for comes as it was sent, before all of it: nothing asked for goes unsaid. */
+export function permissionWords(permissions) {
+  const said = { other: [], network: [], write: [], read: [], deny: [] };
+  const add = (kind, verb, what) => { if (!said[kind].some(item => item[0] === verb && item[1] === what)) said[kind].push([verb, what]); };
+  const asSent = (...path) => add("other", "Also", JSON.stringify(path.slice(0, -1).reduceRight((value, name) => ({ [name]: value }), path.at(-1))));
+  const entries = value => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value).filter(([, item]) => item !== null && item !== undefined) : null;
+  if (permissions !== null && permissions !== undefined && !entries(permissions)) add("other", "Also", JSON.stringify(permissions));
+  for (const [name, value] of entries(permissions) || []) {
+    const parts = entries(value);
+    if (!parts || !["network", "fileSystem"].includes(name)) { asSent(name, value); continue; }
+    for (const [part, item] of parts) {
+      if (name === "network" && part === "enabled" && typeof item === "boolean") add("network", item ? "Network" : "No network", "");
+      else if (name === "fileSystem" && ["read", "write"].includes(part) && Array.isArray(item)) for (const path of item) { if (typeof path === "string") add(part, VERBS[part], path); else asSent(name, part, [path]); }
+      else if (name === "fileSystem" && part === "entries" && Array.isArray(item)) for (const entry of item) {
+        const place = placeOf(entry?.path);
+        if (place !== null && Object.hasOwn(VERBS, entry.access)) add(entry.access, VERBS[entry.access], place); else asSent(name, part, [entry]);
+      }
+      else asSent(name, part, item);
+    }
+  }
+  const words = [...said.other, ...said.network, ...said.write, ...said.read, ...said.deny];
+  return words.length ? words : [["Nothing is named", ""]];
+}
+
+/** Marks each box of a card whose text goes on past its foot (`data-more`), and writes only what changed. */
+export function markMore(root) {
+  for (const box of root.querySelectorAll(".ws-allows,.ws-request pre")) {
+    const more = box.scrollHeight - box.clientHeight - box.scrollTop > 1;
+    if (box.hasAttribute("data-more") !== more) box.toggleAttribute("data-more", more);
+  }
+}
+
 /** Bind an answer to the exact Gateway request, including native ID type. */
 export function requestResponsePayload(request, response) {
   if (!request || typeof request.requestToken !== "string" || !request.requestToken || typeof request.params?.threadId !== "string" || !(typeof request.id === "string" || Number.isSafeInteger(request.id))) throw new Error("This runtime request needs a fresh task snapshot before it can be answered");
@@ -47,12 +92,14 @@ export function requestHtml(request, index, disabled = false) {
   const base = `class="ws-request ws-${kind}" data-testid="${kind === "questions" ? "question-card" : kind === "approval" || kind === "permissions" ? "approval-card" : "desktop-tool-card"}" data-request-index="${index}" data-request-id="${escapeText(request.id)}" data-request-token="${escapeText(request.requestToken || "")}"`;
   if (kind === "desktop" || kind === "unsupported") return `<article ${base}><strong>${kind === "desktop" ? "Codex desktop is handling this tool" : "Open Codex desktop to handle this request"}</strong><p>${escapeText(params.tool || request.method)}</p><small>This browser observes this request.</small></article>`;
   const heading = kind === "questions" ? "Codex needs your answer" : kind === "permissions" ? "Codex requests permissions" : request.method.includes("fileChange") ? "Approve file changes" : "Approve command execution";
-  const details = params.command || params.reason || params.cwd || "";
+  // A permissions card quotes its reason once, over its decisions (#s1301).
+  const details = params.command || (kind === "permissions" && params.reason ? "" : params.reason || params.cwd) || "";
   if (kind === "questions") {
     const fields = (params.questions || []).map((question, questionIndex) => `<fieldset><legend>${escapeText(question.header || "Question")}<span>${escapeText(question.question || "")}</span></legend>${(question.options || []).map(option => `<label class="ws-question-option"><input type="radio" name="q-${index}-${questionIndex}" value="${escapeText(option.label)}" data-question-id="${escapeText(question.id)}"${disable}><span>${escapeText(option.label)}<small>${escapeText(option.description || "")}</small></span></label>`).join("")}<label class="ws-other-answer">${question.options?.length ? "Other answer" : "Your answer"}<input type="${question.isSecret ? "password" : "text"}" data-question-id="${escapeText(question.id)}" data-free-answer placeholder="Type your answer" autocomplete="off"${disable}></label></fieldset>`).join("");
     return `<form ${base}><strong>${heading}</strong>${fields}<button class="ws-primary" type="submit" data-testid="submit-answer"${disable}>Submit answer</button><small>The first answer from either client resolves this request.</small></form>`;
   }
   const choices = kind === "permissions" ? ["decline", "accept"] : approvalDecisions(request);
   const permissions = kind === "permissions" ? `<pre>${escapeText(JSON.stringify(params.permissions || {}, null, 2))}</pre>` : "";
-  return `<article ${base}><strong>${heading}</strong><p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}${permissions}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small></article>`;
+  const allows = kind === "permissions" ? `<ul class="ws-allows">${permissionWords(params.permissions).map(([verb, what]) => `<li><b>${escapeText(verb)}</b>${what ? ` <bdi>${escapeText(what)}</bdi>` : ""}</li>`).join("")}</ul>` : "";
+  return `<article ${base}><strong>${heading}</strong>${allows}<p>${escapeText(params.reason || "")}</p>${details ? `<pre>${escapeText(details)}</pre>` : ""}<div class="ws-request-actions">${choices.map(decision => `<button type="button" data-decision="${decision}" data-testid="${decision === "accept" ? "approve-request" : "deny-request"}" class="${decision === "accept" ? "ws-primary" : ""}"${disable}>${decision === "accept" ? kind === "permissions" ? "Allow for this turn" : "Allow once" : "Deny"}</button>`).join("")}</div><small>The first response from either client resolves this request.</small>${permissions}</article>`;
 }
