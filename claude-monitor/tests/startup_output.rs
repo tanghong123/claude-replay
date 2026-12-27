@@ -1,7 +1,8 @@
 //! #s204: a paired monitor started where no person reads its output — as its LaunchAgent runs it,
 //! both streams appended to one log file — writes no token there, on a fresh start or on the
 //! hand-off to a monitor already running. The pure rule is `control::printed_url`'s test; this is
-//! the binary, so a print site that bypasses the rule fails here.
+//! the binary, so a print site that bypasses the rule fails here. What else a start owes stands here
+//! too, such as a page that answers at once (#s1319).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -189,6 +190,62 @@ fn a_second_start_on_another_port_says_which_monitor_it_opened() {
         !handoff.contains(token.trim()) && !out.contains(token.trim()),
         "the hand-off wrote the token to its log"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #s1319: the page answers while the kept tails are still being checked. One record is a fifo, so
+/// the check stands there until the case lets it go: a monitor that checks before it opens its port
+/// never serves. Let go, the check goes on, and a record whose transcript is gone goes.
+#[cfg(unix)]
+#[test]
+fn the_page_answers_before_the_kept_tails_are_checked() {
+    let base = scratch("kept-tails");
+    let tails = base.join("cache/decoded-tails");
+    std::fs::create_dir_all(&tails).unwrap();
+    let there = base.join("there.jsonl.zst");
+    std::fs::write(&there, "-").unwrap();
+    let record = |name: &str, transcript: &Path| {
+        let head = serde_json::json!({
+            "v": 1, "path": transcript, "compressed_len": 1, "mtime_ns": "1",
+            "len": 0, "head_len": 0, "start": 0,
+        });
+        let record = tails.join(name);
+        std::fs::write(&record, format!("{head}\n")).unwrap();
+        record
+    };
+    let kept = record("kept.tail", &there);
+    let gone = record("gone.tail", &base.join("gone.jsonl.zst"));
+    let held = tails.join("held.tail");
+    assert!(Command::new("mkfifo")
+        .arg(&held)
+        .status()
+        .unwrap()
+        .success());
+
+    let port = free_port();
+    let log = base.join("agent-monitor.log");
+    let serving = Reap(monitor(&base, &log, port, false).spawn().unwrap());
+    wait_for(&log, "agent-monitor serving");
+    let page = http(
+        port,
+        &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"),
+        "",
+    );
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while gone.exists() {
+        assert!(Instant::now() < deadline, "the check never went on");
+        // Opened for both, a fifo keeps nobody waiting; closed again, its reader is at the end.
+        let both = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&held);
+        drop(both);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(kept.exists(), "its transcript is there");
+    drop(serving);
     let _ = std::fs::remove_dir_all(&base);
 }
 
