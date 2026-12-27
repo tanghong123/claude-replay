@@ -406,9 +406,16 @@ impl Drop for Stopped {
     }
 }
 
+/// What one stop did: who is left running a moment after the script has ended, and whether the list
+/// made the call that was to be late, which let something go on meanwhile.
+struct Stop {
+    left: Vec<String>,
+    late: bool,
+}
+
 /// Stops a run of `args` once each file of `begun` is there, the list's call number `slow_call` made
-/// late, and gives what is left running a moment after the script has ended.
-fn left_by_a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) -> Vec<String> {
+/// late.
+fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) -> Stop {
     let name = format!("stop-{opens}-{}-{slow_call}", args.len());
     let dir = stop_rig(&name);
     if opens != "may-start" {
@@ -455,21 +462,42 @@ fn left_by_a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize) 
     while !it.alive().is_empty() && ended.elapsed().as_secs() < 3 {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    it.alive().into_iter().map(|(who, _)| who).collect()
+    Stop {
+        left: it.alive().into_iter().map(|(who, _)| who).collect(),
+        late: it.dir.join(opens).exists(),
+    }
 }
 
-/// `left_by_a_stop` with each call of the list late in turn, side by side: as many as either list
-/// makes down to a binary's own children.
-fn left_by_late_lists(args: &[&str], begun: &[&str], opens: &str) -> Vec<(usize, Vec<String>)> {
-    std::thread::scope(|s| {
-        let runs: Vec<_> = (1..=7)
-            .map(|n| (n, s.spawn(move || left_by_a_stop(args, begun, opens, n))))
+/// `a_stop` with each call of the list late in turn, side by side, until past the last call either list
+/// makes. None may leave anything, and the list's first look must have been one of the late ones: with
+/// no call late nothing goes on during the stop, and a script that leaves a binary passes.
+fn leaves_nothing(args: &[&str], begun: &[&str], opens: &str) {
+    let stops: Vec<(usize, Stop)> = std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=9)
+            .map(|n| (n, s.spawn(move || a_stop(args, begun, opens, n))))
             .collect();
         runs.into_iter()
             .map(|(n, run)| (n, run.join().unwrap()))
-            .filter(|(_, left)| !left.is_empty())
             .collect()
-    })
+    });
+    let late: Vec<usize> = stops
+        .iter()
+        .filter(|(_, s)| s.late)
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(
+        late.starts_with(&[1, 2]),
+        "the list was never late: {late:?}"
+    );
+    let left: Vec<(usize, &Vec<String>)> = stops
+        .iter()
+        .filter(|(_, s)| !s.left.is_empty())
+        .map(|(n, s)| (*n, &s.left))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "left by the late call: {left:?}, of the late calls {late:?}"
+    );
 }
 
 /// #s1329: the list a stop makes takes seconds on a busy box, and a leg whose binary ended meanwhile
@@ -477,26 +505,22 @@ fn left_by_late_lists(args: &[&str], begun: &[&str], opens: &str) -> Vec<(usize,
 #[test]
 fn a_stopped_run_leaves_no_binary_that_began_while_it_was_being_stopped() {
     let begun = ["alpha-a_case", "alpha-b_case"];
-    let left = left_by_late_lists(&["--shares", "2"], &begun, "may-end");
-    assert!(left.is_empty(), "left by the late call: {left:?}");
+    leaves_nothing(&["--shares", "2"], &begun, "may-end");
 }
 
 /// #s1333: a cargo that was on the list before it had started its binary was ended, and the binary it
-/// started meanwhile was on no list and ran on. In shares, and binary by binary.
+/// started meanwhile was on no list and ran on.
 #[test]
 fn a_stopped_run_leaves_no_binary_whose_cargo_was_slow_to_start_it() {
     let begun = ["cargo-alpha-a_case", "cargo-alpha-b_case"];
-    let left = left_by_late_lists(&["--shares", "2"], &begun, "may-start");
-    assert!(
-        left.is_empty(),
-        "in shares, left by the late call: {left:?}"
-    );
+    leaves_nothing(&["--shares", "2"], &begun, "may-start");
+}
+
+/// The same of a run that goes binary by binary, which has no leg between.
+#[test]
+fn a_stopped_run_binary_by_binary_leaves_none_whose_cargo_was_slow_to_start_it() {
     let begun = ["cargo-alpha-known_red", "cargo-beta-known_red"];
-    let left = left_by_late_lists(&["--jobs", "2", "alpha", "beta"], &begun, "may-start");
-    assert!(
-        left.is_empty(),
-        "binary by binary, left by the late call: {left:?}"
-    );
+    leaves_nothing(&["--jobs", "2", "alpha", "beta"], &begun, "may-start");
 }
 
 /// On Linux, where the landing runs it, the whole suite runs in 16 shares unless the run names a
