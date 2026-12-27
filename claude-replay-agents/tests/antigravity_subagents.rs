@@ -703,6 +703,109 @@ fn a_background_commands_end_in_a_later_turn_is_its_row() {
     assert_eq!(ends(&blocks), vec![(Some("make slow"), late, Some("late"))]);
 }
 
+/// #s1337: the notice the client sends once a session goes on after the client went away. It ends every
+/// command still running, and the sub-agents too when it says so.
+#[test]
+fn the_notice_that_everything_was_stopped_ends_each_command_and_sub_agent_still_running() {
+    let told = |children: bool| {
+        let notice = match children {
+            true => "[Notice] All your subagents and background tasks have been stopped due to a restart (v1. 2). If you want a subagent to continue working, it needs to be revived by sending it a new message. If resuming work, please check on status and restart as needed.",
+            false => "[Notice] All your background tasks have been stopped due to a restart (v1. 2). Interrupted subagents are being resumed automatically and may report back on their own. Please resume your work and restart tasks as needed.",
+        };
+        vec![
+            user(0, "Run them"),
+            planner(
+                1,
+                json!([
+                    command("make a"),
+                    command("make b"),
+                    spawn("Codebase Researcher")
+                ]),
+            ),
+            backgrounded(2, "make a"),
+            backgrounded(3, "make b"),
+            launched(4, RESEARCHER),
+            planner(5, json!([command("make done")])),
+            backgrounded(6, "make done"),
+            ended(
+                7,
+                6,
+                "finished",
+                "Duration: 5s\nCommand exited with code 0.\n\nNo output from the command.",
+            ),
+            user(8, "Go on"),
+            system(9, "system", "MESSAGE_PRIORITY_HIGH", notice),
+        ]
+    };
+    let stopped = Some((Some(ToolStatus::Cancelled), None, None));
+    let done = Some((Some(ToolStatus::Completed), Some(0), Some(5)));
+    for children in [true, false] {
+        let mut lines = told(children);
+        assert_eq!(running(&fold(&lines[..9]), RESEARCHER), (true, true));
+        let said = match children {
+            true => "All your subagents and background tasks have been stopped due to a restart (v1. 2).",
+            false => "All your background tasks have been stopped due to a restart (v1. 2).",
+        };
+        let rows = vec![
+            (Some("make done"), done, None),
+            (Some("make a"), stopped, Some(said)),
+            (Some("make b"), stopped, Some(said)),
+        ];
+        let blocks = every_resume_point(&lines);
+        assert_eq!(ends(&blocks), rows);
+        assert_eq!(running(&blocks, RESEARCHER), (!children, !children));
+        let round = (
+            RESEARCHER,
+            "research",
+            "Codebase Researcher",
+            AgentStatus::Stopped,
+            None,
+        );
+        let rounds = if children { vec![round] } else { vec![] };
+        assert_eq!(dones(&blocks), rounds);
+        // Sent once more, or an end told after it: neither changes anything.
+        lines.push(system(
+            10,
+            "system",
+            "MESSAGE_PRIORITY_HIGH",
+            match children {
+                true => {
+                    "[Notice] All your subagents and background tasks have been stopped due to it."
+                }
+                false => "[Notice] All your background tasks have been stopped due to it.",
+            },
+        ));
+        lines.push(ended(11, 2, "was canceled", "Tool execution was canceled"));
+        let blocks = every_resume_point(&lines);
+        assert_eq!((ends(&blocks), dones(&blocks)), (rows, rounds));
+        if children {
+            // A message to the sub-agent opens it again.
+            lines.push(planner(12, json!([{"name": "send_message", "args": {"Recipient": RESEARCHER, "Message": "go on"}}])));
+            lines.push(generic(13, "DONE", "Message sent."));
+            assert_eq!(
+                running(&every_resume_point(&lines), RESEARCHER),
+                (true, true)
+            );
+            lines.push(report(14, RESEARCHER, "Round two."));
+            assert_eq!(
+                running(&every_resume_point(&lines), RESEARCHER),
+                (false, false)
+            );
+        }
+    }
+    // The same words from anyone but the client end nothing.
+    let mut lines = told(true);
+    lines.truncate(9);
+    lines.push(report(
+        9,
+        "ffffffff-1111-2222-3333-444444444444",
+        "[Notice] All your background tasks have been stopped due to me.",
+    ));
+    let blocks = every_resume_point(&lines);
+    assert_eq!(ends(&blocks), vec![(Some("make done"), done, None)]);
+    assert_eq!(running(&blocks, RESEARCHER), (true, true));
+}
+
 /// An end worded another way than was measured says that it ended and how it was worded, and
 /// claims no outcome; one that says neither `finished` nor `was canceled` is not read at all.
 #[test]

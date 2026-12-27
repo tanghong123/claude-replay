@@ -556,7 +556,14 @@ then its description and its log). The end comes later, in any order, from the t
   all. They stay in the output, since they say what is missing.
 - `Task id "<task>" was canceled with result:` for a task the agent stopped (`manage_task`), and for a
   command that a signal ended.
-- A task still running when the client goes away leaves nothing.
+- A task still running when the client goes away leaves nothing then. Once the session goes on, the
+  client sends one notice for all of them (#s1337), from `sender=system`: `[Notice] All your subagents
+  and background tasks have been stopped due to <why>.`, or the same of `background tasks` alone, which
+  the installed client holds and no transcript has shown. Two sessions on diablo have the first, right
+  after the next prompt: one whose only sub-agent had reported by then, one that had run nothing. It
+  ends each command then running as stopped, its sentence under the row. The first also ends each
+  sub-agent's open round, which a message to that sub-agent opens again; under the second the
+  client resumes them itself. Another wording of `[Notice] All your …` is reported.
 
 The end is a row where it arrived, with the exit code, the time and the output under it
 (`Block::TaskDelivery`, as Claude Code's is, #s1221, and for its reason): nothing goes on the call,

@@ -1164,6 +1164,22 @@ fn an_antigravity_background_end_worded_another_way_is_reported() {
     ] {
         assert_eq!(swept(&known), Vec::<serde_json::Value>::new(), "{known}");
     }
+    // The client's notice that it stopped everything, and one worded another way (#s1337).
+    for (notice, reported) in [
+        (
+            "[Notice] All your background tasks have been stopped due to it.",
+            false,
+        ),
+        (
+            "[Notice] All your subagents and background tasks have been stopped due to it.",
+            false,
+        ),
+        ("[Notice] Something else.", false),
+        ("[Notice] All your tasks went away.", true),
+    ] {
+        let found = swept_from("system", notice);
+        assert_eq!(!found.is_empty(), reported, "{notice}: {found:?}");
+    }
     // One agent's words to another, sent under its conversation's id.
     let words = "Task 2: check the parser too, and send what you find to \"TASK\".";
     assert_eq!(swept_from(SID, words), Vec::<serde_json::Value>::new());
