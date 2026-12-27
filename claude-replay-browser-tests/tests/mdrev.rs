@@ -3116,12 +3116,28 @@ fn an_ipad_app_review_sheet_follows_the_page_moving_under_it_while_the_reader_ty
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
+    the_ipad_app_s_page_shrinks("mdrev-native-sheet-shrinks", 3354, 1);
+}
+
+/// #s1288: the same page shortened in six steps with its resize events let through, as the app's web view
+/// follows the keyboard up. mdrev 1.1.104 hid the note's card while the page changed size, so the browser
+/// took the focus from its field and nothing brought the note back (mdviewer#s7861): red on it.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn an_ipad_app_whose_page_shrinks_in_steps_for_the_keyboard_brings_the_note_into_view() {
+    the_ipad_app_s_page_shrinks("mdrev-native-sheet-steps", 3356, 6);
+}
+
+/// The two cases above: a note's field focused low in the review sheet, then the app's page shortened by a
+/// keyboard's height in `steps` steps. In one step the resize events are held back from the sheet; in
+/// several they pass.
+fn the_ipad_app_s_page_shrinks(world: &str, port: u16, steps: u32) {
     let _serial = serial();
-    let (base, stores, repo, state) = shared_review_world("mdrev-native-sheet-shrinks");
+    let (base, stores, repo, state) = shared_review_world(world);
     lengthen_guide(&repo);
     let m = Monitor::spawn_with(
         Kind::V1,
-        3354,
+        port,
         &base,
         Some(&stores),
         true,
@@ -3180,10 +3196,12 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
     // listener that goes in before the sheet opens: what the page says about its height comes too
     // early in the app to be measured against, so the sheet must follow its own box. The case's own
     // events (not trusted) still pass.
-    eval(
-        &tab,
-        "(function(){ var hold = function (e) { if (e.isTrusted) e.stopImmediatePropagation(); }; addEventListener('resize', hold, true); visualViewport.addEventListener('resize', hold); return true; })()",
-    );
+    if steps == 1 {
+        eval(
+            &tab,
+            "(function(){ var hold = function (e) { if (e.isTrusted) e.stopImmediatePropagation(); }; addEventListener('resize', hold, true); visualViewport.addEventListener('resize', hold); return true; })()",
+        );
+    }
     harness::click_when_settled(&tab, ".preview-review", "the pane's Review control");
     until(
         &tab,
@@ -3192,7 +3210,13 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
         Duration::from_secs(30),
         "(document.querySelector('.review-sheet') || {innerText: 'no sheet'}).innerText.slice(0, 200)",
     );
-    start_a_note_low(&tab);
+    // A line further down than the other cases take. mdrev puts a note's card above its line where
+    // the page has no room below it, so the card of a line above the page's new foot comes into view on
+    // its own; one of a line below that foot needs the sheet to scroll.
+    start_a_note(
+        &tab,
+        "ps.find(function(p){ var r = p.getBoundingClientRect(); return r.top > H * 0.8 && r.bottom < H * 0.92 && /^Berth/.test(p.textContent); })",
+    );
     // The keyboard's height as the walk measured it (1344 to 941): the field and its Save lie below
     // where the page will end, or the step below would pass without the fix.
     let shrunk = height - 403;
@@ -3203,7 +3227,12 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
             && before["save"][1].as_i64().unwrap_or(0) > i64::from(shrunk),
         "the note's field and its Save lie below where the page will end: {before}"
     );
-    harness::phone(&tab, width, shrunk);
+    for step in 1..=steps {
+        harness::phone(&tab, width, height - 403 * step / steps);
+        if steps > 1 {
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
     until(
         &tab,
         &format!("innerHeight === {shrunk} && visualViewport.height === {shrunk}"),
