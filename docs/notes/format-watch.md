@@ -561,7 +561,7 @@ then its description and its log). The end comes later, in any order, from the t
   and background tasks have been stopped due to <why>.`, or the same of `background tasks` alone, which
   the installed client holds and no transcript has shown. Two sessions on diablo have the first, right
   after the next prompt: one whose only sub-agent had reported by then, one that had run nothing. It
-  ends each command then running as stopped, its sentence under the row. The first also ends each
+  ends each command then running as cancelled, its sentence under the row. The first also ends each
   sub-agent's open round, which a message to that sub-agent opens again; under the second the
   client resumes them itself. Another wording of `[Notice] All your …` is reported.
 

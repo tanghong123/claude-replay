@@ -320,10 +320,11 @@ struct Report<'a> {
 /// conversation id is taken (a quoted one goes to the cancel's branch, which refuses it). Once a
 /// send can put a child back to work, a round that ends this way would otherwise leave it running
 /// for good. Whether the CLI also sends one after a round the child reported is not known, so the
-/// linker lets one end only a round still open. Two cases it cannot tell: a round a broadcast to
+/// linker lets one end only a round still open. Three cases it cannot tell: a round a broadcast to
 /// `@children` started is not open (one call resumes one agent), so its idle notice, and the
-/// response it carries, draw nothing; and a notice of round N that arrives after the send that
-/// opens round N+1 ends N+1 early (#s921).
+/// response it carries, draw nothing; a notice of round N that arrives after the send that
+/// opens round N+1 ends N+1 early (#s921); and an idle notice that arrives after the one that
+/// everything was stopped ([`all_stopped`]) draws nothing either, its round being closed.
 fn report(content: &str) -> Option<Report<'_>> {
     let (sender, text) = message(content)?;
     if sender != "system" {
@@ -508,9 +509,11 @@ struct AllStopped<'a> {
 /// Read a `SYSTEM_MESSAGE` step's `content` for that notice (#s1337). The sender is `system`, and the
 /// installed client (agy 1.6.4) holds two wordings: `[Notice] All your subagents and background tasks
 /// have been stopped due to <why>. If you want a subagent to continue working, …`, which two sessions
-/// on diablo have right after the next prompt, neither with a command running; and `[Notice] All your background tasks have been
-/// stopped due to <why>. Interrupted subagents are being resumed automatically …`, seen in none. The
-/// client's own reader of a transcript takes either as the end of every task then running.
+/// on diablo have right after the next prompt, neither with a command running; and `[Notice] All your
+/// background tasks have been stopped due to <why>. Interrupted subagents are being resumed
+/// automatically …`, seen in none. The client's own reader of a transcript takes either as the end of
+/// every command it keeps a list of, which leaves out those started as daemons. Here it ends those
+/// too, as the notice says all.
 fn all_stopped(content: &str) -> Option<AllStopped<'_>> {
     let (sender, text) = message(content)?;
     let rest = (sender == "system")
@@ -537,7 +540,7 @@ fn all_stopped(content: &str) -> Option<AllStopped<'_>> {
         .map_or(line, |(said, _)| said);
     Some(AllStopped {
         children: tasks.is_some(),
-        said: said.trim_start_matches("[Notice] ").trim_end(),
+        said: said.strip_prefix("[Notice] ").unwrap_or(said).trim_end(),
     })
 }
 
