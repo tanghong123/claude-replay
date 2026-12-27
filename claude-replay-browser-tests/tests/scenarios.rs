@@ -17526,6 +17526,123 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
     scenario_collapse_all_after_a_deep_link_into_a_nested_record(&page.tab, Surface::AppShell);
 }
 
+/// #s1305: a link is followed when its record arrives, however late. The classic page looked for it
+/// once, 150ms after it ran, so records that took longer left the reader at the top with the link
+/// lost: the case above failed so on a busy machine. The records are held back here until the page has
+/// looked, on the live page and on an exported bundle a plain file server gives, which reads its records
+/// with a fetch of its own. A reader who moved while they were on their way is left where they are.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_link_lands_when_its_record_comes_late() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-deeplink-late-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    let (tab, surface) = (&page.tab, Surface::Classic);
+    let (_scope, kids, _parked) = park_inside_a_nested_record(tab, surface);
+    let id = eval(
+        tab,
+        &format!("(document.querySelectorAll('{kids}')[0] || {{}}).id || ''"),
+    );
+    let id = id.as_str().unwrap_or_default().to_string();
+    assert!(!id.is_empty(), "the premise: the nested call has an id");
+    let url = eval(tab, "location.href.split('#')[0]");
+    let live = format!("{}#{id}", url.as_str().unwrap_or_default());
+    // The same session as an exported bundle, on a server that only hands out its files.
+    let output = fx.base.join("bundle");
+    claude_replay_html::dump_all_html(
+        &Args {
+            dump_all_html: Some(Some(output.to_string_lossy().into_owned())),
+            no_cache: true,
+            ..Default::default()
+        },
+        &fx.path,
+    )
+    .unwrap();
+    let handler: claude_replay_html::RouteHandler = std::sync::Arc::new(move |req| {
+        if req.name != "index.html" && req.name != format!("{SID}.jsonl") {
+            return claude_replay_html::HttpResponse::not_found("no such fixture");
+        }
+        claude_replay_html::HttpResponse::ok(
+            if req.name == "index.html" {
+                "text/html; charset=utf-8"
+            } else {
+                "application/x-ndjson"
+            },
+            std::fs::read(output.join(req.name)).unwrap(),
+        )
+    });
+    let port = claude_replay_html::spawn_listener(0, handler).unwrap();
+    let bundle = format!("http://127.0.0.1:{port}/index.html#{id}");
+    // Left at the tail, so there is no place of the reader's to reopen at.
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the tail before leaving");
+    settle();
+    use headless_chrome::protocol::cdp::Page;
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: r#"(function(){ var real = window.fetch, held = new Promise(function (r) { window.__letRecordsCome = r; }); window.__recordsAsked = 0; window.fetch = function (input, init) { if (!/(^|\/)records\?|\.jsonl$/.test(String(input && input.url || input))) return real.call(this, input, init); window.__recordsAsked++; var self = this; return held.then(function () { return real.call(self, input, init); }); }; })();"#.to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the records are held");
+    let at_js = format!(
+        "(function(){{ var e = document.getElementById('{id}'), r = e && e.getBoundingClientRect(); return {{ items: document.querySelectorAll('[data-unit-key]').length, y: Math.round(scrollY), row: r ? Math.round(r.top) : null, rowH: r ? Math.round(r.height) : null }}; }})()"
+    );
+    for (link, moved) in [
+        (&live, false),
+        (&live, true),
+        (&bundle, false),
+        (&bundle, true),
+    ] {
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(link).unwrap();
+        tab.wait_until_navigated().unwrap();
+        // The page has run, has asked for its records, and has looked for the link's 150ms later.
+        until(
+            tab,
+            "window.__recordsAsked > 0 && performance.now() > performance.timing.domContentLoadedEventEnd - performance.timing.navigationStart + 1000",
+            "the page to have looked for its link before any record is here",
+            Duration::from_secs(20),
+            &at_js,
+        );
+        let before = harness::probe(tab, &at_js);
+        assert_eq!(
+            before["items"], 0,
+            "the premise: no record yet on {link}: {before}"
+        );
+        if moved {
+            scroll_by(tab, surface, 240);
+            settle();
+        }
+        eval(tab, "window.__letRecordsCome(); 1");
+        if moved {
+            until(
+                tab,
+                &format!("(function(){{ return {at_js}.items > 0; }})()"),
+                "the records to come",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            settle();
+            settle();
+            let after = harness::probe(tab, &at_js);
+            assert!(
+                after["y"].as_f64().unwrap_or(f64::NAN) <= 240.0,
+                "a reader who moved while the records were on their way is left there, on {link}: {after}"
+            );
+        } else {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.rowH > 0 && x.row > 0 && x.row < innerHeight / 2; }})()"),
+                &format!("a link to land once its record is here: {link}"),
+                Duration::from_secs(20),
+                &at_js,
+            );
+        }
+    }
+}
+
 // ── scenario: a record under the bar over the view's top (#s986) ─────────────────────────────
 
 /// How far down from the view's top a bar laid over it covers, as page script, read from the page's
