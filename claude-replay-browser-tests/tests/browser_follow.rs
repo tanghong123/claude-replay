@@ -4169,6 +4169,136 @@ fn the_session_list_in_a_host_closes_its_layers_on_escape_only_while_the_reader_
     );
 }
 
+/// #s1321: a rail flyout the reader shut stays shut while the pointer rests on its mark, though the
+/// marks are drawn again. A redraw gives the rail new marks, and the browser reports the still pointer
+/// entering the new one, a hover like any other: it opened the flyout again after an Escape, and after
+/// the click that shut a pinned one. Each play has a real pointer on the mark and changes the list's
+/// selection, which redraws the marks: in the same task just before the Escape, just after it, and
+/// 200 ms after it, then after the closing click. A pointer that leaves the mark and comes back opens
+/// the flyout as before, and a redraw with nothing shut leaves a hovered flyout open.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer() {
+    let _serial = serial();
+    let base = base("list-rail-shut");
+    let stores = Stores::new(&base);
+    let ids = [
+        "cccccccc-0000-4000-8000-000000000611",
+        "cccccccc-0000-4000-8000-000000000612",
+    ];
+    list_host_world(&stores, &ids);
+    let monitor = Monitor::spawn(Kind::V1, 3153, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::resize(&tab, 1200.0, 900.0);
+    harness::open_list_host_page_with(&tab, &monitor, "mount=0");
+    harness::eval(
+        &tab,
+        "window.__host.mount(window.__host.placing); window.__list.compact(true); 'ok'",
+    );
+    let mark = "document.querySelector('#sidebarMiniAgents [data-mini-agent]')";
+    let open = "!document.getElementById('railFlyout').hidden";
+    harness::until(
+        &tab,
+        &format!("!!{mark} && {mark}.getBoundingClientRect().width > 0"),
+        "the rail's agent marks drawn in the host's rail",
+        Duration::from_secs(30),
+        "document.getElementById('hostRail').innerHTML.slice(0, 200)",
+    );
+    // A redraw of the marks by the list itself, and whether it gave the rail a new one.
+    harness::eval(
+        &tab,
+        &format!("window.__redraw = function () {{ var was = {mark}; window.__chosen = !window.__chosen; window.__list.select(window.__chosen ? {:?} : 'none'); window.__redrawn = {mark} !== was; }}; 'ok'", ids[0]),
+    );
+    // The middle of the part of it inside the window: the mark's icon is wider than the host's rail.
+    let hover = |js: &str| {
+        let v = harness::probe(
+            &tab,
+            &format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2, (t + b) / 2]; }})()"),
+        );
+        tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point {
+            x: v[0].as_f64().unwrap(),
+            y: v[1].as_f64().unwrap(),
+        })
+        .expect("the pointer moves");
+    };
+    let away = "document.getElementById('hostButton')";
+    let until_open = |js: &str, what: &str| {
+        harness::until(
+            &tab,
+            js,
+            what,
+            Duration::from_secs(5),
+            "document.getElementById('railFlyout').outerHTML.slice(0, 200)",
+        );
+    };
+    let escape = format!("{PRESS}('Escape');");
+    let shut_click = format!("{mark}.click();");
+    let mut wrong = Vec::new();
+    for (what, pinned, play) in [
+        ("a redraw, nothing shut", false, "__redraw();".to_string()),
+        ("Escape alone", false, escape.clone()),
+        (
+            "a redraw, then Escape",
+            false,
+            format!("__redraw(); {escape}"),
+        ),
+        (
+            "Escape, then a redraw",
+            false,
+            format!("{escape} __redraw();"),
+        ),
+        (
+            "Escape, a redraw 200 ms later",
+            false,
+            format!("{escape} setTimeout(__redraw, 200);"),
+        ),
+        (
+            "the closing click, then a redraw",
+            true,
+            format!("{shut_click} __redraw();"),
+        ),
+    ] {
+        hover(away);
+        until_open(
+            &format!("!({open})"),
+            "the flyout to shut with the pointer away",
+        );
+        harness::eval(
+            &tab,
+            &format!("{away}.focus(); window.__redrawn = null; 'ok'"),
+        );
+        // Also the pointer's way back after the play before: the flyout opens for it.
+        hover(mark);
+        until_open(open, "a hover on the mark to open its flyout");
+        if pinned {
+            harness::eval(&tab, &format!("{shut_click} 'ok'"));
+        }
+        harness::eval(&tab, &format!("(function(){{ {play} return 'ok'; }})()"));
+        // Past the redraw at 200 ms, the 140 ms a hover takes to open the flyout and the 280 ms one
+        // left takes to shut.
+        std::thread::sleep(Duration::from_millis(900));
+        let seen = harness::probe(
+            &tab,
+            &format!(
+                "({{ open: {open}, redrawn: window.__redrawn, on: {mark}.matches(':hover') }})"
+            ),
+        );
+        println!("{what}: {seen}");
+        let stays_open = what == "a redraw, nothing shut";
+        let redrawn = what != "Escape alone";
+        if seen["open"] != stays_open || seen["on"] != true || (seen["redrawn"] == true) != redrawn
+        {
+            wrong.push(format!("{what}: {seen}"));
+        }
+    }
+    drop(monitor);
+    assert!(
+        wrong.is_empty(),
+        "a flyout the reader shut stays shut until the pointer leaves its mark: {wrong:#?}"
+    );
+}
+
 /// The session list in a host lays out its rows by its own width and the screen's touch (#s431 stage
 /// 2, design/pane-layout.md, "The session list"), never by the window. In a host's 320px pane with a
 /// mouse a tree's session row is the desktop's one line, under 44px, and the flat list's names each

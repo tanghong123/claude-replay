@@ -370,3 +370,13 @@ it is opened again is not known. One machine was looked at (2026-12-27, types an
 the four questions in its Qoder store were answered within 34 minutes, in October and November, before the
 first of the app's starts that its log folder still names; and over those 14 starts, 2026-11-19 to 12-24, no
 call of the app's 19 sessions stayed open. So nothing there says either way.
+
+**A rail flyout the reader shut stays shut while the pointer rests on its mark** (#s1321). The rail's marks
+are written again when they read differently (the selection moves, an agent comes or goes), and the browser
+then reports a still pointer entering the new mark, a hover like any other: it opened the flyout again after
+an Escape, or after the click that shut a pinned one. `shutRailFlyout` keeps the agent whose flyout was shut
+that way (`railShut`: the mark itself may be gone), and that agent's mark opens nothing on hover until the
+pointer has left it (`a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer`).
+A host that places the flyout in its own page keeps it out of the page's flow: in the flow it made the test's
+page scroll, the scrollbar moved the marks off the pointer, and the flyout opened and shut every 430 ms, which
+is what made the Escape case fail now and then.

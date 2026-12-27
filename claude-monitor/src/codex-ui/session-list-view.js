@@ -1078,7 +1078,7 @@ document.addEventListener("keydown", event => { if (!filterSheet.hidden && listE
 // that reached `refreshRailFlyout` before this block ran would find it declared; nothing draws the
 // tree until the mount has returned (the index's first rows, or a host's `redraw` or `select`).
 var lastShownAgents = [];
-var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0;
+var railFlyout = null, railFlyoutFor = null, railFlyoutAnchor = null, railFlyoutPinned = false, railOpenTimer = 0, railCloseTimer = 0, railShut = null;
 // Whether the list is drawn small, as the collapsed sidebar's rail (`compact(on)`, which the host
 // calls): the rail's flyouts open only then.
 var compactOn = false;
@@ -1139,6 +1139,7 @@ function openRailFlyout(kind, anchor, pinned) {
   if (railFlyoutFor !== kind) closeRailFlyout(false);
   // A hover's timer may fire after the marks were drawn again: open beside the mark drawn now.
   if (kind !== "filter") anchor = railMark(kind) || anchor;
+  railShut = null;
   railFlyoutFor = kind; railFlyoutAnchor = anchor; railFlyoutPinned = railFlyoutPinned || !!pinned;
   railFlyout.setAttribute("aria-label", kind === "filter" ? "Show sessions" : `${agentName(kind)} sessions`);
   if (kind === "filter") {
@@ -1168,19 +1169,32 @@ function closeRailFlyout(refocus) {
   railFlyout.hidden = true; railFlyout.innerHTML = ""; flyoutWritten = null; railFlyoutFor = null; railFlyoutAnchor = null; railFlyoutPinned = false;
   if (refocus && anchor && anchor.isConnected) anchor.focus();
 }
+// The reader shut the flyout (Escape, or a second click on its mark) with the pointer still on the
+// mark: it stays shut until the pointer leaves the mark. A redraw gives the rail new marks, and the
+// browser then reports the still pointer entering the new one, which opened it again (#s1321).
+// `railShut` is the mark's agent, since the mark itself may be gone.
+function shutRailFlyout(refocus) {
+  const kind = railFlyoutFor;
+  closeRailFlyout(refocus);
+  if (hovered(railMarks, filterMini)) railShut = kind;
+}
 function railFlyoutHover(kind, anchor) {
+  if (kind === railShut) return;
+  railShut = null;
   clearTimeout(railCloseTimer);
   if (!railFlyout.hidden && railFlyoutFor === kind) return;
   clearTimeout(railOpenTimer);
   railOpenTimer = setTimeout(() => openRailFlyout(kind, anchor, false), railFlyout.hidden ? RAIL_OPEN_MS : 0);
 }
-function railFlyoutLeave() {
+function railFlyoutLeave(event) {
+  // Off the mark, not off its icon onto the rest of it.
+  if (!event.target.parentElement?.closest("[data-mini-agent]")) railShut = null;
   clearTimeout(railOpenTimer);
   if (railFlyout.hidden || railFlyoutPinned) return;
   clearTimeout(railCloseTimer);
   railCloseTimer = setTimeout(() => closeRailFlyout(false), RAIL_GRACE_MS);
 }
-railMarks.addEventListener("pointerover", event => { const mark = event.target.closest("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); });
+railMarks.addEventListener("pointerover", event => { const mark = event.target.closest("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); else railShut = null; });
 railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark); }, true);
 railMarks.addEventListener("pointerleave", railFlyoutLeave, true);
 filterMini.addEventListener("pointerenter", () => railFlyoutHover("filter", filterMini));
@@ -1196,7 +1210,7 @@ railFlyout.addEventListener("click", event => {
   if (chose) closeRailFlyout(false);
 });
 railFlyout.addEventListener("keydown", event => {
-  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeRailFlyout(true); return; }
+  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); shutRailFlyout(true); return; }
   if (railFlyoutFor !== "filter" && ["Enter", " "].includes(event.key) && event.target.closest("[role=treeitem]")) { event.preventDefault(); event.target.click(); }
 });
 // A flyout a hover opened (not pinned by a click) is the reader's while the pointer is on it or on
@@ -1204,8 +1218,8 @@ railFlyout.addEventListener("keydown", event => {
 // it closes on Escape then, and leaves the key and the focus where they were.
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape" || railFlyout.hidden) return;
-  if (listEscape(event)) { event.stopPropagation(); closeRailFlyout(true); }
-  else if (!railFlyoutPinned && hovered(railFlyout, railMarks, filterMini)) closeRailFlyout(false);
+  if (listEscape(event)) { event.stopPropagation(); shutRailFlyout(true); }
+  else if (!railFlyoutPinned && hovered(railFlyout, railMarks, filterMini)) shutRailFlyout(false);
 }, { capture: true, signal });
 document.addEventListener("pointerdown", event => { if (!railFlyout.hidden && !railFlyout.contains(event.target) && !railMarks.contains(event.target) && !filterMini.contains(event.target)) closeRailFlyout(false); }, { capture: true, signal });
 addEventListener("resize", () => { if (!railFlyout.hidden) placeRailFlyout(); }, { signal });
@@ -1443,7 +1457,7 @@ document.addEventListener("keydown", event => { if (!["Meta", "Control", "Alt", 
 // flyout now lists first under its project. Enter and Space are the same click; ArrowRight too.
 railMarks.onclick = event => {
   const mark = event.target.closest("[data-mini-agent]"); if (!mark) return;
-  if (!railFlyout.hidden && railFlyoutFor === mark.dataset.miniAgent && railFlyoutPinned) { closeRailFlyout(false); return; }
+  if (!railFlyout.hidden && railFlyoutFor === mark.dataset.miniAgent && railFlyoutPinned) { shutRailFlyout(false); return; }
   openRailFlyout(mark.dataset.miniAgent, mark, true);
   if (event.detail === 0) railFlyout.querySelector("[role=treeitem]")?.focus();
 };

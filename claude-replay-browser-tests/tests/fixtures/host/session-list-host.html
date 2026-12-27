@@ -35,6 +35,10 @@
 #hostControls { display: flex; gap: 4px; }
 #hostSheet { position: relative; }
 .host-rail { position: fixed; top: 40px; right: 0; width: 48px; }
+/* The rail's flyout in the body (`placing`), where no list stylesheet reaches it: out of the page's flow,
+   as the app's is. In the flow it made the page scroll, and the scrollbar moved the rail's marks off a
+   still pointer: the flyout shut, the marks came back and it opened again, every 430 ms (#s1321). */
+body > #railFlyout { position: fixed; width: 292px; max-height: 300px; overflow: auto; }
 </style>
 </head>
 <body>
