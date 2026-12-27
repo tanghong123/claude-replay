@@ -653,11 +653,12 @@ class VirtualWindow {
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
     for (const type of ["pointerup", "pointercancel", "mouseup"]) addEventListener(type, () => this.endDrag(), { passive: true, capture: true });
     addEventListener("blur", () => this.endDrag());
-    const doc = this.mount.ownerDocument;
-    doc?.addEventListener?.("selectionchange", () => {
-      const picked = doc.getSelection();
+    // The document's own event, heard on the window as the ones above are: what the engine binds there
+    // goes with the app's view when it is taken away (`Viewport.destroy`).
+    addEventListener("selectionchange", () => {
+      const picked = this.mount.ownerDocument.getSelection();
       if (picked && !picked.isCollapsed && this.mount.contains(picked.anchorNode)) this.lastPick = performance.now();
-    }, { passive: true });
+    }, { passive: true, capture: true });
     // #s947: the touch glide, for a page that asks for it (`touchGlide`). Both pages ask (the app
     // shell since #s984, in place of its own copy in its `Viewport`, #372, #s943); every method below
     // that reads the glide still reads it only where `glides` is set. `touchGlide` may be a test of a
