@@ -131,14 +131,15 @@ const HERE = "local";
 /** The environment a request names, as its card says it: null for this computer, and for a name there are no words for. Codex
  *  lists the environments a loaded session has chosen (its thread's `environments`, each an id and a folder), but not which
  *  of them is this computer: only the name says that. */
-const elsewhere = id => id === null || id === undefined || id === HERE ? null : pathSaid(id, /^[\w.-]+$/);
+const here = id => id === null || id === undefined || id === HERE;
+const elsewhere = id => here(id) ? null : pathSaid(id, /^[\w.-]+$/);
 /** Codex's places in the environment a request is for. They are chosen before the words are made: no other text of a request
  *  is exchanged, a command that reads as one of them least of all (#s1316). */
-const placesIn = id => elsewhere(id) ? PLACES_THERE : PLACES;
+const placesIn = id => here(id) ? PLACES : PLACES_THERE;
 /** The words of a request, after the environment it is for where that is another than this computer: first, so no long
  *  command puts it out of sight. A session that is only elsewhere says it on every card. */
 function inEnvironment(id, words) {
-  if (id === null || id === undefined || id === HERE) return words;
+  if (here(id)) return words;
   const name = elsewhere(id);
   return [name ? ["In the environment", name] : ["Also", unseenSaid(JSON.stringify({ environmentId: id }))], ...words];
 }

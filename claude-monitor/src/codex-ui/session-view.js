@@ -1656,9 +1656,10 @@ function landOnHash() {
   if (!id) { landedHash = ""; return false; }
   const identity = `${recordState.session}:${id}`;
   if (identity === landedHash) return true;
-  // A reader who has moved since the link began to wait ends the wait, as a held tap's ends. Asked before
-  // the record is looked for: the look that finds it may be the first since they moved (#s1317).
-  if (hashWait?.identity === identity && viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
+  // A reader who has moved since the link began to wait ends the wait; a press on the text, which moves
+  // nothing, doesn't. Asked before the record is looked for: the look that finds it may be the first since
+  // they moved (#s1317).
+  if (hashWait?.identity === identity && viewport.lastMoveInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
   // Any record lands (#116, the classic page's `#b7`): a tool call nested in an activity too —
   // its chain opens first, the jump lands the record that holds it, then the row itself is
   // brought to the top and flashed.
@@ -5190,7 +5191,8 @@ byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(un
 // top bar") and says when one is pressed.
 byId("mobileBack").onclick = () => options.openList?.();
 byId("sidebarReopen").onclick = () => options.openSidebar?.();
-addEventListener("hashchange", () => { landedHash = ""; landOnHash(); }, { signal });
+// A link opened again waits from now: what the reader did since it was first opened is not asked of it.
+addEventListener("hashchange", () => { landedHash = ""; hashWait = null; landOnHash(); }, { signal });
 addEventListener("resize", () => { paneLayoutChanged(); updateStickyHeaders(); }, { passive: true, signal });
 // The keymap (parity #11): the classic view's keys, resolved by keymap.js, acted on here.
 const userUnits = () => recordState.units.filter(unit => unit.type === "user");

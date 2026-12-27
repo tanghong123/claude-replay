@@ -670,6 +670,8 @@ test("a card for a command or for files says what else Allow once allows, and a 
   assert.deepEqual(words({ command: place, environmentId: "build-2" }), ["In the environment build-2", `Command ${place}`]);
   assert.deepEqual(words({ command: place, environmentId: "build-2", additionalPermissions: root }), ["In the environment build-2", "Read and write every folder there", `Read ${JSON.stringify(place)}`, `Command ${place}`]);
   assert.deepEqual(words({ command: place, additionalPermissions: root }), [`Read and write ${place}`, `Read ${JSON.stringify(place)}`, `Command ${place}`]);
+  // An environment there are no words for is not this computer either.
+  for (const environmentId of ["", 7]) assert.deepEqual(words({ command: "ls", environmentId, additionalPermissions: { fileSystem: { entries: root.fileSystem.entries } } }), [`Also ${JSON.stringify({ environmentId })}`, "Read and write every folder there", "Command ls"]);
   // What there are no words for, before what there are, and as it was sent.
   for (const [name, item] of Object.entries({ camera: true, kind: "elsewhere", grantRoot: "", cwd: 7, command: ["ls"], reason: { text: "The count." }, networkApprovalContext: { host: "log.example", protocol: "gopher" } })) assert.deepEqual(words({ [name]: item }), [`Also ${JSON.stringify({ [name]: item })}`]);
   assert.deepEqual(words({ command: "ls", networkApprovalContext: { host: "log.example", protocol: "http", port: 80 }, additionalPermissions: { network: { enabled: true } }, later: "\u202e" }), ['Also {"networkApprovalContext":{"host":"log.example","protocol":"http","port":80}}', 'Also {"later":"\\u202e"}', "Network", "Command ls"]);

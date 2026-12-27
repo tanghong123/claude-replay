@@ -32,13 +32,13 @@ body[data-shared-codex] button:disabled{opacity:.45;cursor:default}
 .shared-primary,.ws-primary{background:var(--primary);color:#fff;border-radius:12px;padding:12px 18px;font-weight:600;cursor:pointer}.shared-dialog .shared-primary{width:100%}
 .shared-requests,.shared-queue{max-height:32dvh;overflow:auto;margin:0 18px;flex-shrink:0}.shared-requests:empty,.shared-queue:empty{display:none}.ws-request{border:1px solid var(--line);border-radius:14px;padding:16px;margin:6px 0;background:var(--panel)}.ws-request strong{font-size:14px}.ws-request pre{overflow:auto;max-height:120px;white-space:pre-wrap;font-size:12px}.ws-allows{overflow:auto;max-height:120px;margin:8px 0;padding:0;list-style:none;font-size:13px;line-height:20px;overflow-wrap:anywhere}.ws-request small{display:block;color:var(--sub);font-size:11px;margin-top:8px}.ws-request fieldset{border:0;padding:0;margin:12px 0}.ws-request legend span{display:block}.ws-question-option{display:flex;gap:7px;padding:7px 0}.ws-other-answer input{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}.ws-request-actions{display:flex;gap:8px}.ws-request-actions button:not(.ws-primary){padding:8px 12px;border-radius:8px;background:var(--hover)}.shared-queue>div{display:flex;gap:8px;justify-content:space-between;padding:9px;background:var(--panel);border-radius:8px;margin:4px 0;font-size:12px}.shared-queue>div>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis}.shared-queue-actions{display:flex;align-items:center;gap:8px;flex:none}.shared-queue-actions button{white-space:nowrap;padding:4px}.shared-queue button{color:var(--primary);background:none}
 /* What a card asks for gives up height, so that both decisions stand in the card's window (32dvh) with nothing scrolled,
-   in any window from 501px to about 840px high. It gives up only what the rest of the card takes: --card-rest is the
-   card's padding, its title, a reason of one line and the decisions, or all that without a reason (#s1318), and a command
-   stands in 4px more of its own. Two lines stay whatever the screen: with one, a card could say Network and keep the
-   folder to write behind its arrow (#s1308). */
-.ws-request{--card-rest:146px}.ws-request:has(>p:empty){--card-rest:111px}
-.ws-allows{max-height:clamp(40px,calc(32dvh - var(--card-rest)),120px)}
-.ws-approval>pre{max-height:clamp(40px,calc(32dvh - var(--card-rest) - 4px),120px)}
+   in any window from 501px to about 840px high. --card-rest is what the rest of the card takes: its padding, its title, a
+   reason of one line and the decisions. Its 158px are some 10 more than those, which keep the words of the decisions in
+   sight under a reason of two. A command or a change to files without a reason has none of that line (#s1318); a
+   request for permissions without one says its folder there, so it keeps the 158. Two lines stay whatever the screen:
+   with one, a card could say Network and keep the folder to write behind its arrow (#s1308). */
+.ws-allows,.ws-approval>pre{max-height:clamp(40px,calc(32dvh - var(--card-rest,158px)),120px)}
+.ws-approval:has(>p:empty){--card-rest:115px}
 .shared-pair-overlay{position:fixed;inset:0;z-index:10000;display:grid;place-content:center;background:var(--bg,#fff);color:var(--ink,#202536);text-align:center;padding:24px;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}.shared-pair-overlay a{display:block;text-decoration:none;margin-top:20px}
  :where(:root.view-phone) body[data-shared-codex] #app .workspace #composer.production-show{bottom:calc(var(--shared-safe-bottom) + var(--phone-kb,0px) + 8px);width:auto;max-width:none;margin:0;padding:8px 10px;gap:4px;transform:none}
  :where(:root.view-phone) body[data-shared-codex] #app #composer #composeInput{min-height:44px;font-size:16px;line-height:24px;padding:3px 2px}

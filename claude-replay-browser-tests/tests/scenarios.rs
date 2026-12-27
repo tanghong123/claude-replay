@@ -17644,10 +17644,11 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
 }
 
 /// #s1317, the app shell's half of the case above: a session opened at a link to a turn it hasn't
-/// written yet. The turn comes while the page is open: a reader who touched nothing is taken to it, and
+/// written yet. The turn comes while the page is open: a reader who moved nothing is taken to it, and
 /// one who scrolled up from the end meanwhile is left where they are. The app shell let go of a link
 /// only once an index named its record, so this one took the reader away. The late turn is taller than
-/// the view: a page that only follows the end shows its foot and never its head.
+/// the view: a page that only follows the end shows its foot and never its head. A link left while it
+/// waited and opened again once its turn is there lands, though the reader had scrolled in between.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
@@ -17658,7 +17659,8 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
     let tab = &page.tab;
     let url = eval(tab, "location.href.split('#')[0]");
     let url = url.as_str().unwrap_or_default().to_string();
-    for (n, moved) in [(1, false), (2, true)] {
+    // The second round writes a turn more, so the last one's is the fourth.
+    for (n, reader) in [(1, "presses"), (2, "moves"), (4, "leaves the link")] {
         // Left at the tail, so there is no place of the reader's to reopen at.
         jump_to_end(tab, surface);
         await_tail(tab, surface, "the tail before leaving");
@@ -17674,10 +17676,24 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
         let at_js = format!(
             "(function(){{ var s = document.querySelector('.transcript'), t = s.querySelector('[data-record-id=\"{late}\"]'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top - s.getBoundingClientRect().top) : null, view: s.clientHeight, y: Math.round(s.scrollTop), height: s.scrollHeight }}; }})()"
         );
-        if moved {
+        if reader != "presses" {
             scroll_by(tab, surface, -350);
-            settle();
+        } else {
+            // A press on the text moves nothing, and the link still waits.
+            let at = harness::probe(
+                tab,
+                "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + 6, y: r.top + r.height / 2 }; })()",
+            );
+            tab.click_point(headless_chrome::browser::tab::point::Point {
+                x: num(&at, "x"),
+                y: num(&at, "y"),
+            })
+            .unwrap();
         }
+        if reader == "leaves the link" {
+            eval(tab, "location.hash = ''; true");
+        }
+        settle();
         let before = harness::probe(tab, &at_js);
         assert!(
             before["top"].is_null(),
@@ -17698,13 +17714,41 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
             Duration::from_secs(20),
             &at_js,
         );
-        if moved {
+        if reader == "leaves the link" {
+            // Opened again it is a new link: what the reader did while it first waited doesn't end it.
+            settle();
+            eval(tab, &format!("location.hash = '#{late}'; true"));
+        }
+        if reader == "moves" {
             settle();
             settle();
             let after = harness::probe(tab, &at_js);
             assert!(
                 (num(&after, "y") - num(&before, "y")).abs() <= 2,
                 "a reader who moved before the linked turn came is left where they were: {before} then {after}"
+            );
+            // The link is let go of for good, not for that one look: the next turn doesn't bring it back.
+            harness::append(
+                &fx.path,
+                &(harness::user("a turn after the late one", 32)
+                    + &harness::assistant(&"A line of the next answer.\\n\\n".repeat(60), 33)),
+            );
+            until(
+                tab,
+                &format!(
+                    "(function(){{ return {at_js}.height > {} + 600; }})()",
+                    after["height"]
+                ),
+                "the turn after the late one to come",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            settle();
+            settle();
+            let next = harness::probe(tab, &at_js);
+            assert!(
+                (num(&next, "y") - num(&before, "y")).abs() <= 2,
+                "and stays there at the next turn too: {before} then {next}"
             );
         } else {
             until(

@@ -642,7 +642,7 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
     } else {
         cards_wrap(&tab, "on a desktop");
         // The same rule there: a window of 700px gives a card no more room than a phone does (#s1318).
-        cards_held(&tab, &[(1280, 700, 74, 6)], harness::mouse_window);
+        cards_held(&tab, &[(1280, 700, 66, 6)], harness::mouse_window);
         harness::clear_metrics(&tab);
     }
     if mobile {
@@ -1257,7 +1257,7 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
 fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
     cards_held(
         tab,
-        &[(402, 714, 78, 6), (375, 553, 40, 3), (402, 900, 120, 6)],
+        &[(402, 714, 70, 6), (375, 553, 40, 3), (402, 900, 120, 6)],
         phone,
     );
     phone(tab, width, height);
@@ -1267,8 +1267,9 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
 /// text took 120px whatever the screen, and under Safari's bars that put the decisions below the card's foot. On a tall
 /// screen it still takes them. On the smallest two lines of it stay, so a folder to write shows beside the network, and the
 /// decisions' lower edge is cut, below their words. A command without a reason keeps the line a reason would have, and
-/// stands whole beside both decisions (#s1318). `sizes`: the page's width and height, how high a command stands with a
-/// reason (what a card says in words has 4px more, up to the same 120px), and how many lines of one stand whole without.
+/// stands whole beside both decisions (#s1318). A request for permissions without one says its folder there, which Codex
+/// always sends, so it gives up as much as with a reason. `sizes`: the page's width and height, how high what is asked
+/// for stands, and how many lines of a command stand whole without a reason.
 fn cards_held(
     tab: &headless_chrome::Tab,
     sizes: &[(u32, u32, u32, u32)],
@@ -1288,6 +1289,7 @@ fn cards_held(
       const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{availableDecisions:['accept','cancel'],command:twelve}],
         ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['item/permissions/requestApproval','Codex requests permissions','Network',{reason:null,cwd:'/shared/ringing',permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
         ['item/commandExecution/requestApproval','Approve command execution','Network',{availableDecisions:['accept','cancel'],command:twelve,additionalPermissions:{fileSystem:{write:folders},network:{enabled:true}}}],
         ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:`write_stdin --session-id 4 '${twelve}'`}]];
       try {
@@ -1302,7 +1304,7 @@ fn cards_held(
           const next=box.matches('ul') ? box.children[1].getBoundingClientRect() : null, second=!next || next.bottom<=Math.min(p.bottom,panel.bottom)+1;
           const more=box.hasAttribute('data-more');
           cards.push({says,title,shown,second,more,decisions,text:box.clientHeight,panel:[panel.top,panel.bottom],
-            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && second && more && decisions.length===2 && decisions.every(Boolean) && Math.abs(box.clientHeight-(BOX_HEIGHT>40 && BOX_HEIGHT<120 && box.matches('ul') ? BOX_HEIGHT+4 : BOX_HEIGHT))<=1});
+            pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && second && more && decisions.length===2 && decisions.every(Boolean) && Math.abs(box.clientHeight-BOX_HEIGHT)<=1});
         }
         // A plain command without a reason: all of it, and both decisions whole.
         controller.state.pending=[{id:9,requestToken:'plain',method:kinds[0][0],canRespond:true,params:{threadId:'synthetic',availableDecisions:['accept','cancel'],command:Array.from({length:PLAIN_LINES},(_,i)=>`count --plot ${i+1}`).join('\n')}}];
@@ -1329,7 +1331,7 @@ fn cards_held(
         );
         until(
             tab,
-            "window.uprightCards?.length===7 && window.uprightCards.every(c=>c.pass)",
+            "window.uprightCards?.length===8 && window.uprightCards.every(c=>c.pass)",
             &format!("a card that asks for much shows both decisions, upright at {wide}x{high}"),
             Duration::from_secs(10),
             "JSON.stringify({cards:window.uprightCards,error:window.uprightCardsError})",
