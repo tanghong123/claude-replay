@@ -173,9 +173,10 @@ of 44px fill it, and the title in a row of its own under the decisions was cut b
 A card that asks for permissions is laid out the same way, its permissions run together on the command's lines (#s1298).
 They are said in words (#s1301, `permissionWords`): the network, then each path that may be read and written (Codex's
 sandbox lets a command do both where it may write), then read, and first of all, as it was sent, whatever there are no
-words for, down to a field inside one entry. A path a reader could take for another one (two spaces, a line break, a mark
-that turns the text round) stands in quotes with that written out (`pathSaid`), as such a mark does in what stands as it
-was sent. The request as it was sent stands last, under the decisions.
+words for, down to a field inside one entry, and a place that is no folder of the project or that Codex doesn't know. A
+path a reader could take for another one (two spaces, a line break, a blank letter, a mark that turns the text round)
+stands in quotes with that written out (`pathSaid`), as such a mark does in what stands as it was sent. Letters written
+from right to left stand in a box of their own (`inOrder`), so a number or a slash beside them keeps its place. The request as it was sent stands last, under the decisions.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
 right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.

@@ -1253,11 +1253,15 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`), unbroken='petrel'.repeat(60);
       const command='item/commandExecution/requestApproval', permissions='item/permissions/requestApproval';
+      // Each piece of a path stands to the right of the one before it: letters of one word, or digits of one number, together.
+      const turned=['/a/\u05d0/1','/a/1/\u05d0','/srv/\u0635\u0648\u0631/2026/12','/\u0661-\u0662','/\u05d0\u05d1 \u05d2/7/\u0663/\u05d3'];
+      const ordered=box=>{const parts=[],walk=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);for(let n;n=walk.nextNode();){const own=n.parentElement!==box;for(let i=0;i<n.data.length;i=own?n.data.length:i+1){const r=document.createRange();r.setStart(n,i);r.setEnd(n,own?n.data.length:i+1);parts.push(r.getBoundingClientRect());}}return !!box.querySelector('bdi') && parts.length>3 && parts.every((r,i)=>r.width>0 && (!i || r.left>=parts[i-1].right-0.6));};
       const kinds=[['many folders',permissions,{reason:'The count reads the ringing log.',permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
         ['a long name',permissions,{reason:unbroken,permissions:{fileSystem:{write:['/shared/'+unbroken,...folders]}}}],
         ['two spaces',permissions,{permissions:{fileSystem:{write:['/shared/ringing  2026']}}}],
-        ['a long command',command,{command:Array.from({length:14},(_,i)=>`count --plot ${i+1}`).join('\\n')}],
-        ['a command of one word',command,{command:unbroken+unbroken}]];
+        ['a long command',command,{command:Array.from({length:14},(_,i)=>`count --plot ${i+1}`).join('\n')}],
+        ['a command of one word',command,{command:unbroken+unbroken}],
+        ['letters from right to left',permissions,{permissions:{fileSystem:{write:turned}}}]];
       try {
         for (const [kind,method,asks] of kinds) {
           controller.state.pending=[{id:9,requestToken:'wrap'+kind,method,canRespond:true,params:{threadId:'synthetic',...asks}}];
@@ -1266,7 +1270,7 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
           const still=boxes.every(b=>{const s=getComputedStyle(b);return b.scrollWidth<=b.clientWidth && b.offsetHeight-b.clientHeight===parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth);});
           const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===2 && decisions.every(r=>r.left>=panel.left && r.right<=panel.right);
           const more=first.hasAttribute('data-more'), goes=first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
-          cards.push({kind,still,wide,within,more,goes,boxes:boxes.map(b=>[b.scrollWidth,b.clientWidth,b.offsetHeight,b.clientHeight]),pass:still && wide.every(w=>w<=0) && within && more===goes && (kind!=='many folders' || more) && said===(kind==='two spaces')});
+          cards.push({kind,still,wide,within,more,goes,boxes:boxes.map(b=>[b.scrollWidth,b.clientWidth,b.offsetHeight,b.clientHeight]),pass:still && wide.every(w=>w<=0) && within && more===goes && (kind!=='many folders' || more) && said===(kind==='two spaces') && (kind!=='letters from right to left' || [...card.querySelectorAll('.ws-allows li>bdi')].filter(ordered).length===turned.length)});
         }
         window.wrapCards=cards;
       } finally {requests.innerHTML=saved;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
@@ -1274,7 +1278,7 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
     );
     until(
         tab,
-        "window.wrapCards?.length===5 && window.wrapCards.every(c=>c.pass)",
+        "window.wrapCards?.length===6 && window.wrapCards.every(c=>c.pass)",
         &format!("a card's text wraps and moves nothing sideways, {how}"),
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.wrapCards?.filter(c=>!c.pass),error:window.wrapCardsError})",

@@ -579,8 +579,8 @@ test("a request for permissions is said in words, and nothing it asks for goes u
   // The newer shape, every kind of place it has; a path both shapes name is said once.
   const entry = (access, path) => ({ access, path }), special = value => ({ type: "special", value });
   assert.deepEqual(words({ fileSystem: { read: ["/r"], write: null, entries: [entry("read", { type: "path", path: "/r" }), entry("write", { type: "glob_pattern", pattern: "/w/**/*.log" }), entry("deny", { type: "path", path: "/keys" }),
-    entry("write", special({ kind: "root" })), entry("read", special({ kind: "minimal" })), entry("write", special({ kind: "project_roots", subpath: "out" })), entry("write", special({ kind: "tmpdir" })), entry("write", special({ kind: "slash_tmp" })), entry("read", special({ kind: "unknown", path: "/odd", subpath: null }))] } }),
-    ["Read and write /w/**/*.log", "Read and write every folder on this computer", "Read and write the project's folders, out", "Read and write the temporary folder", "Read and write /tmp", "Read /r", "Read the system folders a command needs", "Read /odd", "Keep out of /keys"]);
+    entry("write", special({ kind: "root" })), entry("read", special({ kind: "minimal" })), entry("write", special({ kind: "project_roots", subpath: "out" })), entry("write", special({ kind: "tmpdir" })), entry("write", special({ kind: "slash_tmp" })), entry("read", special({ kind: "project_roots", subpath: null }))] } }),
+    ["Read and write /w/**/*.log", "Read and write every folder on this computer", "Read and write the project's folders, out", "Read and write the temporary folder", "Read and write /tmp", "Read /r", "Read the system folders a command needs", "Read the project's folders", "Keep out of /keys"]);
   // What there are no words for is shown as it was sent, first.
   assert.deepEqual(words({ network: { enabled: true, hosts: ["a.example"] }, camera: true, fileSystem: { globScanMaxDepth: 3, read: [7], entries: [entry("own", { type: "path", path: "/x" }), entry("read", { type: "drive", path: "Z" }), entry("read", special({ kind: "constructor" }))] } }),
     ['Also {"network":{"hosts":["a.example"]}}', 'Also {"camera":true}', 'Also {"fileSystem":{"globScanMaxDepth":3}}', 'Also {"fileSystem":{"read":[7]}}', 'Also {"fileSystem":{"entries":[{"access":"own","path":{"type":"path","path":"/x"}}]}}',
@@ -588,7 +588,7 @@ test("a request for permissions is said in words, and nothing it asks for goes u
   assert.deepEqual(words("all"), ['Also "all"']);
   for (const none of [undefined, null, {}, { network: null, fileSystem: null }, { fileSystem: { read: [], write: null } }]) assert.deepEqual(words(none), ["Nothing is named"]);
   const html = requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { reason: "The count reads the log.", permissions: { fileSystem: { write: ["/a<b>"] }, network: { enabled: true } } } }, 0);
-  assert.match(html, /<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Read and write<\/b> <bdi>\/a&lt;b&gt;<\/bdi><\/li><\/ul><p>The count reads the log\./);
+  assert.match(html, /<\/strong><ul class="ws-allows"><li><b>Network<\/b><\/li><li><b>Read and write<\/b> <bdi dir="ltr">\/a&lt;b&gt;<\/bdi><\/li><\/ul><p>The count reads the log\./);
   assert.match(html, /resolves this request\.<\/small><pre>\{\n  (&quot;|")fileSystem/, "the request as it was sent stands last");
   assert.equal(html.split("The count reads the log.").length, 2, "the reason is said once");
   assert.doesNotMatch(requestHtml({ id: 1, method: "item/commandExecution/requestApproval", params: { command: "ls" } }, 0), /ws-allows/);
@@ -600,8 +600,12 @@ test("a field, a type or a shape a request for permissions has no words for is s
   // Allow sends all of it back, so a field inside an entry, its path or its place is as good as one beside them.
   for (const entry of [{ access: "write", path: { ...path, followSymlinks: true } }, { access: "write", path, scope: "session" }, { access: "read", path: { type: "glob_pattern", pattern: "/w/*", depth: 0 } },
     special({ kind: "slash_tmp", path: "/Users" }), special({ kind: "project_roots", subpath: { up: 1 } }), special({ kind: "project_roots", root: "/x" }), special({ kind: "unknown", path: "/odd", subpath: "in" }), { ...special({ kind: "root" }), path: { type: "special", value: { kind: "root" }, except: ["/etc"] } },
-    special({ kind: ["root"] }), { access: ["write"], path }, { access: "write", path: { type: "path", path: "" } }, { access: "write", path: { type: "glob_pattern", pattern: "" } }, special({ kind: "unknown", path: "" }), { access: "write" }, null, "/w"])
+    special({ kind: ["root"] }), { access: ["write"], path }, { access: "write", path: { type: "path", path: "" } }, { access: "write", path: { type: "glob_pattern", pattern: "" } }, special({ kind: "unknown", path: "" }), special({ kind: "unknown", path: "/odd" }), { access: "write" }, null, "/w",
+    // A subpath that is in no folder of the project.
+    ...["/etc", "/", "//host/share", "\\\\host", "C:\\x", "c:x", "..", "../other", "docs/../../other", "docs/..", "a\\..\\b", "..\\b"].map(subpath => special({ kind: "project_roots", subpath }))])
     assert.deepEqual(words({ fileSystem: { entries: [entry] } }), [`Also ${JSON.stringify({ fileSystem: { entries: [entry] } })}`]);
+  const inside = { "": "", ".": ", .", out: ", out", "docs/数据": ", docs/数据", "..a": ", ..a", "a..b/c": ", a..b/c", "a/...": ", a/...", "~/other": ", ~/other", '"docs"': ', "\\"docs\\""', " x": ', " x"', "a  b": ', "a  b"' };
+  for (const [subpath, want] of Object.entries(inside)) assert.deepEqual(words({ fileSystem: { entries: [special({ kind: "project_roots", subpath })] } }), [`Read and write the project's folders${want}`]);
   // A field that is null says nothing, as Codex sends one it leaves out.
   assert.deepEqual(words({ fileSystem: { entries: [{ access: "write", path: { ...path, scope: null }, until: null }] } }), ["Read and write /w"]);
   for (const permissions of [{ network: { enabled: "yes" } }, { fileSystem: { read: "/r" } }, { fileSystem: { write: { all: true } } }, { network: true }, { fileSystem: ["/w"] }, { fileSystem: { read: [""] } }, { fileSystem: { write: [""] } }])
@@ -617,12 +621,19 @@ test("a path on a permissions card reads as itself, never as another path or as 
   const said = path => { const [[verb, what], ...more] = permissionWords({ fileSystem: { read: [path] } }); assert.equal(verb, "Read"); assert.equal(more.length, 0); return what; };
   for (const plain of ["/shared/ringing/2026", "/a b/c", "~/notes", "./out", "**/*.env", "C:\\Users\\hide", "\\\\host\\share", "/数据/海燕", "/été", "/a \"b\""]) assert.equal(said(plain), plain);
   const quoted = { "/a  b": '"/a  b"', "/a\nNetwork": '"/a\\nNetwork"', "/end ": '"/end "', " /w": '" /w"', "/x/\u202egpj.sh": '"/x/\\u202egpj.sh"', "/a\u00a0b": '"/a\\u00a0b"', "/a\u3000b": '"/a\\u3000b"', "/a\u200bb": '"/a\\u200bb"', "/a\u3164": '"/a\\u3164"',
+    "/a\u2800": '"/a\\u2800"', "/a\ufffc": '"/a\\ufffc"', "/a\u{13441}": '"/a\\ud80d\\udc41"', "/a\u{13442}": '"/a\\ud80d\\udc42"', "/a\u{16fe4}": '"/a\\ud81b\\udfe4"', "/a\u{1d159}": '"/a\\ud834\\udd59"', "/a\u{1da7f}": '"/a\\ud836\\ude7f"', "/a\u{1da80}": '"/a\\ud836\\ude80"',
     "/a\u{e0041}": '"/a\\udb40\\udc41"', "/a\u2028b": '"/a\\u2028b"', "/a\u007fb": '"/a\\u007fb"', "/a\ud800": '"/a\\ud800"', '"/end "': '"\\"/end \\""', "/w · Read /r": '"/w · Read /r"', "the temporary folder": '"the temporary folder"', src: '"src"' };
   for (const [path, want] of Object.entries(quoted)) { assert.equal(said(path), want); assert.equal(JSON.parse(want), path, "the quoted form is the path's own JSON"); }
   assert.equal(new Set(Object.keys(quoted).map(said)).size, Object.keys(quoted).length);
   // The same marks inside what is shown as it was sent.
   assert.deepEqual(permissionWords({ fileSystem: { entries: [{ access: "write", path: { type: "path", path: "/x/\u202egpj.sh" }, scope: "\u00a0" }] } }), [["Also", '{"fileSystem":{"entries":[{"access":"write","path":{"type":"path","path":"/x/\\u202egpj.sh"},"scope":"\\u00a0"}]}}']]);
   assert.deepEqual(permissionWords("\u202e"), [["Also", '"\\u202e"']]);
+  // Letters that go from right to left stand in a box of their own, their marks and a space between two in it; so do the
+  // digits of such a script: what stands beside them keeps its place. The page's own case draws them.
+  const drawn = path => requestHtml({ id: 1, method: "item/permissions/requestApproval", params: { permissions: { fileSystem: { read: [path] } } } }, 0).match(/<bdi dir="ltr">(.*)<\/bdi><\/li>/)[1];
+  const boxed = { "/a/\u05d0/1": "/a/<bdi>\u05d0</bdi>/1", "/a/1/\u05d0": "/a/1/<bdi>\u05d0</bdi>", "/srv/\u0635\u0648\u0631 \u0645\u0646/12": "/srv/<bdi>\u0635\u0648\u0631 \u0645\u0646</bdi>/12", "/\u05d1\u05bc\u0301b": "/<bdi>\u05d1\u05bc\u0301</bdi>b",
+    "/\u0661\u0662-\u0663": "/<bdi>\u0661\u0662</bdi>-<bdi>\u0663</bdi>", "/\u05d0\u0661": "/<bdi>\u05d0</bdi><bdi>\u0661</bdi>", "/\u{10d4a}\u{10d40}": "/<bdi>\u{10d4a}</bdi><bdi>\u{10d40}</bdi>", "/\u05d0 \u05bc": "/<bdi>\u05d0</bdi> \u05bc", "/ \u05bc\u05d0": "/ \u05bc<bdi>\u05d0</bdi>", "/\u{10a00}/\u{1e900}": "/<bdi>\u{10a00}</bdi>/<bdi>\u{1e900}</bdi>", "/\ufb1d\ufe8d": "/<bdi>\ufb1d\ufe8d</bdi>", "/a/\u6570 <1>": "/a/\u6570 &lt;1&gt;" };
+  for (const [path, want] of Object.entries(boxed)) assert.equal(drawn(path), want);
 });
 
 test("a card's box is marked while its text goes on past its foot, and written to only when that changes", () => {
