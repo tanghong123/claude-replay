@@ -209,7 +209,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>pre{grid-row:1;grid-column:1/-1;margin:0;line-height:16px;max-height:clamp(16px,calc(32dvh - 66px),80px)}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>.ws-request-actions{grid-row:2;grid-column:2}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>.ws-request-actions>button{padding:6px 10px;line-height:16px}
- :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>.ws-request-actions>[data-decision="decline"]{flex:none}
+ :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>.ws-request-actions>:not([data-decision="accept"]){flex:none}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>strong{grid-row:2;grid-column:1;align-self:center;line-height:16px}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>p{grid-row:3;grid-column:1/-1;margin:0}
  :where(#sessionView.pl-coarse.pl-max-h-500) :is(.ws-approval,.ws-permissions)>small{grid-row:5;grid-column:1/-1;margin:0}
@@ -223,7 +223,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
    so such a box never moves sideways: its bar took a line of the text where bars take room, as the arrow brought one.
    The arrow is as wide as the strip: Chrome adds the difference to what the box holds. */
 .ws-request :is(.ws-allows,pre){padding-inline-end:20px}
-.ws-request :is(.ws-allows,pre,p){overflow-wrap:anywhere}
+.ws-request :is(.ws-allows,pre,p,fieldset){overflow-wrap:anywhere}
 .ws-allows :is(bdi,code){white-space:pre-wrap}
 .ws-allows code{font-size:12px}
 .ws-request :is(.ws-allows,pre)[data-more]::after{content:"\25BE" / "More below";position:sticky;bottom:0;display:block;box-sizing:border-box;width:20px;height:16px;overflow:hidden;margin:-16px -20px 0 auto;font:700 18px/16px system-ui,sans-serif;text-align:center;color:var(--ink)}

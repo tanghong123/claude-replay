@@ -153,7 +153,7 @@ impl NativeServer {
                                 if disconnect.load(Ordering::SeqCst) { let _ = socket.close(None); break; }
                                 if approval.swap(false, Ordering::SeqCst) {
                                     approval_id += 1;
-                                    let request = json!({"id":10000 + approval_id,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-owned","turnId":"active-turn","itemId":"fixture-command","command":"cargo test -p parser","reason":"Check the synthetic parser change before continuing.","availableDecisions":["decline","accept"]}});
+                                    let request = json!({"id":10000 + approval_id,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-owned","turnId":"active-turn","itemId":"fixture-command","command":"cargo test -p parser","reason":"Check the synthetic parser change before continuing.","availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["cargo","test"]}},"cancel"]}});
                                     if socket.send(tungstenite::Message::Text(request.to_string().into())).is_err() { break; }
                                 }
                                 let message = match socket.read() {

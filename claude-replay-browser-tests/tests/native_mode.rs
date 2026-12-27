@@ -1102,7 +1102,7 @@ fn phone_approval_controls(
             wait(tab, &format!("innerWidth === {width} && !({half})"));
         }
     }
-    for (theme, decision) in [("light", "decline"), ("dark", "accept")] {
+    for (theme, decision) in [("light", "cancel"), ("dark", "accept")] {
         eval(tab, &format!("document.documentElement.dataset.theme={theme:?};document.getElementById('jumpToBottom').classList.add('show');true"));
         native.approval_requested.store(true, Ordering::SeqCst);
         wait(tab, "document.querySelector('#sharedRequests [data-testid=approval-card]')?.checkVisibility() === true");
@@ -1199,10 +1199,10 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
         &r#"window.heldCards = null; Promise.all([import('/codex-workspace/monitor-controls.js'),import('/codex-workspace/requests.js')]).then(async ([{MonitorControls},{markMore}]) => {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending, theme=document.documentElement.dataset.theme;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
-      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --every',{availableDecisions:['accept','cancel'],command:"count --every nest in the south garden's plots and compare each with the last ringing log"}],
         ['item/permissions/requestApproval','Codex requests permissions','Network · Read and write /shared/ringing/2026',{permissions:{fileSystem:{read:['/shared/ringing'],write:['/shared/ringing/2026']},network:{enabled:true}}}],
-        ['item/commandExecution/requestApproval','Approve command execution','Network · Read and write /shared/ringing/2026',{command:"count --every nest in the south garden's plots",additionalPermissions:{fileSystem:{write:['/shared/ringing/2026']},network:{enabled:true}}}],
-        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',command:"write_stdin --session-id 4 'yes\na line break\n'"}]];
+        ['item/commandExecution/requestApproval','Approve command execution','Network · Read and write /shared/ringing/2026',{availableDecisions:['accept','cancel'],command:"count --every nest in the south garden's plots",additionalPermissions:{fileSystem:{write:['/shared/ringing/2026']},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:"write_stdin --session-id 4 'yes\na line break\n'"}]];
       try {
         for (const shade of ['light','dark']) for (const [method,says,starts,asks] of kinds) for (const reason of ['','The count reads the ringing log.']) {
           document.documentElement.dataset.theme=shade;
@@ -1268,10 +1268,10 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
       const requests=document.getElementById('sharedRequests'), saved=requests.innerHTML, prior=document.body.dataset.sharedPending;
       const controller=Object.assign(Object.create(MonitorControls.prototype), {active:true,state:{pending:[],queue:[]},requests,queue:document.createElement('section'),requestDrafts:new Map(),canControl:()=>true}), cards=[];
       const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
-      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{command:twelve}],
+      const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{availableDecisions:['accept','cancel'],command:twelve}],
         ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
-        ['item/commandExecution/requestApproval','Approve command execution','Network',{command:twelve,additionalPermissions:{fileSystem:{write:folders},network:{enabled:true}}}],
-        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',command:`write_stdin --session-id 4 '${twelve}'`}]];
+        ['item/commandExecution/requestApproval','Approve command execution','Network',{availableDecisions:['accept','cancel'],command:twelve,additionalPermissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:`write_stdin --session-id 4 '${twelve}'`}]];
       try {
         for (const [method,says,starts,asks] of kinds) {
           controller.state.pending=[{id:9,requestToken:'upright'+says,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
@@ -1333,15 +1333,16 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
         ['two spaces',permissions,{permissions:{fileSystem:{write:['/shared/ringing  2026']}}}],
         ['a long command',command,{command:Array.from({length:14},(_,i)=>`count --plot ${i+1}`).join('\n')}],
         ['a command of one word',command,{command:unbroken+unbroken}],
-        ['letters from right to left',permissions,{permissions:{fileSystem:{write:turned}}}]];
+        ['letters from right to left',permissions,{permissions:{fileSystem:{write:turned}}}],
+        ['a question of one word','item/tool/requestUserInput',{questions:[{id:'q',header:unbroken,question:unbroken,options:[{label:unbroken,description:unbroken},{label:'North',description:'The north plot'}]}]}]];
       try {
         for (const [kind,method,asks] of kinds) {
           controller.state.pending=[{id:9,requestToken:'wrap'+kind,method,canRespond:true,params:{threadId:'synthetic',...asks}}];
           controller.paintPending();
-          const card=requests.querySelector('.ws-request'), boxes=[...card.querySelectorAll('.ws-allows,pre')], panel=requests.getBoundingClientRect(), first=boxes[0];
+          const card=requests.querySelector('.ws-request'), asked=card.matches('.ws-questions'), boxes=[...card.querySelectorAll(asked?'fieldset,legend,.ws-question-option':'.ws-allows,pre')], panel=requests.getBoundingClientRect(), first=boxes[0];
           const still=boxes.every(b=>{const s=getComputedStyle(b);return b.scrollWidth<=b.clientWidth && b.offsetHeight-b.clientHeight===parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth);});
-          const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===2 && decisions.every(r=>r.left>=panel.left && r.right<=panel.right);
-          const more=first.hasAttribute('data-more'), goes=first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
+          const wide=[requests.scrollWidth-requests.clientWidth,card.scrollWidth-card.clientWidth], decisions=[...card.querySelectorAll(asked?'[type=submit],input':'[data-decision]')].map(b=>b.getBoundingClientRect()), within=decisions.length===(asked?4:2) && decisions.every(r=>r.width>=12 && r.left>=panel.left && r.right<=panel.right);
+          const more=first.hasAttribute('data-more'), goes=!asked && first.scrollHeight-first.clientHeight>1, said=first.innerText.includes('"/shared/ringing  2026"');
           cards.push({kind,still,wide,within,more,goes,boxes:boxes.map(b=>[b.scrollWidth,b.clientWidth,b.offsetHeight,b.clientHeight]),pass:still && wide.every(w=>w<=0) && within && more===goes && (kind!=='many folders' || more) && said===(kind==='two spaces') && (kind!=='letters from right to left' || [...card.querySelectorAll('.ws-allows li>bdi')].filter(ordered).length===turned.length)});
         }
         window.wrapCards=cards;
@@ -1350,7 +1351,7 @@ fn cards_wrap(tab: &headless_chrome::Tab, how: &str) {
     );
     until(
         tab,
-        "window.wrapCards?.length===6 && window.wrapCards.every(c=>c.pass)",
+        "window.wrapCards?.length===7 && window.wrapCards.every(c=>c.pass)",
         &format!("a card's text wraps and moves nothing sideways, {how}"),
         Duration::from_secs(10),
         "JSON.stringify({wrong:window.wrapCards?.filter(c=>!c.pass),error:window.wrapCardsError})",

@@ -188,6 +188,8 @@ has a heading no longer than a command's, or it takes four lines at 693x320 with
 card that comes first starts at its top: it kept the scroll of the one answered before it. A card is drawn again when the
 session's folder changes.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
+Codex offers a command `accept` and `cancel`, never `decline` (0.180.0): `cancel` ends the turn too, so its button reads
+"Deny and stop" (#s1314). Until then such a card had no way to say no, and the test server's own list hid it.
 Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
 120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a
 request for the network and a folder shows both: under about 620px of page (an iPhone SE) the decisions' lower edge is cut,
