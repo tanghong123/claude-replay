@@ -29,8 +29,10 @@ as stopped. It prints each
 binary's result and the failing cases' names, and an interrupt ends every process still below it: each is
 held (SIGSTOP) before its children are looked for, so none starts another while the script makes its list, a
 leg the next binary (#s1329) or a cargo the one it was asked for (#s1333). It looks again until they are gone,
-for about two seconds, as one that missed its signal may have started another. One whose parent had ended
-before is below it no more, and on no list.
+for about two seconds, as one that missed its signal may have started another. Each is known by its start
+time too, and is told to end only while held and still the same one: a Mac gives an ended process's number
+to another program within a second or two at times, and a list of bare numbers held that one's children.
+One whose parent had ended before is below it no more, and on no list.
 `scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
 them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
 --all` runs, holds that list to the cases that name a `target_os`, both ways); they run once a

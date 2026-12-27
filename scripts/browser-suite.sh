@@ -141,20 +141,54 @@ cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targe
 # Else a leg whose binary ended meanwhile starts the next one (#s1329), and a cargo that was still
 # starting its binary leaves it running (#s1333). It is whole once a look finds nobody new. Only a
 # SIGKILL to the script itself in that moment leaves them held; remote-run's own reaches them too.
-below=()
+#
+# A process is on it as PID@START: once one has ended, its number goes to somebody else's process, on a
+# Mac within a second or two at times, and that one and its children are no business of a stop's. So
+# each look first tells who is gone and whose number was taken, and only who is held AND was still the
+# same at the next look is told to end.
+told=" "
+held=" "
+look() {
+  LC_ALL=C ps -Ao pid=,ppid=,stat=,lstart= | LC_ALL=C awk -v self="$$" -v list="$told$held" '
+    # One that has ended and only waits to be collected needs nothing more.
+    $3 !~ /^Z/ { up[$1] = $2; is[$1] = $1 "@" $4 $5 $6 $7 $8 }
+    END {
+      # A look that failed says nothing, as nobody is gone by it.
+      if (!(self in is)) exit
+      ours[self] = 1
+      n = split(list, on, " ")
+      for (i = 1; i <= n; i++) {
+        pid = on[i]
+        sub(/@.*/, "", pid)
+        same = (pid in is) && is[pid] == on[i]
+        if (same) ours[pid] = 1
+        else if (pid in is) print "taken=" on[i]
+        else print "gone=" on[i]
+      }
+      for (pid in up) if (!(pid in ours) && (up[pid] in ours)) print "new=" is[pid]
+    }'
+}
+tell() {
+  local who
+  for who in $2; do kill "-$1" "${who%@*}" 2>/dev/null; done
+}
 hold_below() {
-  local seen=" $$ ${below[*]-} " found pid new
+  local line new who
   while :; do
-    found=$(ps -Ao pid=,ppid= | awk -v seen="$seen" '
-      BEGIN { n = split(seen, s, " "); for (i = 1; i <= n; i++) is[s[i]] = 1 }
-      ($2 in is) && !($1 in is) { print $1 }')
     new=false
-    for pid in $found; do
-      # The look's own processes are among them, and gone by now.
-      kill -STOP "$pid" 2>/dev/null || continue
-      seen+="$pid "
-      below+=("$pid")
-      new=true
+    for line in $(look); do
+      who=${line#*=}
+      if [ "${line%%=*}" = new ]; then
+        # The look's own processes are among them, and gone by now.
+        kill -STOP "${who%@*}" 2>/dev/null || continue
+        held+="$who "
+        new=true
+        continue
+      fi
+      # Taken after the look that found it and before it was held: a stranger is held, and goes on.
+      case "$line $held" in taken=*" $who "*) tell CONT "$who" ;; esac
+      told=${told/" $who "/ }
+      held=${held/" $who "/ }
     done
     "$new" || break
   done
@@ -169,25 +203,29 @@ keep_failed() {
   done
 }
 stop() {
-  local i told=0
+  local i
   trap '' INT TERM HUP
   # A shell with a trap drops the signal that reaches a child it has only just forked, and that child
   # goes on to be the cargo it was forked for. So this looks again, for about two seconds, while
   # anyone on the list is there.
   for ((i = 0; i < 20; i++)); do
+    # Who is there still is told once more, but not before a second: a second signal cuts short a Chrome
+    # that is closing. And again at the end, for one that had not run since the first. Held first, as
+    # the new are.
+    case $i in 10 | 19)
+      tell STOP "$told"
+      held+=${told# }
+      told=" "
+      ;;
+    esac
     hold_below
-    if [ "${#below[@]}" -gt "$told" ]; then
-      # Sent to all who are new before the first goes on: each then ends, and a leg (its trap)
-      # starts nothing more.
-      kill -TERM "${below[@]:told}" 2>/dev/null
-      kill -CONT "${below[@]:told}" 2>/dev/null
-      told=${#below[@]}
-    fi
-    [ "$told" -gt 0 ] || break
-    # Once more to who is there still, but not before a second: a second one cuts short a Chrome that
-    # is closing.
-    [ "$i" -ne 10 ] || kill -TERM "${below[@]}" 2>/dev/null
-    kill -0 "${below[@]}" 2>/dev/null || break
+    # Sent to all of them before the first goes on: each then ends, and a leg (its trap) starts
+    # nothing more.
+    tell TERM "$held"
+    tell CONT "$held"
+    told+=${held# }
+    held=" "
+    [ "$told" != " " ] || break
     sleep 0.1
   done
   wait

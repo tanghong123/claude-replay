@@ -303,7 +303,9 @@ fn shares_take_a_count_from_one_and_no_binary_filter_or_jobs() {
 /// and where the leg's `tee` was ended first, that would end the cargo before its trap ran. `ps` and
 /// `pgrep`, what the script lists its processes with now and before, answer their call number
 /// `$SLOW_CALL` late: they look, open `$SLOW_OPENS`, give what that lets go on a moment, and then say
-/// what they saw.
+/// what they saw. `$RIG/taken` names a `Stranger` and the run: `ps` says the stranger is the run's child,
+/// of another start, at its first call or until the stranger was told to end (`$TAKEN`), as a process of
+/// the run's would be whose number the stranger was given then.
 fn stop_rig(name: &str) -> PathBuf {
     let dir = rig(name);
     std::fs::copy(
@@ -360,7 +362,16 @@ done
 saw=$(REAL "$@")
 status=$?
 echo call >> "$RIG/calls"
-if [ "$(wc -l < "$RIG/calls")" -eq "$SLOW_CALL" ]; then
+calls=$(wc -l < "$RIG/calls")
+if [ -e "$RIG/taken" ]; then
+  not_yet=false
+  case $TAKEN in first) [ "$calls" -gt 1 ] || not_yet=true ;; told) [ -e "$RIG/outer" ] || not_yet=true ;; esac
+  read -r stranger run < "$RIG/taken"
+  if "$not_yet"; then
+    saw=$(echo "$saw" | awk -v s="$stranger" -v r="$run" '$1 == s { $2 = r; if (NF > 2) $NF = 1999 } { print }')
+  fi
+fi
+if [ "$calls" -eq "$SLOW_CALL" ]; then
   : > "$RIG/$SLOW_OPENS"
   sleep 1.5
 fi
@@ -369,7 +380,73 @@ exit "$status"
 "#;
         stand_in(&dir, tool, &slow.replace("REAL", real.to_str().unwrap()));
     }
+    // It writes down who told it to end and who let it go on. Its child begins with it, or once it was told.
+    stand_in(
+        &dir,
+        "stranger",
+        r#"#!/bin/bash
+child() { [ "$1" != "outer $TAKEN" ] || "$0" inner & }
+trap 'echo TERM >> "$RIG/$1"; child "$1 told"' TERM
+trap 'echo CONT >> "$RIG/$1"' CONT
+child "$1 first"
+echo "$$" > "$RIG/$1-pid"
+for ((i = 0; i < 300; i++)); do sleep 0.1; done
+"#,
+    );
     dir
+}
+
+/// A process that is none of the run's, in a group of its own, with a child: `outer` and `inner`.
+struct Stranger(std::process::Child);
+
+impl Stranger {
+    fn beside(dir: &Path, run: i32, taken: &str) -> Self {
+        let it = Command::new(dir.join("bin/stranger"))
+            .arg("outer")
+            .env("RIG", dir)
+            .env("TAKEN", taken)
+            .process_group(0)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(Self)
+            .unwrap();
+        let started = std::time::Instant::now();
+        for of in ["outer", "inner"] {
+            while (of == "outer" || taken == "first") && Self::pid(dir, of).is_none() {
+                assert!(started.elapsed().as_secs() < 30, "{of} never began");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        std::fs::write(dir.join("taken.new"), format!("{} {run}\n", it.0.id())).unwrap();
+        std::fs::rename(dir.join("taken.new"), dir.join("taken")).unwrap();
+        it
+    }
+
+    fn pid(dir: &Path, of: &str) -> Option<i32> {
+        let pid = std::fs::read_to_string(dir.join(format!("{of}-pid"))).ok()?;
+        pid.trim().parse().ok()
+    }
+
+    /// What reached `of`, and whether it runs: not ended, not held.
+    fn reached(dir: &Path, of: &str) -> (String, bool) {
+        let said = std::fs::read_to_string(dir.join(of)).unwrap_or_default();
+        let pid = Self::pid(dir, of).unwrap_or_else(|| panic!("{of} never began"));
+        let ps = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&ps.stdout).trim().to_owned();
+        let runs = !state.is_empty() && !state.starts_with(['T', 'Z']);
+        (said.split_whitespace().collect::<Vec<_>>().join(" "), runs)
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        Stopped::signal(libc::SIGKILL, -i32::try_from(self.0.id()).unwrap());
+        let _ = self.0.wait();
+    }
 }
 
 /// A run of `stop_rig`'s in a process group of its own, `-<its pid>`, which ends whole however the test
@@ -420,12 +497,27 @@ impl Drop for Stopped {
 struct Stop {
     left: Vec<String>,
     late: bool,
+    /// Of a `Stranger` and its child, what reached them and whether they run.
+    strangers: Vec<(String, bool)>,
 }
 
 /// Stops a run of `args` once each file of `begun` is there, the list's call number `slow_call` made
 /// late (0: none).
 fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &str) -> Stop {
-    let name = format!("stop-{opens}-{deaf}-{}-{slow_call}", args.len());
+    a_stop_beside(args, begun, opens, slow_call, deaf, "")
+}
+
+/// `a_stop` with a `Stranger` who is given the number of one of the run's processes (`taken`: after the
+/// `first` look, or once it was `told` to end; empty: no stranger).
+fn a_stop_beside(
+    args: &[&str],
+    begun: &[&str],
+    opens: &str,
+    slow_call: usize,
+    deaf: &str,
+    taken: &str,
+) -> Stop {
+    let name = format!("stop-{opens}-{deaf}{taken}-{}-{slow_call}", args.len());
     let dir = stop_rig(&name);
     if opens != "may-start" {
         std::fs::write(dir.join("may-start"), "").unwrap();
@@ -440,6 +532,7 @@ fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &s
             ("SLOW_CALL", &slow_call.to_string()),
             ("SLOW_OPENS", opens),
             ("DEAF", deaf),
+            ("TAKEN", taken),
         ],
     )
     .process_group(0)
@@ -461,6 +554,7 @@ fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &s
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let stranger = (!taken.is_empty()).then(|| Stranger::beside(&it.dir, it.pid(), taken));
     assert!(Stopped::signal(libc::SIGTERM, it.pid()));
     let told = std::time::Instant::now();
     let status = loop {
@@ -479,7 +573,13 @@ fn a_stop(args: &[&str], begun: &[&str], opens: &str, slow_call: usize, deaf: &s
     while !it.alive().is_empty() && ended.elapsed().as_secs() < 3 {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    let strangers = stranger.iter().flat_map(|_| {
+        // Its trap runs once its `sleep 0.1` has ended.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        ["outer", "inner"].map(|of| Stranger::reached(&it.dir, of))
+    });
     Stop {
+        strangers: strangers.collect(),
         left: it.alive(),
         late: it.dir.join(opens).exists(),
     }
@@ -565,6 +665,21 @@ fn a_stopped_run_ends_who_missed_the_first_signal() {
             );
             assert_eq!(stop.late, deaf == "starts", "{args:?}, {deaf}");
         }
+    }
+}
+
+/// #s1333: a Mac hands out some 2,500 process numbers a second and begins again at 100,000, so one that
+/// ended during a stop is another program's soon after, and its children are not the run's. Taken before
+/// it was held, the stranger is held for a look and goes on; taken once told, nothing more reaches it.
+#[test]
+fn a_stopped_run_lets_go_whoever_was_given_the_number_of_one_that_ended() {
+    let begun = ["cargo-alpha-a_case", "cargo-alpha-b_case"];
+    // A cargo that stays keeps the stop looking until it has told everyone again.
+    for (taken, outer) in [("first", "CONT"), ("told", "TERM CONT")] {
+        let stop = a_stop_beside(&["--shares", "2"], &begun, "may-start", 0, "stays", taken);
+        let want = [(outer.to_owned(), true), (String::new(), true)];
+        assert_eq!(stop.strangers, want, "{taken}: a stranger and its child");
+        assert!(stop.left.is_empty(), "{taken}: left {:?}", stop.left);
     }
 }
 
