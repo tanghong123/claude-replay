@@ -46,10 +46,12 @@ session at work still said Exited abnormally once a newer one had ended its turn
 that folder says "Last updated …" in place of Exited abnormally, and a question left open says it waits, for as
 long as the second process runs. Such a row has no `pid` and no compose box. Before, it read as run by nothing. A
 session last written before every process left over started still does. One whose turn ended with a question or a
-failure keeps that word for an hour after it was quit, where alone in the folder it says it has exited. This holds
-for any agent, but a Claude Code or a Codex process says which session it runs, so today it is Qoder's CLI that it
-is for. One exception: when the `ps` that verifies Claude Code's records gives no answer (`claude_registry::scan`),
-none of its processes says so until the next look that works, ten seconds on. How often a
+failure keeps that word until an hour after its last record, though it was quit, where alone in the folder it says
+it has exited. This holds for any agent, but a Claude Code or a Codex process says which session it runs, so today
+it is Qoder's CLI that it is for. One exception: when the `ps` that verifies Claude Code's records gives no answer
+(`claude_registry::scan`), only one whose arguments name a session says so until the next look that works, ten
+seconds on at the soonest. A Claude Code session the person stopped is then read as unfinished (`session-list.md`,
+the same part). How often a
 `qodercli` runs plain beside another isn't measured: none of our machines runs one (2026-12-26).
 **A conversation MOVED to a new session keeps its pane** (#s294): Claude Code 2.1.312 moves an idle
 interactive session into a daemon background job under a new id with nothing typed, and ends the old
