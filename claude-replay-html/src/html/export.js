@@ -2418,6 +2418,7 @@
       showNew(added);
     }
     spy();
+    landOnLink();
   }
   var newCount = 0;
   var badge = $("newbadge");
@@ -2529,6 +2530,22 @@
     vw.jumpTo({ index: ti, top: dy }, { intent: true });
     updateView();
     return true;
+  }
+
+  // The link the page was opened at, until it is landed on: its block id, and when the page first
+  // looked for it. A link was followed once, 150ms after the page ran, and lost when its record came
+  // later: a long session over a slow link, or a busy machine, left the reader at the top (#s1305).
+  // Now each apply looks again, as the app shell's `landOnHash` does, until the record is here or
+  // the reader has moved.
+  var pendingLink = null;
+  function landOnLink() {
+    if (!pendingLink) return;
+    var id = pendingLink.id, moved = vw.lastUserInput > pendingLink.at;
+    if (!moved && idIndex[id] == null) return;
+    pendingLink = null;
+    if (moved) return;
+    goToId(id, "drop");
+    paintBadge();
   }
 
   // Consumed by the first apply, which is the earliest moment there is anything to land on.
@@ -2676,7 +2693,7 @@
       // Static bundle (served by any file server): fetch the whole stream file once.
       fetch(sess + ".jsonl", { cache: "no-store" })
         .then(function (r) { if (!r.ok) throw 0; return r.text(); })
-        .then(function (t) { consume(t); spy(); })
+        .then(function (t) { consume(t); spy(); landOnLink(); })
         .catch(function () {
           stream.appendChild(el("div", "ablock blk", "No stream for “" + sess + "”."));
         });
@@ -4508,7 +4525,8 @@
     // no scroll follows to trigger the handler above. It never takes the follow pin, the true end
     // included (#s1075, as the app shell's `landOnHash`): a link to a record the session ends right
     // after acquired it there, and the next turn of a live session carried the record off the top.
-    setTimeout(function () { goToId(hid, "drop"); paintBadge(); }, 150);
+    // A record that isn't here yet is landed on when it comes (`landOnLink`).
+    setTimeout(function () { pendingLink = { id: hid, at: performance.now() }; landOnLink(); }, 150);
   } else {
     // A live page OWNS its landing position (the tail) — stop the browser's async
     // scroll restoration from yanking the view to a stale offset seconds later (#89).
