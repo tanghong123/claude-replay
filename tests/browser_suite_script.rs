@@ -1,12 +1,40 @@
 //! #s1046: `scripts/browser-suite.sh` fails a run whose filters match no case in any binary, and
-//! otherwise passes and fails as before. The script runs as written from a scratch copy, with a
-//! stand-in `cargo` first on PATH that builds nothing and prints, for each test binary, the result
-//! line this test asks for: no browser, no build.
+//! otherwise passes and fails as before. #s1320: a run in shares runs every share once, names each
+//! failing case and fails when the shares were not handed the whole suite between them. The script
+//! runs as written from a scratch copy, with a stand-in `cargo` first on PATH that builds nothing
+//! and prints, for each test binary, the result line this test asks for, and a stand-in
+//! `scripts/browser-leg.sh`: no browser, no build.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A scratch checkout holding only the script, and a `bin/` with the stand-in `cargo`.
+/// The stand-in leg. Every call's arguments go to `$LEGS`. It says it was handed `$FAKE_HANDED`
+/// (default 2) of `$FAKE_TOTAL` cases (default twice the count) and passes; the leg whose index is
+/// `$FAKE_FAILS` fails a case, `c<index>` of `alpha`, leaving its root in the scratch folder as a
+/// failed case does; the one in `$FAKE_SILENT` says nothing and exits 0.
+const LEG: &str = r#"#!/bin/bash
+echo "$*" >> "$LEGS"
+scratch=""
+if [ "$1" = --scratch ]; then scratch=$2; shift 2; fi
+i=$1; n=$2
+[ "${FAKE_SILENT:-}" = "$i" ] && exit 0
+handed=${FAKE_HANDED:-2}
+echo "browser-leg: leg $i of $n (from 0) runs $handed of ${FAKE_TOTAL:-$((2 * n))} cases"
+echo "browser-leg: alpha is handed $handed"
+if [ "${FAKE_FAILS:-}" = "$i" ]; then
+  [ -z "$scratch" ] || mkdir "$scratch/cr-browser-follow-1-c$i"
+  printf 'failures:\n\n---- c%s stdout ----\nit broke\n\nfailures:\n    c%s\n\n' "$i" "$i"
+  echo "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"
+  echo "browser-leg: failed: alpha c$i" >&2
+  echo "browser-leg: leg $i of $n failed in: alpha" >&2
+  exit 1
+fi
+echo "test result: ok. $handed passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+echo "browser-leg: leg $i of $n passed"
+"#;
+
+/// A scratch checkout holding only the script and the stand-in leg, and a `bin/` with the
+/// stand-in `cargo`.
 fn rig(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("browser-suite-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -44,6 +72,8 @@ exit "${!exit_var:-0}"
         .status()
         .unwrap();
     assert!(st.success());
+    // The suite runs the leg with `bash`, so it needs no mode, and no copy by a child.
+    std::fs::write(dir.join("repo/scripts/browser-leg.sh"), LEG).unwrap();
     dir
 }
 
@@ -57,6 +87,7 @@ fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     cmd.arg(dir.join("repo/scripts/browser-suite.sh"))
         .args(args)
         .env("PATH", path)
+        .env("LEGS", dir.join("legs"))
         .env_remove("MDREV_CHROME");
     for (k, v) in env {
         cmd.env(k, v);
@@ -125,5 +156,162 @@ fn a_failing_case_still_fails_the_run_and_is_not_called_unmatched() {
     let t = text(&o);
     assert_eq!(o.status.code(), Some(1), "{t}");
     assert!(!t.contains("no case matched"), "{t}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The legs the stand-in was started as, one `[--scratch <dir>] <index> <count>` a line, sorted.
+fn legs(dir: &Path) -> Vec<String> {
+    let legs = std::fs::read_to_string(dir.join("legs")).unwrap_or_default();
+    let mut legs: Vec<String> = legs.lines().map(str::to_owned).collect();
+    legs.sort();
+    legs
+}
+
+/// What a leg's arguments end with: its index and the count, after the scratch folder on Linux.
+fn index_and_count(leg: &str) -> &str {
+    match leg.strip_prefix("--scratch ") {
+        Some(rest) => {
+            let (scratch, rest) = rest
+                .split_once(' ')
+                .expect("--scratch <dir> <index> <count>");
+            assert!(scratch.starts_with("/tmp/crbs-"), "{leg}");
+            rest
+        }
+        None => leg,
+    }
+}
+
+#[test]
+fn a_run_in_shares_starts_every_share_once_and_passes_when_they_all_pass() {
+    let dir = rig("shares");
+    let o = run(&dir, &["--shares", "3"], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    let all = legs(&dir);
+    let mut started: Vec<&str> = all.iter().map(|l| index_and_count(l)).collect();
+    started.sort();
+    assert_eq!(started, ["0 3", "1 3", "2 3"], "{t}");
+    for i in 0..3 {
+        assert!(
+            t.contains(&format!("share {i:>3} of 3  exit 0 in ")),
+            "share {i}: {t}"
+        );
+    }
+    assert_eq!(t.matches("  2 of 6 cases\n").count(), 3, "{t}");
+    assert!(!t.contains("failed"), "{t}");
+    if cfg!(target_os = "linux") {
+        let scratch = legs(&dir)[0].split(' ').nth(1).unwrap().to_owned();
+        assert!(
+            !Path::new(&scratch).exists(),
+            "the run's scratch {scratch} is left"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failing_case_in_a_share_is_named_and_fails_the_run() {
+    let dir = rig("share-failed");
+    let o = run(&dir, &["--shares", "3"], &[("FAKE_FAILS", "1")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("share   1 of 3  exit 1 in "), "{t}");
+    assert!(t.contains("  failed:\n    alpha c1\n"), "{t}");
+    assert!(
+        t.contains("  browser-leg said:\n    browser-leg: leg 1 of 3 failed in: alpha\n"),
+        "{t}"
+    );
+    assert!(
+        t.contains("    it broke\n"),
+        "the failed case's output: {t}"
+    );
+    assert_eq!(
+        t.matches("    alpha c").count(),
+        1,
+        "only share 1 failed: {t}"
+    );
+    // On Linux the failed case's root is kept, as a binary's is.
+    if cfg!(target_os = "linux") {
+        let kept = dir.join("repo/target/browser-suite/kept/cr-browser-follow-1-c1");
+        assert!(kept.is_dir(), "{t}");
+        assert!(t.contains("the failed cases' scratch is in"), "{t}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shares_that_were_not_handed_every_case_between_them_fail_the_run() {
+    let dir = rig("share-short");
+    // Every share passes, but three shares of 2 are not a suite of 7.
+    let o = run(&dir, &["--shares", "3"], &[("FAKE_TOTAL", "7")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains("the shares were handed 6 cases between them, and the suite has 7"),
+        "{t}"
+    );
+
+    // A share that never said what it was handed fails the run though it exited 0.
+    let o = run(&dir, &["--shares", "3"], &[("FAKE_SILENT", "2")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("share   2 of 3  exit 0 in "), "{t}");
+    assert!(t.contains("no count of its cases"), "{t}");
+    assert!(
+        t.contains("the shares were handed 4 cases between them, and the suite has 6"),
+        "{t}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shares_take_a_count_from_one_and_no_binary_filter_or_jobs() {
+    let dir = rig("share-args");
+    for args in [
+        &["--shares", "3", "alpha"][..],
+        &["--shares", "3", "--", "some_case"],
+        &["--jobs", "2", "--shares", "3"],
+        &["--shares", "3", "--jobs", "2"],
+        &["--shares", "0"],
+        &["--shares", "03"],
+        &["--shares", "x"],
+        &["--shares", "12345"],
+        &["--shares"],
+    ] {
+        let o = run(&dir, args, &[]);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o));
+        assert!(text(&o).contains("--shares"), "{args:?}: {}", text(&o));
+    }
+    assert!(legs(&dir).is_empty(), "a refused run started a leg");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On Linux, where the landing runs it, the whole suite runs in 16 shares unless the run names a
+/// binary, a filter or `--jobs`; those run binary by binary, as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_a_run_that_names_nothing_runs_in_sixteen_shares() {
+    let dir = rig("share-default");
+    let o = run(&dir, &[], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    let mut started: Vec<String> = legs(&dir)
+        .iter()
+        .map(|l| index_and_count(l).to_owned())
+        .collect();
+    started.sort_by_key(|l| l.split(' ').next().unwrap().parse::<u32>().unwrap());
+    let want: Vec<String> = (0..16).map(|i| format!("{i} 16")).collect();
+    assert_eq!(started, want, "{t}");
+
+    std::fs::remove_file(dir.join("legs")).unwrap();
+    // A run that names no binary runs every file's.
+    let tests = dir.join("repo/claude-replay-browser-tests/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(tests.join("alpha.rs"), "").unwrap();
+    for args in [&["alpha"][..], &["--", "some_case"], &["--jobs", "2"]] {
+        let o = run(&dir, args, &[("FAKE_alpha", RAN_TWO)]);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o));
+        assert!(legs(&dir).is_empty(), "{args:?} started a leg");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

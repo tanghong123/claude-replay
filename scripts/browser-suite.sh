@@ -1,26 +1,39 @@
 #!/bin/bash
-# The whole browser suite, its test binaries side by side (#s833).
+# The whole browser suite, in even shares (#s1320) or its test binaries side by side (#s833).
 #
-# Each case takes its binary's one lock (`harness::serial`), so a binary runs its cases one at a
-# time and the suite's wall time is its binaries' sum when they run in turn. On a box with cores
-# to spare (the owner's Linux build box) they run at once, each with its own Chrome and ports, and
-# the suite takes as long as its longest binary. Every binary runs whatever the others do; the
-# script prints each one's result, names the failing cases, and exits 1 when any failed.
+# Each case takes its binary's one lock (`harness::serial`), so a process runs a binary's cases one
+# at a time. Binary by binary, every one at once, each with its own Chrome and ports, the suite
+# takes as long as its longest binary, and two binaries are most of the suite: on 2026-12-26
+# scenarios took 6,498 s and browser_follow 5,439 s, and every other one ended within 500 s. In
+# shares, it takes as long as its longest share: share I of N is what CI's leg I of N runs
+# (scripts/browser-leg.sh, #s1171), every N-th case of the whole suite listed in one order, so the
+# shares stay even and every case runs in exactly one. All N run at once, so a binary's cases run N
+# processes at a time. On the owner's build box 16 shares ran all 1,041 cases in 20 min 29 s, each
+# share 924 to 1,229 s, a browser apiece: about the 15 that binary by binary starts with, but for
+# the whole run. Either way every share or binary runs whatever the others do; the script prints
+# each one's result, names the failing cases, and exits 1 when any failed.
 #
-# Usage: scripts/browser-suite.sh [--jobs N] [binary…] [-- filter…]
-#   binary  a file of claude-replay-browser-tests/tests, without .rs (default: every one)
-#   --jobs  how many run at once (default: all of them)
-#   filter  what follows `--` goes to each binary as cargo test's filters (a case's name); a
-#           binary with no case that matches runs nothing and passes, but a run whose filters
-#           match no case in any binary fails: a misspelt or renamed case would pass unseen, and
-#           taskq runs an adopted check without showing its output (#s1046)
+# Usage: scripts/browser-suite.sh [--shares N | --jobs N] [binary…] [-- filter…]
+#   --shares  run the whole suite in N even shares, all at once (no binary, filter or --jobs with
+#             it). A share fails when it ran another number of cases than it was handed, and the
+#             run fails when the shares were not handed every case between them. On Linux a run
+#             that names no binary, filter or --jobs runs in 16 shares
+#   binary    a file of claude-replay-browser-tests/tests, without .rs (default: every one); a run
+#             that names one runs a process per binary
+#   --jobs    how many binaries run at once (default: all of them)
+#   filter    what follows `--` goes to each binary as cargo test's filters (a case's name); a
+#             binary with no case that matches runs nothing and passes, but a run whose filters
+#             match no case in any binary fails: a misspelt or renamed case would pass unseen, and
+#             taskq runs an adopted check without showing its output (#s1046)
 # Chrome is the one the harness picks (`harness::browser_path`). On Linux, where nothing names one,
 # the script names $MDREV_CHROME, where the owner's build box keeps its Chrome for Testing.
-# Logs: target/browser-suite/<binary>.log, and the scratch of a failed case, where the run moved
-# it (below), target/browser-suite/kept/. An interrupt ends every binary's processes.
+# Logs: target/browser-suite/share-<I>.log or <binary>.log, and the scratch of a failed case, where
+# the run moved it (below), target/browser-suite/kept/. An interrupt ends every process below it.
 set -uo pipefail
 
 jobs=0
+jobs_named=false
+shares=0
 bins=()
 filters=()
 while [ "$#" -gt 0 ]; do
@@ -30,6 +43,16 @@ while [ "$#" -gt 0 ]; do
         '' | *[!0-9]*) echo "browser-suite: --jobs takes a number" >&2; exit 2 ;;
       esac
       jobs=$2
+      jobs_named=true
+      shift 2
+      ;;
+    --shares)
+      # From 1, no leading zero (bash would read 08 as octal), within browser-leg.sh's four digits.
+      if ! [[ "${2:-}" =~ ^[1-9][0-9]{0,3}$ ]]; then
+        echo "browser-suite: --shares takes a number from 1" >&2
+        exit 2
+      fi
+      shares=$2
       shift 2
       ;;
     --) shift; filters=("$@"); break ;;
@@ -38,6 +61,14 @@ while [ "$#" -gt 0 ]; do
     *) bins+=("$1"); shift ;;
   esac
 done
+if [ "$shares" -gt 0 ] && { [ "${#bins[@]}" -gt 0 ] || [ "${#filters[@]}" -gt 0 ] || "$jobs_named"; }; then
+  echo "browser-suite: --shares runs the whole suite: name no binary, filter or --jobs with it" >&2
+  exit 2
+fi
+if [ "$shares" -eq 0 ] && [ "$(uname -s)" = Linux ] && [ "${#bins[@]}" -eq 0 ] \
+  && [ "${#filters[@]}" -eq 0 ] && ! "$jobs_named"; then
+  shares=16
+fi
 
 cd "$(dirname "$0")/.." || exit 2
 
@@ -72,22 +103,30 @@ if [ "$(uname -s)" = Linux ]; then
   scratch=(--config "env.TMPDIR.value=\"$run_tmp\"" --config env.TMPDIR.force=true
     --config env.TMPDIR.relative=false)
 fi
-if [ "${#bins[@]}" -eq 0 ]; then
-  for f in claude-replay-browser-tests/tests/*.rs; do
-    bins+=("$(basename "$f" .rs)")
-  done
-fi
-[ "$jobs" -gt 0 ] || jobs=${#bins[@]}
 logs=target/browser-suite
 mkdir -p "$logs"
-# A run reads only what it wrote: a binary whose status is missing failed.
+# A run reads only what it wrote: a share or binary whose status is missing failed.
 rm -rf "$logs/kept"
-for b in "${bins[@]}"; do rm -f "$logs/$b.status" "$logs/$b.log"; done
+if [ "$shares" -gt 0 ]; then
+  for ((i = 0; i < shares; i++)); do rm -f "$logs/share-$i.status" "$logs/share-$i.log"; done
+  # What every share builds (browser-leg.sh): the library and every file, so they find it built.
+  targets=(--lib --tests)
+  what="the whole suite's test binaries"
+else
+  if [ "${#bins[@]}" -eq 0 ]; then
+    for f in claude-replay-browser-tests/tests/*.rs; do
+      bins+=("$(basename "$f" .rs)")
+    done
+  fi
+  [ "$jobs" -gt 0 ] || jobs=${#bins[@]}
+  for b in "${bins[@]}"; do rm -f "$logs/$b.status" "$logs/$b.log"; done
+  targets=()
+  for b in "${bins[@]}"; do targets+=(--test "$b"); done
+  what="${#bins[@]} test binaries"
+fi
 
-echo "browser-suite: building the monitor and ${#bins[@]} test binaries at $(date -u +%H:%M:%SZ)"
+echo "browser-suite: building the monitor and $what at $(date -u +%H:%M:%SZ)"
 cargo build --release -p claude-monitor --features claude-monitor/codex-native || exit 1
-targets=()
-for b in "${bins[@]}"; do targets+=(--test "$b"); done
 # `${a[@]+"${a[@]}"}`: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targets[@]}" --no-run || exit 1
 
@@ -120,31 +159,105 @@ stop() {
   [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
   wait
   keep_failed
-  echo "browser-suite: stopped; every binary's processes were sent SIGTERM" >&2
+  echo "browser-suite: stopped; every process below it was sent SIGTERM" >&2
   exit "$1"
 }
 trap 'stop 130' INT
 trap 'stop 143' TERM
 trap 'stop 129' HUP
 
-echo "browser-suite: running ${#bins[@]} binaries, $jobs at once, from $(date -u +%H:%M:%SZ)"
-for b in "${bins[@]}"; do
-  # macOS's bash 3.2 has no `wait -n`.
-  while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 1; done
-  (
-    start=$(date +%s)
-    cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests --test "$b" --no-fail-fast \
-      -- --ignored --skip known_red ${filters[@]+"${filters[@]}"} < /dev/null > "$logs/$b.log" 2>&1
-    echo "$? $(($(date +%s) - start))" > "$logs/$b.status"
-  ) &
-done
+if [ "$shares" -gt 0 ]; then
+  # A share's cases get the run's scratch folder, as a binary's do.
+  leg_scratch=()
+  [ -z "$run_tmp" ] || leg_scratch=(--scratch "$run_tmp")
+  echo "browser-suite: running the suite in $shares shares, all at once, from $(date -u +%H:%M:%SZ)"
+  for ((i = 0; i < shares; i++)); do
+    (
+      start=$(date +%s)
+      bash scripts/browser-leg.sh ${leg_scratch[@]+"${leg_scratch[@]}"} "$i" "$shares" \
+        < /dev/null > "$logs/share-$i.log" 2>&1
+      echo "$? $(($(date +%s) - start))" > "$logs/share-$i.status"
+    ) &
+  done
+else
+  echo "browser-suite: running ${#bins[@]} binaries, $jobs at once, from $(date -u +%H:%M:%SZ)"
+  for b in "${bins[@]}"; do
+    # macOS's bash 3.2 has no `wait -n`.
+    while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 1; done
+    (
+      start=$(date +%s)
+      cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests --test "$b" --no-fail-fast \
+        -- --ignored --skip known_red ${filters[@]+"${filters[@]}"} < /dev/null > "$logs/$b.log" 2>&1
+      echo "$? $(($(date +%s) - start))" > "$logs/$b.status"
+    ) &
+  done
+fi
 wait
 trap - INT TERM HUP
 keep_failed
 
 failed=0
 ran=0
-for b in "${bins[@]}"; do
+# Each share's result. browser-leg.sh says how many cases its share holds, `leg I of N (from 0)
+# runs X of T cases`, fails when a binary ran another number than it was handed, and names each
+# failing case, `browser-leg: failed: <binary> <case>`. The shares' X add up to T when every case
+# ran in exactly one; a share that never said its X is a failed share.
+total=""
+for ((i = 0; i < shares; i++)); do
+  log="$logs/share-$i.log"
+  if ! read -r status secs 2>/dev/null < "$logs/share-$i.status"; then
+    status=1
+    secs='?'
+  fi
+  counts=$(sed -n -E 's/^browser-leg: leg [0-9]+ of [0-9]+ \(from 0\) runs ([0-9]+) of ([0-9]+) cases$/\1 \2/p' \
+    "$log" 2>/dev/null | tail -1)
+  if [ -n "$counts" ]; then
+    read -r handed listed <<< "$counts"
+    ran=$((ran + handed))
+    if [ -z "$total" ]; then
+      total=$listed
+    elif [ "$listed" -ne "$total" ]; then
+      echo "browser-suite: share $i listed $listed cases in the suite, and an earlier share $total" >&2
+      failed=1
+    fi
+    printf 'share %3s of %s  exit %s in %4ss  %s of %s cases\n' "$i" "$shares" "$status" "$secs" "$handed" "$listed"
+  else
+    printf 'share %3s of %s  exit %s in %4ss  no count of its cases\n' "$i" "$shares" "$status" "$secs"
+  fi
+  if [ "$status" -ne 0 ]; then
+    failed=1
+    names=$(sed -n 's/^browser-leg: failed: //p' "$log" 2>/dev/null)
+    said=$(grep '^browser-leg: ' "$log" 2>/dev/null \
+      | grep -v -E '^browser-leg: (failed: |leg [0-9]+ of [0-9]+ (\(from 0\) runs |passed$)|.* is handed [0-9]+$)')
+    if [ -n "$names" ]; then
+      echo "  failed:"
+      printf '%s\n' "$names" | sed 's/^/    /'
+    fi
+    if [ -n "$said" ]; then
+      echo "  browser-leg said:"
+      printf '%s\n' "$said" | sed 's/^/    /'
+    fi
+    if grep -q '^failures:$' "$log" 2>/dev/null; then
+      echo "  their output, from the top:"
+      sed -n '/^failures:$/,$p' "$log" | head -80 | sed 's/^/    /'
+    else
+      echo "  no list of failures; the log ends:"
+      tail -30 "$log" 2>/dev/null | sed 's/^/    /'
+    fi
+  fi
+done
+if [ "$shares" -gt 0 ]; then
+  if [ -z "$total" ]; then
+    echo "browser-suite: no share said how many cases it was handed" >&2
+    failed=1
+  elif [ "$ran" -ne "$total" ]; then
+    echo "browser-suite: the shares were handed $ran cases between them, and the suite has $total" >&2
+    failed=1
+  fi
+fi
+
+# Each binary's result, when the run went binary by binary.
+for b in ${bins[@]+"${bins[@]}"}; do
   if ! read -r status secs 2>/dev/null < "$logs/$b.status"; then
     status=1
     secs='?'
