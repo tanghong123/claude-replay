@@ -37630,7 +37630,8 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
 /// target, and the badges that don't fit beside that go under it: from the title's edge on, in their order, 2px between
 /// the lines, +N beside −N, no line empty, and only where one line can't hold them. A row is taller for it than with its
 /// badges one over another only where that way drew no target, or no more than the three characters it needs, and by one
-/// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them.
+/// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them. With
+/// the target in full so is one on each of its lines and on the badges (#s1357), and the free room in those 44px is the tally's.
 /// All of that holds at every width (#s1342, #s1346), and for two badges with no tally: the grid that such rows had left 116px
 /// free at 540px. From 381px on the row is held against that grid's drawing: its badges stand on one line wherever the grid
 /// had them so with the target drawn, the target is no more than 15px shorter than there, and where the grid shows the whole
@@ -37746,7 +37747,19 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                var hits = 0; if (tap) [[t, 'target'], [head.querySelector(':scope>.renderer-title').getBoundingClientRect(), 'title']].concat(p.badges.map(function (b, i) { return [b, spans[i].className]; })).forEach(function (part, i) { if (i === 2) return; var b = part[0]; \
                  [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = document.elementFromPoint((b.left + b.right) / 2, y); if (!e || !head.contains(e)) return; hits++; \
                    if (e.closest('.failcount')) wrong = wrong || 'a tap on its ' + part[1] + ' is the tally\\'s'; }); }); \
-               return { wrong: wrong || (hits < tap ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; 1",
+               return { wrong: wrong || (hits < tap ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; \
+             window.__tapsInFull = function (head) { \
+               var count = head.querySelector(':scope>.renderer-change>.failcount'), c = count.getBoundingClientRect(), reach = getComputedStyle(count, '::after').content !== 'none', wrong = {}, near = 0, room = 0, lines = [], \
+                   at = function (x, y) { var e = document.elementFromPoint(x, y); return e && head.contains(e) ? e : null; }; \
+               [head.querySelector(':scope>.renderer-title'), head.querySelector(':scope>.renderer-target').firstElementChild].concat([].slice.call(count.parentElement.children)).forEach(function (part) { if (part === count) return; \
+                 [].slice.call(part.getClientRects()).forEach(function (b) { if (b.width < 8) return; lines.push(b); \
+                   [b.left + 3, (b.left + b.right) / 2, b.right - 3].forEach(function (x) { [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = at(x, y); if (!e) return; \
+                     if (reach && x > c.left - 4 && x < c.right + 4 && y > c.top - 12 && y < c.bottom + 12) near++; \
+                     if (e.closest('.failcount')) wrong['a tap on its ' + (part.className || 'target') + ' is the tally\\'s'] = 1; }); }); }); }); \
+               if (reach) for (var x = c.left + 1; x < c.right; x += 6) [c.top - 9, c.bottom + 9].forEach(function (y) { \
+                 if (lines.some(function (b) { return x > b.left - 1 && x < b.right + 1 && y > b.top - 1 && y < b.bottom + 1; })) return; \
+                 var e = at(x, y); if (!e) return; room++; if (!e.closest('.failcount')) wrong['the free room ' + (y < c.top ? 'over' : 'under') + ' the tally is not its own: ' + e.className] = 1; }); \
+               return { wrong: Object.keys(wrong).join('; '), near: near, room: room }; }; 1",
         );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -37781,7 +37794,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && (html.indexOf('failcount') > 0 || html.indexOf('sandbox') !== html.indexOf('class') + 7) && window.__splitThoughFits(head), taller: !full && html.indexOf('failcount') > 0 && window.__tallerBy(head, head.getBoundingClientRect().width > 380).bad, under: !full && html.indexOf('failcount') > 0 ? window.__underTarget(head, badges.length > 1 ? 9 : 6).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && (html.indexOf('failcount') > 0 || html.indexOf('sandbox') !== html.indexOf('class') + 7) && window.__splitThoughFits(head), taller: !full && html.indexOf('failcount') > 0 && window.__tallerBy(head, head.getBoundingClientRect().width > 380).bad, under: !full && html.indexOf('failcount') > 0 ? window.__underTarget(head, badges.length > 1 ? 9 : 6).wrong : '', taps: full && html.indexOf('failcount') > 0 ? window.__tapsInFull(head) : {{ wrong: '', near: 0, room: 0 }}, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
@@ -37797,6 +37810,12 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 "{width}px: not twelve sets, cut and in full, on both runs: {seen:?}"
             ));
         }
+        for part in ["near", "room"] {
+            let tried: i64 = seen.iter().filter_map(|r| r["taps"][part].as_i64()).sum();
+            if (tried == 0) != desktop {
+                wrong.push(format!("{width}px: {tried} taps ({part}) tried in the 44px a finger's tally takes over a target in full"));
+            }
+        }
         for row in &seen {
             let n = |k: &str| row[k].as_i64().unwrap_or(99);
             if n("arrows") < 20
@@ -37809,8 +37828,9 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 || row["split"] != false
                 || row["taller"] != false
                 || row["under"] != ""
+                || row["taps"]["wrong"] != ""
             {
-                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, broken or on a second line though it fits, room stays free beside a cut target, the lines under the target are wrong, or the row is taller than with its badges one over another: {row}"));
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, broken or on a second line though it fits, room stays free beside a cut target, the lines under the target are wrong, a tap on a target in full or beside the tally goes to another part, or the row is taller than with its badges one over another: {row}"));
             }
             if row["letters"] != "" {
                 wrong.push(format!("{width}px: a run's target: {row}"));
