@@ -627,6 +627,15 @@ function renderPromptAttachments(attachments = []) {
 
 const strip = html => String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
+/** Whether the finger was on another part of a run's head than its count of failed calls, which got the
+ *  click (#s1344): Safari on an iPhone moves a tap to a control within its reach, and the count's 44px
+ *  pass over the name and the badges next to it. Told by the record, as a redraw between the press and
+ *  the click replaces the row. */
+const pressedBeside = (on, count) => {
+  const head = count.closest(".renderer-head"), pressed = on?.closest?.(".renderer-head");
+  return !!head && !!pressed && !on.closest("[data-fail-jump]") && pressed.parentElement?.dataset.recordId === head.parentElement.dataset.recordId;
+};
+
 export function bindComponentEvents(root, state, actions) {
   root.addEventListener("click", event => {
     const rawToggle = event.target.closest("[data-raw-toggle]");
@@ -717,9 +726,10 @@ export function bindComponentEvents(root, state, actions) {
     const openFiles = event.target.closest("[data-open-files]");
     if (openFiles) { try { actions.openFiles?.(JSON.parse(openFiles.dataset.openFiles)); } catch (_) {} return; }
     // #s1054: a count of failed calls, on a run's head or a section's, goes to them; it never
-    // folds or unfolds the head it sits in.
+    // folds or unfolds the head it sits in. A tap on the name or a badge beside it is the head's,
+    // though Safari gave it to the count (#s1344).
     const failJump = event.target.closest("[data-fail-jump]");
-    if (failJump) { event.preventDefault(); actions.landOnFailure?.(failJump.dataset.failJump.split(" ").filter(Boolean)); return; }
+    if (failJump && !pressedBeside(actions.fingerOn?.(event), failJump)) { event.preventDefault(); actions.landOnFailure?.(failJump.dataset.failJump.split(" ").filter(Boolean)); return; }
     // #144: hand the clicked element over too. The card was rendered from data the view already
     // held, so whatever it is SHOWING is the truthful source; re-finding the record by id at
     // click time is a second, weaker path to the same value, and when it misses (a tail rewrite

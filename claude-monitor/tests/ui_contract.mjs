@@ -8156,9 +8156,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(html, /process-fail/, "a section with no failed call has no count");
   // The page wires the counts to the landing, the Turns pane draws its mark, and the styles keep both.
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
-  assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in");
+  assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump && !pressedBeside\(actions\.fingerOn\?\.\(event\), failJump\)\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in, unless the finger was on another part of that head (#s1344)");
   const view = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
   assert.match(view, /landOnFailure: ids => landOnFailure\(ids\),/, "the transcript's counts reach the landing");
+  assert.match(view, /fingerOn: event => event\.detail && lastTouch && /, "the transcript says what the finger was on, for a finger's own click alone");
   assert.match(view, /<span class="outline-label">\$\{escapeText\(r\.unit\.label\)\}<\/span>.*\$\{failMark\(r\.unit\)\}<\/button>/, "a turn's row carries its mark");
   assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");

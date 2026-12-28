@@ -220,7 +220,10 @@ A row is taller than with its badges stacked only where the target had no more t
 often none, and by one line at most. +N and −N go down together: a flex line can't be told so, so +N asks for −N's room
 in a margin that −N takes back, and `--del` on the badges says how many letters that is. The count's 44px for a finger
 reach over the lines above and below it, so what is drawn there lies over them (`z-index`), or a tap on the name went to
-the first failed call. From 381px on the grid had given the badges' box half of what the row grew by, stacked them in it
+the first failed call. That settles it in Chrome and for a mouse. Safari on an iPhone gives a tap to a control near the
+finger, whatever is drawn under it: 7 of 9 taps on a +12 below a long count went to the count. So the click asks what the
+finger was pressed on (`fingerOn`, from `pointerdown`, which Safari doesn't move), and where that is another part of the
+same head the tap is the head's (#s1344). From 381px on the grid had given the badges' box half of what the row grew by, stacked them in it
 and left the rest empty: 116px beside a cut target at 540px. A row over 620px keeps the grid, with that room free in
 some (five badges, up to 975px): one line of badges there would take up to 167px from the target. So does a row whose
 badges have no count ahead of them ("reported failed tests" over "outside the sandbox" leaves up to 125px). In a row

@@ -37387,6 +37387,108 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
 }
 
+/// #s1344: Safari on an iPhone gives a tap to a control near the finger, whatever is drawn under it, so taps on the
+/// badges and the name beside a run's count of failed calls went to the first failed call. Chrome moves no tap that
+/// way, so the case hands the page what Safari does: a finger's press on one part of the run's head, and the click on
+/// the count. Pressed on the title, the target, +N or −N the run opens and no failed call is landed, also where a
+/// redraw replaced the row in between. The count still lands its call for a finger on it, for one off the row, for a
+/// mouse or a key right after a finger's tap on another part.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-count-tap-app");
+    let page = open_page_as(Surface::AppShell, &fx, 3999, "", Some((390, 844)), false);
+    let tab = &page.tab;
+    watch_for_settle(tab);
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let ids = failed_call_ids(tab);
+    eval(
+        tab,
+        "(function(){ \
+           window.__run = function(){ var c = [...document.querySelectorAll('[data-process-surface] .renderer-change > .failcount')].pop(); return c.closest('.renderer'); }; \
+           window.__part = function(name){ return name === 'the row above' ? document.querySelector('.prompt, [data-prompt-toggle], .markdown') : __run().querySelector(':scope>.renderer-head').querySelector(name); }; \
+           var send = function(e, type, kind, detail){ var r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, detail: detail || 0 }; \
+             e.dispatchEvent(kind ? new PointerEvent(type, Object.assign(at, { pointerType: kind, isPrimary: true })) : new MouseEvent(type, at)); }; \
+           window.__tapTo = function(part, how){ \
+             document.querySelectorAll('.source-flash').forEach(function(e){ e.classList.remove('source-flash'); }); \
+             var on = __part(part), count = __part('.failcount'); if (!on || !count) return 'no ' + part; \
+             send(on, 'pointerdown', 'touch'); send(on, 'pointerup', 'touch'); \
+             if (how === 'redrawn') { var row = on.closest('.renderer'), copy = row.cloneNode(true); row.replaceWith(copy); count = __part('.failcount'); } \
+             if (how === 'mouse') { send(count, 'pointerdown', 'mouse'); send(count, 'pointerup', 'mouse'); } \
+             if (how === 'key') count.click(); else send(count, 'click', '', 1); return 'sent'; }; \
+           return 1; })()",
+    );
+    let open = |what: &str, want: bool| {
+        until(
+            tab,
+            &format!("!__run().classList.contains('closed') === {want}"),
+            what,
+            Duration::from_secs(5),
+            "__run().outerHTML.slice(0, 200)",
+        );
+    };
+    let sent = |part: &str, how: &str| {
+        let js = format!("__tapTo({}, '{how}')", serde_json::to_string(part).unwrap());
+        assert_eq!(eval(tab, &js), "sent", "a tap on {part}, {how}");
+    };
+    open("the run to start folded", false);
+    // A folded run whose target is cut takes three taps to fold again, so each part's taps go on until it is.
+    for (part, how) in [
+        (".renderer-title", ""),
+        (".renderer-target", ""),
+        (".add", ""),
+        (".del", ""),
+        (".add", "redrawn"),
+    ] {
+        sent(part, how);
+        open(
+            &format!("a tap on {part} to open the run, though Safari gave it to the count"),
+            true,
+        );
+        settle();
+        assert_eq!(
+            eval(tab, "document.querySelectorAll('.source-flash').length"),
+            0,
+            "a tap on {part} lands no failed call"
+        );
+        for _ in 0..2 {
+            if eval(tab, "__run().classList.contains('closed')") == false {
+                sent(part, "");
+                settle();
+            }
+        }
+        open(&format!("a second tap on {part} to fold the run"), false);
+    }
+    for (at, part, how, what) in [
+        (0, ".failcount", "", "a finger on the count"),
+        (1, "the row above", "", "a finger off the run's head"),
+        (
+            2,
+            ".add",
+            "mouse",
+            "a mouse on the count after a finger's tap on +N",
+        ),
+        (
+            0,
+            ".add",
+            "key",
+            "a key on the count after a finger's tap on +N",
+        ),
+    ] {
+        sent(part, how);
+        failed_call_landed(
+            tab,
+            &ids,
+            &ids[at],
+            &format!("{what} to land its failed call"),
+        );
+        settle();
+    }
+}
+
 /// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
 /// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, and at
 /// four beside the open pane on one held sideways, and in a desktop's window (#s1342), for an Activity run and a Thinking one (whose state is a word that is

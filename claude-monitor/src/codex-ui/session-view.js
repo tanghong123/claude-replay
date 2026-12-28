@@ -486,7 +486,7 @@ const transcript = byId("transcript");
 // comes after a touch, at its point and within `TAP_MOUSE_MS` of it, is read as that tap's.
 const TAP_MOUSE_MS = 2000, TAP_MOUSE_PX = 24;
 let lastTouch = null;
-const touched = event => { if (event.pointerType !== "mouse") lastTouch = { at: event.timeStamp, x: event.clientX, y: event.clientY }; };
+const touched = event => { if (event.pointerType !== "mouse") lastTouch = { at: event.timeStamp, x: event.clientX, y: event.clientY, on: event.target }; };
 const tapsMouse = event => !!lastTouch && event.timeStamp - lastTouch.at < TAP_MOUSE_MS && Math.hypot(event.clientX - lastTouch.x, event.clientY - lastTouch.y) < TAP_MOUSE_PX;
 // A press inside a box of the transcript's that scrolls on its own (a wide code block or table, a
 // capped raw record) leaves the box unfocusable too, as before: with nothing focused the browser
@@ -514,6 +514,7 @@ transcript.addEventListener("pointerdown", event => {
   if (mouse && viewport.frame.isScrollbarTarget(event)) { if (viewRoot.active() !== transcript) transcript.removeAttribute("tabindex"); }
   else if (mouse && !scrollsInside(event.target)) transcript.tabIndex = -1;
   else transcript.removeAttribute("tabindex");
+  if (mouse) lastTouch = null; // a click after it is the mouse's own (`fingerOn`)
   touched(event);
 }, { capture: true, passive: true, signal });
 transcript.addEventListener("pointerup", touched, { capture: true, passive: true, signal });
@@ -739,6 +740,10 @@ bindComponentEvents(transcript, recordState, {
   openReference: path => openReference(path),
   openReferenceOffer: offer => openReferenceOffer(offer),
   landOnFailure: ids => landOnFailure(ids),
+  // #s1344: what the finger that made this click was pressed on, as the page heard it: Safari on an
+  // iPhone gives the click to a control near the finger, whatever is drawn under it. Null for a
+  // mouse, and for a click that a key or a script makes (`detail` 0).
+  fingerOn: event => event.detail && lastTouch && event.timeStamp - lastTouch.at < TAP_MOUSE_MS ? lastTouch.on : null,
   toast
 });
 // #s1054: a count of failed calls drawn inside a button (a run's head, a turn's row in the Turns
