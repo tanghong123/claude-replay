@@ -1714,6 +1714,12 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
 fn fixture_tall_at_the_top(name: &str, turns: u32, paragraphs: usize) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
+    let path = stores.claude_session(SID, &tall_at_the_top(turns, paragraphs));
+    Fixture { base, path, turns }
+}
+
+/// Its transcript, for a case with more than one session.
+fn tall_at_the_top(turns: u32, paragraphs: usize) -> String {
     let tall = (0..paragraphs)
         .map(|i| {
             format!("Paragraph {i} of the first answer, long enough to wrap on a phone screen.")
@@ -1734,8 +1740,7 @@ fn fixture_tall_at_the_top(name: &str, turns: u32, paragraphs: usize) -> Fixture
         };
         t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
     }
-    let path = stores.claude_session(SID, &t);
-    Fixture { base, path, turns }
+    t
 }
 
 /// One flick up and its glide, as iOS runs it (#340): the finger lands, moves and lifts, then the
@@ -1801,109 +1806,118 @@ fn scenario_flicks_up_to_the_top_leap_nowhere(tab: &headless_chrome::Tab, surfac
         harness::phone(tab, w, h);
         settle();
         std::thread::sleep(Duration::from_millis(400));
-        jump_to_end(tab, surface);
-        await_tail(tab, surface, "the session's end");
-        std::thread::sleep(Duration::from_millis(600));
-        let (mut said, mut worst, mut top, mut ahead, mut blind) =
-            (Vec::new(), 0.0_f64, i64::MAX, 0, 0);
-        for flick in 0..16 {
-            // The last flick starts some 2,200px from the top: an overscan of it is mounted at that
-            // rest, and the tall answer beyond it is met in the glide, with next to nothing above it.
-            let at = eval(
-                tab,
-                &format!("Math.round({}.scrollTop)", surface.scroller()),
-            )
-            .as_i64()
-            .unwrap_or(0);
-            let by = if at > 3700 {
-                1500
-            } else if at > 2300 {
-                at - 2200
-            } else {
-                at
-            };
-            let js = FLICK_UP
-                .replace(
-                    "CLASSIC",
-                    if matches!(surface, Surface::Classic) {
-                        "true"
-                    } else {
-                        "false"
-                    },
-                )
-                .replace("SCROLLER", surface.scroller())
-                .replace("(BY, MS)", &format!("({by}, {})", 300 + by * 2 / 5));
-            assert_eq!(
-                eval(tab, &js).as_str(),
-                Some("ok"),
-                "{surface:?}, {leg}: flick {flick}"
-            );
-            until(
-                tab,
-                "window.__s1361.done",
-                "the glide to end",
-                Duration::from_secs(10),
-                "JSON.stringify(window.__s1361)",
-            );
-            // The glide ends once the view is still, and what waited for it runs then.
-            std::thread::sleep(Duration::from_millis(1200));
-            settle();
-            let v: serde_json::Value = serde_json::from_str(
-                eval(
-                    tab,
-                    "window.__s1361.rested(); JSON.stringify(window.__s1361)",
-                )
-                .as_str()
-                .unwrap_or("{}"),
-            )
-            .unwrap_or_default();
-            let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
-            let trace = trace.as_str().unwrap_or("[]").to_string();
-            assert!(
-                v["pause"].as_i64().unwrap_or(i64::MAX) < 150,
-                "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
-            );
-            ahead += trace.matches("\"top\"").count();
-            worst = worst
-                .max(v["off"].as_f64().unwrap_or(f64::MAX).abs())
-                .max(v["still"].as_f64().unwrap_or(f64::MAX).abs());
-            blind += v["blind"].as_i64().unwrap_or(1);
-            top = v["to"].as_i64().unwrap_or(-1);
-            said.push(format!("flick {flick}: {v}\n   trace {trace}"));
-            if top <= 0 {
-                break;
-            }
-        }
-        let said = said.join("\n");
-        eprintln!(
-            "{surface:?}, {leg}, #s1361: worst {worst}, measured ahead {ahead} times\n{said}"
-        );
-        if top != 0 {
-            wrong.push(format!(
-                "{leg}: the flicks end {top}px from the session's top:\n{said}"
-            ));
-        }
-        if worst > 2.0 {
-            wrong.push(format!(
-                "{leg}: a row moved {worst}px that the scroll didn't:\n{said}"
-            ));
-        }
-        if blind > 0 {
-            wrong.push(format!(
-                "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
-            ));
-        }
-        if ahead == 0 {
-            wrong.push(format!(
-                "{leg}: no row near the top was measured ahead of a flick:\n{said}"
-            ));
-        }
+        wrong.extend(flicks_from_the_end_to_the_top(tab, surface, leg));
     }
     let broken = violations(tab);
     if !broken.is_empty() {
         wrong.push(format!("an invariant was broken: {broken:?}"));
     }
     assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
+}
+
+/// Its flicks, in the session on screen at the size it has; what was wrong with them.
+fn flicks_from_the_end_to_the_top(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    leg: &str,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end");
+    std::thread::sleep(Duration::from_millis(600));
+    let (mut said, mut worst, mut top, mut ahead, mut blind) =
+        (Vec::new(), 0.0_f64, i64::MAX, 0, 0);
+    for flick in 0..16 {
+        // The last flick starts some 2,200px from the top: an overscan of it is mounted at that
+        // rest, and the tall answer beyond it is met in the glide, with next to nothing above it.
+        let at = eval(
+            tab,
+            &format!("Math.round({}.scrollTop)", surface.scroller()),
+        )
+        .as_i64()
+        .unwrap_or(0);
+        let by = if at > 3700 {
+            1500
+        } else if at > 2300 {
+            at - 2200
+        } else {
+            at
+        };
+        let js = FLICK_UP
+            .replace(
+                "CLASSIC",
+                if matches!(surface, Surface::Classic) {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .replace("SCROLLER", surface.scroller())
+            .replace("(BY, MS)", &format!("({by}, {})", 300 + by * 2 / 5));
+        assert_eq!(
+            eval(tab, &js).as_str(),
+            Some("ok"),
+            "{surface:?}, {leg}: flick {flick}"
+        );
+        until(
+            tab,
+            "window.__s1361.done",
+            "the glide to end",
+            Duration::from_secs(10),
+            "JSON.stringify(window.__s1361)",
+        );
+        // The glide ends once the view is still, and what waited for it runs then.
+        std::thread::sleep(Duration::from_millis(1200));
+        settle();
+        let v: serde_json::Value = serde_json::from_str(
+            eval(
+                tab,
+                "window.__s1361.rested(); JSON.stringify(window.__s1361)",
+            )
+            .as_str()
+            .unwrap_or("{}"),
+        )
+        .unwrap_or_default();
+        let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
+        let trace = trace.as_str().unwrap_or("[]").to_string();
+        assert!(
+            v["pause"].as_i64().unwrap_or(i64::MAX) < 150,
+            "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
+        );
+        ahead += trace.matches("\"top\"").count();
+        worst = worst
+            .max(v["off"].as_f64().unwrap_or(f64::MAX).abs())
+            .max(v["still"].as_f64().unwrap_or(f64::MAX).abs());
+        blind += v["blind"].as_i64().unwrap_or(1);
+        top = v["to"].as_i64().unwrap_or(-1);
+        said.push(format!("flick {flick}: {v}\n   trace {trace}"));
+        if top <= 0 {
+            break;
+        }
+    }
+    let said = said.join("\n");
+    eprintln!("{surface:?}, {leg}, #s1361: worst {worst}, measured ahead {ahead} times\n{said}");
+    if top != 0 {
+        wrong.push(format!(
+            "{leg}: the flicks end {top}px from the session's top:\n{said}"
+        ));
+    }
+    if worst > 2.0 {
+        wrong.push(format!(
+            "{leg}: a row moved {worst}px that the scroll didn't:\n{said}"
+        ));
+    }
+    if blind > 0 {
+        wrong.push(format!(
+            "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
+        ));
+    }
+    if ahead == 0 {
+        wrong.push(format!(
+            "{leg}: no row near the top was measured ahead of a flick:\n{said}"
+        ));
+    }
+    wrong
 }
 
 #[test]
@@ -1922,6 +1936,198 @@ fn app_shell_flicks_up_to_the_top_leap_nowhere() {
     let fx = fixture_tall_at_the_top("scenario-flicks-to-top-app", 60, 9);
     let page = open_phone(Surface::AppShell, &fx, 9871, "trace=viewport");
     scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::AppShell);
+}
+
+/// The same once every fold is opened: the rows near the top were measured shut, and stand far taller
+/// open. Expand all draws the rows on screen again and leaves the others as they were known, so the
+/// first turn's calls leapt as before. They are shut and seen first, then the reader goes to the end,
+/// opens them all and flicks up.
+fn scenario_flicks_up_after_all_is_expanded_leap_nowhere(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (shut, open, is_shut) = match surface {
+        Surface::Classic => (
+            "document.getElementById('btn-col').click(); 1",
+            "document.getElementById('btn-exp').click(); 1",
+            "true",
+        ),
+        // One button for both ways: it shuts all while any section is open.
+        Surface::AppShell => (
+            "(function(){ var b = document.getElementById('sessionFoldAll'); if (document.querySelector('.process-surface:not(.closed)')) b.click(); return 1; })()",
+            "document.getElementById('sessionFoldAll').click(); 1",
+            "document.querySelectorAll('.process-surface').length > 0 && !document.querySelector('.process-surface:not(.closed)')",
+        ),
+    };
+    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, shut);
+    until(
+        tab,
+        is_shut,
+        "the first turn's calls shut",
+        Duration::from_secs(10),
+        "document.querySelectorAll('.process-surface').length",
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let before = eval(tab, &format!("{}.scrollHeight", surface.scroller()));
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end, all shut");
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, open);
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, "window.__viewportTrace.length = 0; 1");
+    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "all opened");
+    let after = eval(tab, &format!("{}.scrollHeight", surface.scroller()));
+    assert!(
+        after.as_f64().unwrap_or(0.0) > before.as_f64().unwrap_or(f64::MAX) + 200.0,
+        "{surface:?}: opening all made the session no taller ({before} to {after}), so this tests nothing"
+    );
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
+}
+
+/// A first turn of eight commands, a dozen lines of output each, then short turns.
+fn fixture_calls_at_the_top(name: &str, turns: u32) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let ago = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+    let mut t = harness::user_at("question 0", &ago(9000));
+    for call in 0..8 {
+        let id = format!("c{call}");
+        t += &harness::bash_call_at(&format!("cat part-{call}.txt"), &id, &ago(8990 - call * 10));
+        t += &harness::tool_result_lines(&id, 12, &ago(8985 - call * 10));
+    }
+    t += &harness::assistant_at("The first answer.", &ago(8900));
+    for turn in 1..turns {
+        t += &harness::user_at(&format!("question {turn}"), &ago(8800 - turn * 60));
+        t += &harness::assistant_at(
+            &format!("A short answer to {turn}."),
+            &ago(8770 - turn * 60),
+        );
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture { base, path, turns }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_flicks_up_after_all_is_expanded_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-classic", 60);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_after_all_is_expanded_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-app", 60);
+    let page = open_phone(Surface::AppShell, &fx, 9873, "trace=viewport");
+    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::AppShell);
+}
+
+/// The same after a switch from another session, whose rows have the same keys: what the page had
+/// measured of that one says nothing of this one's. Then left with a finger on the glass, which holds
+/// the wait to measure the rows near the top: the switch drops what waits, and the page once took
+/// that wait for one still to come, so it measured no row ahead again until it was loaded anew.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
+    const SID3: &str = "eeeeeeee-0000-4000-8000-000000000003";
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let base = base("scenario-flicks-to-top-next");
+    let stores = Stores::new(&base);
+    let short: String = (0..20)
+        .map(|turn| {
+            harness::user_at(
+                &format!("short {turn}"),
+                &harness::rfc3339_secs_ago(9000 - turn * 60),
+            ) + &harness::assistant_at(
+                "A short answer.",
+                &harness::rfc3339_secs_ago(8970 - turn * 60),
+            )
+        })
+        .collect();
+    let path = stores.claude_session(SID, &short);
+    for sid in [SID2, SID3] {
+        stores.claude_session(sid, &tall_at_the_top(60, 9));
+    }
+    let fx = Fixture {
+        base,
+        path,
+        turns: 20,
+    };
+    let page = open_phone(surface, &fx, 9872, "trace=viewport");
+    let tab = &page.tab;
+    // Its rows all lie within the engine's reach, so at rest every one of them is measured.
+    std::thread::sleep(Duration::from_millis(2500));
+    let switch = |sid: &str| {
+        let row = format!("document.querySelector('.tree-row.session[data-session=\"{sid}\"]')");
+        until(
+            tab,
+            &format!("!!{row}"),
+            "the session's row in the list",
+            Duration::from_secs(20),
+            "document.querySelectorAll('.tree-row.session').length",
+        );
+        eval(
+            tab,
+            &format!("window.__viewportTrace.length = 0; {row}.click(); 1"),
+        );
+        until(
+            tab,
+            &format!("!!document.querySelector('.tree-row.session.selected[data-session=\"{sid}\"]') && /question 59/.test(document.querySelector('.virtual-window').textContent)"),
+            "the next session at its end",
+            Duration::from_secs(20),
+            "(document.querySelector('.virtual-window') || document.body).textContent.slice(-200)",
+        );
+    };
+    switch(SID2);
+    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
+    // Turned, every height is a guess again; a finger then rests within reach of the top.
+    harness::phone(tab, 874, 402);
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end, turned");
+    std::thread::sleep(Duration::from_millis(600));
+    let finger = |kind: &str| {
+        eval(
+            tab,
+            &format!("(function(){{ var s = {}, t = new Touch({{ identifier: 4, target: s, clientX: 200, clientY: 200 }}), down = '{kind}' === 'touchend' ? [] : [t]; s.dispatchEvent(new TouchEvent('{kind}', {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); return 1; }})()", surface.scroller()),
+        )
+    };
+    finger("touchstart");
+    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
+    std::thread::sleep(Duration::from_millis(700));
+    let early = eval(
+        tab,
+        "(window.__viewportTrace || []).filter(function (e) { return e.event === 'top'; }).length",
+    );
+    switch(SID3);
+    finger("touchend");
+    std::thread::sleep(Duration::from_millis(600));
+    wrong.extend(flicks_from_the_end_to_the_top(
+        tab,
+        surface,
+        "after one left under a finger",
+    ));
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert_eq!(
+        early.as_i64(),
+        Some(0),
+        "the finger held the wait, or the second switch tests nothing"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────

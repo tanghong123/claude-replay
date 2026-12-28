@@ -192,6 +192,10 @@ export class Viewport extends VirtualWindow {
     this.wheelGlide = false;
     this.padDebt = 0;
     this.glideEdge = null;
+    // The wait to measure the rows near the top went with the others, and what was measured says
+    // nothing of the next session's rows, whose keys are the same ones (#s1361).
+    this.topWaits = false;
+    this.measuredNow.clear();
   }
 
   // ── what a unit is, for the engine ──────────────────────────────────────

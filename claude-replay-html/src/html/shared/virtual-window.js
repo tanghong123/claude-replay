@@ -783,15 +783,17 @@ class VirtualWindow {
    * view is still, where a write sticks, the rows near the top are mounted and measured: an overscan
    * at a time, each at its own still moment, as many as `TOP_REACH` overscans above the window. A
    * glide longer than that can still meet one, and yields. Only where a write can be lost
-   * (`losesWrites`), and once for each row at the width it has (`measuredNow`): a height scaled to
-   * another width is a guess again. The next range chosen trims them, as any others. */
+   * (`losesWrites`), and once for each row as it stands (`measuredNow`): another width, size or wrap,
+   * every fold opened or shut at once, the raw view, and each height is a guess again. The next range
+   * chosen trims them, as any others. */
 
   /** From which row the window should reach up now, or -1 where nothing is left to measure. A
    *  placeholder ends it: its height is a stand-in's, and mounting it would ask for its records. */
   topRowsFrom() {
-    if (!this.losesWrites || !(this.lo > 0) || !this.laidOut() || this.renderAll()) return -1;
+    if (!this.losesWrites || !(this.lo > 0)) return -1;
     const edge = this.prefix[this.lo] || 0;
-    if (edge > TOP_REACH * this.overscan) return -1;
+    // Before the box is read: most transactions run far from the top.
+    if (edge > TOP_REACH * this.overscan || !this.laidOut() || this.renderAll()) return -1;
     let top = this.lo;
     for (let i = this.lo - 1; i >= 0 && !this.placeholderAt(i); i--) {
       if (!this.skipAt(i) && !this.measuredNow.has(this.identityAt(i))) top = i;
@@ -802,7 +804,8 @@ class VirtualWindow {
     return from;
   }
 
-  /** After every transaction: is there something to measure once the view is still? */
+  /** After every transaction, and a smooth write's arrival: is there something to measure once the view
+   *  is still? */
   awaitTopRows() {
     if (this.topWaits || this.topRowsFrom() < 0) return;
     this.topWaits = true;
@@ -810,8 +813,10 @@ class VirtualWindow {
   }
 
   measureTopRows() {
+    // A smooth write asks again as it arrives (`ownScroll`). One that never does is not waited for.
+    if (this.inFlight()) return;
     // The glide that has just ended may not have settled yet (its own waiter runs beside this one).
-    if (this.gliding() || this.dragging || this.inFlight()) { this.awaitTopRows(); return; }
+    if (this.gliding() || this.dragging) { this.awaitTopRows(); return; }
     const from = this.topRowsFrom();
     if (from >= 0) this.transact("top", { range: () => ({ lo: from, hi: this.hi }) });
   }
@@ -1059,8 +1064,8 @@ class VirtualWindow {
    *  the page was laid out anew (`relaid`): the offset the browser pulled back as it lost height is
    *  no move of the reader's. */
   reflowed(note) {
-    if (!this.laidOut()) { this.wasHidden = true; return; }
     this.measuredNow.clear();
+    if (!this.laidOut()) { this.wasHidden = true; return; }
     this.transact("measure", { spontaneous: true, measure: true, relaid: true, reflow: note });
   }
 
@@ -1808,6 +1813,7 @@ class VirtualWindow {
       // The window is where it will stay now (#209): the spies a transaction could not repaint
       // while this write travelled get their turn.
       this.afterTransaction();
+      this.awaitTopRows();
     }
     return true;
   }
@@ -2148,8 +2154,8 @@ class VirtualWindow {
    *  `noteReflow` took before it wrote the size (`options.reflow`), and the line it names keeps its
    *  line instead of the share (#s985; the app shell's own A− A+ since #s1011). */
   sizeStepped(options = {}) {
-    if (!this.laidOut()) { this.wasHidden = true; return; }
     this.measuredNow.clear();
+    if (!this.laidOut()) { this.wasHidden = true; return; }
     this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true, reflow: options.reflow || null });
   }
 
@@ -2726,7 +2732,7 @@ class VirtualWindow {
     // case's record under the reader moved 190px). The arrival calls it instead.
     if (!this.queued.length && !this.inFlight()) this.afterTransaction();
     if (this.queued.length) { const [next, opts] = this.queued.shift(); this.transact(next, opts); }
-    else this.awaitTopRows();
+    else if (!this.inFlight()) this.awaitTopRows();
     return true;
   }
 
@@ -2949,10 +2955,11 @@ class VirtualWindow {
       elapsed: Math.round(performance.now()),
       // `wheelGlides` (#s1131): the browser loses a write under a wheel, and the engine absorbs it.
       // The page names no browser (`version` is the server's, and the app's own pages have none), so
-      // this says which of the two paths a wheel took.
+      // this says which of the two paths a wheel took. `losesWrites` (#s1361) says whether the rows near
+      // the top are measured ahead there.
       // `scrollLeft`, `scrollWidth` and `clientWidth` (#s1186): a report that the page slid sideways
       // could not be read from its history, which named nothing but the height.
-      frame: { clientHeight: Math.round(this.frame.clientHeight()), ...this.frame.sideways?.(), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides },
+      frame: { clientHeight: Math.round(this.frame.clientHeight()), ...this.frame.sideways?.(), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides, losesWrites: !!this.losesWrites },
       session: { count: this.count, items, records: spans ? records : null },
       actions: this.history.actions.slice(),
       states: this.history.states.slice(),
@@ -3089,9 +3096,12 @@ class VirtualWindow {
   /** Rebuild what is mounted — a fold opened, a filter changed, the raw view — holding the
    *  reader's place: the same window (the tail's while following), every element built again.
    *  A rebuild that reflows code (`reflow`, a block's own wrap or size, #s985) holds what the reader
-   *  could see before it, noted while the old elements still stand. */
+   *  could see before it, noted while the old elements still stand. One that draws rows out of sight
+   *  otherwise too (`every`: all folds at once, the raw view) leaves no height known for the rows near
+   *  the top (#s1361): the first process row, measured shut, stood 385px taller open. */
   rerender(options = {}) {
     if (!this.count) return;
+    if (options.every) this.measuredNow.clear();
     const reflow = options.reflow ? this.noteReflow() : null;
     this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0, reflow });
   }
