@@ -3214,9 +3214,24 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const inGlide = engine({ topWaits: false, whenStill() { waits++; }, transact() { ran++; }, gliding: () => true, inFlight: () => false });
     inGlide.measureTopRows();
     assert.deepEqual([waits, ran], [2, 1], "a glide not settled yet has it wait again");
+    const travelling = engine({ topWaits: false, whenStill() { waits++; }, transact() { ran++; }, gliding: () => false, inFlight: () => true });
+    travelling.measureTopRows();
+    assert.deepEqual([waits, ran], [2, 1], "a smooth write that never arrives keeps no timer going");
+    assert.match(src, /this\.afterTransaction\(\);\n      this\.awaitTopRows\(\);\n    \}\n    return true;/, "…and one that arrives asks again");
+    assert.equal(engine({ lo: 10, laidOut: () => assert.fail("the box is read") }).topRowsFrom(), -1, "far from the top the box isn't read");
+    const redrawn = Object.assign(Object.create(VirtualWindow.prototype), { count: 3, lo: 0, hi: 3, measuredNow: new Set(["a"]), transact() {} });
+    redrawn.rerender(); assert.equal(redrawn.measuredNow.size, 1, "one fold opened, or records come in under a filter, leaves the other rows as they were");
+    redrawn.rerender({ every: true }); assert.equal(redrawn.measuredNow.size, 0, "all folds at once, or the raw view, changes rows out of sight too");
+    assert.match(viewSource, /recordState\.processFolds\.set\(unit\.key, close\); viewport\.rerender\(\{ every: true \}\)/, "…as the app's fold-all says");
     const learned = Object.assign(Object.create(VirtualWindow.prototype), { measuredNow: new Set(["a", "b"]), shares: new Map(), shareCounts: new Map(), guesses: new Map() });
     learned.forget("a"); assert.deepEqual([...learned.measuredNow], ["b"], "a record that is gone is not known");
     learned.scaleGuesses(0.5); assert.equal(learned.measuredNow.size, 0, "a height scaled to another width is a guess again");
+    for (const [what, by] of [["code wrapped anew", v => v.reflowed({})], ["a step of the text's size", v => v.sizeStepped()]]) for (const seen of [true, false]) {
+      const view = Object.assign(Object.create(VirtualWindow.prototype), { measuredNow: new Set(["a"]), laidOut: () => seen, transact() {} });
+      by(view);
+      assert.equal(view.measuredNow.size, 0, `${what} leaves no height known, the view ${seen ? "shown" : "hidden"}`);
+    }
+    assert.match(src, /this\.losesWrites = this\.glides && \(this\.wheelGlides \|\| \(globalThis\.navigator && globalThis\.navigator\.maxTouchPoints > 0\)\);/, "only a touch screen, or a wheel in WebKit, loses a write");
   }
   // #s978: the heading is the glide's own, taken once it has gone a turn's length from where it
   // began, then from the furthest it went, and a step back smaller than a turn does not turn it.
@@ -3269,7 +3284,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(comp, /state\.rawTurns\.set\(key, rawToggle\.getAttribute\("aria-pressed"\) !== "true"\);/, "a per-turn override flips away from what the turn shows");
   const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
   assert.match(viewSrc, /data-reading-toggle="rawUser"/, "the global switch sits with the reading controls");
-  assert.match(viewSrc, /if \(rawChanged && recordState\.records\.length\) viewport\.rerender\(\);/, "…and re-renders the mounted turns");
+  assert.match(viewSrc, /if \(rawChanged && recordState\.records\.length\) viewport\.rerender\(\{ every: true \}\);/, "…and re-renders the mounted turns");
   console.log("#109 raw text cases passed");
 }
 
@@ -5097,9 +5112,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // A session gone mid-glide takes its heading with it (`glideEdge`, #s961), which only the
     // glide's own end forgets (`settleDebt`): kept, the next session's first glide measured its first
     // heading from the old session's offset (#s984, from the review of #s978).
-    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, wheelGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
+    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, wheelGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 }, topWaits: true, measuredNow: new Set(["process:b10"]) };
     Viewport.prototype.cancelStill.call(gone);
     assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.wheelGlide, gone.padDebt, gone.glideEdge], [0, false, false, 0, null], "a session gone mid-glide, a finger's or a wheel's (#s1131), leaves no waiter, no glide, no debt and no heading behind");
+    assert.deepEqual([gone.topWaits, gone.measuredNow.size], [false, 0], "…nor a wait to measure its first rows, which would be the last the page began, nor what it knew of them (#s1361)");
   }
   // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
   // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
@@ -5899,7 +5915,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(options\.place === false \|\| options\.position === null\) return null;\n(?:.*\n){0,3}?\s*if \(this\.following\) return options\.tail === false \? null : TAIL;\n\s*if \(!this\.count \|\| this\.dragging\) return null;/, "the tail is P0 before the count is asked: a records change that fills an empty page while following starts from the tail");
   assert.doesNotMatch(engine, /options\.refresh|refresh: |, refresh[,)]|forceIndex|reconcile\(lo, hi|\bclearWindow\(/, "the `refresh` option, `forceIndex`, the page-facing reconcile and clearWindow are gone");
   assert.match(engine, /mountRange\(lo, hi, dirtyFrom = Infinity, p0 = null\) \{/, "mountRange takes the dirty index and P0 only");
-  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
+  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*if \(options\.every\) this\.measuredNow\.clear\(\);\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
   assert.match(engine, /if \(options\.decide === false\) \{ if \(this\.following !== wasFollowing\) this\.following = wasFollowing; this\.scheduleRemember\(\); return; \}/, "a landing another command refines does not decide the pin");
   // The tail's window is the END's screenful plus overscan above it (I11 for the tail), never a
   // landing's shape around the last record: no engine path mounts the tail through rangeAround.
@@ -5957,7 +5973,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n\s*return from;/, "postRender hands the rewritten index to the engine");
   assert.doesNotMatch(classic, /function toBottom|toBottom\(\)|vw\.convergeBottom\(/, "the post-apply converge is the records transaction's own tail placement");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ decide: false \}\);/, "the search walk materializes a record as an undecided landing");
-  assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\); \}/, "the classic re-render is the engine's");
+  assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\{ every: true \}\); \}/, "the classic re-render is the engine's");
   // The shell: the swap is the mutation; the restore stays a command with the swap before it.
   assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
   assert.match(shell, /swap\(\);\n\s*this\.rebuildPrefix\(\);\n(?:.*\n){0,3}?\s*this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "a restore swaps first and jumps, with no mount before it");

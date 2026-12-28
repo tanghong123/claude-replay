@@ -4467,7 +4467,7 @@ function applyReading() {
   const rawChanged = recordState.rawUser !== !!prefs.rawUser;
   recordState.rawUser = !!prefs.rawUser;
   if (rawChanged) recordState.rawTurns.clear(); // a global change clears per-turn overrides, as the classic page does
-  if (rawChanged && recordState.records.length) viewport.rerender();
+  if (rawChanged && recordState.records.length) viewport.rerender({ every: true });
   // On the view's own element (stage 6), where its rules read them, so a host needs no grid of ours.
   for (const [name, value] of Object.entries(readingVars(prefs))) sessionView.style.setProperty(name, value);
   sessionView.classList.toggle("wrap-code", !!prefs.wrap); sessionView.classList.toggle("wide", !!prefs.wide);
@@ -5188,7 +5188,7 @@ function centerTasks() {
   return true;
 }
 tasksCenter.onclick = event => { event.stopPropagation(); centerTasks(); };
-byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(unit => unit.type === "process" && !recordState.processFolds.get(unit.key)); for (const unit of recordState.units) if (unit.type === "process") recordState.processFolds.set(unit.key, close); viewport.rerender(); };
+byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(unit => unit.type === "process" && !recordState.processFolds.get(unit.key)); for (const unit of recordState.units) if (unit.type === "process") recordState.processFolds.set(unit.key, close); viewport.rerender({ every: true }); };
 // The top bar's two ways to the session list — the phone's back and the desktop's reopen — are the
 // app's: the view draws them in its top bar for now (design/session-view-component.md, "The phone
 // top bar") and says when one is pressed.

@@ -486,7 +486,8 @@
   // move, not only on scroll (#170/#171). Guarded to a no-op unless it changed.
   function updateView() { vw.updateWindow(); paintBadge(); }
   // Re-render the materialized window in place (fold/filter state changed).
-  function refreshWindow() { vw.rerender(); }
+  // Every caller is the reader's: all folds, the raw view, a filter that opens folds or puts them back.
+  function refreshWindow() { vw.rerender({ every: true }); }
   // Register a record's ids (its own + nested items') for deep links and search nav.
   function indexIds(b, top) {
     if (b.id) idIndex[b.id] = top;
