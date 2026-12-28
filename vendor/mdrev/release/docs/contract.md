@@ -31,7 +31,10 @@ one format stays one format.
 A host with no checkout is not shut out. Answer `GET /annotations` with `[]`
 and refuse the writes, and the reader gets the document, its history, its
 redline and every list — everything except notes. That is a real and useful
-viewer, and it is what most embedders will want first.
+viewer, and it is what most embedders will want first. Refuse them with `404`,
+`405` or `501`, which `mdrev-cli conform` reads as a host that keeps no notes;
+it reports any other answer as a failure, a `403` among them, since that says
+this session may not write.
 
 **Or keep notes without a checkout.** A host that serves a bare copy of a
 repository rather than a checkout — a team's service, one copy per repository,
@@ -745,7 +748,7 @@ taken, `400` for one that is not a batch of page lines.
 
 ### `GET {prefix}/events?path=` — optional
 
-Live reload. Either a `text/event-stream` that sends an event named `change` when the document changes, or **204**, which tells the viewer to poll `/text` every few seconds while its tab is visible. Answer 204 unless you already have push. Send the stream's headers at once: until they come the viewer neither hears of a change nor asks for one. A stream is a promise that changes arrive — the viewer does not poll while it holds one — so a signal that can fail silently needs a backstop: `mdrev-v2`'s file watcher is backed by a look at the file every two seconds while a page is following it.
+Live reload. Either a `text/event-stream` that sends an event named `change` when the document changes, or **204**, which tells the viewer to poll `/text` every few seconds while its tab is visible. Answer 204 unless you already have push. A host without the route answers `404` or `501`, and the viewer polls as after a 204. Send the stream's headers at once: until they come the viewer neither hears of a change nor asks for one. A stream is a promise that changes arrive — the viewer does not poll while it holds one — so a signal that can fail silently needs a backstop: `mdrev-v2`'s file watcher is backed by a look at the file every two seconds while a page is following it.
 
 ### `GET {prefix}/review?path=` · `GET …/review/pair` · `POST …/review/pair/request` · `…/review/fetch` · `…/review/push` · `…/review/pair` · `…/review/read` · `…/review/subscribe` · `…/review/confirm` · `…/review/unsubscribe` · `GET …/review/subscribers` · `GET …/review/people` · `…/review/lookup` · `POST …/annotations/{id}/hide` — optional
 
@@ -774,6 +777,10 @@ Subscriptions (draft 8): `GET review/subscribers` runs `review subscribers --pat
 ### `{prefix}/edit/*`, `data-mdrev-dev-editing` and `data-not-shown-why` — not part of the contract
 
 `mdrev-v2` answers editing routes (`edit/stream`, `edit/push`, `edit/save`, `edit/conflict`, `edit/picture`, `edit/here`) for its own page, and marks the mount element of the person's own pages with `data-mdrev-dev-editing="1"`, which tells the page bundle it may offer the Read | Edit switch (docs/local-editing.md). Both are internal for now (#s536 item 5): their JSON may change in any release, and an embedding host should neither answer these routes nor set the attribute. A host that does neither gets a page that reads, as before. `data-not-shown-why="refused"`, beside the `notShown` mount option, tells mdrev's own page that a document was refused outright rather than closed; it is internal too (#s772 item 5), and without it the reader is told the document's collection was closed.
+
+### `data-mdrev-stays` — not part of the contract
+
+mdrev's own two pages put this attribute on the mount element when they are in one of mdrev's tab strips, and the viewer writes there why it must stay loaded (`edit`, `unsaved`, `note`, `typed`, `view`, `agent`), or nothing when the strip may let it go (#s6680). It is internal, and its words may change in any release. A page without it is never written to, so an embedding host sees nothing of it and should not set it. The team service's page leaves `data-mdrev-read` beside it, internal too: the request its viewer last made for the document's text and the tag of the answer, which the service's tab strip asks with once the viewer is let go. The strip adds `back=1` to that request, and to the address of the page it loads when the tab is shown again: the service answers as ever and counts no opening. It is the shell's word to its own service, no part of any address a person sees, and not for an embedding host.
 
 ### `{prefix}/pages/agent/*` and `ReviewClient.agent` — agent pairing (docs/agent-pairing.md)
 
