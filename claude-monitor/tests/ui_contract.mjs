@@ -3178,6 +3178,46 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // edge would otherwise trim and the glide mount again a moment later; the edge behind still trims.
   assert.match(src, /keepLeadingEdge\(range\) \{\n\s*if \(!this\.absorbCorrections\(\)\) \{ this\.glideEdge = null; return range; \}/, "…only while a touch glide lasts");
   assert.match(src, /const lo = edge\.heading > 0 \? range\.lo : Math\.min\(range\.lo, this\.lo\);\n\s*const hi = edge\.heading < 0 \? range\.hi : Math\.min\(this\.count, Math\.max\(range\.hi, this\.hi\)\);/, "…keeping the first unit on the way up and the last on the way down, never both once it has a heading, and both before");
+  // #s1361: the rows near the session's top are measured while the view is still, before a glide can
+  // reach them with no pad above to take their growth from.
+  {
+    const engine = (fields = {}, known = []) => {
+      const heights = fields.heights || Array(12).fill(500), sums = [0];
+      for (const h of heights) sums.push(sums[sums.length - 1] + h);
+      return Object.assign(Object.create(VirtualWindow.prototype), {
+        losesWrites: true, overscan: 1500, prefix: sums, count: heights.length, lo: 8, hi: 12, measuredNow: new Set(known.map(i => `r${i}`)),
+        laidOut: () => true, renderAll: () => false, skipAt: () => false, identityAt: i => `r${i}`,
+      }, fields);
+    };
+    assert.equal(engine().topRowsFrom(), 5, "an overscan of rows at a time, from the window's first row up (#s1361)");
+    assert.equal(engine({ lo: 5 }).topRowsFrom(), 2, "…then the next");
+    assert.equal(engine({ lo: 2 }).topRowsFrom(), 0, "…to the session's first row");
+    assert.equal(engine({ lo: 0 }).topRowsFrom(), -1, "…where nothing is left");
+    assert.equal(engine({ lo: 10 }).topRowsFrom(), -1, "a window more than three overscans from the top measures nothing ahead");
+    assert.equal(engine({ lo: 9 }).topRowsFrom(), 6, "…and one at three does");
+    assert.equal(engine({}, [0, 1, 2, 3, 4, 5, 6, 7]).topRowsFrom(), -1, "rows measured at this width are not measured again");
+    assert.equal(engine({}, [0, 1, 2, 3, 4, 5, 7]).topRowsFrom(), 6, "…nor mounted beyond the topmost that is still to be");
+    assert.equal(engine({ heights: [500, 500, 500, 2400, 90, 90, 90, 90, 90] }).topRowsFrom(), 4, "a row taller than an overscan is not taken along");
+    assert.equal(engine({ lo: 4, heights: [500, 500, 500, 2400, 90, 90] }).topRowsFrom(), 3, "…but it is taken when it is next");
+    assert.equal(engine({ placeholderAt: i => i === 6 }).topRowsFrom(), 7, "a placeholder ends it");
+    assert.equal(engine({ placeholderAt: i => i === 7 }).topRowsFrom(), -1, "…at once where it is the next row");
+    assert.equal(engine({ skipAt: i => i !== 6 }).topRowsFrom(), 6, "a row the page hides is not waited for");
+    assert.equal(engine({ losesWrites: false }).topRowsFrom(), -1, "a mouse in Chrome loses no write, and nothing is mounted for it");
+    assert.equal(engine({ laidOut: () => false }).topRowsFrom(), -1, "hidden, nothing is measured");
+    assert.equal(engine({ renderAll: () => true }).topRowsFrom(), -1, "a page drawn whole has every height");
+    let waits = 0, ran = 0;
+    const still = engine({ topWaits: false, whenStill(fn) { waits++; this.waiter = fn; }, transact() { ran++; }, gliding: () => false, inFlight: () => false });
+    still.awaitTopRows(); still.awaitTopRows();
+    assert.equal(waits, 1, "one wait for a still view, however many transactions ask");
+    still.waiter();
+    assert.deepEqual([ran, still.topWaits], [1, false], "…and once still, one transaction");
+    const inGlide = engine({ topWaits: false, whenStill() { waits++; }, transact() { ran++; }, gliding: () => true, inFlight: () => false });
+    inGlide.measureTopRows();
+    assert.deepEqual([waits, ran], [2, 1], "a glide not settled yet has it wait again");
+    const learned = Object.assign(Object.create(VirtualWindow.prototype), { measuredNow: new Set(["a", "b"]), shares: new Map(), shareCounts: new Map(), guesses: new Map() });
+    learned.forget("a"); assert.deepEqual([...learned.measuredNow], ["b"], "a record that is gone is not known");
+    learned.scaleGuesses(0.5); assert.equal(learned.measuredNow.size, 0, "a height scaled to another width is a guess again");
+  }
   // #s978: the heading is the glide's own, taken once it has gone a turn's length from where it
   // began, then from the furthest it went, and a step back smaller than a turn does not turn it.
   assert.match(src, /else if \(Math\.abs\(top - edge\.far\) >= GLIDE_TURN_PX\) \{ edge\.heading = Math\.sign\(top - edge\.far\); edge\.far = top; \}/, "…taken and turned only a turn's length from where it began or the furthest it reached");
