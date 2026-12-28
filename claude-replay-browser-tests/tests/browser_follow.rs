@@ -41982,6 +41982,17 @@ fn reader_scrolls_output(tab: &headless_chrome::Tab, left: i64) {
     harness::pause("the reader's scroll to land", Duration::from_millis(300));
 }
 
+/// Waits until the reader's last input on a block is older than its window (#s1083): 400ms gone, and
+/// two frames drawn since (#s1343), which a loaded box can take longer over. A scroll after this is
+/// the page's or the browser's own.
+fn input_grows_old(tab: &headless_chrome::Tab) {
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    harness::eval(tab, harness::TWO_FRAMES);
+}
+
 /// Marks where the viewport's history stands, for `until_remeasured`.
 fn history_mark(tab: &headless_chrome::Tab) {
     harness::eval(
@@ -43223,10 +43234,7 @@ fn sideways_turn_keeps_a_reader_place(tab: &headless_chrome::Tab, at_end: bool) 
     let end_there = set_at["end"].as_i64().unwrap_or(-1);
     let place = if at_end { end_there } else { end_there - 60 };
     reader_scrolls_output(tab, place);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     let before = sideways_snapshot(tab);
     assert_eq!(
         before["left"], place,
@@ -43640,10 +43648,7 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place
     );
     let place = first["end"].as_i64().unwrap_or(-1) - 60;
     reader_scrolls_output(&tab, place);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let side = turn_phone(&tab, "sideways", TURNED_SIDEWAYS);
     let side_end = side["end"].as_i64().unwrap_or(-1);
     // The reader's drag to the line's end, delivered as one scroll event at the end: their touch on
@@ -43660,10 +43665,7 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place
         Duration::from_secs(5),
         "JSON.stringify(window.__dragScrolls)",
     );
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let dragged = sideways_snapshot(&tab);
     let scrolls = harness::eval(&tab, "JSON.stringify(window.__dragScrolls)");
     let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
@@ -43772,10 +43774,7 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke, start_si
     assert_eq!(touch, true, "the phone takes touches");
     let set = n(&first, "end") - 300;
     reader_scrolls_output(tab, set);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     harness::eval(tab, "window.__sw.phase = 'the last stroke'; 1");
     let play = match stroke {
         LateStroke::Lift => STROKE_LIFT,
@@ -43789,10 +43788,7 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke, start_si
         Duration::from_secs(10),
         "JSON.stringify(window.__stroke)",
     );
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     let landed = sideways_snapshot(tab);
     let played: serde_json::Value = serde_json::from_str(
         harness::eval(tab, "JSON.stringify(window.__stroke)")
@@ -43965,10 +43961,7 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
         Duration::from_secs(10),
         &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
     );
-    harness::pause(
-        "the step's move to land, and the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let stepped = sideways_snapshot(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the bounce'; 1");
     harness::eval(&tab, &STROKE_BOUNCE.replace("OUT", QUOKKA_OUTPUT));
@@ -43979,10 +43972,7 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
         Duration::from_secs(10),
         "JSON.stringify(window.__stroke)",
     );
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let bounced = sideways_snapshot(&tab);
     let played: serde_json::Value = serde_json::from_str(
         harness::eval(&tab, "JSON.stringify(window.__stroke)")
@@ -44064,10 +44054,7 @@ fn bounce_then_upright(tab: &headless_chrome::Tab, what: &str, before: &serde_js
         Duration::from_secs(10),
         "JSON.stringify(window.__stroke)",
     );
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     let bounced = sideways_snapshot(tab);
     let played: serde_json::Value = serde_json::from_str(
         harness::eval(tab, "JSON.stringify(window.__stroke)")
@@ -44159,10 +44146,7 @@ fn a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce(
         "the search brought the output to its hit, short of its line's end: {searched}"
     );
     reader_scrolls_output(&tab, 0);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the step'; 1");
     harness::eval(
         &tab,
@@ -44175,10 +44159,7 @@ fn a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce(
         Duration::from_secs(10),
         &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
     );
-    harness::pause(
-        "the step's move to land, and the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let stepped = sideways_snapshot(&tab);
     assert!(
         stepped["whole"] == true
@@ -44233,10 +44214,7 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
         "the search brought the output to its hit, at its line's end: {searched}"
     );
     reader_scrolls_output(&tab, end - 300);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the query cleared'; 1");
     type_search(&tab, "");
     harness::until(
@@ -44251,10 +44229,7 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
         Duration::from_millis(400),
     );
     reader_scrolls_output(&tab, end - 3);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
     type_search(&tab, "quokka");
     harness::until(
@@ -44346,10 +44321,7 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
     );
     let band = harness::eval(&tab, "JSON.stringify(window.__band)");
     reader_scrolls_output(&tab, end - 14);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
     type_search(&tab, "quokka");
     harness::until(
@@ -44367,10 +44339,7 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
     let again = sideways_snapshot(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the drag to the end'; 1");
     reader_scrolls_output(&tab, end);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(&tab);
     let dragged = sideways_snapshot(&tab);
     let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
     let log = sideways_log(&tab);
@@ -44458,10 +44427,7 @@ fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool, hits:
     harness::eval(tab, "window.__sw.phase = 'the pan and the drag'; 1");
     reader_scrolls_output(tab, end - 40);
     reader_scrolls_output(tab, end);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     let dragged = sideways_snapshot(tab);
     let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
     let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
@@ -44620,10 +44586,7 @@ fn sideways_end_place_past_the_hit(tab: &headless_chrome::Tab, kept: bool) {
     harness::eval(tab, "window.__sw.phase = 'the drag past the hit'; 1");
     reader_scrolls_output(tab, end - 100);
     reader_scrolls_output(tab, end);
-    harness::pause(
-        "the reader's input to grow older than its window",
-        Duration::from_millis(600),
-    );
+    input_grows_old(tab);
     let dragged = sideways_snapshot(tab);
     let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
     let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
@@ -44682,6 +44645,137 @@ fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end_dr
     let (_m, _b, tab, _) =
         sideways_world_tail(3508, "sideways-end-place-past-hit-anew", true, true, 8, 60);
     sideways_end_place_past_the_hit(&tab, false);
+}
+
+/// #s1343: a page held by its own work hears the reader's scroll only once the hold ends, so a scroll
+/// that followed their input at once can reach it any time later. A wheel, then the page held 700ms,
+/// lost the place the reader had set: the turn upright, which draws the output anew, put it back at
+/// its hit. Held sideways, the output at its hit, the reader takes it 100px on: by one real wheel, the
+/// page held from the wheel until past the window; or (`glide`) by a touch the browser glides on
+/// from, the page held as the glide's third scroll arrives, long after the touch's own window. What
+/// moves the glide is a smooth scroll of the case's, since Chrome's made-up touches never glide.
+fn sideways_place_set_on_a_held_page(tab: &headless_chrome::Tab, glide: bool) {
+    use headless_chrome::browser::tab::RequestPausedDecision;
+    use headless_chrome::protocol::cdp::Fetch::{
+        events::RequestPausedEvent, RequestPattern, RequestStage,
+    };
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, 40);
+    let searched = sideways_snapshot(tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let to = n(&searched, "left") + 100;
+
+    // The page asks for this address with its thread held until the answer, which comes 700ms late.
+    tab.enable_fetch(
+        Some(&[RequestPattern {
+            url_pattern: Some("*/held-by-the-case*".into()),
+            resource_Type: None,
+            request_stage: Some(RequestStage::Request),
+        }]),
+        None,
+    )
+    .expect("the held request's pattern");
+    tab.enable_request_interception(std::sync::Arc::new(|_, _, _: RequestPausedEvent| {
+        std::thread::sleep(Duration::from_millis(700));
+        RequestPausedDecision::Continue(None)
+    }))
+    .expect("the held request");
+    let holds = if glide { "'scroll', 3" } else { "'wheel', 1" };
+    harness::eval(
+        tab,
+        &format!("(function(kind, nth){{ var p = {QUOKKA_OUTPUT}, heard = 0, from = 0; window.__held = null; window.__sw.phase = 'the reader, the page held'; p.addEventListener('scroll', function(){{ var h = window.__held; if (h && h.told === null && Math.round(p.scrollLeft) === {to}) h.told = Math.round(performance.now() - from); }}, {{ passive: true }}); p.addEventListener(kind, function(){{ if (++heard !== nth) return; from = performance.now(); var ask = new XMLHttpRequest(); ask.open('GET', '/held-by-the-case', false); try {{ ask.send(); }} catch (e) {{}} window.__held = {{ ms: Math.round(performance.now() - from), told: null }}; }}, {{ passive: true }}); return 1; }})({holds})"),
+    );
+    if glide {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), t = new Touch({{ identifier: 7, target: p, clientX: r.left + 100, clientY: r.top + 10 }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [t], bubbles: true }})); p.scrollTo({{ left: {to}, behavior: 'smooth' }}); return 1; }})()"),
+        );
+    } else {
+        let at = |of: &str| {
+            harness::eval(tab, &format!("(function(){{ var r = {QUOKKA_OUTPUT}.getBoundingClientRect(); return {of}; }})()"))
+                .as_f64()
+                .expect("where the output is")
+        };
+        wheel_xy_at(
+            tab,
+            at("r.left + 100"),
+            at("r.top + Math.min(r.height / 2, 20)"),
+            100.0,
+            0.0,
+        );
+    }
+    harness::until(
+        tab,
+        &format!("!!window.__held && Math.round({QUOKKA_OUTPUT}.scrollLeft) === {to}"),
+        &format!("the page let go and the output at {to}"),
+        Duration::from_secs(10),
+        &format!("JSON.stringify([window.__held, {QUOKKA_OUTPUT}.scrollLeft])"),
+    );
+    input_grows_old(tab);
+    let held = harness::eval(tab, "JSON.stringify(window.__held)");
+    let held: serde_json::Value =
+        serde_json::from_str(held.as_str().unwrap_or("null")).expect("how long the page was held");
+    let moved = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(tab);
+    let record = format!(
+        "held {held}\nsearched {searched}\nmoved {moved}\nupright {up}\nsideways again {back}\nevents {log}"
+    );
+    eprintln!("#s1343 a place set on a held page, glide {glide}:\n{record}");
+
+    // The premise: the page was held past the window, and heard only after it that the output is at
+    // the reader's place (the browser may have moved it before); both lines are long enough for it;
+    // the turn upright draws the output anew.
+    assert!(
+        n(&held, "ms") > 500 && n(&held, "told") > 500,
+        "the page was held past the reader's window, and heard after it of the scroll to {to}:\n{record}"
+    );
+    assert!(
+        n(&moved, "left") == to && to < n(&moved, "end") && to < n(&up, "end"),
+        "the reader's place is inside both lines:\n{record}"
+    );
+    assert!(
+        n(&moved, "node") > 0 && n(&up, "node") != n(&moved, "node"),
+        "the turn upright draws the output anew:\n{record}"
+    );
+    assert_eq!(
+        (n(&up, "left"), n(&back, "left")),
+        (to, to),
+        "turned upright and back, the output is where the reader left it:\n{record}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3509, "sideways-place-held-wheel", true, true, 8, 60);
+    sideways_place_set_on_a_held_page(&tab, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3510, "sideways-place-held-glide", true, true, 8, 60);
+    sideways_place_set_on_a_held_page(&tab, true);
 }
 
 /// #s1059: an agent the monitor reads and finds no session for has no group in the
