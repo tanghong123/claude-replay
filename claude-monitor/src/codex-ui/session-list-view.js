@@ -1179,13 +1179,14 @@ function shutRailFlyout(refocus) {
   closeRailFlyout(refocus);
   railShut = hovered(railMarks, filterMini) ? railAt : null;
 }
-// Whether the pointer rests: it is where it was last seen on the rail (`railPoint`, until it leaves a
-// mark). The browser reports a still pointer entering whatever is drawn under it, a new mark or
-// another agent's, and that is no hover (#s1338). A finger that comes down where it did before is one.
+// Whether the mouse rests: it is at the very point where it was last seen on the rail (`railPoint`,
+// kept until it leaves a mark). The browser reports a still mouse entering whatever is drawn under
+// it, a new mark or another agent's, and that is no hover (#s1338). No tolerance: the steps of a slow
+// hover are parts of a pixel. A finger or a pen that comes down where it did before is no rest.
 function railRests(event) {
-  return event.pointerType !== "touch" && !!railPoint && Math.abs(event.clientX - railPoint.x) < 1 && Math.abs(event.clientY - railPoint.y) < 1;
+  return event.pointerType === "mouse" && !!railPoint && event.clientX === railPoint.x && event.clientY === railPoint.y;
 }
-// Under a pointer that rests, what is open stays open and what is shut stays shut; a flyout that a hover
+// Under a mouse that rests, what is open stays open and what is shut stays shut; a flyout that a hover
 // had just asked for still comes, as its timer goes on.
 function railFlyoutHover(kind, anchor, rests) {
   if (rests) { clearTimeout(railCloseTimer); return; }
@@ -1197,8 +1198,9 @@ function railFlyoutHover(kind, anchor, rests) {
   railOpenTimer = setTimeout(() => openRailFlyout(kind, anchor, false), railFlyout.hidden ? RAIL_OPEN_MS : 0);
 }
 function railFlyoutLeave(event) {
-  // Off the mark, not off its icon onto the rest of it.
-  if (!railRests(event) && !event.target.parentElement?.closest("[data-mini-agent]")) railShut = railAt = railPoint = null;
+  // Off the mark, not off its icon onto the rest of it. A rail taken away from under a still mouse is
+  // left too; one whose marks are drawn anew is not.
+  if (!event.target.parentElement?.closest("[data-mini-agent]")) railShut = railAt = railPoint = null;
   clearTimeout(railOpenTimer);
   if (railFlyout.hidden || railFlyoutPinned) return;
   clearTimeout(railCloseTimer);
@@ -1213,7 +1215,6 @@ railMarks.addEventListener("pointerover", event => {
   if (mark) railFlyoutHover(railAt, mark, rests); else railShut = null;
 });
 railMarks.addEventListener("pointermove", event => { railPoint = { x: event.clientX, y: event.clientY }; });
-railMarks.addEventListener("pointerenter", event => { const mark = event.target.closest?.("[data-mini-agent]"); if (mark) railFlyoutHover(mark.dataset.miniAgent, mark, railRests(event)); }, true);
 railMarks.addEventListener("pointerleave", railFlyoutLeave, true);
 filterMini.addEventListener("pointerenter", () => { railAt = "filter"; railFlyoutHover("filter", filterMini); });
 filterMini.addEventListener("pointerleave", railFlyoutLeave);
