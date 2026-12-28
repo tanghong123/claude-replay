@@ -30,7 +30,7 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
 import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -1303,7 +1303,8 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   controls.observeRecords?.(recordState.session, records);
   // The haystack's size per record (#104), kept in step with the store's truncate/append.
   const sizes = recordState.recSizes;
-  sizes.length = Math.min(sizes.length, changedFrom, records.length);
+  const kept = Math.min(sizes.length, changedFrom, records.length), oldSizes = sizes.slice(kept);
+  sizes.length = kept;
   for (let i = sizes.length; i < records.length; i++) sizes[i] = recordTextSize(records[i]);
   if (metaArrived) { renderHeader(); refreshFleets(); }
   recordState.taskTargets = taskRecordTargets(meta?.tasks || [], records);
@@ -1322,7 +1323,7 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;
   if (metaArrived) pendingAnswerRefresh = true;
-  viewport.setUnits(recordState.units, changedUnit, shift, renamed);
+  viewport.setUnits(recordState.units, changedUnit, shift, renamed, resizedKeys(recordState.units, changedUnit, kept, oldSizes, sizes));
   // The head landed whole (stage 1), or a pull replaced it: the index answers for nothing now. A
   // stage-2 prepend (the placeholders laid out) leaves the head out and the index with it.
   if (prepended && !recordStore.head) recordState.headIndex = null;
@@ -4467,7 +4468,7 @@ function applyReading() {
   const rawChanged = recordState.rawUser !== !!prefs.rawUser;
   recordState.rawUser = !!prefs.rawUser;
   if (rawChanged) recordState.rawTurns.clear(); // a global change clears per-turn overrides, as the classic page does
-  if (rawChanged && recordState.records.length) viewport.rerender();
+  if (rawChanged && recordState.records.length) viewport.rerender({ every: true });
   // On the view's own element (stage 6), where its rules read them, so a host needs no grid of ours.
   for (const [name, value] of Object.entries(readingVars(prefs))) sessionView.style.setProperty(name, value);
   sessionView.classList.toggle("wrap-code", !!prefs.wrap); sessionView.classList.toggle("wide", !!prefs.wide);
@@ -5188,7 +5189,7 @@ function centerTasks() {
   return true;
 }
 tasksCenter.onclick = event => { event.stopPropagation(); centerTasks(); };
-byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(unit => unit.type === "process" && !recordState.processFolds.get(unit.key)); for (const unit of recordState.units) if (unit.type === "process") recordState.processFolds.set(unit.key, close); viewport.rerender(); };
+byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(unit => unit.type === "process" && !recordState.processFolds.get(unit.key)); for (const unit of recordState.units) if (unit.type === "process") recordState.processFolds.set(unit.key, close); viewport.rerender({ every: true }); };
 // The top bar's two ways to the session list — the phone's back and the desktop's reopen — are the
 // app's: the view draws them in its top bar for now (design/session-view-component.md, "The phone
 // top bar") and says when one is pressed.

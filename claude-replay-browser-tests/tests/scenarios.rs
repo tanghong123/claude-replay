@@ -1706,6 +1706,452 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
     scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: flicked up to the session's top, nothing leaps (#s1361) ───────────────────────────
+
+/// A session of short turns under one tall answer: the first turn's, `paragraphs` long and a block of
+/// code, whose lines don't wrap and so keep their height at any width. The height learned at the end
+/// says far too little of it, and one prompt alone stands above it.
+fn fixture_tall_at_the_top(name: &str, turns: u32, paragraphs: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let path = stores.claude_session(SID, &tall_at_the_top(turns, paragraphs));
+    Fixture { base, path, turns }
+}
+
+/// Its transcript, for a case with more than one session.
+fn tall_at_the_top(turns: u32, paragraphs: usize) -> String {
+    let tall = (0..paragraphs)
+        .map(|i| {
+            format!("Paragraph {i} of the first answer, long enough to wrap on a phone screen.")
+        })
+        .collect::<Vec<_>>()
+        .join("\\n\\n")
+        + "\\n\\n```\\n"
+        + &"a line of code\\n".repeat(18)
+        + "```";
+    let mut t = String::new();
+    for turn in 0..turns {
+        let ago = u64::from(turns + 10 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        let answer = if turn == 0 {
+            tall.clone()
+        } else {
+            format!("A short answer to {turn}.")
+        };
+        t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
+    }
+    t
+}
+
+/// One flick up and its glide, as iOS runs it (#340): the finger lands, moves and lifts, then the
+/// offset is written each frame from the glide's OWN position, so a write of the engine's does not
+/// stick. At every frame each row that was in sight in the one before is compared, wherever it is
+/// now (a leap taller than the screen leaves none in sight twice): what it moved and what the scroll moved. `window.__s1361` keeps `off`, the worst of the differences in px with where
+/// and when it came, the number of frames, and the longest pause between two; its `rested()`, called
+/// once the view has come to rest, writes `still`, the furthest a row then stands from the last frame. `blind` counts
+/// the frames with no row to compare.
+const FLICK_UP: &str = r#"(function(by, ms){
+    var classic = CLASSIC, s = SCROLLER, ev = classic ? window : s;
+    var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+    var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+    var on = classic ? document.getElementById('stream') : s, target = document.elementFromPoint(x, y);
+    if (!target || !on.contains(target)) return 'the finger is not on the transcript';
+    var touch = function (cy) { return new Touch({ identifier: 9, target: target, clientX: x, clientY: cy }); };
+    var send = function (type, t) { var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [t], bubbles: true })); };
+    var rows = function (seen) { var o = {}; document.querySelectorAll('[data-unit-index]').forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height > 0 && (!seen || (r.bottom > 0 && r.top < window.innerHeight))) o[e.dataset.unitIndex] = r.top; }); return o; };
+    var frame = function () { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); };
+    var g = window.__s1361 = { done: false, frames: 0, pause: 0, off: 0, blind: 0, at: null, still: null, from: Math.round(s.scrollTop), to: null };
+    send('touchstart', touch(y)); send('touchmove', touch(y + 30)); send('touchend', touch(y + 30));
+    (async function () {
+        var from = s.scrollTop, to = Math.max(0, from - by), t0 = performance.now(), last = t0, was = rows(true), top = from;
+        for (;;) {
+            var now = performance.now(), f = Math.min(1, (now - t0) / ms);
+            g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
+            s.scrollTop = from + (to - from) * (1 - (1 - f) * (1 - f));
+            ev.dispatchEvent(new Event('scroll'));
+            await frame();
+            var is = rows(false), at = s.scrollTop, met = 0;
+            for (var k in was) if (k in is) {
+                met++;
+                var off = is[k] - was[k] + (at - top);
+                if (Math.abs(off) > Math.abs(g.off)) { g.off = Math.round(off * 10) / 10; g.at = { unit: +k, top: Math.round(at), moved: Math.round(is[k] - was[k]), ms: Math.round(now - t0) }; }
+            }
+            if (!met) g.blind++;
+            was = rows(true); top = at; g.frames++;
+            if (f >= 1) break;
+        }
+        g.to = Math.round(s.scrollTop); g.done = true;
+        // At rest the scroll may be written, but nothing drawn may move: `was` is the last frame's.
+        g.rested = function () { var is = rows(false), met = 0; g.still = 0; for (var k in was) if (k in is) { met++; if (Math.abs(is[k] - was[k]) > Math.abs(g.still)) g.still = Math.round((is[k] - was[k]) * 10) / 10; } if (!met) g.blind++; };
+    })();
+    return 'ok';
+})(BY, MS)"#;
+
+/// #s1361, the iPhone walk of 1.722.0: flicked up to the session's top, the rows jumped 333px down in
+/// one frame while the scroll moved 14. The second unit stood 333px taller than its estimate, and the
+/// one above it was all the top pad had left to give for it (`place`'s `yield`, #372). From the end,
+/// flicks with a rest between them, the last from some 2,200px below the top: at no frame of any does a row move by more than the
+/// scroll did, nor at a rest, where the engine mounts and measures the rows near the top. Then again
+/// with the phone turned, where every height known is a guess once more.
+fn scenario_flicks_up_to_the_top_leap_nowhere(tab: &headless_chrome::Tab, surface: Surface) {
+    let mut wrong = Vec::new();
+    for (leg, w, h) in [("upright", 390, 844), ("turned", 874, 402)] {
+        // Turned at the end, so the rows at the top aren't laid out at the new width by the turn itself.
+        if leg == "turned" {
+            jump_to_end(tab, surface);
+            await_tail(tab, surface, "the session's end, before the turn");
+            std::thread::sleep(Duration::from_millis(600));
+            eval(tab, "window.__viewportTrace.length = 0; 1");
+        }
+        harness::phone(tab, w, h);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        wrong.extend(flicks_from_the_end_to_the_top(tab, surface, leg));
+    }
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
+}
+
+/// Its flicks, in the session on screen at the size it has; what was wrong with them.
+fn flicks_from_the_end_to_the_top(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    leg: &str,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end");
+    std::thread::sleep(Duration::from_millis(600));
+    let (mut said, mut worst, mut top, mut ahead, mut blind) =
+        (Vec::new(), 0.0_f64, i64::MAX, 0, 0);
+    for flick in 0..16 {
+        // The last flick starts some 2,200px from the top: an overscan of it is mounted at that
+        // rest, and the tall answer beyond it is met in the glide, with next to nothing above it.
+        let at = eval(
+            tab,
+            &format!("Math.round({}.scrollTop)", surface.scroller()),
+        )
+        .as_i64()
+        .unwrap_or(0);
+        let by = if at > 3700 {
+            1500
+        } else if at > 2300 {
+            at - 2200
+        } else {
+            at
+        };
+        let js = FLICK_UP
+            .replace(
+                "CLASSIC",
+                if matches!(surface, Surface::Classic) {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .replace("SCROLLER", surface.scroller())
+            .replace("(BY, MS)", &format!("({by}, {})", 300 + by * 2 / 5));
+        assert_eq!(
+            eval(tab, &js).as_str(),
+            Some("ok"),
+            "{surface:?}, {leg}: flick {flick}"
+        );
+        until(
+            tab,
+            "window.__s1361.done",
+            "the glide to end",
+            Duration::from_secs(10),
+            "JSON.stringify(window.__s1361)",
+        );
+        // The glide ends once the view is still, and what waited for it runs then.
+        std::thread::sleep(Duration::from_millis(1200));
+        settle();
+        let v: serde_json::Value = serde_json::from_str(
+            eval(
+                tab,
+                "window.__s1361.rested(); JSON.stringify(window.__s1361)",
+            )
+            .as_str()
+            .unwrap_or("{}"),
+        )
+        .unwrap_or_default();
+        let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
+        let trace = trace.as_str().unwrap_or("[]").to_string();
+        assert!(
+            v["pause"].as_i64().unwrap_or(i64::MAX) < 150,
+            "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
+        );
+        ahead += trace.matches("\"top\"").count();
+        worst = worst
+            .max(v["off"].as_f64().unwrap_or(f64::MAX).abs())
+            .max(v["still"].as_f64().unwrap_or(f64::MAX).abs());
+        blind += v["blind"].as_i64().unwrap_or(1);
+        top = v["to"].as_i64().unwrap_or(-1);
+        said.push(format!("flick {flick}: {v}\n   trace {trace}"));
+        if top <= 0 {
+            break;
+        }
+    }
+    let said = said.join("\n");
+    eprintln!("{surface:?}, {leg}, #s1361: worst {worst}, measured ahead {ahead} times\n{said}");
+    if top != 0 {
+        wrong.push(format!(
+            "{leg}: the flicks end {top}px from the session's top:\n{said}"
+        ));
+    }
+    if worst > 2.0 {
+        wrong.push(format!(
+            "{leg}: a row moved {worst}px that the scroll didn't:\n{said}"
+        ));
+    }
+    if blind > 0 {
+        wrong.push(format!(
+            "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
+        ));
+    }
+    if ahead == 0 {
+        wrong.push(format!(
+            "{leg}: no row near the top was measured ahead of a flick:\n{said}"
+        ));
+    }
+    wrong
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_flicks_up_to_the_top_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-classic", 60, 9);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_to_the_top_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-app", 60, 9);
+    let page = open_phone(Surface::AppShell, &fx, 9871, "trace=viewport");
+    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::AppShell);
+}
+
+/// The same once every fold is opened: the rows near the top were measured shut, and stand far taller
+/// open. Expand all draws the rows on screen again and leaves the others as they were known, so the
+/// first turn's calls leapt as before. They are shut and seen first, then the reader goes to the end,
+/// opens them all and flicks up.
+fn scenario_flicks_up_after_all_is_expanded_leap_nowhere(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (shut, open, is_shut) = match surface {
+        Surface::Classic => (
+            "document.getElementById('btn-col').click(); 1",
+            "document.getElementById('btn-exp').click(); 1",
+            "true",
+        ),
+        // One button for both ways: it shuts all while any section is open.
+        Surface::AppShell => (
+            "(function(){ var b = document.getElementById('sessionFoldAll'); if (document.querySelector('.process-surface:not(.closed)')) b.click(); return 1; })()",
+            "document.getElementById('sessionFoldAll').click(); 1",
+            "document.querySelectorAll('.process-surface').length > 0 && !document.querySelector('.process-surface:not(.closed)')",
+        ),
+    };
+    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, shut);
+    until(
+        tab,
+        is_shut,
+        "the first turn's calls shut",
+        Duration::from_secs(10),
+        "document.querySelectorAll('.process-surface').length",
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let before = eval(tab, &format!("{}.scrollHeight", surface.scroller()));
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end, all shut");
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, open);
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, "window.__viewportTrace.length = 0; 1");
+    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "all opened");
+    let after = eval(tab, &format!("{}.scrollHeight", surface.scroller()));
+    assert!(
+        after.as_f64().unwrap_or(0.0) > before.as_f64().unwrap_or(f64::MAX) + 200.0,
+        "{surface:?}: opening all made the session no taller ({before} to {after}), so this tests nothing"
+    );
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
+}
+
+/// A first turn of thirty edits, then short turns. Edits, since commands one after another make a
+/// single row of the app's, and its section stands no taller open.
+fn fixture_calls_at_the_top(name: &str, turns: u32) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let ago = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+    let mut t = harness::user_at("question 0", &ago(9000));
+    for call in 0..30 {
+        let id = format!("c{call}");
+        t += &harness::edit_tool_at(&id, &format!("/r/f{call}.rs"), &ago(8990 - call * 2));
+        t += &harness::tool_result_at(&id, &ago(8989 - call * 2));
+    }
+    t += &harness::assistant_at("The first answer.", &ago(8900));
+    for turn in 1..turns {
+        t += &harness::user_at(&format!("question {turn}"), &ago(8800 - turn * 60));
+        t += &harness::assistant_at(
+            &format!("A short answer to {turn}."),
+            &ago(8770 - turn * 60),
+        );
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture { base, path, turns }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_flicks_up_after_all_is_expanded_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-classic", 60);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_after_all_is_expanded_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-app", 60);
+    let page = open_phone(Surface::AppShell, &fx, 9873, "trace=viewport");
+    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::AppShell);
+}
+
+/// The same after a switch from another session, whose rows have the same keys: what the page had
+/// measured of that one says nothing of this one's. Then left with a finger on the glass, which holds
+/// the wait to measure the rows near the top: the switch drops what waits, and the page once took
+/// that wait for one still to come, so it measured no row ahead again until it was loaded anew.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
+    const SID3: &str = "eeeeeeee-0000-4000-8000-000000000003";
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let base = base("scenario-flicks-to-top-next");
+    let stores = Stores::new(&base);
+    let short: String = (0..20)
+        .map(|turn| {
+            harness::user_at(
+                &format!("short {turn}"),
+                &harness::rfc3339_secs_ago(9000 - turn * 60),
+            ) + &harness::assistant_at(
+                "A short answer.",
+                &harness::rfc3339_secs_ago(8970 - turn * 60),
+            )
+        })
+        .collect();
+    let path = stores.claude_session(SID, &short);
+    for sid in [SID2, SID3] {
+        stores.claude_session(sid, &tall_at_the_top(60, 9));
+    }
+    let fx = Fixture {
+        base,
+        path,
+        turns: 20,
+    };
+    let page = open_phone(surface, &fx, 9872, "trace=viewport");
+    let tab = &page.tab;
+    // Its rows all lie within the engine's reach, so at rest every one of them is measured.
+    std::thread::sleep(Duration::from_millis(2500));
+    let switch = |sid: &str| {
+        let row = format!("document.querySelector('.tree-row.session[data-session=\"{sid}\"]')");
+        until(
+            tab,
+            &format!("!!{row}"),
+            "the session's row in the list",
+            Duration::from_secs(20),
+            "document.querySelectorAll('.tree-row.session').length",
+        );
+        eval(
+            tab,
+            &format!("window.__viewportTrace.length = 0; {row}.click(); 1"),
+        );
+        until(
+            tab,
+            &format!("!!document.querySelector('.tree-row.session.selected[data-session=\"{sid}\"]') && /question 59/.test(document.querySelector('.virtual-window').textContent)"),
+            "the next session at its end",
+            Duration::from_secs(20),
+            "(document.querySelector('.virtual-window') || document.body).textContent.slice(-200)",
+        );
+    };
+    switch(SID2);
+    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
+    // Turned at the session's end, every height is a guess again, those near the top too. A finger then
+    // rests within reach of the top, and holds the wait to measure them.
+    let finger = |kind: &str| {
+        eval(
+            tab,
+            &format!("(function(){{ var s = {}, t = new Touch({{ identifier: 4, target: s, clientX: 200, clientY: 200 }}), down = '{kind}' === 'touchend' ? [] : [t]; s.dispatchEvent(new TouchEvent('{kind}', {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); return 1; }})()", surface.scroller()),
+        )
+    };
+    let measured = || {
+        eval(
+            tab,
+            "(window.__viewportTrace || []).filter(function (e) { return e.event === 'top'; }).length",
+        )
+        .as_i64()
+        .unwrap_or(-1)
+    };
+    let rest_a_finger_after_a_turn = |width: u32, height: u32| {
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end, before the turn");
+        harness::phone(tab, width, height);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end, turned");
+        std::thread::sleep(Duration::from_millis(600));
+        eval(tab, "window.__viewportTrace.length = 0; 1");
+        finger("touchstart");
+        harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(
+            measured(),
+            0,
+            "{width} wide: the finger didn't hold the wait, so this tests nothing"
+        );
+    };
+    // Lifted in the same session, it lets the wait go on: there was one.
+    rest_a_finger_after_a_turn(874, 402);
+    finger("touchend");
+    until(
+        tab,
+        "(window.__viewportTrace || []).some(function (e) { return e.event === 'top'; })",
+        "the rows near the top measured once the finger lifts, or it held no wait and this tests nothing",
+        Duration::from_secs(10),
+        "JSON.stringify((window.__viewportTrace || []).map(function (e) { return e.event; }).slice(-20))",
+    );
+    rest_a_finger_after_a_turn(402, 874);
+    switch(SID3);
+    finger("touchend");
+    std::thread::sleep(Duration::from_millis(600));
+    wrong.extend(flicks_from_the_end_to_the_top(
+        tab,
+        surface,
+        "after one left under a finger",
+    ));
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 // ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────
 
 /// A finger on the transcript and the momentum after its lift (`window.__s1089`), as iOS runs a
@@ -38385,8 +38831,9 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
 /// target, and the badges that don't fit beside that go under it: from the title's edge on, in their order, 2px between
 /// the lines, +N beside −N, no line empty, and only where one line can't hold them. A row is taller for it than with its
 /// badges one over another only where that way drew no target, or no more than the three characters it needs, and by one
-/// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them.
-/// All of that holds at every width (#s1342, #s1346), and for two badges with no tally: the grid that such rows had left 116px
+/// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them. With
+/// the target in full so is one on each of its lines and on the badges (#s1357), and the free room in those 44px is the tally's.
+/// All of that holds at every width (#s1342, #s1346), one between 380 and 381px too (#s1353), and for two badges with no tally: the grid that such rows had left 116px
 /// free at 540px. From 381px on the row is held against that grid's drawing: its badges stand on one line wherever the grid
 /// had them so with the target drawn, the target is no more than 15px shorter than there, and where the grid shows the whole
 /// target with every badge on one line, each badge stands where it did. In a narrow window that grid
@@ -38501,7 +38948,19 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                var hits = 0; if (tap) [[t, 'target'], [head.querySelector(':scope>.renderer-title').getBoundingClientRect(), 'title']].concat(p.badges.map(function (b, i) { return [b, spans[i].className]; })).forEach(function (part, i) { if (i === 2) return; var b = part[0]; \
                  [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = document.elementFromPoint((b.left + b.right) / 2, y); if (!e || !head.contains(e)) return; hits++; \
                    if (e.closest('.failcount')) wrong = wrong || 'a tap on its ' + part[1] + ' is the tally\\'s'; }); }); \
-               return { wrong: wrong || (hits < tap ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; 1",
+               return { wrong: wrong || (hits < tap ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; \
+             window.__tapsInFull = function (head) { \
+               var count = head.querySelector(':scope>.renderer-change>.failcount'), c = count.getBoundingClientRect(), reach = getComputedStyle(count, '::after').content !== 'none', wrong = {}, near = 0, room = 0, lines = [], \
+                   at = function (x, y) { var e = document.elementFromPoint(x, y); return e && head.contains(e) ? e : null; }; \
+               [head.querySelector(':scope>.renderer-title'), head.querySelector(':scope>.renderer-target').firstElementChild].concat([].slice.call(count.parentElement.children)).forEach(function (part) { if (part === count) return; \
+                 [].slice.call(part.getClientRects()).forEach(function (b) { if (b.width < 8) return; lines.push(b); \
+                   [b.left + 3, (b.left + b.right) / 2, b.right - 3].forEach(function (x) { [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = at(x, y); if (!e) return; \
+                     if (reach && x > c.left - 4 && x < c.right + 4 && y > c.top - 12 && y < c.bottom + 12) near++; \
+                     if (e.closest('.failcount')) wrong['a tap on its ' + (part.className || 'target') + ' is the tally\\'s'] = 1; }); }); }); }); \
+               if (reach) for (var x = c.left + 1; x < c.right; x += 6) [c.top - 9, c.bottom + 9].forEach(function (y) { \
+                 if (lines.some(function (b) { return x > b.left - 1 && x < b.right + 1 && y > b.top - 1 && y < b.bottom + 1; })) return; \
+                 var e = at(x, y); if (!e) return; room++; if (!e.closest('.failcount')) wrong['the free room ' + (y < c.top ? 'over' : 'under') + ' the tally is not its own: ' + e.className] = 1; }); \
+               return { wrong: Object.keys(wrong).join('; '), near: near, room: room }; }; 1",
         );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -38536,7 +38995,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && (html.indexOf('failcount') > 0 || html.indexOf('sandbox') !== html.indexOf('class') + 7) && window.__splitThoughFits(head), taller: !full && html.indexOf('failcount') > 0 && window.__tallerBy(head, head.getBoundingClientRect().width > 380).bad, under: !full && html.indexOf('failcount') > 0 ? window.__underTarget(head, badges.length > 1 ? 9 : 6).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && (html.indexOf('failcount') > 0 || html.indexOf('sandbox') !== html.indexOf('class') + 7) && window.__splitThoughFits(head), taller: !full && html.indexOf('failcount') > 0 && window.__tallerBy(head, head.getBoundingClientRect().width > 380).bad, under: !full && html.indexOf('failcount') > 0 ? window.__underTarget(head, badges.length > 1 ? 9 : 6).wrong : '', taps: full && html.indexOf('failcount') > 0 ? window.__tapsInFull(head) : {{ wrong: '', near: 0, room: 0 }}, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
@@ -38552,6 +39011,12 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 "{width}px: not twelve sets, cut and in full, on both runs: {seen:?}"
             ));
         }
+        for part in ["near", "room"] {
+            let tried: i64 = seen.iter().filter_map(|r| r["taps"][part].as_i64()).sum();
+            if (tried == 0) != desktop {
+                wrong.push(format!("{width}px: {tried} taps ({part}) tried in the 44px a finger's tally takes over a target in full"));
+            }
+        }
         for row in &seen {
             let n = |k: &str| row[k].as_i64().unwrap_or(99);
             if n("arrows") < 20
@@ -38564,8 +39029,9 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 || row["split"] != false
                 || row["taller"] != false
                 || row["under"] != ""
+                || row["taps"]["wrong"] != ""
             {
-                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, broken or on a second line though it fits, room stays free beside a cut target, the lines under the target are wrong, or the row is taller than with its badges one over another: {row}"));
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, broken or on a second line though it fits, room stays free beside a cut target, the lines under the target are wrong, a tap on a target in full or beside the tally goes to another part, or the row is taller than with its badges one over another: {row}"));
             }
             if row["letters"] != "" {
                 wrong.push(format!("{width}px: a run's target: {row}"));
@@ -38581,7 +39047,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), counts + b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), counts + b('sandbox', 'outside the sandbox'), \
                 b('failcount', '1 failed') + counts + b('sandbox', 'outside the sandbox'), counts + b('hiddenfail', 'reported failed tests')].forEach(function (html, set) {{ \
                  box.innerHTML = html; box.style.setProperty('--del', 2); window.__letters(head); target.firstElementChild.textContent = set === 7 ? 'make' : long; \
-                 for (var w = 200; w <= 1000; w += w < 620 ? 1 : 4) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
+                 for (var w = 200; w <= 1000; w += w === 380 || w === 380.5 ? 0.5 : w < 620 ? 1 : 4) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
                    var said = window.__cutTarget(target), had = target.getBoundingClientRect().width; seen.read++; \
                    if (had > 0.5 && had < 18) seen.narrow++; if (had > 24) seen.drawn++; \
                    var free = window.__freeBeside(head), lines = window.__headParts(head).lines; if (set > 3 && had > 24 && lines > 1) seen.stacked++; \
@@ -38594,7 +39060,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                box.innerHTML = was[0]; head.style.cssText = was[3]; box.style.removeProperty('--del'); target.firstElementChild.textContent = long; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
         eprintln!("s1332 {width}px: {swept}");
         let count = |k: &str| swept[k].as_i64().unwrap_or(0);
-        if count("read") != 7224
+        if count("read") != 7238
             || count("narrow") == 0
             || count("drawn") == 0
             || count("stacked") == 0

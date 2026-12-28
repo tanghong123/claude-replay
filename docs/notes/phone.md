@@ -220,7 +220,8 @@ A row is taller than with its badges stacked only where the target had no more t
 often none, and by one line at most. +N and −N go down together: a flex line can't be told so, so +N asks for −N's room
 in a margin that −N takes back, and `--del` on the badges says how many letters that is. The count's 44px for a finger
 reach over the lines above and below it, so what is drawn there lies over them (`z-index`), or a tap on the name went to
-the first failed call. That settles it in Chrome and for a mouse. Safari on an iPhone gives a tap to a control near the
+the first failed call. With the name in full its letters do (the `bdi`, not its box), so the room past a last line stays
+the count's (#s1357). That settles it in Chrome and for a mouse. Safari on an iPhone gives a tap to a control near the
 finger, whatever is drawn under it: 7 of 9 taps on a +12 below a long count went to the count. So the click asks what the
 finger was pressed on (`fingerOn`, from `pointerdown`, which Safari doesn't move), and where that is another part of the
 same head the tap is the head's (#s1344). From 381px on the grid had given the badges' box half of what the row grew by, stacked them in it
@@ -228,8 +229,9 @@ and left the rest empty: 116px beside a cut target at 540px. The target's least 
 (`--name-least`, #s1346): with three characters alone, one line of badges took up to 167px from it, and half of the whole
 row broke badges that stood on one line. So the badges go to a second line just where the grid stacked them, and the
 target is never shorter than it was, but for up to 10px beside a title of narrow letters (13px in Linux's fonts). Two
-kinds of badge with no count of failed calls had only their widest one's room in a row of 380px or less (#s827), in every
-state of the page, so there the target's least width is all of the rest: with three characters alone, "+2 −2" beside
+kinds of badge with no count of failed calls had only their widest one's room in a row of 286 to 380px (#s827), in every
+state of the page (at 285px and less the target got nothing), so in a row of 380px or less the target's least width is all
+of the rest: with three characters alone, "+2 −2" beside
 "outside the sandbox" or "reported failed tests" stood on one line and cost the target up to 53px in a row of 344 to 380px,
 which an upright phone of some 414px or more has. It is so in two wider rows as well: in the phone reader (`pl-phone`) with
 "reported failed tests" among the badges (`--name-share`), and, for a change's counts and "outside the sandbox", on a phone

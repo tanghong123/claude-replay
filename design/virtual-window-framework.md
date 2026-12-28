@@ -609,7 +609,10 @@ the tail waited for good, #s431), and while it lasts:
   the browser just read it, and no `ResizeObserver loop` error comes;
 - **a correction the pad cannot hold is yielded**: no write, the reader is where the glide put them,
   the window mounts around that offset and `P` is re-read there (`placed: "yielded"`; one visible jump
-  at worst — only where content above was estimated far too short with too little estimated above it);
+  at worst — only where content above was estimated far too short with too little estimated above it).
+  The session's top is where that happens, so the rows near it are measured beforehand, while the view is
+  still (#s1361, `topRowsFrom`): within three overscans above the window, one overscan at a time. Only a
+  height known before the glide helps: in it a write is lost, and the pad can't give what it hasn't got;
 - **the window keeps the edge the reader heads toward** (`keepLeadingEdge`, #s961): a scroll update
   does not trim the first unit on the way up or the last on the way down. Units just mounted at an
   edge at the estimate and measured taller fill the overscan with fewer of them, and the next update

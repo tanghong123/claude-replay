@@ -26,7 +26,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -3178,6 +3178,70 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // edge would otherwise trim and the glide mount again a moment later; the edge behind still trims.
   assert.match(src, /keepLeadingEdge\(range\) \{\n\s*if \(!this\.absorbCorrections\(\)\) \{ this\.glideEdge = null; return range; \}/, "…only while a touch glide lasts");
   assert.match(src, /const lo = edge\.heading > 0 \? range\.lo : Math\.min\(range\.lo, this\.lo\);\n\s*const hi = edge\.heading < 0 \? range\.hi : Math\.min\(this\.count, Math\.max\(range\.hi, this\.hi\)\);/, "…keeping the first unit on the way up and the last on the way down, never both once it has a heading, and both before");
+  // #s1361: the rows near the session's top are measured while the view is still, before a glide can
+  // reach them with no pad above to take their growth from.
+  {
+    const engine = (fields = {}, known = []) => {
+      const heights = fields.heights || Array(12).fill(500), sums = [0];
+      for (const h of heights) sums.push(sums[sums.length - 1] + h);
+      return Object.assign(Object.create(VirtualWindow.prototype), {
+        losesWrites: true, overscan: 1500, prefix: sums, count: heights.length, lo: 8, hi: 12, measuredNow: new Set(known.map(i => `r${i}`)),
+        laidOut: () => true, renderAll: () => false, skipAt: () => false, identityAt: i => `r${i}`,
+      }, fields);
+    };
+    assert.equal(engine().topRowsFrom(), 5, "an overscan of rows at a time, from the window's first row up (#s1361)");
+    assert.equal(engine({ lo: 5 }).topRowsFrom(), 2, "…then the next");
+    assert.equal(engine({ lo: 2 }).topRowsFrom(), 0, "…to the session's first row");
+    assert.equal(engine({ lo: 0 }).topRowsFrom(), -1, "…where nothing is left");
+    assert.equal(engine({ lo: 10 }).topRowsFrom(), -1, "a window more than three overscans from the top measures nothing ahead");
+    assert.equal(engine({ lo: 9 }).topRowsFrom(), 6, "…and one at three does");
+    assert.equal(engine({}, [0, 1, 2, 3, 4, 5, 6, 7]).topRowsFrom(), -1, "rows measured at this width are not measured again");
+    assert.equal(engine({}, [0, 1, 2, 3, 4, 5, 7]).topRowsFrom(), 6, "…nor mounted beyond the topmost that is still to be");
+    assert.equal(engine({ heights: [500, 500, 500, 2400, 90, 90, 90, 90, 90] }).topRowsFrom(), 4, "a row taller than an overscan is not taken along");
+    assert.equal(engine({ lo: 4, heights: [500, 500, 500, 2400, 90, 90] }).topRowsFrom(), 3, "…but it is taken when it is next");
+    assert.equal(engine({ placeholderAt: i => i === 6 }).topRowsFrom(), 7, "a placeholder ends it");
+    assert.equal(engine({ placeholderAt: i => i === 7 }).topRowsFrom(), -1, "…at once where it is the next row");
+    assert.equal(engine({ skipAt: i => i !== 6 }).topRowsFrom(), 6, "a row the page hides is not waited for");
+    assert.equal(engine({ losesWrites: false }).topRowsFrom(), -1, "a mouse in Chrome loses no write, and nothing is mounted for it");
+    assert.equal(engine({ laidOut: () => false }).topRowsFrom(), -1, "hidden, nothing is measured");
+    assert.equal(engine({ renderAll: () => true }).topRowsFrom(), -1, "a page drawn whole has every height");
+    let waits = 0, ran = 0;
+    const still = engine({ topWaits: false, whenStill(fn) { waits++; this.waiter = fn; }, transact() { ran++; }, gliding: () => false, inFlight: () => false });
+    still.awaitTopRows(); still.awaitTopRows();
+    assert.equal(waits, 1, "one wait for a still view, however many transactions ask");
+    still.waiter();
+    assert.deepEqual([ran, still.topWaits], [1, false], "…and once still, one transaction");
+    const inGlide = engine({ topWaits: false, whenStill() { waits++; }, transact() { ran++; }, gliding: () => true, inFlight: () => false });
+    inGlide.measureTopRows();
+    assert.deepEqual([waits, ran], [2, 1], "a glide not settled yet has it wait again");
+    const travelling = engine({ topWaits: false, whenStill() { waits++; }, transact() { ran++; }, gliding: () => false, inFlight: () => true });
+    travelling.measureTopRows();
+    assert.deepEqual([waits, ran], [2, 1], "a smooth write that never arrives keeps no timer going");
+    assert.match(src, /this\.afterTransaction\(\);\n      this\.awaitTopRows\(\);\n    \}\n    return true;/, "…and one that arrives asks again");
+    travelling.laidOut = () => assert.fail("the box is read under a smooth write");
+    travelling.awaitTopRows(); travelling.awaitTopRows();
+    assert.deepEqual([waits, travelling.topWaits], [3, true], "a transaction under a smooth write makes the wait, since the reader can cancel the move, and reads no box");
+    engine({ losesWrites: false, topWaits: false, inFlight: () => true, whenStill: () => assert.fail("a wait") }).awaitTopRows();
+    const units = [{ key: "user:b0", from: 0, to: 0 }, { key: "process:b1", from: 1, to: 3 }, { key: "assistant:b4", from: 4, to: 4 }, { key: "process:b5", from: 5, to: 7 }];
+    assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), [], "an open turn sent anew as it was leaves its rows measured");
+    assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 80, 9, 7, 3, 3, 3]), ["process:b1"], "…a result that came late makes its own row a guess again");
+    assert.deepEqual(resizedKeys(units, 1, 3, [9, 7, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), ["process:b5"], "…and so does a record more in it");
+    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\)\);/, "…as the app asks");
+    assert.equal(engine({ lo: 10, laidOut: () => assert.fail("the box is read") }).topRowsFrom(), -1, "far from the top the box isn't read");
+    const redrawn = Object.assign(Object.create(VirtualWindow.prototype), { count: 3, lo: 0, hi: 3, measuredNow: new Set(["a"]), transact() {} });
+    redrawn.rerender(); assert.equal(redrawn.measuredNow.size, 1, "one fold opened, or records come in under a filter, leaves the other rows as they were");
+    redrawn.rerender({ every: true }); assert.equal(redrawn.measuredNow.size, 0, "all folds at once, or the raw view, changes rows out of sight too");
+    assert.match(viewSource, /recordState\.processFolds\.set\(unit\.key, close\); viewport\.rerender\(\{ every: true \}\)/, "…as the app's fold-all says");
+    const learned = Object.assign(Object.create(VirtualWindow.prototype), { measuredNow: new Set(["a", "b"]), shares: new Map(), shareCounts: new Map(), guesses: new Map() });
+    learned.forget("a"); assert.deepEqual([...learned.measuredNow], ["b"], "a record that is gone is not known");
+    learned.scaleGuesses(0.5); assert.equal(learned.measuredNow.size, 0, "a height scaled to another width is a guess again");
+    for (const [what, by] of [["code wrapped anew", v => v.reflowed({})], ["a step of the text's size", v => v.sizeStepped()]]) for (const seen of [true, false]) {
+      const view = Object.assign(Object.create(VirtualWindow.prototype), { measuredNow: new Set(["a"]), laidOut: () => seen, transact() {} });
+      by(view);
+      assert.equal(view.measuredNow.size, 0, `${what} leaves no height known, the view ${seen ? "shown" : "hidden"}`);
+    }
+    assert.match(src, /this\.losesWrites = this\.glides && \(this\.wheelGlides \|\| \(globalThis\.navigator && globalThis\.navigator\.maxTouchPoints > 0\)\);/, "only a touch screen, or a wheel in WebKit, loses a write");
+  }
   // #s978: the heading is the glide's own, taken once it has gone a turn's length from where it
   // began, then from the furthest it went, and a step back smaller than a turn does not turn it.
   assert.match(src, /else if \(Math\.abs\(top - edge\.far\) >= GLIDE_TURN_PX\) \{ edge\.heading = Math\.sign\(top - edge\.far\); edge\.far = top; \}/, "…taken and turned only a turn's length from where it began or the furthest it reached");
@@ -3229,7 +3293,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(comp, /state\.rawTurns\.set\(key, rawToggle\.getAttribute\("aria-pressed"\) !== "true"\);/, "a per-turn override flips away from what the turn shows");
   const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
   assert.match(viewSrc, /data-reading-toggle="rawUser"/, "the global switch sits with the reading controls");
-  assert.match(viewSrc, /if \(rawChanged && recordState\.records\.length\) viewport\.rerender\(\);/, "…and re-renders the mounted turns");
+  assert.match(viewSrc, /if \(rawChanged && recordState\.records\.length\) viewport\.rerender\(\{ every: true \}\);/, "…and re-renders the mounted turns");
   console.log("#109 raw text cases passed");
 }
 
@@ -5064,9 +5128,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // A session gone mid-glide takes its heading with it (`glideEdge`, #s961), which only the
     // glide's own end forgets (`settleDebt`): kept, the next session's first glide measured its first
     // heading from the old session's offset (#s984, from the review of #s978).
-    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, wheelGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
+    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, wheelGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 }, topWaits: true, measuredNow: new Set(["process:b10"]) };
     Viewport.prototype.cancelStill.call(gone);
     assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.wheelGlide, gone.padDebt, gone.glideEdge], [0, false, false, 0, null], "a session gone mid-glide, a finger's or a wheel's (#s1131), leaves no waiter, no glide, no debt and no heading behind");
+    assert.deepEqual([gone.topWaits, gone.measuredNow.size], [false, 0], "…nor a wait to measure its first rows, which would be the last the page began, nor what it knew of them (#s1361)");
   }
   // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
   // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
@@ -5867,7 +5932,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(options\.place === false \|\| options\.position === null\) return null;\n(?:.*\n){0,3}?\s*if \(this\.following\) return options\.tail === false \? null : TAIL;\n\s*if \(!this\.count \|\| this\.dragging\) return null;/, "the tail is P0 before the count is asked: a records change that fills an empty page while following starts from the tail");
   assert.doesNotMatch(engine, /options\.refresh|refresh: |, refresh[,)]|forceIndex|reconcile\(lo, hi|\bclearWindow\(/, "the `refresh` option, `forceIndex`, the page-facing reconcile and clearWindow are gone");
   assert.match(engine, /mountRange\(lo, hi, dirtyFrom = Infinity, p0 = null\) \{/, "mountRange takes the dirty index and P0 only");
-  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
+  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*if \(options\.every\) this\.measuredNow\.clear\(\);\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
   assert.match(engine, /if \(options\.decide === false\) \{ if \(this\.following !== wasFollowing\) this\.following = wasFollowing; this\.scheduleRemember\(\); return; \}/, "a landing another command refines does not decide the pin");
   // The tail's window is the END's screenful plus overscan above it (I11 for the tail), never a
   // landing's shape around the last record: no engine path mounts the tail through rangeAround.
@@ -5885,7 +5950,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // new mutation path must re-stamp too; these pins are where that shows.
   assert.match(shell, /renderItem\(index\) \{\n\s*const root = this\.stampNeighbours\(renderUnit\(this\.units\[index\], this\.state\), index\);\n\s*this\.actions\.drawn\?\.\(root\);\n\s*return root;\n\s*\}/, "a rendered unit is stamped with its neighbours' types, and painted as the window is before the engine compares it (#s755)");
   assert.match(shell, /stampNeighbours\(root, index\) \{\n\s*const prev = this\.units\[index - 1\], next = this\.units\[index \+ 1\];\n(?:\s*\/\/[^\n]*\n)*\s*if \(!prev\) delete root\.dataset\.prevType; else if \(root\.dataset\.prevType !== prev\.type\) root\.dataset\.prevType = prev\.type;\n\s*if \(!next\) delete root\.dataset\.nextType; else if \(root\.dataset\.nextType !== next\.type\) root\.dataset\.nextType = next\.type;/, "the stamps are the neighbours' unit types, cleared at the ends, and written only where they change (#s753)");
-  assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
+  assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
   assert.match(productionCss, /\.virtual-window>\*:has\(\+ \.process-surface\),\.virtual-window>\[data-next-type="process"\]\{margin-bottom:8px\}/, "the bottom margin before a process surface is keyed on the model too");
   assert.match(productionCss, /\.virtual-window>\.turn\.assistant\[data-prev-type="process"\]\{padding-top:4px\}/, "the tuck under a process surface is keyed on the model too");
   // Every rule in either stylesheet that keys a unit ROOT's box on a sibling has a twin here: the
@@ -5925,9 +5990,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n\s*return from;/, "postRender hands the rewritten index to the engine");
   assert.doesNotMatch(classic, /function toBottom|toBottom\(\)|vw\.convergeBottom\(/, "the post-apply converge is the records transaction's own tail placement");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ decide: false \}\);/, "the search walk materializes a record as an undecided landing");
-  assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\); \}/, "the classic re-render is the engine's");
+  assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\{ every: true \}\); \}/, "the classic re-render is the engine's");
   // The shell: the swap is the mutation; the restore stays a command with the swap before it.
-  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
+  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
   assert.match(shell, /swap\(\);\n\s*this\.rebuildPrefix\(\);\n(?:.*\n){0,3}?\s*this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "a restore swaps first and jumps, with no mount before it");
   assert.equal((shell.match(/this\.recordsChanged\(swap\);/g) || []).length, 2, "an empty list and a plain delta are the one transaction");
   assert.doesNotMatch(shell + app, /\.render\(\)/, "the shell re-renders through rerender()");
@@ -8159,6 +8224,17 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(html, /<section class="process-surface process-failed closed"/, "a folded section");
   assert.match(html, /<span class="process-surface-preview"><span class="process-surface-words">[^<]*<\/span><\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count"><span class="process-surface-words">[^<]*<\/span><\/span>/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
   const counted = html;
+  // #s1365: one event and one update are written as one.
+  const said = { t: "assistant", html: "<p>Counting.</p>" };
+  const headCount = views => {
+    globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(html) { root.html = html; }, content: { firstElementChild: root } }; } };
+    try { return renderUnit({ ...unit, views }, state).html.match(/<span class="process-surface-count"><span class="process-surface-words">([^<]*)</)[1]; }
+    finally { globalThis.document = saved; }
+  };
+  assert.equal(headCount([{ index: 5, view: clean }]), "1 event");
+  assert.equal(headCount([{ index: 5, view: clean }, { index: 6, view: lone }]), "2 events");
+  assert.equal(headCount([{ index: 5, view: said }]), "1 event · 1 update");
+  assert.equal(headCount([{ index: 5, view: said }, { index: 6, view: said }, { index: 7, view: lone }]), "3 events · 2 updates");
   const quiet = { ...unit, views: [{ index: 5, view: clean }] };
   globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
   try { html = renderUnit(quiet, state).html; }
