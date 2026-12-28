@@ -3349,7 +3349,9 @@ fn the_ipad_app_s_page_shrinks(world: &str, port: u16, steps: u32) {
 /// note back above the keyboard. Here the note is on one of the guide's last lines. The reader first
 /// scrolls the sheet away and pinches: nothing moves while the page is zoomed, and back at 1 the note
 /// is brought into view once. Then, at the document's end, a pinch clamps the reader's place, and back
-/// at 1 the note is above the keyboard again. Red on 4ab42eb9.
+/// at 1 the note is above the keyboard again. Red on 4ab42eb9 with the mdrev of its day. mdrev has come to
+/// bring the note back itself here: under 1.1.105 and 1.1.106 the case is green with that key kept too, so
+/// it holds what the reader sees, and the two iPad cases above hold our own part in it.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboard_after_a_pinch() {
@@ -3458,19 +3460,20 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
         NOTE_GEOMETRY,
     );
     // The reader at the document's end, the note in view: the taller sheet clamps their place; back
-    // at 1 the note is above the keyboard again.
+    // at 1 the note is above the keyboard again. Since 1.1.106 mdrev keeps up to a page's height of room
+    // under a note being written, so at the very end the top of the note's field is under mdrev's own bar
+    // (by 10px here): the reader is then as far down as the whole note still shows.
     let (at_end, end) = {
         eval(
             &tab,
-            &format!("(function(){{ var sc = {scroller}; sc.scrollTop = sc.scrollHeight; return true; }})()"),
+            &format!("(function(){{ var sc = {scroller}; sc.scrollTop = sc.scrollHeight; for (var k = 0; k < 16 && !{visible}; k++) sc.scrollTop -= 4; return true; }})()"),
         );
         eval(&tab, two_frames);
         place()
     };
-    // A scroll position can be a fraction of a pixel at a device scale of 3, so the end is read to 1px.
     assert!(
-        (at_end - end).abs() <= 1,
-        "the sheet scrolled to the document's end ({at_end} of {end})"
+        end - at_end <= 64,
+        "the sheet scrolled to the document's end, or as near it as the whole note shows ({at_end} of {end})"
     );
     until(
         &tab,
