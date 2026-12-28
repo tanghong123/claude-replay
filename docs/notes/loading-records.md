@@ -23,9 +23,11 @@ position rule, which then decides.
 `landOnHash`, the classic page in `landOnLink`, until it is here or the reader has gone on. The app shell let go of a link
 only once an index named its record, so one to a turn not written yet took a reader who had moved on (#s1317). **What counts
 as gone on** is one rule for every place a reader is still to be taken to (#s1336: a link, a turn or a hit on its way, a step
-waiting for the server, a task's jump), the engine's `readerLeft`: they moved the view, or picked out words of the text,
-which is noted as they do it, since the rows are drawn anew as records land and the pick is gone with them. A plain press
-moves nothing and leaves the place to come. The classic page looked once,
+waiting for the server, a task's jump), the engine's `readerLeft`. They moved the view: by an input that can, by one that
+did (a Tab to a control out of sight), or by a control that takes them elsewhere, which tells the engine so (`intent`; the
+button to the end does). Or they picked out words of the text, wherever the drag began, which is noted as they do it: the
+rows are drawn anew as records land, and the pick may be gone with them. A plain press moves nothing and leaves the place
+to come. The classic page looked once,
 150ms after it ran, and records that took longer left the reader at the top with the link lost. An exported bundle on a
 plain file server reads its records with a fetch of its own, which looks for the link too.
 **A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the

@@ -17650,6 +17650,126 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
     }
 }
 
+/// #s1336, on the live offline page: a link to a turn not written yet, which the page opens at its top. A
+/// press on the text leaves the link to come. A reader has gone on who picked out words from the margin
+/// inward, or all of the page, whose Tab moved the view, or who went to the end by its button: the turn
+/// is written and they are left where they are, words and all. The turn is taller than the view, so
+/// one who follows the end sees its foot and never its head.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_went_on() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let fx = view_state_fixture("scenario-deeplink-unwritten-classic");
+    let page = open(surface, &fx, 0);
+    let tab = &page.tab;
+    let url = eval(tab, "location.href.split('#')[0]");
+    let url = url.as_str().unwrap_or_default().to_string();
+    for (n, reader) in [
+        "presses",
+        "picks from the margin",
+        "picks all",
+        "tabs",
+        "goes to the end",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Left at the tail, so there is no place of the reader's to reopen at.
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the tail before leaving");
+        settle();
+        // The next record's id: they are `b` and their place, the last of which is drawn at the tail.
+        let last = eval(tab, "Math.max.apply(null, [].map.call(document.querySelectorAll('[data-unit-key] [id], [data-unit-key][id]'), function (e) { return /^b\\d+$/.test(e.id) ? +e.id.slice(1) : -1; }))");
+        let last = last.as_f64().unwrap_or(-1.0) as i64;
+        assert!(last > 0, "the premise: the last record drawn has an id");
+        let late = format!("b{}", last + 1);
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(&format!("{url}#{late}")).unwrap();
+        tab.wait_until_navigated().unwrap();
+        let at_js = format!(
+            "(function(){{ var t = document.getElementById('{late}'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top) : null, view: innerHeight, y: Math.round(scrollY), height: document.documentElement.scrollHeight, picked: getSelection().toString().length }}; }})()"
+        );
+        until(
+            tab,
+            "document.querySelectorAll('[data-unit-key]').length > 0 && performance.now() > performance.timing.domContentLoadedEventEnd - performance.timing.navigationStart + 1000",
+            "the page drawn, and its link looked for",
+            Duration::from_secs(20),
+            &at_js,
+        );
+        settle();
+        match reader {
+            "presses" => harness::press_the_text(tab, surface, None),
+            "picks from the margin" => harness::press_the_text(tab, surface, Some("margin")),
+            "picks all" => {
+                harness::press_the_text(tab, surface, None);
+                eval(tab, "document.execCommand('selectAll'); 1");
+            }
+            "tabs" => {
+                harness::tab_out_of_sight(tab, surface);
+            }
+            _ => {
+                harness::click_pill(tab, surface);
+                await_tail(tab, surface, "the end, by its button");
+            }
+        }
+        settle();
+        let before = harness::probe(tab, &at_js);
+        assert!(
+            before["top"].is_null(),
+            "the premise: the linked turn is not written yet: {before}"
+        );
+        let second = 30 + 2 * n as u32;
+        harness::append(
+            &fx.path,
+            &(harness::user(&format!("late question {n}"), second)
+                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), second + 1)),
+        );
+        // Far below the view a turn has only the height the page expects of it.
+        until(
+            tab,
+            &format!(
+                "(function(){{ return {at_js}.height > {} + 60; }})()",
+                before["height"]
+            ),
+            &format!("the late turn to come, for a reader who {reader}"),
+            Duration::from_secs(20),
+            &at_js,
+        );
+        if reader == "presses" {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.top != null && x.top >= 0 && x.top < x.view / 2; }})()"),
+                "a reader who only pressed on the text to be taken to the turn",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            continue;
+        }
+        settle();
+        settle();
+        let after = harness::probe(tab, &at_js);
+        if reader == "goes to the end" {
+            assert!(
+                gap_of(tab, surface) <= 2 && !after["top"].is_null() && num(&after, "top") < 0,
+                "a reader who went to the end follows it, past the late turn's head: {before} then {after}"
+            );
+            continue;
+        }
+        assert!(
+            (num(&after, "y") - num(&before, "y")).abs() <= 2,
+            "a reader who {reader} is left where they were: {before} then {after}"
+        );
+        if reader.starts_with("picks") {
+            assert!(
+                num(&after, "picked") > 0,
+                "a reader who {reader} keeps the words: {before} then {after}"
+            );
+        }
+    }
+}
+
 /// #s1317, the app shell's half of the case above: a session opened at a link to a turn it hasn't
 /// written yet. The turn comes while the page is open: a reader who moved nothing is taken to it, and
 /// one who scrolled up from the end meanwhile is left where they are. The app shell let go of a link

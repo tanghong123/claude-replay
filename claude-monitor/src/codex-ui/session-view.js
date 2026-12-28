@@ -4625,7 +4625,7 @@ function paintJump() {
   setTitle(button, label); setAttr(button, "aria-label", label);
   placeDockJump?.();
 }
-byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
+byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow({ intent: true }); };
 // A group not stuck carries no stamp (#s755): the unit drawn again carries none, and a stamp "false"
 // made every group the window drew again a different markup, swapped for its own copy.
 function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top + stuckTop(viewport.window.querySelector(".process-surface-headbar")); viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", rect.top < top && rect.bottom > top + 40 ? "true" : null); }); }

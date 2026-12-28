@@ -25303,17 +25303,30 @@ fn app_shell_a_held_turn_tap_gives_way_to_the_reader() {
 }
 
 /// #s1336: a press on the text moves nothing, so a turn tapped on its way is still landed on when it
-/// comes. A reader who picked out words of the text meanwhile has gone on, and keeps them.
+/// comes; so too for words picked out before the tap, though the pick is told of again since. A reader
+/// has gone on who meanwhile picked out words of the text or all of the page, whose Tab moved the view,
+/// or who went to the end by its button.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_held_turn_tap_outlives_a_press_on_the_text() {
     let _serial = serial();
+    let surface = harness::Surface::AppShell;
     let on_ten = "((document.querySelector('#navigatorTurns .outline-turn-row.current') || {}).dataset || {}).turnNumber === '10'";
-    for (port, name, picks) in [
-        (9538, "tail-first-held-press", false),
-        (9539, "tail-first-held-pick", true),
+    // Words of a row, picked by a script: no input of the reader's.
+    let pick = "(function(){ var ps = document.querySelectorAll('.transcript [data-unit-key] p'), p = ps[ps.length - 1]; getSelection().selectAllChildren(p); return getSelection().toString().length > 0; })()";
+    for (port, reader, taken) in [
+        (9538, "presses", true),
+        (9541, "picked before", true),
+        (9539, "picks", false),
+        (9542, "picks all", false),
+        (9543, "tabs", false),
+        (9544, "goes to the end", false),
     ] {
-        let (_m, _b, tab) = tail_first_world(port, name);
+        let case = format!("tail-first-held-{}", reader.replace(' ', "-"));
+        let (_m, _b, tab) = tail_first_world(port, &case);
+        // Up from the end, so that the button to it is there and a control stands below the view.
+        harness::scroll_by(&tab, surface, -500);
+        std::thread::sleep(Duration::from_millis(400));
         harness::until(
             &tab,
             "!!document.querySelector('#navigatorTurns .outline-turn-pending[data-turn-number=\"10\"]')",
@@ -25332,9 +25345,25 @@ fn app_shell_a_held_turn_tap_outlives_a_press_on_the_text() {
             Duration::from_secs(5),
             "document.getElementById('toast').textContent",
         );
-        press_the_text(&tab, picks);
-        let y = "Math.round(document.querySelector('.transcript').scrollTop)";
-        let before = harness::eval(&tab, y).as_i64();
+        match reader {
+            "presses" => harness::press_the_text(&tab, surface, None),
+            "picked before" => {
+                // Told of now, with no input since the tap, as a pick is that only moves with its rows.
+                assert_eq!(harness::eval(&tab, pick).as_bool(), Some(true), "picked");
+            }
+            "picks" => harness::press_the_text(&tab, surface, Some("words")),
+            "picks all" => {
+                harness::press_the_text(&tab, surface, None);
+                harness::eval(&tab, "document.execCommand('selectAll'); 1");
+                assert!(!harness::selection_text(&tab).is_empty(), "all is picked");
+            }
+            "tabs" => {
+                harness::tab_out_of_sight(&tab, surface);
+            }
+            _ => harness::click_pill(&tab, surface),
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        let before = harness::scroll_top(&tab, surface);
         harness::eval(&tab, "window.__releaseHead(); 1");
         harness::until(
             &tab,
@@ -25343,61 +25372,28 @@ fn app_shell_a_held_turn_tap_outlives_a_press_on_the_text() {
             Duration::from_secs(20),
             OUTLINE_TURNS,
         );
-        if picks {
+        if taken {
+            harness::until(
+                &tab,
+                on_ten,
+                &format!("the turn tapped to be landed on, for a reader who {reader}"),
+                Duration::from_secs(10),
+                "((document.querySelector('#navigatorTurns .outline-turn-row.current') || {}).textContent || '')",
+            );
+        } else {
             std::thread::sleep(Duration::from_millis(1200));
             assert_ne!(
                 harness::eval(&tab, on_ten).as_bool(),
                 Some(true),
-                "a reader who picked out words is not taken from them (at {before:?} before the head)"
+                "a reader who {reader} is not taken away (at {before} before the head)"
             );
             assert!(
-                harness::sticky_turn(&tab, harness::Surface::AppShell).is_some_and(|t| t.0 > 50),
-                "they are still in the tail"
-            );
-        } else {
-            harness::until(
-                &tab,
-                on_ten,
-                "the turn tapped to be landed on, though the text was pressed since",
-                Duration::from_secs(10),
-                "((document.querySelector('#navigatorTurns .outline-turn-row.current') || {}).textContent || '')",
+                harness::sticky_turn(&tab, surface).is_some_and(|t| t.0 > 50),
+                "one who {reader} is still in the tail"
             );
         }
         assert_eq!(harness::eval(&tab, VIOLATIONS).as_str(), Some("[]"));
     }
-}
-
-/// A press on the words in the middle of the transcript, or with `picks` a drag over them; the press
-/// is checked to have picked out none, and the drag some.
-fn press_the_text(tab: &headless_chrome::Tab, picks: bool) {
-    let at = harness::probe(
-        tab,
-        r#"(function(){
-          var s = document.querySelector('.transcript').getBoundingClientRect(), ps = document.querySelectorAll('.transcript .markdown p'), best = null;
-          for (var i = 0; i < ps.length; i++) {
-            var g = document.createRange(); g.selectNodeContents(ps[i]);
-            var r = g.getClientRects()[0]; if (!r || r.width < 60) continue;
-            var y = r.top + r.height / 2;
-            if (y < s.top + s.height * 0.25 || y > s.top + s.height * 0.8 || !ps[i].contains(document.elementFromPoint(r.left + 4, y))) continue;
-            best = { x: r.left + 4, y: y, right: r.left + 54 };
-          }
-          return best;
-        })()"#,
-    );
-    let (x, y) = (
-        at["x"].as_f64().expect("words in the transcript's middle"),
-        at["y"].as_f64().unwrap(),
-    );
-    if picks {
-        harness::drag_select(tab, x, y, at["right"].as_f64().unwrap(), y);
-    } else {
-        harness::mouse_click(tab, x, y);
-    }
-    assert_eq!(
-        harness::selection_text(tab).is_empty(),
-        !picks,
-        "the premise: a press picks out no words, a drag does"
-    );
 }
 
 /// #s967 (the owner's decision s969): the session menu's row to the top, pressed while a tail-first
