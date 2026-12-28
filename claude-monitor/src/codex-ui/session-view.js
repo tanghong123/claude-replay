@@ -3100,11 +3100,33 @@ function holdsOf(block) {
 // input of the reader's, and each write of the page's ends the reader's input on its block, so a
 // tap's window does not take it for theirs; a step's sideways move is a place of theirs
 // (`stepPlace`), as the reader asked for it.
+//
+// #s1343: a page held by its own work hears no scroll until the hold ends, so a scroll that followed
+// the reader's input at once can reach it any time later: a wheel, then the page held 700ms, lost the
+// place the reader had set. What the hold delays still comes in the first frame drawn after it. So a
+// window also stays open until the page has drawn `READER_SCROLL_FRAMES` frames since it opened, which
+// at any usual rate is long before the gap has passed.
 const READER_SCROLL_GAP = 400;
+const READER_SCROLL_FRAMES = 2;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
-let readerInput = null; // { at, target, key: whether a key, which names no block } the reader's last
+let readerInput = null; // { at: a `readerMoment`, target, key: whether a key, which names no block } the reader's last
 let readerHeld = null; // what a mouse or pen pressed in the transcript until it lets go: a scrollbar's drag
-let readerScrolledAt = new WeakMap(); // block → when the reader last scrolled it
+let readerScrolledAt = new WeakMap(); // block → the `readerMoment` the reader last scrolled it
+let framesDrawn = 0, framesToCount = 0; // counted for `READER_SCROLL_FRAMES` after a moment, then not at all
+/** Now, as a window of the reader's opens: its time, and the frames drawn so far. */
+function readerMoment(time) {
+  if (!framesToCount) requestAnimationFrame(countFrame);
+  framesToCount = READER_SCROLL_FRAMES;
+  return { time, frame: framesDrawn };
+}
+function countFrame() {
+  framesDrawn++;
+  if (--framesToCount) requestAnimationFrame(countFrame);
+}
+/** Whether the window opened at `moment` is open still. A frame's scrolls come before its count. */
+function readerWindowOpen(moment, now) {
+  return !!moment && (now - moment.time < READER_SCROLL_GAP || framesDrawn - moment.frame < READER_SCROLL_FRAMES);
+}
 /** Called by `readerMoves` for the reader's input, for a finger's landing and lift, and for a
  *  pointer's press and lift, reading no layout. */
 function noteReaderInput(event) {
@@ -3114,16 +3136,16 @@ function noteReaderInput(event) {
   if (!transcript.contains(target) && !(type === "keydown" && target === page.body())) return;
   if (type === "keydown" && (!SIDEWAYS_KEYS.has(event.key) || editable(target))) return;
   if (type === "pointerdown") { if (event.pointerType === "touch") return; readerHeld = target; }
-  readerInput = { at: performance.now(), target, key: type === "keydown" };
+  readerInput = { at: readerMoment(performance.now()), target, key: type === "keydown" };
 }
 /** Whether `block`'s scroll now is the reader's. `keys` false leaves out a sideways key's input,
  *  which names no block and so would take the page's own write to any block for theirs. */
 function readerScrolled(block, keys = true) {
-  const now = performance.now(), last = readerScrolledAt.get(block), input = readerInput;
-  const ours = (last !== undefined && now - last < READER_SCROLL_GAP)
+  const now = performance.now(), input = readerInput;
+  const ours = readerWindowOpen(readerScrolledAt.get(block), now)
     || (!!readerHeld && block.contains(readerHeld))
-    || (!!input && now - input.at < READER_SCROLL_GAP && ((keys && input.key) || block.contains(input.target)));
-  if (ours) readerScrolledAt.set(block, now);
+    || (!!input && readerWindowOpen(input.at, now) && ((keys && input.key) || block.contains(input.target)));
+  if (ours) readerScrolledAt.set(block, readerMoment(now));
   return ours;
 }
 // A turn, or any change of the window's width, ends it; Safari's bars collapsing change only its height.
