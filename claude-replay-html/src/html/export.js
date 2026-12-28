@@ -2459,7 +2459,7 @@
   }
   badge.addEventListener("click", function () {
     stepLanded = null; // the latest ends a turn step's hold on the current turn (#s487)
-    vw.follow();
+    vw.follow({ intent: true });
     clearNew();
   });
 
@@ -2540,7 +2540,7 @@
   var pendingLink = null;
   function landOnLink() {
     if (!pendingLink) return;
-    var id = pendingLink.id, moved = vw.lastUserInput > pendingLink.at;
+    var id = pendingLink.id, moved = vw.readerLeft(pendingLink.at);
     if (!moved && idIndex[id] == null) return;
     pendingLink = null;
     if (moved) return;

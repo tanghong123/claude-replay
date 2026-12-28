@@ -183,17 +183,24 @@ command, then the folder it runs in when that is not the session's, in one box, 
 A plain one looks as it did, but for marks and such letters, which a command has as a path does; a reason is prose, and
 keeps all but the marks. The command's place is drawn as a command whatever the reason says: the same words in both once
 turned that off. A request for another environment than `local` (Codex's own name for the computer it runs on) says which,
-first, and then its folder too (`inEnvironment`); the page isn't told which one a session has. Input to a command that runs
-has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
+first, and then its folder too (`inEnvironment`), and only Codex's own places are named otherwise there (`placesIn`,
+#s1316): a command keeps its words whatever they are. Codex does list the environments a loaded session has chosen (its
+thread's `environments`, each an id and a folder, 0.180.0; the gateway asks for such fields), but not which of them is this
+computer, so the name `local` decides. Input to a command that runs has a heading no longer than a command's, or it takes four lines at 693x320 with the pane open and no decision is whole. The
 card that comes first starts at its top: it kept the scroll of the one answered before it. A card is drawn again when the
 session's folder changes.
 A box of a card whose text goes on past its foot has a small arrow at its right end (`markMore`, `data-more`), at any size.
 Codex offers a command `accept` and `cancel`, never `decline` (0.180.0): `cancel` ends the turn too, so its button reads
 "Deny and stop" (#s1314). Until then such a card had no way to say no, and the test server's own list hid it.
 Held upright, that box gives up height, so both decisions stand in the card's window with a reason of one line (#s1308): at
-120px it had put them below the foot on every phone under about 780px of page. Two lines stay whatever the screen, so a
+120px it had put them below the foot on every phone under about 780px of page. What the rest of
+the card takes is `--card-rest`: a command or a change to files without a reason keeps the line a reason would have
+(#s1318), so a plain command of six lines stands whole beside both decisions at 402x714. A request for permissions without
+one says its folder in that place, which Codex always sends (0.180.0), and gives up as much as with a reason. The rule is
+every window's from 501 to about 840px high, a desktop's and a tablet's too. Two lines stay whatever the screen, so a
 request for the network and a folder shows both: under about 620px of page (an iPhone SE) the decisions' lower edge is cut,
-their words are not. A longer reason still pushes them down.
+their words are not. The 158px leave some 10 over for the words of the decisions under a reason of two lines; a longer one
+still pushes them down.
 Beside the open pane the card's panel keeps to the session's half, as the dock and the composer do: at the whole width its
 right half was under the pane. There the title and the decisions' labels take a second or third line, inside the row.
 `phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the

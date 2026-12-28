@@ -1259,7 +1259,7 @@ function dropTouchHold() {
   touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0; touchOver = false;
 }
 // #s276: a turn the reader chose in the Turns pane while its records were still on their way: it is
-// landed on once they arrive, unless the reader has moved since (`at` against the engine's input).
+// landed on once they arrive, unless the reader has gone on since (`at`, the engine's `readerLeft`).
 let heldTurnJump = null;
 // #s278: the server's answers while a records-by-turn head is out (`remoteFound`) — the text search's
 // and the filter's, apart, so neither throws the other's away — and a step asked for before the
@@ -1323,7 +1323,7 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   landOnHash();
   // A held turn goes when the records under it are rewritten (a resync) or the reader moved;
   // otherwise it is landed on as soon as `jumpToRecord` takes it, which it refuses while pending.
-  if (heldTurnJump && ((!prepended && changedFrom <= heldTurnJump.record) || viewport.lastUserInput > heldTurnJump.at)) heldTurnJump = null;
+  if (heldTurnJump && ((!prepended && changedFrom <= heldTurnJump.record) || viewport.readerLeft(heldTurnJump.at))) heldTurnJump = null;
   landHeldJump();
   // What arrived since the last apply is "new" only once the session is OPEN (#84): the first
   // apply after a reset is the session's own content — a re-open restored to a remembered
@@ -1475,7 +1475,7 @@ function fillMustWait({ from, to }) {
 function applyFill(fill) {
   // A held jump the reader has moved away from goes first, or the fill's own transaction would ask
   // for its turn again (#s285: once the background read is over nothing else reads it).
-  if (heldTurnJump && viewport.lastUserInput > heldTurnJump.at) heldTurnJump = null;
+  if (heldTurnJump && viewport.readerLeft(heldTurnJump.at)) heldTurnJump = null;
   // Units that did not come out as their placeholders were: the index and the log disagree, and
   // nothing may be renamed (framework I12) — the session starts over.
   if (!rewriteInPlace(fill)) { recordStore.recover(); return false; }
@@ -1622,7 +1622,7 @@ async function findTaskRecord(task, key) {
   if (unmounted || taskFind !== mine || recordState.session !== session) return;
   taskFind = null;
   // The reader moved on while it was asked: they are not taken back.
-  if (viewport.lastUserInput > mine.at) return;
+  if (viewport.readerLeft(mine.at)) return;
   // The head landed meanwhile: the page's own target is whole now.
   if (!recordStore.head) { const target = recordState.taskTargets.get(key); if (target != null) jumpOrFetch(target, "task"); return; }
   if (recordStore.head !== head) return;
@@ -1656,26 +1656,28 @@ function landOnHash() {
   if (!id) { landedHash = ""; return false; }
   const identity = `${recordState.session}:${id}`;
   if (identity === landedHash) return true;
+  // A reader who has gone on since the link began to wait ends the wait (`readerLeft`). Asked before the
+  // record is looked for: the look that finds it may be the first since they moved (#s1317).
+  if (hashWait?.identity === identity && viewport.readerLeft(hashWait.at)) { landedHash = identity; hashWait = null; return false; }
   // Any record lands (#116, the classic page's `#b7`): a tool call nested in an activity too —
   // its chain opens first, the jump lands the record that holds it, then the row itself is
   // brought to the top and flashed.
   const chain = [];
   const index = recordState.records.findIndex(record => recordChain(record, id, chain));
-  // #s277: a link into a turn still on its way reads that turn first, and lands once it is here —
-  // unless the reader has moved since it was opened: then it stops waiting, as a held tap does.
+  // #s277: a link whose record is still on its way waits for it, from the first look, and lands once it is
+  // here. `record` is null while no index names it: the session hasn't written it yet, or the head's index
+  // is still coming.
+  const wait = record => { hashWait = hashWait?.identity === identity ? { ...hashWait, record } : { identity, at: performance.now(), record }; };
   if (index < 0) {
     const owed = owedRecordFor(id);
-    if (owed < 0) return false;
-    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record: owed };
-    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
-    recordStore.want(owed, owed + 1, 0);
+    wait(owed < 0 ? null : owed);
+    if (owed >= 0) recordStore.want(owed, owed + 1, 0);
     return false;
   }
   for (const rid of chain) recordState.folds.set(rid, false);
   if (!jumpToRecord(index, "hash")) {
-    // Here, but its unit still owes records (#s277): the same wait, which a reader who moves ends.
-    if (hashWait?.identity !== identity) hashWait = { identity, at: performance.now(), record: index };
-    else if (viewport.lastUserInput > hashWait.at) { landedHash = identity; hashWait = null; return false; }
+    // Here, but its unit still owes records (#s277): the same wait.
+    wait(index);
     const unit = recordState.units[unitAt(index)];
     if (unit?.owed > 0) recordStore.want(unit.from, unit.to + 1, 0);
     return false;
@@ -3490,11 +3492,11 @@ function askRemote(mine, q, head, owed) {
       if (!recordState.search && recordState.landed != null) { const at = activeMatches().indexOf(recordState.landed); if (at >= 0) recordState.match = at; }
     }
     // The step asked for while this answer was out, unless something new is typed or the reader
-    // has moved since.
+    // has gone on since.
     const asked = stepWhenFound;
     if (!asked || asked.slot !== mine) return;
     stepWhenFound = null;
-    if (!recordState.pendingSearch && viewport.lastUserInput <= asked.at) stepSearch(asked.delta);
+    if (!recordState.pendingSearch && !viewport.readerLeft(asked.at)) stepSearch(asked.delta);
   };
   mine.tries++;
   backend().fetch(`/search?session=${encodeURIComponent(recordState.session)}&epoch=${head.epoch}&upto=${owed.upto}&q=${encodeURIComponent(JSON.stringify(q))}`, { cache: "no-store" })
@@ -4623,7 +4625,7 @@ function paintJump() {
   setTitle(button, label); setAttr(button, "aria-label", label);
   placeDockJump?.();
 }
-byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
+byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow({ intent: true }); };
 // A group not stuck carries no stamp (#s755): the unit drawn again carries none, and a stamp "false"
 // made every group the window drew again a different markup, swapped for its own copy.
 function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top + stuckTop(viewport.window.querySelector(".process-surface-headbar")); viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", rect.top < top && rect.bottom > top + 40 ? "true" : null); }); }
@@ -5188,7 +5190,8 @@ byId("sessionFoldAll").onclick = () => { const close = recordState.units.some(un
 // top bar") and says when one is pressed.
 byId("mobileBack").onclick = () => options.openList?.();
 byId("sidebarReopen").onclick = () => options.openSidebar?.();
-addEventListener("hashchange", () => { landedHash = ""; landOnHash(); }, { signal });
+// A link opened again waits from now: what the reader did since it was first opened is not asked of it.
+addEventListener("hashchange", () => { landedHash = ""; hashWait = null; landOnHash(); }, { signal });
 addEventListener("resize", () => { paneLayoutChanged(); updateStickyHeaders(); }, { passive: true, signal });
 // The keymap (parity #11): the classic view's keys, resolved by keymap.js, acted on here.
 const userUnits = () => recordState.units.filter(unit => unit.type === "user");
