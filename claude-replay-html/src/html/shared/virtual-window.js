@@ -497,6 +497,8 @@ class VirtualWindow {
     // The model's origin moves up with it (`contentTop`), so every offset ↔ record conversion stays
     // exact while the DOM keeps the reader's content where it was.
     this.padDebt = 0;
+    // #s1351: what the bottom pad holds for the top one until the next task (`holdHeight`).
+    this.padHeld = 0;
     // #s961: the heading of a touch glide, for the edge its window keeps (`keepLeadingEdge`).
     this.glideEdge = null;
     this.pendingDelta = null;
@@ -593,7 +595,7 @@ class VirtualWindow {
     // so the pads move and the reader's position is written back in the same frame and nobody
     // sees the growth. Deferring this by a task painted the shifted content once first — a
     // one-frame jolt the classic page never had, because it restores inside its observer too.
-    this.reporting = false; // inside that delivery, and the task it left (`settleEstimates`)
+    this.reporting = false; // inside that delivery, and the task it left (`applyAfterReport`)
     this.afterReport = 0;
     this.observer = new ResizeObserver(() => this.measureNow());
     // Displacement is a HEIGHT signal, not a scroll signal (#89): a late reflow — fonts
@@ -627,7 +629,10 @@ class VirtualWindow {
     // What was mounted or kept while hidden, owed the page's mount pass (`afterMount`, from
     // `cameBack`).
     this.mountedHidden = [];
-    this.outerObserver = new ResizeObserver(() => this.displaced());
+    this.outerObserver = new ResizeObserver(() => {
+      this.reporting = true;
+      try { this.displaced(); } finally { this.reporting = false; }
+    });
     // BORDER-box, not the default content-box: what moves the run is often the chrome's own
     // padding — a header gaining a line of chips, a pane's inset — and a padding change leaves
     // the content box exactly as it was, so the default box hears nothing at all.
@@ -1217,6 +1222,7 @@ class VirtualWindow {
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
         this.padDebt += shift;
+        if (this.reporting) this.holdHeight(shift);
         this.updatePads();
         // The model's origin moved with the pad, by design; `displaced` watches it for moves the
         // engine did NOT make.
@@ -2102,7 +2108,7 @@ class VirtualWindow {
       return false;
     }
     if (this.reporting) {
-      if (!this.afterReport && [...this.guesses.values()].some(guess => guess.value() !== guess.estimate())) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
+      if (!this.afterReport && this.estimatesMoved()) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
       return false;
     }
     this.estimatesPending = false;
@@ -2111,13 +2117,36 @@ class VirtualWindow {
     return applied;
   }
 
-  /** What a size report left for the next task: the write it would have made itself, on the window as it
-   *  stands. A hand on the page by then has it wait for rest, as any moved estimate does. Unlike `rest`,
+  /** #s1351: a correction absorbed inside a size report leaves the content as high as the browser read
+   *  it. A row above the view that grows in a glide makes the content higher, and the top pad gives
+   *  that up in the same frame, or the reader would see one frame moved (#132). The content was then
+   *  lower than the height just read, and the window heard the "ResizeObserver loop" error
+   *  `settleEstimates` tells of. So the bottom pad takes what the top one gives until the next task,
+   *  where the content may change its height. It is out of sight: nothing the reader sees waits for it.
+   *  Every watcher of the content is served, the page's own and a host's, which the engine could not
+   *  stop. A row that shrinks takes from the bottom pad, as much as it has: beside the session's end
+   *  it may lack it, and the error comes as before. */
+  holdHeight(by) {
+    this.padHeld += by;
+    if (!this.afterReport) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
+  }
+
+  /** Does a kind's live mean differ from the estimate the sums read? */
+  estimatesMoved() {
+    return [...this.guesses.values()].some(guess => guess.value() !== guess.estimate());
+  }
+
+  /** What a size report left for the next task: the height the bottom pad held (`holdHeight`), given
+   *  back whatever the reader does, and a moved estimate, the write the report would have made itself,
+   *  on the window as it stands. A hand on the page by then has the estimate wait for rest, as any
+   *  moved estimate does. Unlike `rest`,
    *  it neither measures first nor asks whether the window covers the view: it mounts nothing, so no
    *  window is chosen from sums that lack a growth (#s269), the report measured these rows one task
    *  ago, and one that has grown since has a report of its own coming. */
   applyAfterReport() {
     this.afterReport = 0;
+    if (this.padHeld) { this.padHeld = 0; this.updatePads(); }
+    if (!this.estimatesMoved()) return;
     if (this.dragging || this.readerOwnsPosition()) { this.defer("estimates"); return; }
     this.transact("estimates", { spontaneous: true, mutate: () => this.applyLate() });
   }
@@ -2194,7 +2223,7 @@ class VirtualWindow {
     // Written only where they change (#s755): a set of the value a style holds is still a write. The
     // engine compares the heights it wrote last, never the style read back, which the browser
     // serializes rounded.
-    const top = pads.top - this.padDebt, bottom = pads.bottom;
+    const top = pads.top - this.padDebt, bottom = Math.max(0, pads.bottom + this.padHeld);
     const was = this.padsSet;
     // `holdGrowth`, the records transaction's, with a mount to follow (#s755): a bottom pad that only
     // grows waits for the mount, which writes it, while the top pad does not shrink, so the pads
@@ -2203,7 +2232,7 @@ class VirtualWindow {
     if (!was || was.top !== top) this.topPad.style.height = `${top}px`;
     if (!hold && (!was || was.bottom !== bottom)) this.bottomPad.style.height = `${bottom}px`;
     this.padsSet = { top, bottom: hold ? was.bottom : bottom };
-    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : pads.bottom)];
+    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : bottom)];
   }
 
   /** Whether a unit drawn again into the markup it has is the unit it was (#s755): true where a

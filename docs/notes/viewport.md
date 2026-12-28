@@ -134,6 +134,22 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
+**A correction absorbed inside a size report leaves the content as high as it was read** (#s1351). In
+a glide a row above the view that grows is put right in the top pad, and that can't wait: a task later
+the reader would have seen one frame moved (#132). But the browser had already read the content's
+height with the growth in it. The pad's loss made that height out of date, and the window heard
+`ResizeObserver loop completed with undelivered notifications`, one a growth, which a host page takes
+for an error of its own. For a row that grows, that needs a browser that reads every watched size
+before it reports any, as Safari does (#s1345). Chrome tells of it by itself where the space above
+every row grows, a header say. To stop watching the content for a moment is not enough: the app shell
+watches it too, for its width (`deskObserver`), and so may a host, and each still told of it. So the
+bottom pad takes what the top one gives (`padHeld`, `holdHeight`), and the content's height does not
+change. The next task gives it back (`applyAfterReport`). The reader sees neither, since the bottom pad
+is below everything drawn. It costs two writes a growth in a glide, and nothing in ordinary reading,
+where a correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
+bottom pad, and near the session's end that may be too short, so the error still comes there.
+`…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
+the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
 176px under its estimate, the engine wrote the offset up by that, and two updates later the browser
