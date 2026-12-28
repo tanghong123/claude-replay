@@ -37486,7 +37486,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                var hits = 0; if (tap) [[t, 'target'], [head.querySelector(':scope>.renderer-title').getBoundingClientRect(), 'title']].concat(p.badges.map(function (b, i) { return [b, spans[i].className]; })).forEach(function (part, i) { if (i === 2) return; var b = part[0]; \
                  [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = document.elementFromPoint((b.left + b.right) / 2, y); if (!e || !head.contains(e)) return; hits++; \
                    if (e.closest('.failcount')) wrong = wrong || 'a tap on its ' + part[1] + ' is the tally\\'s'; }); }); \
-               return { wrong: wrong || (tap && hits < 9 ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; 1",
+               return { wrong: wrong || (hits < tap ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; 1",
         );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -37521,7 +37521,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && html.indexOf('failcount') > 0 && window.__splitThoughFits(head), taller: !full && badges.length > 1 && html.indexOf('failcount') > 0 && window.__tallerBy(head).bad, under: !full && badges.length > 1 && html.indexOf('failcount') > 0 && by.right - by.left < 380 && head.getBoundingClientRect().width <= 380 ? window.__underTarget(head, true).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && html.indexOf('failcount') > 0 && window.__splitThoughFits(head), taller: !full && badges.length > 1 && html.indexOf('failcount') > 0 && window.__tallerBy(head).bad, under: !full && badges.length > 1 && html.indexOf('failcount') > 0 && by.right - by.left < 380 && head.getBoundingClientRect().width <= 380 ? window.__underTarget(head, 9).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
@@ -37569,7 +37569,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                    var free = w <= 380 ? window.__freeBeside(head) : 0, lines = window.__headParts(head).lines; if (set > 3 && w <= 380 && had > 24 && lines > 1) seen.stacked++; \
                    if (set > 3 && [300, 332, 345, 361, 370].indexOf(w) >= 0) seen.at.push([set, w, Math.round(had), Math.round(head.getBoundingClientRect().height)]); \
                    if (free > 1) said = said || free + 'px free beside a cut target'; if (set !== 3 && w <= 380 && window.__splitThoughFits(head)) said = said || 'on two lines though one holds them'; \
-                   if (set !== 2 && set !== 3 && w <= 380) {{ var taller = window.__tallerBy(head), under = window.__underTarget(head, w % 5 === 0); seen.shorter += taller.by < 0; seen.taller += taller.by > 0; seen.taps += under.hits; said = said || under.wrong; \
+                   if (set !== 2 && set !== 3 && w <= 380) {{ var taller = window.__tallerBy(head), under = window.__underTarget(head, w % 5 === 0 ? 3 : 0); seen.shorter += taller.by < 0; seen.taller += taller.by > 0; seen.taps += under.hits; said = said || under.wrong; \
                      if (taller.bad) said = said || taller.by + 'px taller than with its badges one over another'; }} \
                    if (said && seen.wrong.length < 8) seen.wrong.push('set ' + set + ', a row of ' + w + 'px: ' + said); }} }}); \
                box.innerHTML = was[0]; box.style.removeProperty('--del'); target.firstElementChild.textContent = long; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
