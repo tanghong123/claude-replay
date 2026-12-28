@@ -156,8 +156,9 @@ its records arrive.
     margins the neighbour stamps add (`stampNeighbours`).
   - The engine neither measures a placeholder nor learns from it. That is the new seam,
     `placeholderAt(i)`, which `measureMounted` and `learn` skip.
-  - The applied estimate moves in two places: in a measure (`settleEstimates`) and in the rest
-    timer's estimates transaction. In both, the mounted placeholders are redrawn at the new height
+  - The applied estimate moves in three places: in a measure (`settleEstimates`), in the task after
+    a size report, whose own measure may not move it (`applyAfterReport`, #s1345), and in the rest
+    timer's estimates transaction. In each, the mounted placeholders are redrawn at the new height
     inside that same transaction. A mount whose range has not changed redraws nothing today, so this
     is engine code, not a page hook.
 - **A finding the seam also fixes.** `tail-first-open.md` §3 says the pending card "has its own

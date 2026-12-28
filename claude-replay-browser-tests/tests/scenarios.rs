@@ -36244,6 +36244,135 @@ fn app_shell_a_far_scroll_beside_a_size_report_raises_no_loop_notice() {
     scenario_a_far_scroll_beside_a_size_report_raises_no_loop_notice(&page.tab, Surface::AppShell);
 }
 
+/// #s1345. A row that grows on its own is measured inside its size report, and the estimate that its new
+/// height moved was taken there too: the pads changed, and with them the height of the content that
+/// holds them, which two observers watch. Safari reads every watched size before it reports any, so
+/// it had read that height before the change, and the window heard "ResizeObserver loop completed
+/// with undelivered notifications" (the iPhone held sideways, beside the open pane; headless WebKit
+/// the same, 13 in 60 changes of a run's state). Chrome reads each size as its observer's turn comes,
+/// in the order they were made, and the engine's came first. So the case makes an observer of the
+/// content ahead of the page's own: what it was told is then out of date in Chrome as in Safari. Rows
+/// grow at the end of the session, followed, and further up, where the row at the top of the view
+/// stays where it is at every frame; in both places they move the estimate, and no notice comes.
+fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, surface: Surface) {
+    use headless_chrome::protocol::cdp::Page;
+    let s = surface.scroller();
+    let (records, content) = match surface {
+        Surface::Classic => ("#stream .blk", "document.body"),
+        Surface::AppShell => (
+            ".virtual-window > *",
+            "document.getElementById('transcriptInner')",
+        ),
+    };
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: "window.__firstObserver = new ResizeObserver(function () {}); window.__loopNotices = []; addEventListener('error', function (e) { if (!e.error && /^ResizeObserver loop/.test(String(e.message))) window.__loopNotices.push(window.__step || null); });".to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the first observer is installed");
+    tab.reload(false, None).expect("reload");
+    harness::until(
+        tab,
+        &format!("!!window.__firstObserver && document.querySelectorAll('{records}').length >= 3"),
+        "the page to come back with the observer ahead of its own",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    harness::jump_to_end(tab, surface);
+    await_tail(tab, surface, "the reload to land at the tail");
+    settle();
+    eval(
+        tab,
+        &format!(
+            "(function () {{ var s = {s}, view = function () {{ var b = s === document.scrollingElement ? {{ top: 0, bottom: innerHeight }} : s.getBoundingClientRect(); return [Math.max(0, b.top), Math.min(innerHeight, b.bottom)]; }}; \
+               var seen = function () {{ var v = view(); return [].filter.call(document.querySelectorAll('{records}'), function (e) {{ var q = e.getBoundingClientRect(); return q.height > 0 && q.bottom > v[0] + 1 && q.top < v[1] - 1; }}); }}; \
+               window.__firstObserver.observe({content}); \
+               window.__traced = function (name) {{ return (window.__viewportTrace || []).reduce(function (n, e) {{ return e.event === name ? e.seq : n; }}, 0); }}; \
+               window.__grow = function (step, by, short) {{ window.__step = step; var rows = seen(), top = rows[0], last = rows[rows.length - 1], from = view()[0] + 200; \
+                 if (short) last = rows.filter(function (e) {{ var q = e.getBoundingClientRect(); return q.top >= from && q.height <= 300; }}).pop() || last; window.__grown = [last.className, Math.round(last.getBoundingClientRect().height)]; \
+                 window.__tops = [top.getBoundingClientRect().top]; window.__rows = rows.length; last.style.paddingBottom = parseFloat(getComputedStyle(last).paddingBottom) + by + 'px'; \
+                 var n = 0; (function frame() {{ requestAnimationFrame(function () {{ window.__tops.push(top.getBoundingClientRect().top); if (++n < 6) frame(); }}); }})(); return rows.length; }}; return 1; }})()"
+        ),
+    );
+    for (place, up) in [("at the end", 0), ("further up", 2600)] {
+        if up > 0 {
+            harness::scroll_by(tab, surface, -up);
+            settle();
+            // The wheel's hold on the estimates runs out, so what a report leaves is not left to it.
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        let moved = eval(tab, "window.__traced('estimates:applied')").as_i64();
+        for k in 0..5 {
+            let step = format!("{place}, {k}");
+            let was = eval(tab, "window.__traced('measured')")
+                .as_i64()
+                .unwrap_or(-1);
+            // Further up a short row: what a record adds to the mean stops at four times the mean, and
+            // a taller one that is there already moves the estimate no more, however it grows.
+            eval(
+                tab,
+                &format!("window.__grow('{step}', {}, {})", 21 + 14 * k, up > 0),
+            );
+            harness::until(
+                tab,
+                &format!("window.__tops.length === 7 && window.__traced('measured') > {was}"),
+                &format!("{surface:?}, {step}: a grown row to be measured, and six frames"),
+                Duration::from_secs(10),
+                "JSON.stringify([window.__tops, window.__traced('measured')])",
+            );
+            if up > 0 {
+                let tops = eval(tab, "JSON.stringify(window.__tops)");
+                let at: Vec<f64> =
+                    serde_json::from_str(tops.as_str().unwrap_or("[]")).unwrap_or_default();
+                assert!(
+                    eval(tab, "window.__rows").as_i64() >= Some(2)
+                        && at.iter().all(|top| (top - at[0]).abs() < 1.0),
+                    "{surface:?}, {step}: the row at the top of the view stays as one under it grows: {tops}"
+                );
+            }
+        }
+        harness::until(
+            tab,
+            &format!("window.__traced('estimates:applied') > {}", moved.unwrap_or(-1)),
+            &format!("{surface:?}, {place}: the grown rows to move the estimate"),
+            Duration::from_secs(5),
+            "JSON.stringify([window.__grown, (window.__viewportTrace || []).slice(-30).map(function (e) { return [e.seq, e.event, e.late, e.estimate]; })])",
+        );
+    }
+    let notices = eval(tab, "JSON.stringify(window.__loopNotices)");
+    assert_eq!(
+        notices.as_str(),
+        Some("[]"),
+        "{surface:?}: a row that grew raised a ResizeObserver loop notice (#s1345); trace: {}",
+        eval(tab, "JSON.stringify((window.__viewportTrace || []).slice(-12).map(function (e) { return [e.seq, e.event, e.pads, e.late]; }))")
+    );
+    let violations = eval(tab, "JSON.stringify(window.__viewportViolations || [])");
+    assert_eq!(
+        violations.as_str(),
+        Some("[]"),
+        "{surface:?}: the engine's invariants held"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn classic_a_row_that_grows_raises_no_loop_notice() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1345-classic", 60, 4);
+    let page = open_with(Surface::Classic, &fx, 4132, "trace=viewport");
+    scenario_a_row_that_grows_raises_no_loop_notice(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_row_that_grows_raises_no_loop_notice() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1345-app", 60, 4);
+    let page = open_with(Surface::AppShell, &fx, 4133, "trace=viewport");
+    scenario_a_row_that_grows_raises_no_loop_notice(&page.tab, Surface::AppShell);
+}
+
 /// Synthetic, timed answers for both pages and a later live answer.
 fn answer_speed_fixture(name: &str) -> Fixture {
     let base = base(name);

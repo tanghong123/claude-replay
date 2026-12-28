@@ -18,7 +18,8 @@ seams inside them: each `reconciled` mount, every `place` (the source it wrote f
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
 back as an event — every event of a smooth write until `arrived`), estimate application (`estimates:pending` / `estimates:applied` — the sums take
-a new estimate only at rest, #194), a tail placement waiting for rest (`tail:deferred`) and the
+a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
+`ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, and a `violation` for an invariant the
 check mode (framework §4.12; always on, `window.__viewportViolations`) found broken — with the
 geometry it saw: the mounted
