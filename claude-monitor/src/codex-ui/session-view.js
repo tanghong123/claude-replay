@@ -742,7 +742,8 @@ bindComponentEvents(transcript, recordState, {
   landOnFailure: ids => landOnFailure(ids),
   // #s1344: what the finger that made this click was pressed on, as the page heard it: Safari on an
   // iPhone gives the click to a control near the finger, whatever is drawn under it. Null for a
-  // mouse, and for a click that a key or a script makes (`detail` 0).
+  // click that a key or a script makes (`detail` 0), and for a mouse's, unless its press is so close to a
+  // finger's tap, in place and time, that it is taken for the one a browser makes of the tap (`tapsMouse`).
   fingerOn: event => event.detail && lastTouch && event.timeStamp - lastTouch.at < TAP_MOUSE_MS ? lastTouch.on : null,
   toast
 });
