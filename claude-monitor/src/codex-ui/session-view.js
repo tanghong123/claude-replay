@@ -30,7 +30,7 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
 import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -1303,7 +1303,8 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   controls.observeRecords?.(recordState.session, records);
   // The haystack's size per record (#104), kept in step with the store's truncate/append.
   const sizes = recordState.recSizes;
-  sizes.length = Math.min(sizes.length, changedFrom, records.length);
+  const kept = Math.min(sizes.length, changedFrom, records.length), oldSizes = sizes.slice(kept);
+  sizes.length = kept;
   for (let i = sizes.length; i < records.length; i++) sizes[i] = recordTextSize(records[i]);
   if (metaArrived) { renderHeader(); refreshFleets(); }
   recordState.taskTargets = taskRecordTargets(meta?.tasks || [], records);
@@ -1322,7 +1323,7 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;
   if (metaArrived) pendingAnswerRefresh = true;
-  viewport.setUnits(recordState.units, changedUnit, shift, renamed);
+  viewport.setUnits(recordState.units, changedUnit, shift, renamed, resizedKeys(recordState.units, changedUnit, kept, oldSizes, sizes));
   // The head landed whole (stage 1), or a pull replaced it: the index answers for nothing now. A
   // stage-2 prepend (the placeholders laid out) leaves the head out and the index with it.
   if (prepended && !recordStore.head) recordState.headIndex = null;

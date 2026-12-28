@@ -26,7 +26,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -3218,6 +3218,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     travelling.measureTopRows();
     assert.deepEqual([waits, ran], [2, 1], "a smooth write that never arrives keeps no timer going");
     assert.match(src, /this\.afterTransaction\(\);\n      this\.awaitTopRows\(\);\n    \}\n    return true;/, "…and one that arrives asks again");
+    travelling.laidOut = () => assert.fail("the box is read under a smooth write");
+    travelling.awaitTopRows(); travelling.awaitTopRows();
+    assert.deepEqual([waits, travelling.topWaits], [3, true], "a transaction under a smooth write makes the wait, since the reader can cancel the move, and reads no box");
+    engine({ losesWrites: false, topWaits: false, inFlight: () => true, whenStill: () => assert.fail("a wait") }).awaitTopRows();
+    const units = [{ key: "user:b0", from: 0, to: 0 }, { key: "process:b1", from: 1, to: 3 }, { key: "assistant:b4", from: 4, to: 4 }, { key: "process:b5", from: 5, to: 7 }];
+    assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), [], "an open turn sent anew as it was leaves its rows measured");
+    assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 80, 9, 7, 3, 3, 3]), ["process:b1"], "…a result that came late makes its own row a guess again");
+    assert.deepEqual(resizedKeys(units, 1, 3, [9, 7, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), ["process:b5"], "…and so does a record more in it");
+    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\)\);/, "…as the app asks");
     assert.equal(engine({ lo: 10, laidOut: () => assert.fail("the box is read") }).topRowsFrom(), -1, "far from the top the box isn't read");
     const redrawn = Object.assign(Object.create(VirtualWindow.prototype), { count: 3, lo: 0, hi: 3, measuredNow: new Set(["a"]), transact() {} });
     redrawn.rerender(); assert.equal(redrawn.measuredNow.size, 1, "one fold opened, or records come in under a filter, leaves the other rows as they were");
@@ -5934,7 +5943,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // new mutation path must re-stamp too; these pins are where that shows.
   assert.match(shell, /renderItem\(index\) \{\n\s*const root = this\.stampNeighbours\(renderUnit\(this\.units\[index\], this\.state\), index\);\n\s*this\.actions\.drawn\?\.\(root\);\n\s*return root;\n\s*\}/, "a rendered unit is stamped with its neighbours' types, and painted as the window is before the engine compares it (#s755)");
   assert.match(shell, /stampNeighbours\(root, index\) \{\n\s*const prev = this\.units\[index - 1\], next = this\.units\[index \+ 1\];\n(?:\s*\/\/[^\n]*\n)*\s*if \(!prev\) delete root\.dataset\.prevType; else if \(root\.dataset\.prevType !== prev\.type\) root\.dataset\.prevType = prev\.type;\n\s*if \(!next\) delete root\.dataset\.nextType; else if \(root\.dataset\.nextType !== next\.type\) root\.dataset\.nextType = next\.type;/, "the stamps are the neighbours' unit types, cleared at the ends, and written only where they change (#s753)");
-  assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
+  assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
   assert.match(productionCss, /\.virtual-window>\*:has\(\+ \.process-surface\),\.virtual-window>\[data-next-type="process"\]\{margin-bottom:8px\}/, "the bottom margin before a process surface is keyed on the model too");
   assert.match(productionCss, /\.virtual-window>\.turn\.assistant\[data-prev-type="process"\]\{padding-top:4px\}/, "the tuck under a process surface is keyed on the model too");
   // Every rule in either stylesheet that keys a unit ROOT's box on a sibling has a twin here: the
@@ -5976,7 +5985,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ decide: false \}\);/, "the search walk materializes a record as an undecided landing");
   assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\{ every: true \}\); \}/, "the classic re-render is the engine's");
   // The shell: the swap is the mutation; the restore stays a command with the swap before it.
-  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
+  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
   assert.match(shell, /swap\(\);\n\s*this\.rebuildPrefix\(\);\n(?:.*\n){0,3}?\s*this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "a restore swaps first and jumps, with no mount before it");
   assert.equal((shell.match(/this\.recordsChanged\(swap\);/g) || []).length, 2, "an empty list and a plain delta are the one transaction");
   assert.doesNotMatch(shell + app, /\.render\(\)/, "the shell re-renders through rerender()");
