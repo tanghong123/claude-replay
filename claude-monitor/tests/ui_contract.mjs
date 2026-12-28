@@ -4504,7 +4504,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #372: less the top pad's debt — corrections absorbed during a touch glide shorten the pad, and the
   // model's origin moves up with them so every conversion stays exact.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
-  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = pads\.bottom;[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
+  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = Math\.max\(0, pads\.bottom \+ this\.padHeld\);[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
+  assert.match(src, /this\.padDebt \+= shift;\n\s*if \(this\.reporting\) this\.holdHeight\(shift\);\n\s*this\.updatePads\(\);/, "#s1351: …and inside a size report, there alone, the bottom pad takes what the top one gives, so the content is as high as the browser just read it");
+  assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*if \(this\.padHeld\) \{ this\.padHeld = 0; this\.updatePads\(\); \}/, "…until the next task, which gives it back first, a hand on the page or not");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");
   // #140 step 4: and an offset handed to the sums is measured from the SAME edge. It never was —
   // `scrollTop` went in raw, which is right only when the pads are the first thing in the

@@ -604,7 +604,9 @@ live turn redrawn under the finger took its touchend out of the page, the glide 
 the tail waited for good, #s431), and while it lasts:
 - **a correction is absorbed, not written**: the top pad gives up (or takes) exactly the shift, and the
   model's origin moves with it (`padDebt`, carried by `contentTop`, so every offset ↔ record conversion
-  stays exact); the reader's content stays where the screen shows it;
+  stays exact); the reader's content stays where the screen shows it. Inside a size report the bottom pad
+  takes what the top one gives until the next task (`padHeld`, #s1351), so the content stays as high as
+  the browser just read it, and no `ResizeObserver loop` error comes;
 - **a correction the pad cannot hold is yielded**: no write, the reader is where the glide put them,
   the window mounts around that offset and `P` is re-read there (`placed: "yielded"`; one visible jump
   at worst — only where content above was estimated far too short with too little estimated above it);

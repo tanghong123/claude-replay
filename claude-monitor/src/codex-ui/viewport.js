@@ -190,7 +190,7 @@ export class Viewport extends VirtualWindow {
     // its first heading from the old session's offset (#s984, from the review of #s978).
     this.touchGlide = false;
     this.wheelGlide = false;
-    this.padDebt = 0;
+    this.padDebt = this.padHeld = 0;
     this.glideEdge = null;
   }
 
