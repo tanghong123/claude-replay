@@ -2206,14 +2206,18 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 /// has to find them by hand.
 /// - not waits, and none of them a call that can hang: `__record` (six frames, polled by
 ///   [`harness::until`], which has its own deadline) and `scenarios`' `__grow` (#s1345: where a row
-///   stands at each of six frames, polled the same way), the `__s489` sampler (self-bounded, at
-///   `20000`), `renderer_activity`'s `__cr_renderer` probe (Rust sleeps, then reads — and its
-///   whole purpose is to see frames MISSING, so a clock in it would defeat it), `track_idle`'s
+///   stands at each of six frames, polled the same way) and `__s1361` (a flick's glide, read at
+///   every frame it draws, polled the same way: a frame not drawn is a pause the case refuses), the
+///   `__s489` sampler (self-bounded, at `20000`), `renderer_activity`'s `__cr_renderer` probe (Rust
+///   sleeps, then reads — and its whole purpose is to see frames MISSING, so a clock in it would
+///   defeat it), `track_idle`'s
 ///   shim and `scenarios`' `__inFrame` shim, `echo_shim`'s own `scrollTop` hook — the
 ///   case's, not the page's — whose installing `eval` returns at once and whose result is
 ///   polled through [`harness::until`], and `webkit_wheel_up`'s driver (#s1131), which steps a
 ///   wheel one frame at a time in the page, leaves its rows in `__s1131` and is polled the same
-///   way: its frames are the measurement, so a clock in them would step on a frame not drawn;
+///   way: its frames are the measurement, so a clock in them would step on a frame not drawn, and
+///   `__s1351`'s glide, which steps a finger and reads one row a frame, and `__s1364`'s frames
+///   after a column's change, for the same reason and polled the same way;
 /// - this file's own: the two pages that take the callback and never call it, the queue the
 ///   second-frame case flushes by hand, and the old shapes it races.
 ///
@@ -2232,7 +2236,7 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 #[test]
 fn no_wait_in_the_crate_resolves_only_from_a_frame() {
     // Every line of code naming the call, waits and non-waits alike (the doc above says which).
-    const RAF_SITES: usize = 23;
+    const RAF_SITES: usize = 26;
     // Built from pieces: spelt out, these needles would match this very function, and a guard
     // that finds itself is a guard that passes for the wrong reason.
     let raf = concat!("request", "AnimationFrame");

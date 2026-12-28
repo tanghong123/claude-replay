@@ -486,7 +486,8 @@
   // move, not only on scroll (#170/#171). Guarded to a no-op unless it changed.
   function updateView() { vw.updateWindow(); paintBadge(); }
   // Re-render the materialized window in place (fold/filter state changed).
-  function refreshWindow() { vw.rerender(); }
+  // Every caller is the reader's: all folds, the raw view, a filter that opens folds or puts them back.
+  function refreshWindow() { vw.rerender({ every: true }); }
   // Register a record's ids (its own + nested items') for deep links and search nav.
   function indexIds(b, top) {
     if (b.id) idIndex[b.id] = top;
@@ -4508,11 +4509,22 @@
   // a plain remeasure would clear every height (#s513). A resize remeasures first (the resize
   // steps run before the observers in a frame), so this finds the width it left, unless that
   // remeasure itself brought the scrollbar in or out, which is a change of its own.
+  // #s1364: scaled in the next task, not inside the observer's report. It changes the pads, and so
+  // the height of the content, which the browser had just read: the window heard the "ResizeObserver
+  // loop" error, which a host page takes for a fault of its own. What the reader sees doesn't wait:
+  // the engine's own observer has measured the mounted records in that report, and kept their place.
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(function () {
+    var widthTask = 0;
+    var widthMoved = function () {
       var w = vwin.getBoundingClientRect().width;
-      if (!w || !vw.lastWidth || Math.abs(w - vw.lastWidth) < 1) return;
-      vw.remeasure({ widthOnly: true });
+      return !!w && !!vw.lastWidth && Math.abs(w - vw.lastWidth) >= 1;
+    };
+    new ResizeObserver(function () {
+      if (widthTask || !widthMoved()) return;
+      widthTask = setTimeout(function () {
+        widthTask = 0;
+        if (widthMoved()) vw.remeasure({ widthOnly: true });
+      }, 0);
     }).observe(vwin);
   }
   spy();

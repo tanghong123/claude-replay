@@ -126,7 +126,7 @@ One control on both pages — the classic topbar beside the theme button, the sh
 { format: "viewport-history/1", page: "classic" | "app", version, pageVersion (app only),
   exported: <ISO>, elapsed: <ms>,
   frame: { clientHeight, scrollLeft, scrollWidth, clientWidth, overscan, slacks, userIntentMs, floors, historyMs,
-           wheelGlides },
+           wheelGlides, losesWrites },
   session: { count, items: [[kind, height | null, turn | null, from, to], …], records: [kind, …] | null },
   actions: [...], states: [...], deltas: [...], violations: [...] }
 ```

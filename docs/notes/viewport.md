@@ -11,7 +11,8 @@ the classic page as the reference and the app shell held to the same assertions
 open either page with `?trace=viewport` (or set `localStorage.viewportTrace = "1"` to keep it
 across reloads) and the shared engine records every decision it makes — one entry per
 TRANSACTION under its cause (`update`, `records`, `converge`, `measure`, `displaced`, `grown`,
-`estimates`, `remeasure`, `render`, and the moves the reader asked for — `jump`, `move`, `reveal`,
+`estimates`, `remeasure`, `render`, `top` (the rows near the session's top measured ahead, #s1361), and
+the moves the reader asked for — `jump`, `move`, `reveal`,
 `hold`, each carrying whether the page stamped intent and whether it was smooth: the position it
 started from, whether and how it placed, the range it mounted and how it chose it; #196) and the
 seams inside them: each `reconciled` mount, every `place` (the source it wrote from, the offset,
@@ -85,7 +86,24 @@ which drive the glide by hand through `window.__s978`). A records change
 during the glide keeps the edge as well, for an append or a run rewritten in place
 (`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
 command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
-mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
+mounts nothing by itself: the window stays as it left it until the next transaction that chooses a range.
+**Near the session's top the rows are measured before a glide can reach them** (#s1361). There the
+top pad has little left to take a correction from, so a row far taller than its estimate made the rows on
+screen jump by the difference: 333px in one frame on an iPhone, the first time a reader flicked up to a top
+they had not been to since the page was loaded. So once the view is still, where a write sticks, the
+engine mounts and measures what is unmeasured within `TOP_REACH` overscans above the window, an
+overscan at a time (`topRowsFrom`, `awaitTopRows`, the `top` transaction). It does so only where a write can be
+lost (`losesWrites`: a touch screen, or a wheel in WebKit), once for each row as it stands, and never for a
+placeholder. What was measured (`measuredNow`) is forgotten where every height may be another: a turn of the
+phone, a size, a wrap, another session, and a redraw of rows out of sight (`rerender({ every: true })`: all
+folds at once, the raw view). A new control that changes rows out of sight has to say so too. When records
+arrive, only a row whose records changed size is forgotten (`resizedKeys`): each tool's result sends the whole
+open turn anew, and most of it is as it was. One glide longer than that can still meet a row it has not
+measured, and yields as before.
+`…_flicks_up_to_the_top_leap_nowhere` holds it on both pages, upright and turned: no row moves by more
+than the scroll at any frame, nor at the rests in between.
+`…_flicks_up_after_all_is_expanded_leap_nowhere` holds it after every fold is opened, and
+`app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere` after a switch. The classic page
 has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), and the
 app shell has asked the engine for it too since #s984, in place of its own copy in `Viewport`:
 `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
@@ -123,6 +141,32 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
+**A correction absorbed inside a size report leaves the content as high as it was read** (#s1351). In
+a glide a row above the view that grows is put right in the top pad, and that can't wait: a task later
+the reader would have seen one frame moved (#132). But the browser had already read the content's
+height with the growth in it. The pad's loss made that height out of date, and the window heard
+`ResizeObserver loop completed with undelivered notifications`, one a growth, which a host page takes
+for an error of its own. For a row that grows, that needs a browser that reads every watched size
+before it reports any, as Safari does (#s1345). Chrome tells of it by itself where the space above
+every row grows, a header say. To stop watching the content for a moment is not enough: the app shell
+watches it too, for its width (`deskObserver`), and so may a host, and each still told of it. So the
+bottom pad takes what the top one gives (`padHeld`, `holdHeight`), and the content's height does not
+change. The next task gives it back (`applyAfterReport`). The reader sees neither, since the bottom pad
+is below everything drawn. It costs two writes a growth in a glide, and nothing in ordinary reading,
+where a correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
+bottom pad, and near the session's end that may be too short, so the error still comes there.
+`…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
+the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
+**The offline page scales its heights a task after its column changed, not in the observer's report**
+(#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
+mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).
+Scaling every remembered height there changed the content's height, so the window heard the same error,
+one a change. The reader sees nothing of the wait: the engine's observer has measured the mounted
+records in that same report and kept their place, and the pads are out of sight. The app raises none:
+its view waits for its own layout to settle (`paneLayoutChanged`).
+`…_a_column_that_changes_its_width_raises_no_loop_notice` (both pages) holds it, and that the first whole
+row in view stays where it stood in every frame drawn. It finds that row by its key each frame: the
+scaling draws every mounted record again.
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
 176px under its estimate, the engine wrote the offset up by that, and two updates later the browser

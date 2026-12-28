@@ -312,6 +312,10 @@ const SCROLLBAR_ROOM = 24;
  *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
 const GLIDE_STILL_READ_MS = 50;
+/** #s1361: within how many overscans of the window's first row the session's top is near enough for its
+ *  rows to be measured ahead of a glide (`topRowsFrom`). An iPhone's flick carried the view 1,300 to
+ *  2,100px in the walk that found this, and an overscan is 1,500. */
+const TOP_REACH = 3;
 
 /** #s978: how far a touch glide's offset must go from where it began before the window takes a
  *  heading, and come back from the furthest it reached before the window takes the glide as heading
@@ -493,6 +497,8 @@ class VirtualWindow {
     // The model's origin moves up with it (`contentTop`), so every offset ↔ record conversion stays
     // exact while the DOM keeps the reader's content where it was.
     this.padDebt = 0;
+    // #s1351: what the bottom pad holds for the top one until the next task (`holdHeight`).
+    this.padHeld = 0;
     // #s961: the heading of a touch glide, for the edge its window keeps (`keepLeadingEdge`).
     this.glideEdge = null;
     this.pendingDelta = null;
@@ -597,7 +603,7 @@ class VirtualWindow {
     // so the pads move and the reader's position is written back in the same frame and nobody
     // sees the growth. Deferring this by a task painted the shifted content once first — a
     // one-frame jolt the classic page never had, because it restores inside its observer too.
-    this.reporting = false; // inside that delivery, and the task it left (`settleEstimates`)
+    this.reporting = false; // inside that delivery, and the task it left (`applyAfterReport`)
     this.afterReport = 0;
     this.observer = new ResizeObserver(() => this.measureNow());
     // Displacement is a HEIGHT signal, not a scroll signal (#89): a late reflow — fonts
@@ -631,7 +637,10 @@ class VirtualWindow {
     // What was mounted or kept while hidden, owed the page's mount pass (`afterMount`, from
     // `cameBack`).
     this.mountedHidden = [];
-    this.outerObserver = new ResizeObserver(() => this.displaced());
+    this.outerObserver = new ResizeObserver(() => {
+      this.reporting = true;
+      try { this.displaced(); } finally { this.reporting = false; }
+    });
     // BORDER-box, not the default content-box: what moves the run is often the chrome's own
     // padding — a header gaining a line of chips, a pane's inset — and a padding change leaves
     // the content box exactly as it was, so the default box hears nothing at all.
@@ -676,6 +685,10 @@ class VirtualWindow {
     // #s1131: where a write under a wheel is lost (`wheelKeepsWrites`), a wheel glides as a finger
     // does, on a page that asks for glides.
     this.wheelGlides = this.glides && !wheelKeepsWrites(globalThis.navigator && globalThis.navigator.userAgent);
+    // #s1361: can a write be lost on this machine at all, under a finger or a wheel?
+    this.losesWrites = this.glides && (this.wheelGlides || (globalThis.navigator && globalThis.navigator.maxTouchPoints > 0));
+    this.measuredNow = new Set();
+    this.topWaits = false;
     if (this.glides) this.listenForGlides();
   }
 
@@ -780,6 +793,54 @@ class VirtualWindow {
       this.stillWaiters = [];
       for (const waiter of waiters) waiter();
     }, GLIDE_STILL_READ_MS);
+  }
+
+  /* ── the rows near the session's top (#s1361) ──
+   * In a glide a correction is taken from the top pad, since a write is lost there (`place`). At the
+   * session's top there is no pad left to take from: a row far taller than its estimate moved all that
+   * was on screen by the difference, in one frame (333px in an iPhone walk, where the second row grew
+   * and one row's estimate stood above it). Only a height known before the glide helps, so once the
+   * view is still, where a write sticks, the rows near the top are mounted and measured: an overscan
+   * at a time, each at its own still moment, as many as `TOP_REACH` overscans above the window. A
+   * glide longer than that can still meet one, and yields. Only where a write can be lost
+   * (`losesWrites`), and once for each row as it stands (`measuredNow`): another width, size or wrap,
+   * every fold opened or shut at once, the raw view, and each height is a guess again. The next range
+   * chosen trims them, as any others. */
+
+  /** From which row the window should reach up now, or -1 where nothing is left to measure. A
+   *  placeholder ends it: its height is a stand-in's, and mounting it would ask for its records. */
+  topRowsFrom() {
+    if (!this.losesWrites || !(this.lo > 0)) return -1;
+    const edge = this.prefix[this.lo] || 0;
+    // Before the box is read: most transactions run far from the top.
+    if (edge > TOP_REACH * this.overscan || !this.laidOut() || this.renderAll()) return -1;
+    let top = this.lo;
+    for (let i = this.lo - 1; i >= 0 && !this.placeholderAt(i); i--) {
+      if (!this.skipAt(i) && !this.measuredNow.has(this.identityAt(i))) top = i;
+    }
+    if (top === this.lo) return -1;
+    let from = this.lo - 1;
+    while (from > top && edge - this.prefix[from - 1] <= this.overscan) from--;
+    return from;
+  }
+
+  /** After every transaction, and a smooth write's arrival: is there something to measure once the view
+   *  is still? While such a write travels the box is not read, only the wait made: the reader's finger
+   *  can cancel the move where nothing else would ask. */
+  awaitTopRows() {
+    if (this.topWaits || !this.losesWrites || (!this.inFlight() && this.topRowsFrom() < 0)) return;
+    this.topWaits = true;
+    this.whenStill(() => { this.topWaits = false; this.measureTopRows(); });
+  }
+
+  measureTopRows() {
+    // Still, and a smooth write has not arrived: it asks again if it does (`ownScroll`), and one that
+    // never does keeps no timer going.
+    if (this.inFlight()) return;
+    // The glide that has just ended may not have settled yet (its own waiter runs beside this one).
+    if (this.gliding() || this.dragging) { this.awaitTopRows(); return; }
+    const from = this.topRowsFrom();
+    if (from >= 0) this.transact("top", { range: () => ({ lo: from, hi: this.hi }) });
   }
 
   /** An item's height as the sums see it: what was measured, or the page's estimate. */
@@ -1025,6 +1086,7 @@ class VirtualWindow {
    *  the page was laid out anew (`relaid`): the offset the browser pulled back as it lost height is
    *  no move of the reader's. */
   reflowed(note) {
+    this.measuredNow.clear();
     if (!this.laidOut()) { this.wasHidden = true; return; }
     this.transact("measure", { spontaneous: true, measure: true, relaid: true, reflow: note });
   }
@@ -1182,6 +1244,7 @@ class VirtualWindow {
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
         this.padDebt += shift;
+        if (this.reporting) this.holdHeight(shift);
         this.updatePads();
         // The model's origin moved with the pad, by design; `displaced` watches it for moves the
         // engine did NOT make.
@@ -1783,6 +1846,7 @@ class VirtualWindow {
       // The window is where it will stay now (#209): the spies a transaction could not repaint
       // while this write travelled get their turn.
       this.afterTransaction();
+      this.awaitTopRows();
     }
     return true;
   }
@@ -1912,6 +1976,7 @@ class VirtualWindow {
       // what it would teach is the shape of a stand-in, not of the content it stands for.
       if (this.placeholderAt(index)) continue;
       const height = itemHeight(child);
+      if (this.losesWrites && index >= 0 && index < this.count) this.measuredNow.add(this.identityAt(index));
       if (index >= 0 && index < this.count && heightChanged(this.heightOf(index), height, 1, 0.5)) {
         if (changes && changes.length < 8) changes.push([index, Math.round(this.heightOf(index)), Math.round(height), this.heightFor(index) ? "measured" : "estimate"]);
         this.learn(index, height);
@@ -2022,6 +2087,7 @@ class VirtualWindow {
   }
   /** A record that is gone takes back what it taught (#194). */
   forget(key) {
+    if (this.measuredNow) this.measuredNow.delete(key);
     const prior = this.shares.get(key);
     if (!prior) return;
     this.guesses.get(prior.kind).forget(prior.share);
@@ -2035,6 +2101,7 @@ class VirtualWindow {
   }
   /** Nothing learned applies any more: a layout change with no ratio to apply (`remeasure`). */
   resetGuesses() {
+    if (this.measuredNow) this.measuredNow.clear();
     this.shares.clear();
     this.shareCounts.clear();
     for (const guess of this.guesses.values()) guess.reset();
@@ -2044,6 +2111,7 @@ class VirtualWindow {
    *  measure, the staleness the scaling fixes for the measured ones. The shares scale with the
    *  means so a later re-measure withdraws the right amount. */
   scaleGuesses(ratio) {
+    if (this.measuredNow) this.measuredNow.clear();
     for (const guess of this.guesses.values()) guess.scale(ratio);
     for (const [key, prior] of this.shares) this.shares.set(key, { kind: prior.kind, share: prior.share * ratio });
   }
@@ -2073,7 +2141,7 @@ class VirtualWindow {
       return false;
     }
     if (this.reporting) {
-      if (!this.afterReport && [...this.guesses.values()].some(guess => guess.value() !== guess.estimate())) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
+      if (!this.afterReport && this.estimatesMoved()) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
       return false;
     }
     this.estimatesPending = false;
@@ -2082,13 +2150,36 @@ class VirtualWindow {
     return applied;
   }
 
-  /** What a size report left for the next task: the write it would have made itself, on the window as it
-   *  stands. A hand on the page by then has it wait for rest, as any moved estimate does. Unlike `rest`,
+  /** #s1351: a correction absorbed inside a size report leaves the content as high as the browser read
+   *  it. A row above the view that grows in a glide makes the content higher, and the top pad gives
+   *  that up in the same frame, or the reader would see one frame moved (#132). The content was then
+   *  lower than the height just read, and the window heard the "ResizeObserver loop" error
+   *  `settleEstimates` tells of. So the bottom pad takes what the top one gives until the next task,
+   *  where the content may change its height. It is out of sight: nothing the reader sees waits for it.
+   *  Every watcher of the content is served, the page's own and a host's, which the engine could not
+   *  stop. A row that shrinks takes from the bottom pad, as much as it has: beside the session's end
+   *  it may lack it, and the error comes as before. */
+  holdHeight(by) {
+    this.padHeld += by;
+    if (!this.afterReport) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
+  }
+
+  /** Does a kind's live mean differ from the estimate the sums read? */
+  estimatesMoved() {
+    return [...this.guesses.values()].some(guess => guess.value() !== guess.estimate());
+  }
+
+  /** What a size report left for the next task: the height the bottom pad held (`holdHeight`), given
+   *  back whatever the reader does, and a moved estimate, the write the report would have made itself,
+   *  on the window as it stands. A hand on the page by then has the estimate wait for rest, as any
+   *  moved estimate does. Unlike `rest`,
    *  it neither measures first nor asks whether the window covers the view: it mounts nothing, so no
    *  window is chosen from sums that lack a growth (#s269), the report measured these rows one task
    *  ago, and one that has grown since has a report of its own coming. */
   applyAfterReport() {
     this.afterReport = 0;
+    if (this.padHeld) { this.padHeld = 0; this.updatePads(); }
+    if (!this.estimatesMoved()) return;
     if (this.dragging || this.readerOwnsPosition()) { this.defer("estimates"); return; }
     this.transact("estimates", { spontaneous: true, mutate: () => this.applyLate() });
   }
@@ -2119,6 +2210,7 @@ class VirtualWindow {
    *  `noteReflow` took before it wrote the size (`options.reflow`), and the line it names keeps its
    *  line instead of the share (#s985; the app shell's own A− A+ since #s1011). */
   sizeStepped(options = {}) {
+    this.measuredNow.clear();
     if (!this.laidOut()) { this.wasHidden = true; return; }
     this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true, reflow: options.reflow || null });
   }
@@ -2164,7 +2256,7 @@ class VirtualWindow {
     // Written only where they change (#s755): a set of the value a style holds is still a write. The
     // engine compares the heights it wrote last, never the style read back, which the browser
     // serializes rounded.
-    const top = pads.top - this.padDebt, bottom = pads.bottom;
+    const top = pads.top - this.padDebt, bottom = Math.max(0, pads.bottom + this.padHeld);
     const was = this.padsSet;
     // `holdGrowth`, the records transaction's, with a mount to follow (#s755): a bottom pad that only
     // grows waits for the mount, which writes it, while the top pad does not shrink, so the pads
@@ -2173,7 +2265,7 @@ class VirtualWindow {
     if (!was || was.top !== top) this.topPad.style.height = `${top}px`;
     if (!hold && (!was || was.bottom !== bottom)) this.bottomPad.style.height = `${bottom}px`;
     this.padsSet = { top, bottom: hold ? was.bottom : bottom };
-    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : pads.bottom)];
+    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : bottom)];
   }
 
   /** Whether a unit drawn again into the markup it has is the unit it was (#s755): true where a
@@ -2696,6 +2788,7 @@ class VirtualWindow {
     // case's record under the reader moved 190px). The arrival calls it instead.
     if (!this.queued.length && !this.inFlight()) this.afterTransaction();
     if (this.queued.length) { const [next, opts] = this.queued.shift(); this.transact(next, opts); }
+    else this.awaitTopRows();
     return true;
   }
 
@@ -2918,10 +3011,11 @@ class VirtualWindow {
       elapsed: Math.round(performance.now()),
       // `wheelGlides` (#s1131): the browser loses a write under a wheel, and the engine absorbs it.
       // The page names no browser (`version` is the server's, and the app's own pages have none), so
-      // this says which of the two paths a wheel took.
+      // this says which of the two paths a wheel took. `losesWrites` (#s1361) says whether the rows near
+      // the top are measured ahead there.
       // `scrollLeft`, `scrollWidth` and `clientWidth` (#s1186): a report that the page slid sideways
       // could not be read from its history, which named nothing but the height.
-      frame: { clientHeight: Math.round(this.frame.clientHeight()), ...this.frame.sideways?.(), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides },
+      frame: { clientHeight: Math.round(this.frame.clientHeight()), ...this.frame.sideways?.(), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides, losesWrites: !!this.losesWrites },
       session: { count: this.count, items, records: spans ? records : null },
       actions: this.history.actions.slice(),
       states: this.history.states.slice(),
@@ -3058,9 +3152,12 @@ class VirtualWindow {
   /** Rebuild what is mounted — a fold opened, a filter changed, the raw view — holding the
    *  reader's place: the same window (the tail's while following), every element built again.
    *  A rebuild that reflows code (`reflow`, a block's own wrap or size, #s985) holds what the reader
-   *  could see before it, noted while the old elements still stand. */
+   *  could see before it, noted while the old elements still stand. One that draws rows out of sight
+   *  otherwise too (`every`: all folds at once, the raw view) leaves no height known for the rows near
+   *  the top (#s1361): the first process row, measured shut, stood 385px taller open. */
   rerender(options = {}) {
     if (!this.count) return;
+    if (options.every) this.measuredNow.clear();
     const reflow = options.reflow ? this.noteReflow() : null;
     this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0, reflow });
   }

@@ -539,6 +539,19 @@ function codeRows(part, capped, recordId = "", state = null) {
   return `<div class="codebox" data-codebox><div class="lines" data-code data-code-record="${escapeText(recordId)}"${size}${wrap}>${cut.shown}${cut.hidden}</div><div class="codefoot">${cut.button}${bar}</div></div>`;
 }
 
+/** The keys of the units, from `first` on, that hold a record whose text is of another size than it was,
+ *  or one that is new (#s1361). `was` is what stood in `sizes` from record `kept` on, before it was
+ *  rewritten. Not every rewritten record is another: each tool's result sends the whole open turn anew. */
+export function resizedKeys(units, first, kept, was, sizes) {
+  const keys = [];
+  for (const unit of units.slice(first)) {
+    let i = Math.max(kept, unit.from);
+    while (i <= unit.to && was[i - kept] === sizes[i]) i++;
+    if (i <= unit.to) keys.push(unit.key);
+  }
+  return keys;
+}
+
 export class Projection {
   constructor() {
     this.units = [];
