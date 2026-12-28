@@ -5793,7 +5793,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var cur = landedTurn\(\);\n\s*if \(!cur && records\.length\) \{/, "…and whose bar keeps the turn a step landed while the view stays where the step left it");
   assert.match(shell, /this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "…its memory restore is a landing with no stamp");
   assert.doesNotMatch(shell, /toBottom\(/, "…and the pill is the engine's follow, with no wrapper left on the shell");
-  assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
+  assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\{ intent: true \}\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
   assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing, pin: "drop" \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988), the follow pin kept dropped, the true end included (#s1075)");
@@ -5825,7 +5825,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var bottom = firstLine \? Math\.min\(r\.bottom, r\.top \+ LINE_H\) : r\.bottom;\n(?:\s*\/\/[^\n]*\n)*\s*if \(r\.top >= b\.clear && bottom <= b\.foot\) return;/, "a hit under the bars is not shown, so the step that cannot move it out puts the keyboard down (#s1017); goToId's record is judged by its first line, a search mark whole (#s1037)");
   assert.match(classic, /if \(!b\.holds\) return Math\.max\(b\.origin \+ GOTO_Y, b\.cover \+ 8\);\n[^\n]*\n\s*var line = Math\.max\(b\.top \+ GOTO_Y, b\.ctop\);\n\s*if \(line \+ h <= b\.cfoot\) return line;/, "a landing is never above the comfortable band's top: the bars reach 111px of GOTO_Y's 120, and a taller turn bar must not send every jump to the third-of-band fallback (#s1017)");
   assert.match(classic, /vw\.reveal\(h, \{ top: 160, smooth: true, intent: true \}\);/, "stepHead is a smooth reveal, stamped: its key is no move of the view's by itself (#s905)");
-  assert.equal((classic.match(/vw\.follow\(\);/g) || []).length, 3, "the badge, the restore's tail and a live open take the pin through the engine");
+  assert.equal((classic.match(/vw\.follow\(/g) || []).length, 3, "the badge, the restore's tail and a live open take the pin through the engine");
+  assert.equal((classic.match(/vw\.follow\(\{ intent: true \}\);/g) || []).length, 1, "…and the badge alone is the reader's (#s1336)");
   console.log("#196 stage 4 cases passed");
 }
 

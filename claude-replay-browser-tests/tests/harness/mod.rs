@@ -5005,8 +5005,9 @@ pub fn mouse_click(tab: &headless_chrome::Tab, x: f64, y: f64) {
 }
 
 /// A press on the words in the middle of the transcript, or with `pick` a drag over them: from the first
-/// word, or from the margin beside the rows (`"margin"`). The press is checked to have picked out none,
-/// and the drag some, begun where it says.
+/// word, or from beside the rows (`"margin"`), at the nearest point left of them whose place in the text,
+/// as the browser takes it, is none of theirs. The press is checked to have picked out none, and the
+/// drag some, begun where it says.
 pub fn press_the_text(tab: &headless_chrome::Tab, surface: Surface, pick: Option<&str>) {
     let at = probe(
         tab,
@@ -5019,7 +5020,11 @@ pub fn press_the_text(tab: &headless_chrome::Tab, surface: Surface, pick: Option
             var r = g.getClientRects()[0]; if (!r || r.width < 60) continue;
             var y = r.top + r.height / 2;
             if (y < v.top + v.height * 0.25 || y > v.top + v.height * 0.8 || !ps[i].contains(document.elementFromPoint(r.left + 4, y))) continue;
-            best = {{ x: r.left + 4, y: y, right: r.left + 54, margin: ps[i].closest('[data-unit-key]').parentNode.getBoundingClientRect().left - 6 }};
+            best = {{ x: r.left + 4, y: y, right: r.left + 54 }};
+          }}
+          if (best) for (var mx = 3, near = Infinity; mx < best.x - 8; mx += 6) for (var my = v.top + 6; my < v.top + v.height - 6; my += 12) {{
+            var c = document.caretRangeFromPoint(mx, my), n = c && c.startContainer, e = n && (n.nodeType === 1 ? n : n.parentElement), far = Math.abs(my - best.y);
+            if (e && !e.closest('[data-unit-key]') && far < near && !document.elementFromPoint(mx, my).closest('button,a,input,[data-unit-key]')) {{ near = far; best.mx = mx; best.my = my; }}
           }}
           return best;
         }})()"#,
@@ -5029,11 +5034,11 @@ pub fn press_the_text(tab: &headless_chrome::Tab, surface: Surface, pick: Option
     let of = |k: &str| {
         at[k]
             .as_f64()
-            .expect("words in the middle of the transcript")
+            .unwrap_or_else(|| panic!("no {k} for words in the middle of the transcript: {at}"))
     };
     match pick {
         None => mouse_click(tab, of("x"), of("y")),
-        Some("margin") => drag_select(tab, of("margin"), of("y"), of("right"), of("y")),
+        Some("margin") => drag_select(tab, of("mx"), of("my"), of("right"), of("y")),
         Some(_) => drag_select(tab, of("x"), of("y"), of("right"), of("y")),
     }
     assert_eq!(
@@ -5051,7 +5056,8 @@ pub fn press_the_text(tab: &headless_chrome::Tab, surface: Surface, pick: Option
     }
 }
 
-/// A real Tab from a control in sight to the next one, which is below the view: the browser scrolls to it.
+/// A real Tab from the control before it to the first one that is not wholly in the view, below: the browser
+/// scrolls to it.
 /// Returns by how much.
 pub fn tab_out_of_sight(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
     let s = surface.scroller();
@@ -5062,18 +5068,18 @@ pub fn tab_out_of_sight(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
           var s = {s}, page = s === document.scrollingElement, foot = page ? innerHeight : s.getBoundingClientRect().bottom;
           var all = [].filter.call((page ? document.body : s).querySelectorAll('a[href],button,summary,input,select,textarea,[tabindex]'), function (e) {{ return e.tabIndex >= 0 && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility === 'visible'; }});
           for (var i = 1; i < all.length; i++) {{
-            if (all[i - 1].getBoundingClientRect().bottom > foot || all[i].getBoundingClientRect().top < foot + 40) continue;
+            if (all[i].getBoundingClientRect().bottom < foot + 24) continue;
             all[i - 1].focus({{ preventScroll: true }});
-            return document.activeElement === all[i - 1];
+            return document.activeElement === all[i - 1] ? 'ready' : 'the control before it takes no focus';
           }}
-          return false;
+          return all.length + ' controls, the last ' + (all.length ? Math.round(foot - all[all.length - 1].getBoundingClientRect().bottom) : 0) + 'px above the foot';
         }})()"#
         ),
     );
     assert_eq!(
-        ready.as_bool(),
-        Some(true),
-        "the premise: a control in sight with the next one below the view"
+        ready.as_str(),
+        Some("ready"),
+        "the premise: a control below the view, and one before it"
     );
     let before = scroll_top(tab, surface);
     tab.press_key("Tab").unwrap();
