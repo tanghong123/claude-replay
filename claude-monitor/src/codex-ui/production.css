@@ -1666,6 +1666,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
+  #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
+}
+@container run-row (max-width:620px){
   /* #s1341: a tally with badges after it asked for the room of them all in one line. The name gave way to that down to
      nothing, then the badges stood one over another, and what they had asked for stayed empty: 60px beside "1 failed" over
      "outside the sandbox". So while the name is not shown in full they are parts of the head's own row: the name keeps
@@ -1673,18 +1677,24 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
      the chevron stands in the head's padding. The gap between two badges is the head's own, so the other parts bring the
      rest of theirs. +N and −N go down together: +N asks for −N's room too, and −N gives it back (`changeBadgeHtml` says
      how many letters it has). A finger's 44px round the tally reach over the line above and below: what is drawn there
-     lies over them, so a tap on the name is the name's. A run has no state to show; its empty box would take a line. */
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait)){flex-wrap:wrap;gap:2px 4px;padding-left:calc(15px + var(--head-gap))}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>:is(.renderer-chevron,.renderer-title,.renderer-target){margin-block:-1px}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-chevron{margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-target{flex:1 1 3.01ch;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change{display:contents}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>.add:has(+.del){margin-right:calc(var(--del)*1ch + 14.1px)}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>.add+.del{margin-left:calc(var(--del)*-1ch - 14.1px)}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>:is(.renderer-title,.renderer-target),#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>:is(.add,.del,.sandbox,.hiddenfail){z-index:1}
-  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-state:empty{display:none}
-  #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
-  #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
+     lies over them, so a tap on the name is the name's. A run has no state to show; its empty box would take a line.
+     #s1342: so too in a row of up to 620px, where the grid gave the badges' box half of what the row grows by, stacked them
+     in it and left the rest empty: 116px at 540px. A wider row keeps the grid: there the badges in one line would take up to
+     167px from the name. A call that holds others may have waited itself: its note takes only what the name leaves.
+     A tally with no badge after it is laid out so too: "1 failed · 1 blocked · 1 declined" in a row of 332px had taken all
+     the name's room, and then broke over two lines. */
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount){display:flex;flex-wrap:wrap;gap:2px 4px;padding-left:calc(15px + var(--head-gap))}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>:is(.renderer-chevron,.renderer-title,.renderer-target){margin-block:-1px}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-chevron{flex:0 0 11px;margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-title{flex:0 1 auto;max-width:100%}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-target{flex:1000000 1 3.01ch;min-width:0;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-change{display:contents}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-change>.add:has(+.del){margin-right:calc(var(--del)*1ch + 14.1px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-change>.add+.del{margin-left:calc(var(--del)*-1ch - 14.1px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>:is(.renderer-title,.renderer-target),#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-change>:is(.add,.del,.sandbox,.hiddenfail){z-index:1}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-state{flex:none;margin-inline-start:auto}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-state:empty,#sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount)>.renderer-state{display:none}
 }
 @container run-row (max-width:285px){
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}

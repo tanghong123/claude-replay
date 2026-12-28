@@ -37389,7 +37389,7 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 
 /// #s1244 (the iPhone walk of v1.704.0): on a phone held upright the end of an open run's "2 failed · 1 declined" stood
 /// under the run's arrows, and so did "outside the sandbox" beside a change's counts. At four widths of phone, and at
-/// four beside the open pane on one held sideways, for an Activity run and a Thinking one (whose state is a word that is
+/// four beside the open pane on one held sideways, and in a desktop's window (#s1342), for an Activity run and a Thinking one (whose state is a word that is
 /// never drawn), with the run's target cut and in full, and with each set of badges a run can have: every badge ends
 /// before the arrows and holds its own words, or ends them in an ellipsis; none is over another, the title or the
 /// target; and none breaks between its words while the row has room for it whole, or while a cut target still has
@@ -37400,6 +37400,12 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 /// the lines, +N beside −N, no line empty, and only where one line can't hold them. A row is taller for it than with its
 /// badges one over another only where that way drew no target, or no more than the three characters it needs, and by one
 /// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them.
+/// All of that holds in a row of up to 620px (#s1342), where the grid that a wider row keeps left 116px free at 540px: from 381px
+/// on the row is held against that grid's drawing instead, whose tally never breaks (badges with no tally keep the grid,
+/// and its room, there: #s1346), and where the grid shows the whole target with every badge on
+/// one line, each badge stands where it did. A call that waited itself shows its note only in what the target leaves,
+/// and a title too long for the row stands beside its arrow, clear of the row's own arrows. A tally with no badge after
+/// it is held to the same: in a row of 332px three kinds of failure left the target undrawn and broke over two lines.
 /// The badges, and the Thinking run's words, are put into a real run's heading.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
@@ -37422,9 +37428,15 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
         (740, 360),
         (667, 375),
         (640, 360),
+        (1400, 900),
     ] {
-        harness::phone(tab, width, height);
-        if width > height {
+        let desktop = width > 1000;
+        if desktop {
+            harness::mouse_window(tab, width, height);
+        } else {
+            harness::phone(tab, width, height);
+        }
+        if width > height && !desktop {
             eval(
                 tab,
                 "(function(){ if (document.querySelector('#sessionView').classList.contains('preview-off')) document.querySelector('#previewBtn').click(); return 1; })()",
@@ -37462,12 +37474,15 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                p.badges.concat([p.state]).filter(function (b) { return b.width > 0 && Math.min(b.bottom, t.bottom) - Math.max(b.top, t.top) > 2; }) \
                  .sort(function (a, b) { return a.left - b.left; }).forEach(function (b) { free = Math.max(free, b.left - end - p.gap); end = Math.max(end, b.right); }); \
                return Math.round(Math.max(free, p.right - end - p.gap)); }; \
-             window.__tallerBy = function (head) { \
-               var gap = window.__headParts(head).gap, now = head.getBoundingClientRect().height, was = [], style = function (s, css) { var e = s ? head.querySelector(':scope>' + s) : head; was.push([e, e.style.cssText]); e.style.cssText = css; }; \
-               style('', 'flex-wrap:nowrap;gap:0 ' + gap + 'px;padding-left:4px'); style('.renderer-chevron', 'margin:0'); style('.renderer-title', 'margin:0'); style('.renderer-state', 'display:inline'); \
+             window.__tallerBy = function (head, grid) { \
+               var at = window.__headParts(head), gap = at.gap, now = head.getBoundingClientRect().height, was = [], style = function (s, css) { var e = s ? head.querySelector(':scope>' + s) : head; was.push([e, e.style.cssText]); e.style.cssText = css; }; \
+               style('', (grid ? 'display:grid' : 'flex-wrap:nowrap') + ';gap:0 ' + gap + 'px;padding-left:4px'); style('.renderer-chevron', 'margin:0'); style('.renderer-title', 'margin:0'); style('.renderer-state', 'display:inline'); if (grid) style('.renderer-change>.failcount', 'white-space:nowrap'); \
                style('.renderer-target', 'flex:0 1000000 auto;max-width:none;margin:0'); style('.renderer-change', 'display:flex;flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px'); \
-               var before = head.getBoundingClientRect().height, name = head.querySelector(':scope>.renderer-target'), drew = name.getBoundingClientRect().width > 1.8 * parseFloat(getComputedStyle(name).fontSize) + 1; \
-               was.forEach(function (w) { w[0].style.cssText = w[1]; }); return { by: Math.round(now - before), bad: now - before > (drew ? 0.5 : 20.5) }; }; \
+               var before = head.getBoundingClientRect().height, name = head.querySelector(':scope>.renderer-target'), drew = name.getBoundingClientRect().width > 1.8 * parseFloat(getComputedStyle(name).fontSize) + 1, \
+                   as = window.__headParts(head), words = document.createRange(); words.selectNodeContents(as.text); \
+               var whole = grid && as.lines === 1 && as.target.width >= words.getBoundingClientRect().width, \
+                   moved = whole ? Math.max.apply(null, as.badges.map(function (b, i) { return Math.abs(b.left - at.badges[i].left); })) : 0; \
+               was.forEach(function (w) { w[0].style.cssText = w[1]; }); return { by: Math.round(now - before), bad: now - before > (drew ? 0.5 : 20.5), whole: whole, moved: moved }; }; \
              window.__splitThoughFits = function (head) { \
                var p = window.__headParts(head), all = p.badges.reduce(function (sum, b) { return sum + b.width; }, 4 * (p.badges.length - 1)) + 2 * p.gap, g = document.createRange(); g.selectNodeContents(p.text); \
                all += Math.min(g.getBoundingClientRect().width, 1.86 * parseFloat(getComputedStyle(p.text).fontSize)); \
@@ -37521,7 +37536,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && html.indexOf('failcount') > 0 && window.__splitThoughFits(head), taller: !full && badges.length > 1 && html.indexOf('failcount') > 0 && window.__tallerBy(head).bad, under: !full && badges.length > 1 && html.indexOf('failcount') > 0 && by.right - by.left < 380 && head.getBoundingClientRect().width <= 380 ? window.__underTarget(head, 9).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full || html.indexOf('failcount') < 0 && head.getBoundingClientRect().width > 380 ? 0 : window.__freeBeside(head), split: !full && html.indexOf('failcount') > 0 && window.__splitThoughFits(head), taller: !full && html.indexOf('failcount') > 0 && window.__tallerBy(head, head.getBoundingClientRect().width > 380).bad, under: !full && html.indexOf('failcount') > 0 ? window.__underTarget(head, 9).wrong : '', head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
                    broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
@@ -37558,36 +37573,59 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
         }
         let swept = harness::probe(tab, &format!("(function(){{ \
                var r = {run}, head = r.querySelector(':scope>.renderer-head'), box = head.querySelector(':scope>.renderer-change'), target = head.querySelector(':scope>.renderer-target'), \
-                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, stacked: 0, shorter: 0, taller: 0, taps: 0, at: [], wrong: [] }}, long = target.firstElementChild.textContent; delete r.dataset.target; head.scrollIntoView({{ block: 'center' }}); \
+                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, stacked: 0, shorter: 0, taller: 0, whole: 0, taps: 0, at: [], wrong: [] }}, long = target.firstElementChild.textContent; delete r.dataset.target; head.scrollIntoView({{ block: 'center' }}); \
                var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, counts = b('add', '+2') + b('del', '−2'); \
                [b('failcount', '1 failed') + counts, b('failcount', '2 failed · 1 declined') + counts, b('failcount', '1 failed'), b('sandbox', 'outside the sandbox'), \
                 b('failcount', '1 failed') + b('sandbox', 'outside the sandbox'), b('failcount', '2 failed · 1 declined') + counts + b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), \
-                b('failcount', '10 failed · 2 blocked · 1 declined') + b('sandbox', 'outside the sandbox'), b('failcount', '1 failed') + b('sandbox', 'outside the sandbox')].forEach(function (html, set) {{ box.innerHTML = html; box.style.setProperty('--del', 2); target.firstElementChild.textContent = set === 7 ? 'make' : long; \
-                 for (var w = 200; w <= 480; w++) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
+                b('failcount', '10 failed · 2 blocked · 1 declined') + b('sandbox', 'outside the sandbox'), b('failcount', '1 failed') + b('sandbox', 'outside the sandbox'), b('failcount', '1 failed · 1 blocked · 1 declined')].forEach(function (html, set) {{ box.innerHTML = html; box.style.setProperty('--del', 2); target.firstElementChild.textContent = set === 7 ? 'make' : long; \
+                 for (var w = 200; w <= 620; w++) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
                    var said = window.__cutTarget(target), had = target.getBoundingClientRect().width; seen.read++; \
                    if (had > 0.5 && had < 18) seen.narrow++; if (had > 24) seen.drawn++; \
-                   var free = w <= 380 ? window.__freeBeside(head) : 0, lines = window.__headParts(head).lines; if (set > 3 && w <= 380 && had > 24 && lines > 1) seen.stacked++; \
-                   if (set > 3 && [300, 332, 345, 361, 370].indexOf(w) >= 0) seen.at.push([set, w, Math.round(had), Math.round(head.getBoundingClientRect().height)]); \
-                   if (free > 1) said = said || free + 'px free beside a cut target'; if (set !== 3 && w <= 380 && window.__splitThoughFits(head)) said = said || 'on two lines though one holds them'; \
-                   if (set !== 2 && set !== 3 && w <= 380) {{ var taller = window.__tallerBy(head), under = window.__underTarget(head, w % 5 === 0 ? 3 : 0); seen.shorter += taller.by < 0; seen.taller += taller.by > 0; seen.taps += under.hits; said = said || under.wrong; \
-                     if (taller.bad) said = said || taller.by + 'px taller than with its badges one over another'; }} \
+                   var free = window.__freeBeside(head), lines = window.__headParts(head).lines; if (set > 3 && had > 24 && lines > 1) seen.stacked++; \
+                   if (set > 3 && [300, 332, 345, 361, 370, 420, 540].indexOf(w) >= 0) seen.at.push([set, w, Math.round(had), Math.round(head.getBoundingClientRect().height)]); \
+                   if (free > 1) said = said || free + 'px free beside a cut target'; if (set !== 3 && window.__splitThoughFits(head)) said = said || 'on two lines though one holds them'; \
+                   if (set !== 3) {{ var taller = window.__tallerBy(head, w > 380), under = window.__underTarget(head, w % 5 === 0 ? 3 : 0); seen.shorter += taller.by < 0; seen.taller += taller.by > 0; seen.whole += !!taller.whole; seen.taps += under.hits; said = said || under.wrong; \
+                     if (taller.bad) said = said || taller.by + 'px taller than with its badges one over another'; if (taller.moved > 1) said = said || 'a badge moved ' + Math.round(taller.moved) + 'px though all of it fits'; }} \
                    if (said && seen.wrong.length < 8) seen.wrong.push('set ' + set + ', a row of ' + w + 'px: ' + said); }} }}); \
                box.innerHTML = was[0]; box.style.removeProperty('--del'); target.firstElementChild.textContent = long; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
         eprintln!("s1332 {width}px: {swept}");
         let count = |k: &str| swept[k].as_i64().unwrap_or(0);
-        if count("read") != 2248
+        if count("read") != 3789
             || count("narrow") == 0
             || count("drawn") == 0
             || count("stacked") == 0
             || count("shorter") == 0
+            || count("whole") == 0
             || count("taps") < 1000
         {
             wrong.push(format!(
-                "{width}px: the sweep of the row's width met no narrow target, no wide one, none above a badge, no row that got shorter, or no tap: {swept}"
+                "{width}px: the sweep of the row's width met no narrow target, no wide one, none above a badge, no row that got shorter, none that holds it all on one line, or no tap: {swept}"
             ));
         }
         if swept["wrong"] != serde_json::json!([]) {
             wrong.push(format!("{width}px: a run's target: {}", swept["wrong"]));
+        }
+        let noted = harness::probe(tab, &format!("(function(){{ \
+               var r = {run}, head = r.querySelector(':scope>.renderer-head'), box = head.querySelector(':scope>.renderer-change'), target = head.querySelector(':scope>.renderer-target'), title = head.querySelector(':scope>.renderer-title'), \
+                   was = [box.innerHTML, r.style.cssText, r.dataset.target, title.textContent, r.dataset.title], seen = {{ shown: 0, broken: 0, wrong: [] }}; delete r.dataset.target; head.scrollIntoView({{ block: 'center' }}); \
+               var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, note = b('wait', '<span>waited 1.60s</span>'), out = b('sandbox', 'outside the sandbox'), rect = function (e) {{ return e.getBoundingClientRect(); }}, \
+                   bad = function (w, what) {{ if (seen.wrong.length < 8) seen.wrong.push('a row of ' + w + 'px: ' + what); }}; \
+               [b('failcount', '1 failed') + out, b('failcount', '2 failed · 1 declined') + b('hiddenfail', 'reported failed tests') + out, b('failcount', '2 failed · 1 declined')].forEach(function (html) {{ for (var w = 200; w <= 620; w += 3) {{ \
+                 r.style.cssText = 'width:' + w + 'px;max-width:none'; box.innerHTML = html; var alone = rect(target).width; box.innerHTML = html + note; \
+                 var kept = rect(target).width, wait = box.querySelector('.wait'), words = rect(wait.firstElementChild); \
+                 if (kept < alone - 0.5) bad(w, 'its note took ' + Math.round(alone - kept) + 'px of the target'); \
+                 if (words.width && words.top < rect(wait).bottom - 2) {{ seen.shown++; if (words.right > rect(wait).right + 1) bad(w, 'its note is cut'); }} \
+                 box.innerHTML = html; title.textContent = 'mcp__acme-browser__take_page_snapshot ×2'; r.dataset.title = 'long'; \
+                 var name = rect(title), arrow = rect(head.querySelector(':scope>.renderer-chevron')), end = rect(r.querySelector(':scope>.renderer-children-toggle')).left; seen.broken += name.height > 25; \
+                 if (arrow.bottom < name.top + 1 || arrow.right > name.left) bad(w, 'its title is not beside its arrow'); if (name.right > end) bad(w, 'its title ends ' + Math.round(name.right - end) + 'px past the arrows'); \
+                 title.textContent = was[3]; if (was[4]) r.dataset.title = was[4]; else delete r.dataset.title; }} }}); \
+               box.innerHTML = was[0]; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
+        eprintln!("s1342 {width}px: {noted}");
+        if noted["wrong"] != serde_json::json!([])
+            || noted["broken"].as_i64().unwrap_or(0) == 0
+            || desktop != (noted["shown"].as_i64().unwrap_or(0) > 0)
+        {
+            wrong.push(format!("{width}px: a run's long title, or its note of how long it waited, which only a desktop shows: {noted}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
