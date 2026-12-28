@@ -1963,9 +1963,10 @@ class VirtualWindow {
   estimateAt(index) { return this.guessFor(index).estimate(); }
   /** The live mean, for the trace only. */
   liveEstimateAt(index) { return this.guessFor(index).value(); }
-  /** Take the live means into what the sums read; true when any moved. Called only from
-   *  `settleEstimates` — from the measure when the reader is at rest, else as the estimates
-   *  transaction once they rest (#194). */
+  /** Take the live means into what the sums read; true when any moved. Called from
+   *  `settleEstimates`, in the measure when the reader is at rest, and from `applyLate`, in the
+   *  estimates transaction: the one of the task after a size report (`applyAfterReport`, #s1345),
+   *  or the one once they rest (#194). */
   applyEstimates() {
     let moved = false;
     for (const guess of this.guesses.values()) if (guess.apply()) moved = true;
@@ -2057,7 +2058,10 @@ class VirtualWindow {
   }
 
   /** What a size report left for the next task: the write it would have made itself, on the window as it
-   *  stands. A hand on the page by then has it wait for rest, as any moved estimate does. */
+   *  stands. A hand on the page by then has it wait for rest, as any moved estimate does. Unlike `rest`,
+   *  it neither measures first nor asks whether the window covers the view: it mounts nothing, so no
+   *  window is chosen from sums that lack a growth (#s269), the report measured these rows one task
+   *  ago, and one that has grown since has a report of its own coming. */
   applyAfterReport() {
     this.afterReport = 0;
     if (this.dragging || this.readerOwnsPosition()) { this.defer("estimates"); return; }
