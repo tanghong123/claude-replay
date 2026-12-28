@@ -386,14 +386,16 @@ hover until the pointer has left it. It is the mark under the pointer, not the o
 the pointer between two marks nothing is kept, or the next hover would do nothing, and a flyout opened from the
 keyboard and shut leaves the mark under the pointer, another agent's, as it was
 (`a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer`).
-A mouse that rests on the rail is no hover (#s1338): the browser reports it entering whatever is drawn under it, at
+A mouse that rests on the rail is no hover (#s1338): the browser reports it entering whatever is drawn anew under it, at
 the very point where it was, and `railRests` knows it by that. So what is open stays open: another agent's flyout,
 opened from the keyboard, was taken over by the mark under the pointer. And what is shut stays shut: a session chosen
 with Enter had the flyout back over it, and agents that changed places after an Escape opened the one that came under
 the pointer. A flyout that a hover had just asked for when the marks were drawn anew still comes. The point is compared
 exactly: within a pixel, a hover in steps of 0.4 px was taken for a rest and opened nothing. A rail taken away from
 under a still mouse, as when the list is unfolded from the keyboard, is left like any other: Chrome reports a leave at
-the point where the mouse rests, and nothing as the rail comes back, so the mouse's next move there is a new hover.
+the point where the mouse rests, and nothing as the rail comes back, so the mouse's next move there is a new hover. Marks
+that only move, as when one is added above them, are left at that point too, so the one that comes under a still
+mouse counts as a hover, as it did before.
 A host that places the flyout in its own page keeps it out of the page's flow: in the flow it made the test's
 page scroll, the scrollbar moved the marks off the pointer, and the flyout opened and shut every 430 ms, which
 is what made the Escape case fail now and then.
