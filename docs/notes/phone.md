@@ -211,8 +211,8 @@ leaving the row; Safari reads `max-content` there as the word's own width, which
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. With a
 count of failed calls ahead of them the badges that don't fit on the title's line go under it instead, from the title's
-edge on, and the target has what is left of that line, three characters at least (#s1341), in every row of up to 620px,
-on a desktop too (#s1342). A count with no badge after it goes under the title's line in the same way: three kinds of
+edge on, and the target has what is left of that line, three characters at least (#s1341), at every width, on a desktop
+too (#s1342, #s1346), and so do two badges with no count ahead of them ("+N −N" is one). A count with no badge after it goes under the title's line in the same way: three kinds of
 failure in a row of 332px had left the target undrawn and then broken over two lines. A flex box that wraps stays as
 wide as its items in one line would be, so stacked in a box of their own they kept 60px free beside "1 failed" over
 "outside the sandbox" while the target had none. A row that holds the name's start and all of them on one line keeps it.
@@ -224,15 +224,20 @@ the first failed call. That settles it in Chrome and for a mouse. Safari on an i
 finger, whatever is drawn under it: 7 of 9 taps on a +12 below a long count went to the count. So the click asks what the
 finger was pressed on (`fingerOn`, from `pointerdown`, which Safari doesn't move), and where that is another part of the
 same head the tap is the head's (#s1344). From 381px on the grid had given the badges' box half of what the row grew by, stacked them in it
-and left the rest empty: 116px beside a cut target at 540px. A row over 620px keeps the grid, with that room free in
-some (five badges, up to 975px): one line of badges there would take up to 167px from the target. So does a row whose
-badges have no count ahead of them ("reported failed tests" over "outside the sandbox" leaves up to 125px). In a row
-laid out this way a call's own note of how long it waited takes only what the target leaves, and a title too long for
+and left the rest empty: 116px beside a cut target at 540px. The target's least width there is that half
+(`--name-least`, #s1346): with three characters alone, one line of badges took up to 167px from it, and half of the whole
+row broke badges that stood on one line. So the badges go to a second line just where the grid stacked them, and the
+target is never shorter than it was, but for 6px beside a title of narrow letters. In a window of 760px or less, badges
+with "reported failed tests" among them had only their widest one's room (#s827), so there the least width is all of the
+rest (`--name-share`). How wide the title and the widest
+badge are, CSS can't ask, so the head says how many letters they have (`headLetters`: `--title`, `--badge`). Beside a
+name past 24 characters the title now has one line where the grid folded it in up to three: the row is lower, and the
+target up to 80px shorter. In a row laid out this way a call's own note of how long it waited takes only what the target leaves, and a title too long for
 the row breaks beside its arrow. The count breaks between its words only where a line of its own can't hold it; any
 other badge breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is
 what is narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There
-badges with no count of failed calls ahead of them keep #s1239's layout, which ends one in an ellipsis; a count, alone
-or with badges beside it, follows the rules above. A Thinking run's state is a word that is never drawn, so in such a
+one badge with no count of failed calls ahead of it keeps #s1239's layout, which ends it in an ellipsis; a count, and any
+two badges, follow the rules above. A Thinking run's state is a word that is never drawn, so in such a
 row it holds no room. The target beside its badges is drawn from three characters' width on, or not at all (#s1332):
 with less its line is pushed below its box. The box has to clip the text itself, as a click on the row asks it whether
 the text is cut.

@@ -8154,6 +8154,18 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   try { html = renderUnit(quiet, state).html; }
   finally { globalThis.document = saved; }
   assert.doesNotMatch(html, /process-fail/, "a section with no failed call has no count");
+  // #s1346: a run's head says how many letters its title and its widest badge have, where its badges may go under the
+  // target; `−N`'s own length goes with the badges beside any other badge.
+  const headOf = change => {
+    globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
+    try { return renderUnit({ ...unit, views: [{ index: 5, view: { ...run, change } }] }, { ...state, processFolds: new Map([["process:b10", false]]) }).html.match(/<button class="renderer-head".*?<\/button>/s)[0]; }
+    finally { globalThis.document = saved; }
+  };
+  assert.match(headOf(run.change), new RegExp(`^<button class="renderer-head" type="button" style="--title:${run.name.length};--badge:21" aria-expanded=`), "the title's letters and the widest badge's");
+  const pair = [{ kind: "add", text: "+12" }, { kind: "del", text: "−3" }], hid = { kind: "hiddenfail", text: "reported failed tests" }, out = { kind: "sandbox", text: "outside the sandbox" };
+  assert.match(headOf([...pair, hid, out, { kind: "wait", text: "waited 12s before it could run at all" }]), /;--badge:21" aria-expanded=.*<span class="renderer-change" style="--del:2">/, "a note of a wait is no badge to go by");
+  assert.doesNotMatch(headOf(pair), /style=/, "counts alone need neither");
+  assert.doesNotMatch(headOf([out]), /style=/, "nor does one badge");
   // The page wires the counts to the landing, the Turns pane draws its mark, and the styles keep both.
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
   assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump && !pressedBeside\(actions\.fingerOn\?\.\(event\), failJump\)\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in, unless the finger was on another part of that head (#s1344)");
@@ -8164,6 +8176,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
+  assert.ok(css.includes(".renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change{display:contents}"), "a count, or two badges, stand in the head's own row; +N with −N is one badge, and a note of a wait is none (#s1346)");
   assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) max-content minmax\(0,max-content\) 25px\}/, "the section's count of failed calls has a column of its own, whole; the count of events gives way (#s1267)");
   assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
 
