@@ -513,7 +513,11 @@ runs on a timer, and a size change the observer has not delivered yet (it delive
 and a headless tab draws lazily) is in the DOM but not the sums. The anchor's placement reads its
 rect and held the reader, but the coverage test (§4.3, a placement that leaves the viewport on
 unmounted territory) judged by sums without the growth, re-mounted around the raw offset and lost
-the anchor. A measure that moves the mean applies it there, traced `late: false`. The three timers
+the anchor. A measure that moves the mean applies it there, traced `late: false`, but for the size
+observer's own: inside its report the estimate waits for the next task (#s1345), as moving the pads
+there makes Safari raise a `ResizeObserver loop` error at the window. `applyAfterReport` takes it
+then, traced `late: true`, or leaves it to the rest timer where a hand is on the page by then. Its
+timer waits for that task alone, never for the reader. The three timers
 (`settleTimer`, `estimatesTimer`, `bottomTimer`) became this one; `owed` and the settle's drop are
 gone with them (§4.8). A page that stamps `lastUserInput` itself
 (the shell's keys, until stage 4) is covered: the timer re-checks the clock when it fires.
