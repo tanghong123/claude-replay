@@ -229,8 +229,9 @@ and left the rest empty: 116px beside a cut target at 540px. The target's least 
 (`--name-least`, #s1346): with three characters alone, one line of badges took up to 167px from it, and half of the whole
 row broke badges that stood on one line. So the badges go to a second line just where the grid stacked them, and the
 target is never shorter than it was, but for up to 10px beside a title of narrow letters (13px in Linux's fonts). Two
-kinds of badge with no count of failed calls had only their widest one's room in a row of 380px or less (#s827), in every
-state of the page, so there the target's least width is all of the rest: with three characters alone, "+2 −2" beside
+kinds of badge with no count of failed calls had only their widest one's room in a row of 286 to 380px (#s827), in every
+state of the page (at 285px and less the target got nothing), so in a row of 380px or less the target's least width is all
+of the rest: with three characters alone, "+2 −2" beside
 "outside the sandbox" or "reported failed tests" stood on one line and cost the target up to 53px in a row of 344 to 380px,
 which an upright phone of some 414px or more has. It is so in two wider rows as well: in the phone reader (`pl-phone`) with
 "reported failed tests" among the badges (`--name-share`), and, for a change's counts and "outside the sandbox", on a phone

@@ -1696,18 +1696,20 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
 #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state{flex:none;margin-inline-start:auto}
 #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state:empty,#sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state{display:none}
-/* #s1346: the name's least width beside a tally is three characters (#s1332's least) in a row of up to 380px. In a wider one
-   it is what the grid gave it beside badges it stacked: half of what the row has past its title and its widest badge. So a
-   row breaks its badges just where the grid did, whatever the title, and the name never has less than there. Badges with no
-   tally had only their widest one's room in a row of up to 380px (#s827), and the name all of the rest: that is its least
-   there. So it is with a hidden failure among them in a narrow window, and, in the row of a phone held sideways beside the
-   open pane, for a change's counts and "outside the sandbox" (#s1239), at every width. How wide the title and the widest
-   badge are the head says in letters (`headLetters`): 7.7px is a title's widest measured, 6.32px (.602em) any letter of the
-   badges' font. */
+/* #s1346: the name's least width beside a tally is three characters (#s1332's least) in a row of up to 380px. In a
+   wider one it is what the grid gave it beside badges it stacked: half of what the row has past its title and its
+   widest badge. So a row breaks its badges just where the grid did, whatever the title, and the name never has less
+   than there. Badges with no tally had only their widest one's room in a row of 286 to 380px (#s827), and the name all
+   of the rest: that is its least in a row of up to 380px (at 285px and less it had got nothing). The second query is
+   `width > 380px`, as a row of 380.5px is in neither of max-width:380px and min-width:381px (#s1353). So it is with a
+   hidden failure among them in a narrow window, and, in the row of a phone held sideways beside the open pane, for a
+   change's counts and "outside the sandbox" (#s1239), at every width. How wide the title and the widest badge are the
+   head says in letters (`headLetters`): 7.7px is a title's widest measured, 6.32px (.602em) any letter of the badges'
+   font. */
 @container run-row (max-width:380px){
   #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:not(.wait,.del)~:not(.wait,.del)):not(:has(>.renderer-change>.failcount)){--name-least:max(3.01ch,var(--name-room))}
 }
-@container run-row (min-width:381px){
+@container run-row (width > 380px){
   #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,.hiddenfail)){--name-least:max(3.01ch,var(--name-room)*var(--name-share,.5))}
   #sessionView.pl-phone .renderer:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change>.hiddenfail){--name-share:1}
 }
