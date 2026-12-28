@@ -4200,7 +4200,10 @@ function computeFilterHits() {
   // from the hits before them, as they always did.
   const tools = JSON.stringify(wanted);
   const seen = before && recordState.filterSeen?.tools === tools ? recordState.filterSeen.ids : new Set(before || []);
-  recordState.filterSeen = { tools, ids: seen };
+  // …and the process blocks it has shown whole, so one the reader pressed "Show fewer" on stays short
+  // when a turn arrives (#s1368).
+  const shown = seen === recordState.filterSeen?.ids ? recordState.filterSeen.blocks : new Set();
+  recordState.filterSeen = { tools, ids: seen, blocks: shown };
   const hits = new Set(), direct = new Set(), indices = [];
   // An EMPTY list means "every tool" to the shared matcher, so no tools must match nothing here.
   if (wanted.length) recordState.records.forEach((record, index) => { if (filterChain(record, wanted, hits, direct)) indices.push(index); });
@@ -4221,8 +4224,11 @@ function computeFilterHits() {
   let opened = false;
   for (const id of hits) if (!seen.has(id)) { seen.add(id); recordState.folds.set(id, false); opened = true; }
   for (const unit of projection.units) {
-    if (unit.type !== "process" || recordState.processExpanded.has(unit.key)) continue;
-    if (indices.some(index => index >= unit.from && index <= unit.to)) { recordState.processFolds.set(unit.key, false); recordState.processExpanded.add(unit.key); opened = true; }
+    if (unit.type !== "process" || shown.has(unit.key)) continue;
+    if (!indices.some(index => index >= unit.from && index <= unit.to)) continue;
+    shown.add(unit.key);
+    if (recordState.processExpanded.has(unit.key)) continue;
+    recordState.processFolds.set(unit.key, false); recordState.processExpanded.add(unit.key); opened = true;
   }
   recordState.filterOpened = opened;
   return indices;
