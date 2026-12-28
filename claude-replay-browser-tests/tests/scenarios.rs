@@ -37502,7 +37502,7 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
 /// the lines, +N beside −N, no line empty, and only where one line can't hold them. A row is taller for it than with its
 /// badges one over another only where that way drew no target, or no more than the three characters it needs, and by one
 /// line at most. A tap on the title, the target or another badge is its own, though the tally's 44px reach over them.
-/// All of that holds at every width (#s1342, #s1346), and for two badges with no tally: the grid that such rows had left 116px
+/// All of that holds at every width (#s1342, #s1346), one between 380 and 381px too (#s1353), and for two badges with no tally: the grid that such rows had left 116px
 /// free at 540px. From 381px on the row is held against that grid's drawing: its badges stand on one line wherever the grid
 /// had them so with the target drawn, the target is no more than 15px shorter than there, and where the grid shows the whole
 /// target with every badge on one line, each badge stands where it did. In a narrow window that grid
@@ -37697,7 +37697,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), counts + b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), counts + b('sandbox', 'outside the sandbox'), \
                 b('failcount', '1 failed') + counts + b('sandbox', 'outside the sandbox'), counts + b('hiddenfail', 'reported failed tests')].forEach(function (html, set) {{ \
                  box.innerHTML = html; box.style.setProperty('--del', 2); window.__letters(head); target.firstElementChild.textContent = set === 7 ? 'make' : long; \
-                 for (var w = 200; w <= 1000; w += w < 620 ? 1 : 4) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
+                 for (var w = 200; w <= 1000; w += w === 380 || w === 380.5 ? 0.5 : w < 620 ? 1 : 4) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
                    var said = window.__cutTarget(target), had = target.getBoundingClientRect().width; seen.read++; \
                    if (had > 0.5 && had < 18) seen.narrow++; if (had > 24) seen.drawn++; \
                    var free = window.__freeBeside(head), lines = window.__headParts(head).lines; if (set > 3 && had > 24 && lines > 1) seen.stacked++; \
@@ -37710,7 +37710,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                box.innerHTML = was[0]; head.style.cssText = was[3]; box.style.removeProperty('--del'); target.firstElementChild.textContent = long; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
         eprintln!("s1332 {width}px: {swept}");
         let count = |k: &str| swept[k].as_i64().unwrap_or(0);
-        if count("read") != 7224
+        if count("read") != 7238
             || count("narrow") == 0
             || count("drawn") == 0
             || count("stacked") == 0
