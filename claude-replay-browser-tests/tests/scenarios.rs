@@ -37421,7 +37421,7 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
              if (how === 'key') count.click(); else send(count, 'click', '', 1); return 'sent'; }; \
            return 1; })()",
     );
-    let open = |what: &str, want: bool| {
+    let unfolded = |what: &str, want: bool| {
         until(
             tab,
             &format!("!__run().classList.contains('closed') === {want}"),
@@ -37434,7 +37434,7 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
         let js = format!("__tapTo({}, '{how}')", serde_json::to_string(part).unwrap());
         assert_eq!(eval(tab, &js), "sent", "a tap on {part}, {how}");
     };
-    open("the run to start folded", false);
+    unfolded("the run to start folded", false);
     // A folded run whose target is cut takes three taps to fold again, so each part's taps go on until it is.
     for (part, how) in [
         (".renderer-title", ""),
@@ -37444,7 +37444,7 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
         (".add", "redrawn"),
     ] {
         sent(part, how);
-        open(
+        unfolded(
             &format!("a tap on {part} to open the run, though Safari gave it to the count"),
             true,
         );
@@ -37460,7 +37460,7 @@ fn app_shell_a_tap_safari_gives_to_a_run_s_count_is_the_part_s_under_the_finger(
                 settle();
             }
         }
-        open(&format!("a second tap on {part} to fold the run"), false);
+        unfolded(&format!("a second tap on {part} to fold the run"), false);
     }
     for (at, part, how, what) in [
         (0, ".failcount", "", "a finger on the count"),
