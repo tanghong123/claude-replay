@@ -37486,7 +37486,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                var hits = 0; if (tap) [[t, 'target'], [head.querySelector(':scope>.renderer-title').getBoundingClientRect(), 'title']].concat(p.badges.map(function (b, i) { return [b, spans[i].className]; })).forEach(function (part, i) { if (i === 2) return; var b = part[0]; \
                  [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].forEach(function (y) { var e = document.elementFromPoint((b.left + b.right) / 2, y); if (!e || !head.contains(e)) return; hits++; \
                    if (e.closest('.failcount')) wrong = wrong || 'a tap on its ' + part[1] + ' is the tally\\'s'; }); }); \
-               return { wrong: wrong, hits: hits }; }; 1",
+               return { wrong: wrong || (tap && hits < 9 ? 'only ' + hits + ' taps could be tried on it' : ''), hits: hits }; }; 1",
         );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -37506,7 +37506,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                    box = at('.renderer-change'), was = box.innerHTML, had = r.dataset.target, seen = [], \
                    title = at('.renderer-title'), state = at('.renderer-state'), first = [title.textContent, state.innerHTML, r.dataset.state, r.dataset.rendererKind]; \
                var as = function (words, inner, st, kind) {{ title.textContent = words; state.innerHTML = inner; r.dataset.state = st; r.dataset.rendererKind = kind; }}; \
-               var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
+               var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; head.scrollIntoView({{ block: 'center' }}); \
                var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, \
                    one = b('failcount', '1 failed'), two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
                    counts = b('add', '+1204') + b('del', '−387'), out = b('sandbox', 'outside the sandbox'), hid = b('hiddenfail', 'reported failed tests'); \
@@ -37558,7 +37558,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
         }
         let swept = harness::probe(tab, &format!("(function(){{ \
                var r = {run}, head = r.querySelector(':scope>.renderer-head'), box = head.querySelector(':scope>.renderer-change'), target = head.querySelector(':scope>.renderer-target'), \
-                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, stacked: 0, shorter: 0, taller: 0, taps: 0, at: [], wrong: [] }}, long = target.firstElementChild.textContent; delete r.dataset.target; \
+                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, stacked: 0, shorter: 0, taller: 0, taps: 0, at: [], wrong: [] }}, long = target.firstElementChild.textContent; delete r.dataset.target; head.scrollIntoView({{ block: 'center' }}); \
                var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, counts = b('add', '+2') + b('del', '−2'); \
                [b('failcount', '1 failed') + counts, b('failcount', '2 failed · 1 declined') + counts, b('failcount', '1 failed'), b('sandbox', 'outside the sandbox'), \
                 b('failcount', '1 failed') + b('sandbox', 'outside the sandbox'), b('failcount', '2 failed · 1 declined') + counts + b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox'), \
