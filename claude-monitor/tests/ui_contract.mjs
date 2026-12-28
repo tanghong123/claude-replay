@@ -8164,8 +8164,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(headOf(run.change), new RegExp(`^<button class="renderer-head" type="button" style="--title:${run.name.length};--badge:21" aria-expanded=`), "the title's letters and the widest badge's");
   const pair = [{ kind: "add", text: "+12" }, { kind: "del", text: "−3" }], hid = { kind: "hiddenfail", text: "reported failed tests" }, out = { kind: "sandbox", text: "outside the sandbox" };
   assert.match(headOf([...pair, hid, out, { kind: "wait", text: "waited 12s before it could run at all" }]), /;--badge:21" aria-expanded=.*<span class="renderer-change" style="--del:2">/, "a note of a wait is no badge to go by");
+  assert.match(headOf([...pair, out]), new RegExp(`style="--title:${run.name.length};--badge:19" aria-expanded=.*style="--del:2">`), "a change's counts and one badge more say it too");
   assert.doesNotMatch(headOf(pair), /style=/, "counts alone need neither");
-  assert.doesNotMatch(headOf([out]), /style=/, "nor does one badge");
+  for (const one of [out, hid]) assert.doesNotMatch(headOf([one, { kind: "wait", text: "waited 12s" }]), /style=/, "nor does one badge");
   // The page wires the counts to the landing, the Turns pane draws its mark, and the styles keep both.
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
   assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump && !pressedBeside\(actions\.fingerOn\?\.\(event\), failJump\)\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in, unless the finger was on another part of that head (#s1344)");

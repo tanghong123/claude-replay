@@ -227,9 +227,14 @@ same head the tap is the head's (#s1344). From 381px on the grid had given the b
 and left the rest empty: 116px beside a cut target at 540px. The target's least width there is that half
 (`--name-least`, #s1346): with three characters alone, one line of badges took up to 167px from it, and half of the whole
 row broke badges that stood on one line. So the badges go to a second line just where the grid stacked them, and the
-target is never shorter than it was, but for 6px beside a title of narrow letters. In a window of 760px or less, badges
-with "reported failed tests" among them had only their widest one's room (#s827), so there the least width is all of the
-rest (`--name-share`). How wide the title and the widest
+target is never shorter than it was, but for up to 10px beside a title of narrow letters (13px in Linux's fonts). In the
+phone reader (`pl-phone`), badges with "reported failed tests" among them had only their widest one's room (#s827), so there
+the least width is all of the rest (`--name-share`). So is that of a change's counts and "outside the sandbox" with no
+count of failed calls, on a phone held sideways beside the open pane: #s1239's flex row gave the target that rest at every
+width, so there it holds in a row of 380px or less too (an iPhone 17 Pro's has 361px, and "+2 −2" there had cost the
+target 44px). Anywhere else those two leave it the three characters: in an upright row of 350 to 380px one line holds
+"+2 −2" and the sandbox note where two did, and the target is up to 53px shorter; with "+1204 −387" it is up to 85px
+shorter in a row of 375 to 380px, and has up to 105px more in a narrower one. How wide the title and the widest
 badge are, CSS can't ask, so the head says how many letters they have (`headLetters`: `--title`, `--badge`). Beside a
 name past 24 characters the title now has one line where the grid folded it in up to three: the row is lower, and the
 target up to 80px shorter. In a row laid out this way a call's own note of how long it waited takes only what the target leaves, and a title too long for

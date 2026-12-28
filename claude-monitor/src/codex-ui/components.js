@@ -280,7 +280,7 @@ function besideHtml(view, h, capability) {
 
 /** How many letters a run's title and its widest badge have, for the head of a run whose badges may go under its target:
  *  the room the target keeps beside them goes by the two (#s1346, production.css). */
-const headLetters = (title, change) => change?.some(c => c.ids || c.kind === "hiddenfail")
+const headLetters = (title, change) => change?.some(c => c.ids) || change?.filter(c => c.kind !== "wait" && c.kind !== "del").length > 1
   ? ` style="--title:${title.length};--badge:${Math.max(...change.map(c => c.kind === "wait" ? 0 : c.text.length))}"` : "";
 
 /** What a change did, on its head (#s23): green `+N`, red `−N`, beside the target and never in
