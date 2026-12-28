@@ -805,15 +805,17 @@ class VirtualWindow {
   }
 
   /** After every transaction, and a smooth write's arrival: is there something to measure once the view
-   *  is still? */
+   *  is still? While such a write travels the box is not read, only the wait made: the reader's finger
+   *  can cancel the move where nothing else would ask. */
   awaitTopRows() {
-    if (this.topWaits || this.topRowsFrom() < 0) return;
+    if (this.topWaits || !this.losesWrites || (!this.inFlight() && this.topRowsFrom() < 0)) return;
     this.topWaits = true;
     this.whenStill(() => { this.topWaits = false; this.measureTopRows(); });
   }
 
   measureTopRows() {
-    // A smooth write asks again as it arrives (`ownScroll`). One that never does is not waited for.
+    // Still, and a smooth write has not arrived: it asks again if it does (`ownScroll`), and one that
+    // never does keeps no timer going.
     if (this.inFlight()) return;
     // The glide that has just ended may not have settled yet (its own waiter runs beside this one).
     if (this.gliding() || this.dragging) { this.awaitTopRows(); return; }
@@ -2732,7 +2734,7 @@ class VirtualWindow {
     // case's record under the reader moved 190px). The arrival calls it instead.
     if (!this.queued.length && !this.inFlight()) this.afterTransaction();
     if (this.queued.length) { const [next, opts] = this.queued.shift(); this.transact(next, opts); }
-    else if (!this.inFlight()) this.awaitTopRows();
+    else this.awaitTopRows();
     return true;
   }
 

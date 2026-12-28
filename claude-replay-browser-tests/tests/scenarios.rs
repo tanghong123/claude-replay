@@ -1990,16 +1990,17 @@ fn scenario_flicks_up_after_all_is_expanded_leap_nowhere(
     assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
 }
 
-/// A first turn of eight commands, a dozen lines of output each, then short turns.
+/// A first turn of thirty edits, then short turns. Edits, since commands one after another make a
+/// single row of the app's, and its section stands no taller open.
 fn fixture_calls_at_the_top(name: &str, turns: u32) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let ago = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
     let mut t = harness::user_at("question 0", &ago(9000));
-    for call in 0..8 {
+    for call in 0..30 {
         let id = format!("c{call}");
-        t += &harness::bash_call_at(&format!("cat part-{call}.txt"), &id, &ago(8990 - call * 10));
-        t += &harness::tool_result_lines(&id, 12, &ago(8985 - call * 10));
+        t += &harness::edit_tool_at(&id, &format!("/r/f{call}.rs"), &ago(8990 - call * 2));
+        t += &harness::tool_result_at(&id, &ago(8989 - call * 2));
     }
     t += &harness::assistant_at("The first answer.", &ago(8900));
     for turn in 1..turns {
@@ -2090,26 +2091,52 @@ fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
     };
     switch(SID2);
     let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
-    // Turned, every height is a guess again; a finger then rests within reach of the top.
-    harness::phone(tab, 874, 402);
-    settle();
-    std::thread::sleep(Duration::from_millis(400));
-    jump_to_end(tab, surface);
-    await_tail(tab, surface, "the session's end, turned");
-    std::thread::sleep(Duration::from_millis(600));
+    // Turned at the session's end, every height is a guess again, those near the top too. A finger then
+    // rests within reach of the top, and holds the wait to measure them.
     let finger = |kind: &str| {
         eval(
             tab,
             &format!("(function(){{ var s = {}, t = new Touch({{ identifier: 4, target: s, clientX: 200, clientY: 200 }}), down = '{kind}' === 'touchend' ? [] : [t]; s.dispatchEvent(new TouchEvent('{kind}', {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); return 1; }})()", surface.scroller()),
         )
     };
-    finger("touchstart");
-    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
-    std::thread::sleep(Duration::from_millis(700));
-    let early = eval(
+    let measured = || {
+        eval(
+            tab,
+            "(window.__viewportTrace || []).filter(function (e) { return e.event === 'top'; }).length",
+        )
+        .as_i64()
+        .unwrap_or(-1)
+    };
+    let rest_a_finger_after_a_turn = |width: u32, height: u32| {
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end, before the turn");
+        harness::phone(tab, width, height);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end, turned");
+        std::thread::sleep(Duration::from_millis(600));
+        eval(tab, "window.__viewportTrace.length = 0; 1");
+        finger("touchstart");
+        harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(
+            measured(),
+            0,
+            "{width} wide: the finger didn't hold the wait, so this tests nothing"
+        );
+    };
+    // Lifted in the same session, it lets the wait go on: there was one.
+    rest_a_finger_after_a_turn(874, 402);
+    finger("touchend");
+    until(
         tab,
-        "(window.__viewportTrace || []).filter(function (e) { return e.event === 'top'; }).length",
+        "(window.__viewportTrace || []).some(function (e) { return e.event === 'top'; })",
+        "the rows near the top measured once the finger lifts, or it held no wait and this tests nothing",
+        Duration::from_secs(10),
+        "JSON.stringify((window.__viewportTrace || []).map(function (e) { return e.event; }).slice(-20))",
     );
+    rest_a_finger_after_a_turn(402, 874);
     switch(SID3);
     finger("touchend");
     std::thread::sleep(Duration::from_millis(600));
@@ -2122,11 +2149,6 @@ fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
     if !broken.is_empty() {
         wrong.push(format!("an invariant was broken: {broken:?}"));
     }
-    assert_eq!(
-        early.as_i64(),
-        Some(0),
-        "the finger held the wait, or the second switch tests nothing"
-    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

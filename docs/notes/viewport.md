@@ -94,10 +94,12 @@ they had not been to since the page was loaded. So once the view is still, where
 engine mounts and measures what is unmeasured within `TOP_REACH` overscans above the window, an
 overscan at a time (`topRowsFrom`, `awaitTopRows`, the `top` transaction). It does so only where a write can be
 lost (`losesWrites`: a touch screen, or a wheel in WebKit), once for each row as it stands, and never for a
-placeholder. What was measured (`measuredNow`) is forgotten when every height may be another: a turn of the
+placeholder. What was measured (`measuredNow`) is forgotten where every height may be another: a turn of the
 phone, a size, a wrap, another session, and a redraw of rows out of sight (`rerender({ every: true })`: all
-folds at once, the raw view). A new control that changes rows out of sight has to say so too. One glide
-longer than that can still meet a row it has not measured, and yields as before.
+folds at once, the raw view). A new control that changes rows out of sight has to say so too. When records
+arrive, only a row whose records changed size is forgotten (`resizedKeys`): each tool's result sends the whole
+open turn anew, and most of it is as it was. One glide longer than that can still meet a row it has not
+measured, and yields as before.
 `…_flicks_up_to_the_top_leap_nowhere` holds it on both pages, upright and turned: no row moves by more
 than the scroll at any frame, nor at the rests in between.
 `…_flicks_up_after_all_is_expanded_leap_nowhere` holds it after every fold is opened, and

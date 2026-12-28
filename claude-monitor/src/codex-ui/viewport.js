@@ -332,7 +332,7 @@ export class Viewport extends VirtualWindow {
    *  heights are this shell's, so it says). A remembered position, once its unit has streamed in,
    *  is the command it already was: the swap first — `jumpTo` checks the index against the count
    *  — and no mount before it, so the estimator learns nothing a restore never taught it. */
-  setUnits(units, changedUnit = 0, shift = 0, renamed = null) {
+  setUnits(units, changedUnit = 0, shift = 0, renamed = null, resized = []) {
     if (!this.empty.hidden) this.empty.hidden = true;
     if (this.pendingView) { applyViewChoices(this.state, this.pendingView); this.pendingView = null; }
     const swap = () => {
@@ -346,6 +346,9 @@ export class Viewport extends VirtualWindow {
       // measured. A stale real height is a far better guess than the mean, and `heightChanged`
       // corrects it on the measure; a unit outside the window keeps it until it is mounted.
       this.units = units;
+      // Where its records are of another size it is a guess again, though (#s1361): near the top it is
+      // measured before a glide can reach it.
+      for (const key of resized) this.measuredNow.delete(key);
       // A kept element's neighbours may have changed under it (the unit that was last has a
       // successor now; a rewrite renamed the one after it): the stamps follow the model.
       for (const child of this.window.children) this.stampNeighbours(child, Number(child.dataset.unitIndex));
