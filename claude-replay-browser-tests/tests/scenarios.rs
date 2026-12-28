@@ -36289,7 +36289,8 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
                var seen = function () {{ var v = view(); return [].filter.call(document.querySelectorAll('{records}'), function (e) {{ var q = e.getBoundingClientRect(); return q.height > 0 && q.bottom > v[0] + 1 && q.top < v[1] - 1; }}); }}; \
                window.__firstObserver.observe({content}); \
                window.__traced = function (name) {{ return (window.__viewportTrace || []).reduce(function (n, e) {{ return e.event === name ? e.seq : n; }}, 0); }}; \
-               window.__grow = function (step, by) {{ window.__step = step; var rows = seen(), top = rows[0], last = rows[rows.length - 1]; \
+               window.__grow = function (step, by, short) {{ window.__step = step; var rows = seen(), top = rows[0], last = rows[rows.length - 1], from = view()[0] + 200; \
+                 if (short) last = rows.filter(function (e) {{ var q = e.getBoundingClientRect(); return q.top >= from && q.height <= 300; }}).pop() || last; window.__grown = [last.className, Math.round(last.getBoundingClientRect().height)]; \
                  window.__tops = [top.getBoundingClientRect().top]; window.__rows = rows.length; last.style.paddingBottom = parseFloat(getComputedStyle(last).paddingBottom) + by + 'px'; \
                  var n = 0; (function frame() {{ requestAnimationFrame(function () {{ window.__tops.push(top.getBoundingClientRect().top); if (++n < 6) frame(); }}); }})(); return rows.length; }}; return 1; }})()"
         ),
@@ -36307,7 +36308,12 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
             let was = eval(tab, "window.__traced('measured')")
                 .as_i64()
                 .unwrap_or(-1);
-            eval(tab, &format!("window.__grow('{step}', {})", 21 + 14 * k));
+            // Further up a short row: what a record adds to the mean stops at four times the mean, and
+            // a taller one that is there already moves the estimate no more, however it grows.
+            eval(
+                tab,
+                &format!("window.__grow('{step}', {}, {})", 21 + 14 * k, up > 0),
+            );
             harness::until(
                 tab,
                 &format!("window.__tops.length === 7 && window.__traced('measured') > {was}"),
@@ -36326,10 +36332,12 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
                 );
             }
         }
-        // Not at every growth: what a long record adds to the mean has a limit.
-        assert!(
-            eval(tab, "window.__traced('estimates:applied')").as_i64() > moved,
-            "{surface:?}, {place}: the grown rows moved the estimate"
+        harness::until(
+            tab,
+            &format!("window.__traced('estimates:applied') > {}", moved.unwrap_or(-1)),
+            &format!("{surface:?}, {place}: the grown rows to move the estimate"),
+            Duration::from_secs(5),
+            "JSON.stringify([window.__grown, (window.__viewportTrace || []).slice(-30).map(function (e) { return [e.seq, e.event, e.late, e.estimate]; })])",
         );
     }
     let notices = eval(tab, "JSON.stringify(window.__loopNotices)");
