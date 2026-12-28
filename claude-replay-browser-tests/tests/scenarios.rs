@@ -37398,6 +37398,7 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 /// kept the 60px that would have shown it (#s1341), so a tally's other badges go under the target, and only where one
 /// line can't hold them all. No row is taller for it than with its badges one over another, but one of five badges on a
 /// phone of 360 or 375px whose tally names three kinds and breaks: its target, which had no room, has a line of its own.
+/// (Asked from a row of 230px on: a narrower one can gain a line, and the narrowest phone, of 320px, gives one of 250.)
 /// The badges, and the Thinking run's words, are put into a real run's heading.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
@@ -37548,7 +37549,7 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                    var free = w <= 380 ? window.__freeBeside(head) : 0, lines = window.__headParts(head).lines; if (set > 3 && w <= 380 && had > 24 && lines > 1) seen.stacked++; \
                    if (set > 3 && [300, 332, 345, 361, 370].indexOf(w) >= 0) seen.at.push([set, w, Math.round(had), Math.round(head.getBoundingClientRect().height)]); \
                    if (free > 1) said = said || free + 'px free beside a cut target'; if (set !== 3 && w <= 380 && window.__splitThoughFits(head)) said = said || 'on two lines though one holds them'; \
-                   if ([0, 1, 4, 5].indexOf(set) >= 0 && w >= 228 && w <= 380) {{ var taller = window.__tallerBy(head); seen.shorter += taller < 0; if (taller > 0) said = said || taller + 'px taller than with its badges one over another'; }} \
+                   if ([0, 1, 4, 5].indexOf(set) >= 0 && w >= 230 && w <= 380) {{ var taller = window.__tallerBy(head); seen.shorter += taller < 0; if (taller > 0) said = said || taller + 'px taller than with its badges one over another'; }} \
                    if (said && seen.wrong.length < 8) seen.wrong.push('set ' + set + ', a row of ' + w + 'px: ' + said); }} }}); \
                box.innerHTML = was[0]; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
         eprintln!("s1332 {width}px: {swept}");
