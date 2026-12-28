@@ -17660,11 +17660,6 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
 fn classic_page_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_went_on() {
     let _serial = serial();
     let surface = Surface::Classic;
-    let fx = view_state_fixture("scenario-deeplink-unwritten-classic");
-    let page = open(surface, &fx, 0);
-    let tab = &page.tab;
-    let url = eval(tab, "location.href.split('#')[0]");
-    let url = url.as_str().unwrap_or_default().to_string();
     for (n, reader) in [
         "presses",
         "picks from the margin",
@@ -17675,6 +17670,13 @@ fn classic_page_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_went_on() {
     .into_iter()
     .enumerate()
     {
+        // A session of their own: once a tall turn is out of the view the page only expects its height
+        // again, so a second late turn can leave the page shorter than it was.
+        let fx = view_state_fixture(&format!("scenario-deeplink-unwritten-classic-{n}"));
+        let page = open(surface, &fx, 0);
+        let tab = &page.tab;
+        let url = eval(tab, "location.href.split('#')[0]");
+        let url = url.as_str().unwrap_or_default().to_string();
         // Left at the tail, so there is no place of the reader's to reopen at.
         jump_to_end(tab, surface);
         await_tail(tab, surface, "the tail before leaving");
@@ -17720,11 +17722,10 @@ fn classic_page_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_went_on() {
             before["top"].is_null(),
             "the premise: the linked turn is not written yet: {before}"
         );
-        let second = 30 + 2 * n as u32;
         harness::append(
             &fx.path,
-            &(harness::user(&format!("late question {n}"), second)
-                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), second + 1)),
+            &(harness::user("a late question", 30)
+                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), 31)),
         );
         // Far below the view a turn has only the height the page expects of it.
         until(
