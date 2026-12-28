@@ -209,7 +209,11 @@ leaving the row; Safari reads `max-content` there as the word's own width, which
 `app_shell_a_folded_failed_call_shows_the_start_of_its_target` compares every row with how the grid alone draws it.
 
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
-badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. The
+badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. With a
+count of failed calls ahead of them the badges that don't fit on the title's line go under it instead, from the title's
+edge on, and the target has what is left of that line (#s1341). A flex box that wraps stays as wide as its items in one
+line would be, so stacked in a box of their own they kept 60px free beside "1 failed" over "outside the sandbox" while
+the target had none. A row that holds all of them on one line keeps it. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
 breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
 narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges

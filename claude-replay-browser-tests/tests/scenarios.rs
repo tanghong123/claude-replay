@@ -37394,7 +37394,11 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
 /// before the arrows and holds its own words, or ends them in an ellipsis; none is over another, the title or the
 /// target; and none breaks between its words while the row has room for it whole, or while a cut target still has
 /// some to give. The target is drawn from two letters and an ellipsis on, or not at all (#s1332), which a sweep of the
-/// row's own width asks too. The badges, and the Thinking run's words, are put into a real run's heading.
+/// row's own width asks too. No room stays free on the target's line while it is cut: "1 failed" over "outside the sandbox"
+/// kept the 60px that would have shown it (#s1341), so a tally's other badges go under the target, and only where one
+/// line can't hold them all. No row is taller for it than with its badges one over another, but one of five badges on a
+/// phone of 360 or 375px whose tally names three kinds and breaks: its target, which had no room, has a line of its own.
+/// The badges, and the Thinking run's words, are put into a real run's heading.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
@@ -37442,7 +37446,28 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                if (drawn && cut && css.textOverflow !== 'ellipsis') return 'cut without an ellipsis'; \
                if (!drawn && b.width > least + 1) return 'not drawn in ' + Math.round(b.width) + 'px'; \
                if (w.width > b.width + 2 && !(target.scrollWidth - target.clientWidth > 1)) return 'cut, and a click would not know'; \
-               return ''; }; 1",
+               return ''; }; \
+             window.__headParts = function (head) { \
+               var at = function (s) { return head.querySelector(':scope>' + s); }, rect = function (e) { return e.getBoundingClientRect(); }, wide = function (p) { return p.width > 0; }, \
+                   title = rect(at('.renderer-title')), badges = [].slice.call(at('.renderer-change').children).map(rect).filter(wide), state = rect(at('.renderer-state')); \
+               return { target: rect(at('.renderer-target')), text: at('.renderer-target').firstElementChild, badges: badges, state: state, gap: title.left - rect(at('.renderer-chevron')).right, \
+                 left: title.left, from: title.right, right: rect(head).right - parseFloat(getComputedStyle(head).paddingRight), \
+                 lines: badges.filter(function (p, i) { return !badges.slice(0, i).some(function (q) { return Math.abs(q.top - p.top) < 4; }); }).length }; }; \
+             window.__freeBeside = function (head) { \
+               var p = window.__headParts(head), g = document.createRange(), t = p.target; g.selectNodeContents(p.text); \
+               if (g.getBoundingClientRect().width <= t.width + 0.5) return 0; \
+               var free = 0, end = t.right; \
+               p.badges.concat([p.state]).filter(function (b) { return b.width > 0 && Math.min(b.bottom, t.bottom) - Math.max(b.top, t.top) > 2; }) \
+                 .sort(function (a, b) { return a.left - b.left; }).forEach(function (b) { free = Math.max(free, b.left - end - p.gap); end = Math.max(end, b.right); }); \
+               return Math.round(Math.max(free, p.right - end - p.gap)); }; \
+             window.__tallerBy = function (head) { \
+               var gap = window.__headParts(head).gap, now = head.getBoundingClientRect().height, was = [], style = function (s, css) { var e = s ? head.querySelector(':scope>' + s) : head; was.push([e, e.style.cssText]); e.style.cssText = css; }; \
+               style('', 'flex-wrap:nowrap;column-gap:' + gap + 'px;padding-left:4px'); style('.renderer-chevron', 'margin:0'); style('.renderer-state', 'margin-block:0;padding-left:0'); \
+               style('.renderer-target', 'flex:0 1000000 auto;max-width:none;margin:0'); style('.renderer-change', 'display:flex;flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px'); \
+               var before = head.getBoundingClientRect().height; was.forEach(function (w) { w[0].style.cssText = w[1]; }); return Math.round(now - before); }; \
+             window.__splitThoughFits = function (head) { \
+               var p = window.__headParts(head), all = p.badges.reduce(function (sum, b) { return sum + b.width; }, 4 * (p.badges.length - 1)) + 2 * p.gap + (p.state.width > 0 ? p.state.width + p.gap : 0); \
+               return p.lines > 1 && all + 1 <= p.right - p.from; }; 1",
         );
         let mut last = serde_json::Value::Null;
         for _ in 0..6 {
@@ -37464,32 +37489,33 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                var as = function (words, inner, st, kind) {{ title.textContent = words; state.innerHTML = inner; r.dataset.state = st; r.dataset.rendererKind = kind; }}; \
                var words = function (e) {{ var g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }}; \
                var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, \
-                   two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
+                   one = b('failcount', '1 failed'), two = b('failcount', '2 failed · 1 declined'), three = b('failcount', '10 failed · 2 blocked · 1 declined'), \
                    counts = b('add', '+1204') + b('del', '−387'), out = b('sandbox', 'outside the sandbox'), hid = b('hiddenfail', 'reported failed tests'); \
                [first, ['Thinking', 'reasoning', 'reasoning', 'thinking']].forEach(function (run, thinks) {{ as.apply(null, run); \
-               [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid, hid + out].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
+               [two, three, two + counts, three + counts + hid + out, counts + out, out, hid, counts + hid, hid + out, one + out, two + hid].forEach(function (html, set) {{ [false, true].forEach(function (full) {{ \
                  box.innerHTML = html; if (full) r.dataset.target = 'full'; else delete r.dataset.target; \
                  var arrows = r.querySelector(':scope>.renderer-children-toggle').getBoundingClientRect(), badges = [].slice.call(box.children), \
-                     css = getComputedStyle(head), gaps = at('.renderer-state').getClientRects().length ? 3 : 2, \
-                     room = head.getBoundingClientRect().right - parseFloat(css.paddingRight) - words(at('.renderer-title')).right - gaps * parseFloat(css.columnGap), \
+                     gaps = at('.renderer-state').getClientRects().length ? 3 : 2, by = window.__headParts(head), \
+                     room = by.right - words(at('.renderer-title')).right - gaps * by.gap, \
                      give = full ? 0 : at('.renderer-target').getBoundingClientRect().width, \
                      parts = [words(at('.renderer-title')), at('.renderer-target').getBoundingClientRect()].concat(badges.map(function (e) {{ return e.getBoundingClientRect(); }})) \
                        .filter(function (p) {{ return p.width > 0; }}), over = 0; \
                  parts.forEach(function (p, i) {{ parts.slice(i + 1).forEach(function (q) {{ \
                    if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) over++; }}); }}); \
-                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
+                 seen.push({{ thinks: thinks, set: set, full: full, letters: full ? '' : window.__cutTarget(at('.renderer-target')), free: full ? 0 : window.__freeBeside(head), split: !full && html.indexOf('failcount') > 0 && window.__splitThoughFits(head), taller: !full && badges.length > 1 && html.indexOf('failcount') > 0 ? window.__tallerBy(head) : 0, head: Math.round(head.getBoundingClientRect().width), arrows: Math.round(arrows.width), over: over, \
                    past: Math.round(Math.max.apply(null, badges.map(function (e) {{ return e.getBoundingClientRect().right; }})) - arrows.left), \
                    out: Math.round(Math.max.apply(null, badges.map(function (e) {{ return getComputedStyle(e).overflowX !== 'visible' ? 0 : words(e).right - e.getBoundingClientRect().right; }}))), \
-                   broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; if (give > 1) return true; \
+                   broke: badges.filter(function (e) {{ if (e.getBoundingClientRect().height <= 20) return false; \
+                     var under = !full && e.getBoundingClientRect().top >= by.target.bottom - 1; if (give > 1 && !under) return true; \
                      e.style.cssText = 'position:absolute;white-space:nowrap'; var whole = e.getBoundingClientRect().width; e.style.cssText = ''; \
-                     return whole + 1 <= room; }}).length, room: Math.round(room), \
+                     return whole + 1 <= (under ? by.right - by.left : room); }}).length, room: Math.round(room), \
                    tall: badges.map(function (e) {{ return Math.round(e.getBoundingClientRect().height); }}), target: Math.round(at('.renderer-target').getBoundingClientRect().width) }}); }}); }}); }}); \
                as.apply(null, first); box.innerHTML = was; if (had) r.dataset.target = had; else delete r.dataset.target; return seen; }})()"));
         eprintln!("s1244 {width}px: {seen}");
         let seen = seen.as_array().cloned().unwrap_or_default();
-        if seen.len() != 36 {
+        if seen.len() != 44 {
             wrong.push(format!(
-                "{width}px: not nine sets, cut and in full, on both runs: {seen:?}"
+                "{width}px: not eleven sets, cut and in full, on both runs: {seen:?}"
             ));
         }
         for row in &seen {
@@ -37500,28 +37526,41 @@ fn app_shell_a_runs_badges_stay_clear_of_its_arrows() {
                 || n("out") > 0
                 || n("over") > 0
                 || n("broke") > 0
+                || n("free") > 1
+                || row["split"] != false
+                || n("taller") > if n("set") == 3 { 14 } else { 0 }
             {
-                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, or broken though it fits: {row}"));
+                wrong.push(format!("{width}px: a run's badge is under its arrows, past its own box, over another part, broken or on a second line though it fits, room stays free beside a cut target, or the row is taller than with its badges one over another: {row}"));
             }
             if row["letters"] != "" {
                 wrong.push(format!("{width}px: a run's target: {row}"));
             }
         }
         let swept = harness::probe(tab, &format!("(function(){{ \
-               var r = {run}, box = r.querySelector(':scope>.renderer-head>.renderer-change'), target = r.querySelector(':scope>.renderer-head>.renderer-target'), \
-                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, wrong: [] }}; delete r.dataset.target; \
+               var r = {run}, head = r.querySelector(':scope>.renderer-head'), box = head.querySelector(':scope>.renderer-change'), target = head.querySelector(':scope>.renderer-target'), \
+                   was = [box.innerHTML, r.style.cssText, r.dataset.target], seen = {{ read: 0, narrow: 0, drawn: 0, stacked: 0, shorter: 0, at: [], wrong: [] }}; delete r.dataset.target; \
                var b = function (c, t) {{ return '<span class=\"' + c + '\">' + t + '</span>'; }}, counts = b('add', '+2') + b('del', '−2'); \
-               [b('failcount', '1 failed') + counts, b('failcount', '2 failed · 1 declined') + counts, b('failcount', '1 failed'), b('sandbox', 'outside the sandbox')].forEach(function (html, set) {{ box.innerHTML = html; \
+               [b('failcount', '1 failed') + counts, b('failcount', '2 failed · 1 declined') + counts, b('failcount', '1 failed'), b('sandbox', 'outside the sandbox'), \
+                b('failcount', '1 failed') + b('sandbox', 'outside the sandbox'), b('failcount', '2 failed · 1 declined') + counts + b('hiddenfail', 'reported failed tests') + b('sandbox', 'outside the sandbox')].forEach(function (html, set) {{ box.innerHTML = html; \
                  for (var w = 200; w <= 480; w++) {{ r.style.cssText = 'width:' + w + 'px;max-width:none'; \
                    var said = window.__cutTarget(target), had = target.getBoundingClientRect().width; seen.read++; \
                    if (had > 0.5 && had < 18) seen.narrow++; if (had > 24) seen.drawn++; \
+                   var free = w <= 380 ? window.__freeBeside(head) : 0, lines = window.__headParts(head).lines; if (set > 3 && w <= 380 && had > 24 && lines > 1) seen.stacked++; \
+                   if (set > 3 && [300, 332, 345, 361, 370].indexOf(w) >= 0) seen.at.push([set, w, Math.round(had), Math.round(head.getBoundingClientRect().height)]); \
+                   if (free > 1) said = said || free + 'px free beside a cut target'; if (set !== 3 && w <= 380 && window.__splitThoughFits(head)) said = said || 'on two lines though one holds them'; \
+                   if ([0, 1, 4, 5].indexOf(set) >= 0 && w >= 228 && w <= 380) {{ var taller = window.__tallerBy(head); seen.shorter += taller < 0; if (taller > 0) said = said || taller + 'px taller than with its badges one over another'; }} \
                    if (said && seen.wrong.length < 8) seen.wrong.push('set ' + set + ', a row of ' + w + 'px: ' + said); }} }}); \
                box.innerHTML = was[0]; r.style.cssText = was[1]; if (was[2]) r.dataset.target = was[2]; return seen; }})()"));
         eprintln!("s1332 {width}px: {swept}");
         let count = |k: &str| swept[k].as_i64().unwrap_or(0);
-        if count("read") != 1124 || count("narrow") == 0 || count("drawn") == 0 {
+        if count("read") != 1686
+            || count("narrow") == 0
+            || count("drawn") == 0
+            || count("stacked") == 0
+            || count("shorter") == 0
+        {
             wrong.push(format!(
-                "{width}px: the sweep of the row's width met no narrow target, or no wide one: {swept}"
+                "{width}px: the sweep of the row's width met no narrow target, no wide one, none above a badge, or no row that got shorter: {swept}"
             ));
         }
         if swept["wrong"] != serde_json::json!([]) {

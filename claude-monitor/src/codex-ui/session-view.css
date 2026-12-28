@@ -2052,6 +2052,8 @@
 :where(#sessionView) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount):has(>.renderer-change>span:nth-child(2)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) minmax(min-content,max-content) minmax(max-content,1fr)}
 :where(#sessionView) .renderer-change:has(>.failcount){flex-wrap:wrap;row-gap:2px}
 :where(#sessionView) .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
+:where(#sessionView) .renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:9px}
+:where(#sessionView.pl-max-w-620) .renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:7px}
 @container run-row (max-width:380px){
 #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-chevron{flex:0 0 11px}
@@ -2060,6 +2062,11 @@
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait)){flex-wrap:wrap;column-gap:4px;padding-left:calc(15px + var(--head-gap))}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-chevron{margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-target{flex:1 1 0;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change{display:contents}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-state{margin-block:-1px;padding-left:calc(var(--head-gap) - 4px)}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
 #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
 }

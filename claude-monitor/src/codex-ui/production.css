@@ -1656,6 +1656,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    ellipsis; a tally, and the badges beside it, follow the rules here. A Thinking run's state is a word that is never
    drawn (`reasoning`), so in such a row it holds no room either. */
 .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
+.renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:9px}
+@media(max-width:620px){.renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:7px}}
 @container run-row (max-width:380px){
   #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-chevron{flex:0 0 11px}
@@ -1664,6 +1666,17 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+  /* #s1341: a tally with badges after it asked for the room of them all in one line. The name gave way to that down to
+     nothing, then the badges stood one over another, and what they had asked for stayed empty: 60px beside "1 failed" over
+     "outside the sandbox". So while the name is not shown in full they are parts of the head's own row: those that don't
+     fit go under the name, which has what is left of the first line. A row that holds them all in one line keeps it. The
+     second line starts under the title, as the chevron stands in the head's padding, and the gap between two badges is
+     the head's own, so the other parts bring the rest of theirs. */
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait)){flex-wrap:wrap;column-gap:4px;padding-left:calc(15px + var(--head-gap))}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-chevron{margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-target{flex:1 1 0;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change{display:contents}
+  #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-state{margin-block:-1px;padding-left:calc(var(--head-gap) - 4px)}
   #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
   #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
 }
