@@ -3067,7 +3067,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /for \(let scope = child; scope\.top < seenFrom; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
   assert.equal(firstVisible([{ index: 0, top: 900, bottom: 1000, height: 100 }], 0, 500, 1, false), null, "a unit below the viewport is no anchor — the scroll offset places the window");
   assert.match(src, /const row = item\.querySelector\(`\[data-block-index="\$\{position\.block\}"\]`\);/, "…and the placement puts that row back");
-  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.transact\("measure", \{ spontaneous: true, measure: true \}\);/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
+  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.reporting = true;\n    try \{ this\.transact\("measure", \{ spontaneous: true, measure: true \}\); \} finally \{ this\.reporting = false; \}/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
   // #s464: a scroller its host hid has no box; every item reads as its margins and the offset as 0.
   // The engine measures nothing there, reads no position and writes none, and the first transaction
   // with the box back places `P` as it stood, reading no drift in the offset the browser gave it.
@@ -8155,15 +8155,30 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   try { html = renderUnit(quiet, state).html; }
   finally { globalThis.document = saved; }
   assert.doesNotMatch(html, /process-fail/, "a section with no failed call has no count");
+  // #s1346: a run's head says how many letters its title and its widest badge have, where its badges may go under the
+  // target; `−N`'s own length goes with the badges beside any other badge.
+  const headOf = change => {
+    globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
+    try { return renderUnit({ ...unit, views: [{ index: 5, view: { ...run, change } }] }, { ...state, processFolds: new Map([["process:b10", false]]) }).html.match(/<button class="renderer-head".*?<\/button>/s)[0]; }
+    finally { globalThis.document = saved; }
+  };
+  assert.match(headOf(run.change), new RegExp(`^<button class="renderer-head" type="button" style="--title:${run.name.length};--badge:21" aria-expanded=`), "the title's letters and the widest badge's");
+  const pair = [{ kind: "add", text: "+12" }, { kind: "del", text: "−3" }], hid = { kind: "hiddenfail", text: "reported failed tests" }, out = { kind: "sandbox", text: "outside the sandbox" };
+  assert.match(headOf([...pair, hid, out, { kind: "wait", text: "waited 12s before it could run at all" }]), /;--badge:21" aria-expanded=.*<span class="renderer-change" style="--del:2">/, "a note of a wait is no badge to go by");
+  assert.match(headOf([...pair, out]), new RegExp(`style="--title:${run.name.length};--badge:19" aria-expanded=.*style="--del:2">`), "a change's counts and one badge more say it too");
+  assert.doesNotMatch(headOf(pair), /style=/, "counts alone need neither");
+  for (const one of [out, hid]) assert.doesNotMatch(headOf([one, { kind: "wait", text: "waited 12s" }]), /style=/, "nor does one badge");
   // The page wires the counts to the landing, the Turns pane draws its mark, and the styles keep both.
   const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
-  assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in");
+  assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump && !pressedBeside\(actions\.fingerOn\?\.\(event\), failJump\)\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in, unless the finger was on another part of that head (#s1344)");
   const view = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
   assert.match(view, /landOnFailure: ids => landOnFailure\(ids\),/, "the transcript's counts reach the landing");
+  assert.match(view, /fingerOn: event => event\.detail && lastTouch && /, "the transcript says what the finger was on, for a finger's own click alone");
   assert.match(view, /<span class="outline-label">\$\{escapeText\(r\.unit\.label\)\}<\/span>.*\$\{failMark\(r\.unit\)\}<\/button>/, "a turn's row carries its mark");
   assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
+  assert.ok(css.includes(".renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change{display:contents}"), "a count, or two badges, stand in the head's own row; +N with −N is one badge, and a note of a wait is none (#s1346)");
   assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) max-content minmax\(0,max-content\) 25px\}/, "the section's count of failed calls has a column of its own, whole; the count of events gives way (#s1267)");
   assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
 

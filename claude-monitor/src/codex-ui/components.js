@@ -226,7 +226,7 @@ function renderRenderer(view, index, state, inherited) {
     : `<span class="renderer-target"><bdi dir="ltr">${escapeText(view.summary || "")}</bdi></span>`;
   const head = noninteractive
     ? `<div class="renderer-head" aria-label="${escapeText(title)}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state"></span></div>`
-    : `<button class="renderer-head" type="button" aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
+    : `<button class="renderer-head" type="button"${children ? headLetters(title, view.change) : ""} aria-expanded="${!closed}"><span class="renderer-chevron"></span><span class="renderer-title">${escapeText(title)}</span>${targetHtml}${openAll}${badges}<span class="renderer-state" title="${escapeText(stateTitle)}">${view.state ? statePillHtml(view.pill, view.word) : escapeText(status === "completed" ? "" : status)}</span></button>`;
   const toolName = view.t === "tool" ? ` data-tool-name="${escapeText(view.name)}"` : "";
   // The tool `o(…)` asks of this record (#367) — session-view.js `toolNameOf`'s reading, for marks and dimming.
   const searchTool = /^(bash|read|write|edit|skill|tool)$/.test(view.raw?.kind || "") ? ` data-search-tool="${escapeText(view.raw.tool || view.raw.head?.name || "")}"` : "";
@@ -278,12 +278,17 @@ function besideHtml(view, h, capability) {
   return `<button class="artifact-link artifact-link-secondary" data-attachment="${escapeText(view.id || "")}" data-attachment-action="${beside}" data-path="${escapeText(h.att_path || "")}" data-fsig="${escapeText(h.att_fsig || "")}" data-sig="${escapeText(h.att_sig || "")}">${beside === "reveal" ? "Reveal in file manager" : handOver().verb}</button>`;
 }
 
+/** How many letters a run's title and its widest badge have, for the head of a run whose badges may go under its target:
+ *  the room the target keeps beside them goes by the two (#s1346, production.css). */
+const headLetters = (title, change) => change?.some(c => c.ids) || change?.filter(c => c.kind !== "wait" && c.kind !== "del").length > 1
+  ? ` style="--title:${title.length};--badge:${Math.max(...change.map(c => c.kind === "wait" ? 0 : c.text.length))}"` : "";
+
 /** What a change did, on its head (#s23): green `+N`, red `−N`, beside the target and never in
  *  the state pill — which a phone hides, and which is where the owner looked for it; and the marks
  *  that ride beside them (#s381 outside the sandbox, #s827 a failure the exit code hid). Empty for
- *  a record that has none. A kind it does not know is drawn as a count added. Beside a run's count of failed calls it says
- *  how long `−N` is, so that a narrow row can keep it beside `+N` (#s1341, production.css). */
-const delLength = change => change.some(c => c.ids) ? change.find(c => c.kind === "del")?.text.length : 0;
+ *  a record that has none. A kind it does not know is drawn as a count added. Beside another badge it says how long
+ *  `−N` is, so that a narrow row can keep it beside `+N` (#s1341, production.css). */
+const delLength = change => change.some(c => c.ids || c.kind === "sandbox" || c.kind === "hiddenfail") ? change.find(c => c.kind === "del")?.text.length : 0;
 export const changeBadgeHtml = change => change?.length
   ? `<span class="renderer-change"${delLength(change) ? ` style="--del:${delLength(change)}"` : ""}>${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : c.kind === "wait" ? waitNoteHtml(c.text) : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
   : "";
@@ -627,6 +632,15 @@ function renderPromptAttachments(attachments = []) {
 
 const strip = html => String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
+/** Whether the finger was on another part of a run's head than its count of failed calls, which got the
+ *  click (#s1344): Safari on an iPhone moves a tap to a control within its reach, and the count's 44px
+ *  pass over the name and the badges next to it. Told by the record, as a redraw between the press and
+ *  the click replaces the row. */
+const pressedBeside = (on, count) => {
+  const head = count.closest(".renderer-head"), pressed = on?.closest?.(".renderer-head");
+  return !!head && !!pressed && !on.closest("[data-fail-jump]") && pressed.parentElement?.dataset.recordId === head.parentElement.dataset.recordId;
+};
+
 export function bindComponentEvents(root, state, actions) {
   root.addEventListener("click", event => {
     const rawToggle = event.target.closest("[data-raw-toggle]");
@@ -717,9 +731,10 @@ export function bindComponentEvents(root, state, actions) {
     const openFiles = event.target.closest("[data-open-files]");
     if (openFiles) { try { actions.openFiles?.(JSON.parse(openFiles.dataset.openFiles)); } catch (_) {} return; }
     // #s1054: a count of failed calls, on a run's head or a section's, goes to them; it never
-    // folds or unfolds the head it sits in.
+    // folds or unfolds the head it sits in. A tap on the name or a badge beside it is the head's,
+    // though Safari gave it to the count (#s1344).
     const failJump = event.target.closest("[data-fail-jump]");
-    if (failJump) { event.preventDefault(); actions.landOnFailure?.(failJump.dataset.failJump.split(" ").filter(Boolean)); return; }
+    if (failJump && !pressedBeside(actions.fingerOn?.(event), failJump)) { event.preventDefault(); actions.landOnFailure?.(failJump.dataset.failJump.split(" ").filter(Boolean)); return; }
     // #144: hand the clicked element over too. The card was rendered from data the view already
     // held, so whatever it is SHOWING is the truthful source; re-finding the record by id at
     // click time is a second, weaker path to the same value, and when it misses (a tail rewrite

@@ -597,6 +597,8 @@ class VirtualWindow {
     // so the pads move and the reader's position is written back in the same frame and nobody
     // sees the growth. Deferring this by a task painted the shifted content once first — a
     // one-frame jolt the classic page never had, because it restores inside its observer too.
+    this.reporting = false; // inside that delivery, and the task it left (`settleEstimates`)
+    this.afterReport = 0;
     this.observer = new ResizeObserver(() => this.measureNow());
     // Displacement is a HEIGHT signal, not a scroll signal (#89): a late reflow — fonts
     // arriving, an estimate replaced by a real height, chrome around the window — grows the
@@ -1986,9 +1988,10 @@ class VirtualWindow {
   estimateAt(index) { return this.guessFor(index).estimate(); }
   /** The live mean, for the trace only. */
   liveEstimateAt(index) { return this.guessFor(index).value(); }
-  /** Take the live means into what the sums read; true when any moved. Called only from
-   *  `settleEstimates` — from the measure when the reader is at rest, else as the estimates
-   *  transaction once they rest (#194). */
+  /** Take the live means into what the sums read; true when any moved. Called from
+   *  `settleEstimates`, in the measure when the reader is at rest, and from `applyLate`, in the
+   *  estimates transaction: the one of the task after a size report (`applyAfterReport`, #s1345),
+   *  or the one once they rest (#194). */
   applyEstimates() {
     let moved = false;
     for (const guess of this.guesses.values()) if (guess.apply()) moved = true;
@@ -2055,17 +2058,39 @@ class VirtualWindow {
    *  scrollbar jumps, the content does not). Under the wheel the shift itself waits (framework I8)
    *  — not the write, which is never deferred, but the change to the sums: from the measure that
    *  moved the mean when no hand is on the wheel, else as a transaction of its own once the intent
-   *  window has passed, with `P` held across the shift and the window settled around it. */
+   *  window has passed, with `P` held across the shift and the window settled around it.
+   *
+   *  Inside a size report it waits too, for the next task (#s1345). It moves the pads, and so the
+   *  height of the content, which two observers watch: Safari reads every watched size before it
+   *  reports any, so theirs was out of date by the time their round was over, and the window heard a
+   *  "ResizeObserver loop" error, which a host page takes for a fault of its own. Chrome reads each
+   *  size as its turn comes, and this observer's came first. What the reader sees moves in the report's
+   *  own frame as before (#132): a measured item that is mounted is in no pad. */
   settleEstimates() {
     if (this.readerOwnsPosition()) {
       if (!this.estimatesPending) this.trace("estimates:pending", {});
       this.defer("estimates");
       return false;
     }
+    if (this.reporting) {
+      if (!this.afterReport && [...this.guesses.values()].some(guess => guess.value() !== guess.estimate())) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
+      return false;
+    }
     this.estimatesPending = false;
     const applied = this.applyEstimates();
     if (applied) this.trace("estimates:applied", { estimate: this.count ? Math.round(this.estimateAt(0)) : null, late: false });
     return applied;
+  }
+
+  /** What a size report left for the next task: the write it would have made itself, on the window as it
+   *  stands. A hand on the page by then has it wait for rest, as any moved estimate does. Unlike `rest`,
+   *  it neither measures first nor asks whether the window covers the view: it mounts nothing, so no
+   *  window is chosen from sums that lack a growth (#s269), the report measured these rows one task
+   *  ago, and one that has grown since has a report of its own coming. */
+  applyAfterReport() {
+    this.afterReport = 0;
+    if (this.dragging || this.readerOwnsPosition()) { this.defer("estimates"); return; }
+    this.transact("estimates", { spontaneous: true, mutate: () => this.applyLate() });
   }
 
   /** The observer's own measure: synchronous, so it lands before the frame paints, as a
@@ -2075,7 +2100,8 @@ class VirtualWindow {
     // Hidden, every mounted item reports no height (`laidOut`): nothing is heard until the box comes
     // back, when every item grows back and this measure places `P` where the reader left it.
     if (!this.laidOut()) { this.wasHidden = true; return; }
-    this.transact("measure", { spontaneous: true, measure: true });
+    this.reporting = true;
+    try { this.transact("measure", { spontaneous: true, measure: true }); } finally { this.reporting = false; }
   }
 
   /** The page changed a code size (#s982): the page-wide one, or one block's. The DOM has already

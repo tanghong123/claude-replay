@@ -168,7 +168,7 @@ export class Viewport extends VirtualWindow {
     this.life.abort();
     for (const [type, listener, options] of this.windowListeners) removeEventListener(type, listener, options);
     for (const observer of [this.observer, this.contentObserver, this.outerObserver]) observer?.disconnect();
-    for (const timer of [this.stillTimer, this.restTimer, this.rememberTimer]) clearTimeout(timer);
+    for (const timer of [this.stillTimer, this.restTimer, this.rememberTimer, this.afterReport]) clearTimeout(timer);
     this.stillWaiters = [];
     // What the engine put on the window for a bug report (its violations and its history, whose
     // export reads this engine) goes, unless a newer engine has put its own there since.
@@ -177,7 +177,7 @@ export class Viewport extends VirtualWindow {
       if (this.history && window.__viewportHistory?.actions === this.history.actions) delete window.__viewportHistory;
     }
     // What a timer already queued (a scroll's window update, a rest) finds nothing to do.
-    for (const name of ["updateWindow", "rest", "remember", "measureNow", "displaced", "transact", "checkStill", "scheduleRemember"]) this[name] = () => {};
+    for (const name of ["updateWindow", "rest", "remember", "measureNow", "applyAfterReport", "displaced", "transact", "checkStill", "scheduleRemember"]) this[name] = () => {};
   }
 
   /** Drop whatever waits for stillness — the session it was for is gone. */

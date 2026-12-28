@@ -2052,7 +2052,7 @@
 :where(#sessionView) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount):has(>.renderer-change>span:nth-child(2)){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) minmax(min-content,max-content) minmax(max-content,1fr)}
 :where(#sessionView) .renderer-change:has(>.failcount){flex-wrap:wrap;row-gap:2px}
 :where(#sessionView) .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change){container:run-row/inline-size}
-:where(#sessionView) .renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:9px}
+:where(#sessionView) .renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:9px;--name-room:calc(100cqi - 87px - 4*var(--head-gap) - var(--title,99)*7.7px - var(--badge,99)*6.32px)}
 :where(#sessionView.pl-max-w-620) .renderer:has(>.renderer-children-toggle)>.renderer-head{--head-gap:7px}
 @container run-row (max-width:380px){
 #sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change){display:flex}
@@ -2060,23 +2060,32 @@
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-title{flex:none}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-target{flex:0 1000000 auto;min-width:0}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{flex:0 1 auto;min-width:min-content;flex-wrap:wrap;row-gap:2px}
-#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:min-content}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait)){flex-wrap:wrap;gap:2px 4px;padding-left:calc(15px + var(--head-gap))}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>:is(.renderer-chevron,.renderer-title,.renderer-target){margin-block:-1px}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-chevron{margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-target{flex:1 1 3.01ch;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change{display:contents}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>.add:has(+.del){margin-right:calc(var(--del)*1ch + 14.1px)}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>.add+.del{margin-left:calc(var(--del)*-1ch - 14.1px)}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>:is(.renderer-title,.renderer-target),#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-change>:is(.add,.del,.sandbox,.hiddenfail){z-index:1}
-#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>.failcount~span:not(.wait))>.renderer-state:empty{display:none}
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-state{flex:none;margin-inline-start:auto}
 #sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change)>.renderer-state{display:none}
 }
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del))){display:flex;flex-wrap:wrap;gap:2px 4px;padding-left:calc(15px + var(--head-gap))}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>:is(.renderer-chevron,.renderer-title,.renderer-target){margin-block:-1px}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-chevron{flex:0 0 11px;margin-left:calc(-11px - var(--head-gap));margin-right:calc(var(--head-gap) - 4px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-title{flex:0 1 auto;max-width:100%}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-target{flex:1000000 1 var(--name-least,3.01ch);min-width:0;max-width:max-content;margin-inline:calc(var(--head-gap) - 4px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change{display:contents}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change>.add:has(+.del){margin-right:calc(var(--del)*1ch + 14.1px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change>.add+.del{margin-left:calc(var(--del)*-1ch - 14.1px)}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>:is(.renderer-title,.renderer-target),#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change>:is(.add,.del,.sandbox,.hiddenfail){z-index:1}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-change>.failcount{white-space:normal;text-wrap:balance}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state{flex:none;margin-inline-start:auto}
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state:empty,#sessionView .renderer[data-state="reasoning"]:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,:not(.wait,.del)~:not(.wait,.del)))>.renderer-state{display:none}
+@container run-row (max-width:380px){
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:not(.wait,.del)~:not(.wait,.del)):not(:has(>.renderer-change>.failcount)){--name-least:max(3.01ch,var(--name-room))}
+}
+@container run-row (min-width:381px){
+#sessionView .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.failcount,.hiddenfail)){--name-least:max(3.01ch,var(--name-room)*var(--name-share,.5))}
+#sessionView.pl-phone .renderer:has(>.renderer-children-toggle)>.renderer-head:has(>.renderer-change>.hiddenfail){--name-share:1}
+}
+#sessionView.pl-coarse.pl-max-h-500:not(.preview-off,.pl-max-w-620) .renderer:has(>.renderer-children-toggle):not([data-target="full"])>.renderer-head:has(>.renderer-change>:is(.add:first-child,.add:first-child+.del)+.sandbox){--name-least:max(3.01ch,var(--name-room))}
 @container run-row (max-width:285px){
 #sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change{white-space:normal;text-wrap:balance}
-#sessionView .renderer:has(>.renderer-children-toggle)>.renderer-head>.renderer-change:not(:has(>.failcount)):is(:has(>.sandbox~span,>span~.sandbox),:has(>.hiddenfail~span,>span~.hiddenfail)){flex-basis:auto}
 }
 :where(#sessionView) .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change):not([data-target="full"])>.renderer-head>.renderer-target{height:20px}
 :where(#sessionView) .renderer:has(>.renderer-children-toggle):has(>.renderer-head>.renderer-change):not([data-target="full"])>.renderer-head>.renderer-target::before{content:"";display:block;padding-top:clamp(0px,(3ch - 100%)*999,20px)}
