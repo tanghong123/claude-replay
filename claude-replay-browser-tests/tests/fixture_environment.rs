@@ -2216,8 +2216,8 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 ///   polled through [`harness::until`], and `webkit_wheel_up`'s driver (#s1131), which steps a
 ///   wheel one frame at a time in the page, leaves its rows in `__s1131` and is polled the same
 ///   way: its frames are the measurement, so a clock in them would step on a frame not drawn, and
-///   `__s1351`'s glide, which steps a finger and reads one row a frame, for the same reason and
-///   polled the same way;
+///   `__s1351`'s glide, which steps a finger and reads one row a frame, and `__s1364`'s frames
+///   after a column's change, for the same reason and polled the same way;
 /// - this file's own: the two pages that take the callback and never call it, the queue the
 ///   second-frame case flushes by hand, and the old shapes it races.
 ///

@@ -155,6 +155,16 @@ where a correction is a scroll write and no pad's. One case is left: a row that 
 bottom pad, and near the session's end that may be too short, so the error still comes there.
 `…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
 the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
+**The offline page scales its heights a task after its column changed, not in the observer's report**
+(#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
+mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).
+Scaling every remembered height there changed the content's height, so the window heard the same error,
+one a change. The reader sees nothing of the wait: the engine's observer has measured the mounted
+records in that same report and kept their place, and the pads are out of sight. The app raises none:
+its view waits for its own layout to settle (`paneLayoutChanged`).
+`…_a_column_that_changes_its_width_raises_no_loop_notice` (both pages) holds it, and that the first whole
+row in view stays where it stood in every frame drawn. It finds that row by its key each frame: the
+scaling draws every mounted record again.
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
 176px under its estimate, the engine wrote the offset up by that, and two updates later the browser

@@ -36976,6 +36976,154 @@ fn app_shell_a_row_that_grows_above_a_glide_raises_no_loop_notice() {
     scenario_a_row_that_grows_above_a_glide_raises_no_loop_notice(&page.tab, Surface::AppShell);
 }
 
+/// #s1364. The transcript's column changes its width while the window keeps its size: the page's own
+/// scrollbar comes or goes, wide mode is switched, a host moves its box. The page heard it inside an
+/// observer's report and scaled every remembered height there, so the content was no longer as high
+/// as the browser had just read it, and the window heard the "ResizeObserver loop" error, one a
+/// change. No notice comes now, the heights are scaled all the same, and the first whole row in view
+/// stays where it stood in every frame drawn, those before the scaling too.
+fn scenario_a_column_that_changes_its_width_raises_no_loop_notice(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    use headless_chrome::protocol::cdp::Page;
+    let (units, content, column) = match surface {
+        Surface::Classic => (
+            "#stream [data-unit-key]",
+            "document.body",
+            "document.getElementById('stream')",
+        ),
+        Surface::AppShell => (
+            ".virtual-window > [data-unit-key]",
+            "document.getElementById('transcriptInner')",
+            "document.getElementById('sessionView')",
+        ),
+    };
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: "window.__firstObserver = new ResizeObserver(function () {}); window.__loopNotices = []; addEventListener('error', function (e) { if (!e.error && /^ResizeObserver loop/.test(String(e.message))) window.__loopNotices.push(window.__step || null); });".to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the first observer is installed");
+    tab.reload(false, None).expect("reload");
+    harness::until(
+        tab,
+        &format!("!!window.__firstObserver && document.querySelectorAll('{units}').length >= 3"),
+        "the page to come back with the observer ahead of its own",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    land_midway(tab, surface);
+    eval(
+        tab,
+        &format!("window.__firstObserver.observe({content}); 1"),
+    );
+    let mut wrong = Vec::new();
+    for (step, narrower) in [
+        ("160px narrower", 160),
+        ("back", 0),
+        ("12px narrower", 12),
+        ("back again", 0),
+    ] {
+        eval(
+            tab,
+            &format!(
+                r#"(function () {{
+            var edge = {edge}, out = window.__s1364 = {{ at: [], done: false }}, n = 0;
+            var mount = document.querySelector('{units}').parentElement;
+            var from = performance.now();
+            out.was = mount.getBoundingClientRect().width;
+            window.__loopNotices.length = 0;
+            var row = [].filter.call(document.querySelectorAll('{units}'), function (e) {{ return e.getBoundingClientRect().top > edge; }})[0];
+            var key = row.dataset.unitKey;
+            out.before = row.getBoundingClientRect().top;
+            {column}.style.width = {narrower} ? 'calc(100% - {narrower}px)' : '';
+            (function frame() {{
+                var k = n++, io = new IntersectionObserver(function (es) {{ io.disconnect(); out.at[k] = es[0].boundingClientRect.top; }});
+                // By its key: the scaling draws every mounted record again, so the element changes.
+                io.observe([].filter.call(document.querySelectorAll('{units}'), function (e) {{ return e.dataset.unitKey === key; }})[0]);
+                requestAnimationFrame(function () {{
+                    if (n < 30) {{ frame(); return; }}
+                    out.now = mount.getBoundingClientRect().width;
+                    out.did = window.__viewportHistory.states.filter(function (state) {{ return state.cause === 'remeasure' && state.t >= from; }}).map(function (state) {{ return state.did; }});
+                    out.notices = window.__loopNotices.slice();
+                    out.height = {content}.scrollHeight;
+                    out.done = true;
+                }});
+            }})();
+            return 1;
+        }})()"#,
+                edge = match surface {
+                    Surface::Classic => "0".to_string(),
+                    Surface::AppShell =>
+                        format!("{}.getBoundingClientRect().top", surface.scroller()),
+                },
+            ),
+        );
+        until(
+            tab,
+            "window.__s1364.done",
+            "the frames after the column's change",
+            Duration::from_secs(30),
+            "JSON.stringify(window.__s1364)",
+        );
+        let seen = probe(tab, "window.__s1364");
+        eprintln!("{surface:?}, {step}: {seen}");
+        assert!(
+            (seen["was"].as_f64().unwrap_or(0.0) - seen["now"].as_f64().unwrap_or(0.0)).abs()
+                > 11.0,
+            "{surface:?}, {step}: premise, the column changed its width: {seen}"
+        );
+        let at: Vec<f64> = seen["at"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|top| top.as_f64().unwrap_or(f64::NAN))
+            .collect();
+        let before = seen["before"].as_f64().unwrap_or(f64::NAN);
+        if seen["notices"].as_array().is_none_or(|all| !all.is_empty()) {
+            wrong.push(format!("{step}: a loop notice"));
+        }
+        if !seen["did"]
+            .as_array()
+            .is_some_and(|all| all.len() == 1 && all[0] == "scale")
+        {
+            wrong.push(format!("{step}: heights not scaled once: {}", seen["did"]));
+        }
+        if at.len() < 20 || !at.iter().all(|top| (top - before).abs() < 1.0) {
+            wrong.push(format!(
+                "{step}: the first whole row moved from {before}: {at:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{surface:?} (#s1364): {wrong:#?}");
+    let violations = eval(tab, "JSON.stringify(window.__viewportViolations || [])");
+    assert_eq!(
+        violations.as_str(),
+        Some("[]"),
+        "{surface:?}: the engine's invariants held"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn classic_page_a_column_that_changes_its_width_raises_no_loop_notice() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1364-classic", 60, 4);
+    let page = open_with(Surface::Classic, &fx, 4136, "trace=viewport");
+    scenario_a_column_that_changes_its_width_raises_no_loop_notice(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_column_that_changes_its_width_raises_no_loop_notice() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1364-app", 60, 4);
+    let page = open_with(Surface::AppShell, &fx, 4137, "trace=viewport");
+    scenario_a_column_that_changes_its_width_raises_no_loop_notice(&page.tab, Surface::AppShell);
+}
+
 /// Synthetic, timed answers for both pages and a later live answer.
 fn answer_speed_fixture(name: &str) -> Fixture {
     let base = base(name);
