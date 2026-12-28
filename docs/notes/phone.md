@@ -211,9 +211,14 @@ leaving the row; Safari reads `max-content` there as the word's own width, which
 A run's heading with an arrows button keeps its badges clear of the arrows (#s1244). In a row of 380px or less a long
 badge beside others stacks with them, their box no wider than the widest (#s827), and the target has the rest. With a
 count of failed calls ahead of them the badges that don't fit on the title's line go under it instead, from the title's
-edge on, and the target has what is left of that line (#s1341). A flex box that wraps stays as wide as its items in one
-line would be, so stacked in a box of their own they kept 60px free beside "1 failed" over "outside the sandbox" while
-the target had none. A row that holds all of them on one line keeps it. The
+edge on, and the target has what is left of that line, three characters at least (#s1341). A flex box that wraps stays as
+wide as its items in one line would be, so stacked in a box of their own they kept 60px free beside "1 failed" over
+"outside the sandbox" while the target had none. A row that holds the name's start and all of them on one line keeps it.
+A row is taller than with its badges stacked only where the target had no more than its three characters there, most often
+none, and by one line at most. +N and −N go down together: a flex line can't be told so, so +N asks for −N's room in a
+margin that −N takes back, and `--del` on the badges says how many letters that is. The count's 44px for a finger reach
+over the lines above and below it, so what is drawn there lies over them (`z-index`), or a tap on the name went to the
+first failed call. The
 count of failed calls keeps to one line while the target can give way, then breaks between its words; any other badge
 breaks only in a row of 285px or less. It is a container query on the row, since the row, not the screen, is what is
 narrow: a 390px phone has a heading of 320px, and one held sideways has as little beside the open pane. There badges

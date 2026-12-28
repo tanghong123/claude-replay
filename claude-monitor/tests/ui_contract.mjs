@@ -8134,7 +8134,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(run.change[0], { kind: "failcount", text: "2 failed · 1 declined", ids: ["b12", "b13", "b14"] }, "the count leads the run's badges");
   assert.deepEqual(run.change.slice(1).map(c => c.text), ["+2", "−0"], "…and the change counts follow it");
   const badge = changeBadgeHtml(run.change);
-  assert.match(badge, /^<span class="renderer-change"><span class="failcount" role="button" tabindex="0" data-fail-jump="b12 b13 b14" title="2 failed · 1 declined in this run: go to each in turn" aria-label="2 failed · 1 declined in this run, go to each in turn">2 failed · 1 declined<\/span><span class="add">\+2<\/span>/, "a badge that names the calls it lands");
+  assert.match(badge, /^<span class="renderer-change" style="--del:2"><span class="failcount" role="button" tabindex="0" data-fail-jump="b12 b13 b14" title="2 failed · 1 declined in this run: go to each in turn" aria-label="2 failed · 1 declined in this run, go to each in turn">2 failed · 1 declined<\/span><span class="add">\+2<\/span>/, "a badge that names the calls it lands");
   const clean = viewRecord({ t: "block", id: "b20", kind: "act", fold: true, open: 0, head: { summary: "✻ Ran 1 shell command" }, body: [{ p: "blocks", items: [bash("b21", [{ x: "exit 0" }])] }] });
   assert.deepEqual(clean.change, [], "a run with no failed call has no count");
   // The section's head: a button with the section's tally, the run's nested calls and a top-level one.

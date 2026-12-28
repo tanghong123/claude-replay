@@ -281,9 +281,11 @@ function besideHtml(view, h, capability) {
 /** What a change did, on its head (#s23): green `+N`, red `−N`, beside the target and never in
  *  the state pill — which a phone hides, and which is where the owner looked for it; and the marks
  *  that ride beside them (#s381 outside the sandbox, #s827 a failure the exit code hid). Empty for
- *  a record that has none. A kind it does not know is drawn as a count added. */
+ *  a record that has none. A kind it does not know is drawn as a count added. Beside a run's count of failed calls it says
+ *  how long `−N` is, so that a narrow row can keep it beside `+N` (#s1341, production.css). */
+const delLength = change => change.some(c => c.ids) ? change.find(c => c.kind === "del")?.text.length : 0;
 export const changeBadgeHtml = change => change?.length
-  ? `<span class="renderer-change">${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : c.kind === "wait" ? waitNoteHtml(c.text) : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
+  ? `<span class="renderer-change"${delLength(change) ? ` style="--del:${delLength(change)}"` : ""}>${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : c.kind === "wait" ? waitNoteHtml(c.text) : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
   : "";
 
 /** How long a call waited before it ran (#s1107), last in the badge column: a box that takes only
