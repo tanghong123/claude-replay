@@ -5107,7 +5107,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   {
     const classicSrc = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
     const viewSrc = readFileSync(new URL("../src/codex-ui/session-view.js", import.meta.url), "utf8");
-    assert.match(classicSrc, /if \(!w \|\| !vw\.lastWidth \|\| Math\.abs\(w - vw\.lastWidth\) < 1\) return;\n      vw\.remeasure\(\{ widthOnly: true \}\);/, "the classic page's column observer is width-only, with no step of its own");
+    assert.match(classicSrc, /return !!w && !!vw\.lastWidth && Math\.abs\(w - vw\.lastWidth\) >= 1;\n/, "the classic page's column observer has no step of its own");
+    assert.match(classicSrc, /widthTask = setTimeout\(function \(\) \{\n        widthTask = 0;\n        if \(widthMoved\(\)\) vw\.remeasure\(\{ widthOnly: true \}\);\n      \}, 0\);/, "and it is width-only, a task after the observer's report (#s1364)");
     assert.doesNotMatch(classicSrc, /> 0\.01/, "the classic page keeps no copy of the engine's step");
     assert.match(viewSrc, /paneLaidOutWidth = width;\n(?:  \/\/.*\n)*  viewport\.remeasure\(\{ widthOnly: true \}\);\n\};/, "the pane's layout is width-only");
     assert.match(viewSrc, /if \(layoutChanged\) \{ viewport\.remeasure\(\{ reflow \}\); paneLaidOutWidth = laidOutWidth\(\); \}/, "a reading change is not: its text size relearns the heights (and a wrap or size step holds what was in sight, #s985)");
