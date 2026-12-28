@@ -4184,7 +4184,9 @@ fn the_session_list_in_a_host_closes_its_layers_on_escape_only_while_the_reader_
 /// shuts the flyout, and the redraw of its choice doesn't open it over the session; a flyout opened from
 /// the keyboard is not taken over by the other mark at the next redraw; and when the agents change places
 /// after an Escape, as new activity makes them, the mark that comes under the pointer opens nothing. A
-/// hover whose flyout is still to come when the marks are drawn anew gets it.
+/// hover whose flyout is still to come when the marks are drawn anew gets it. A hover in steps of 0.4 px is
+/// no rest, onto a mark or off it. And when the rail is taken away from under the pointer after an Escape
+/// and comes back, the pointer's next move onto the mark opens the flyout, wherever it was meanwhile.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under_the_pointer() {
@@ -4232,9 +4234,9 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         })
         .expect("the pointer moves");
     };
-    // The middle of the part of it inside the window.
+    // The middle of the part of it inside the window, and part of a pixel, as a real pointer's points are.
     let hover = |js: &str| {
-        point(&format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2, (t + b) / 2]; }})()"));
+        point(&format!("(function(){{ var r = ({js}).getBoundingClientRect(); var l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth - 1), b = Math.min(r.bottom, innerHeight - 1); return [(l + w) / 2 + 0.3, (t + b) / 2 + 0.3]; }})()"));
     };
     // Its corner, off the icon: from the middle a move within the mark.
     let nudge = |js: &str| {
@@ -4415,7 +4417,8 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         &format!("({{ open: {open}, of: {of}, redrawn: window.__redrawn, on: {on} }})"),
     );
     println!("{keyed} from the keyboard, then a redraw: {seen}");
-    if seen["open"] != true
+    if keyed != "Claude Code sessions"
+        || seen["open"] != true
         || seen["of"] != keyed
         || seen["redrawn"] != true
         || seen["on"] != "codex"
@@ -4489,6 +4492,84 @@ fn a_rail_flyout_the_reader_shut_stays_shut_when_its_marks_are_drawn_again_under
         wrong.push(format!(
             "a real hover on the mark that had come under the pointer: {seen}"
         ));
+    }
+    // A slow hover, in steps of 0.4 px: from between the marks onto the lower one, to 6 px inside it.
+    away_and_shut();
+    let edges = harness::probe(
+        &tab,
+        &format!("(function(){{ var a = {mark}.getBoundingClientRect(), b = {other}.getBoundingClientRect(), low = a.top < b.top ? b : a; return [(low.left + low.right) / 2, low.top, low.right]; }})()"),
+    );
+    let (middle, top, right) = (
+        edges[0].as_f64().unwrap(),
+        edges[1].as_f64().unwrap(),
+        edges[2].as_f64().unwrap(),
+    );
+    let creep = |from: (f64, f64), step: (f64, f64), steps: u32| {
+        for i in 0..=steps {
+            tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point {
+                x: from.0 + step.0 * f64::from(i),
+                y: from.1 + step.1 * f64::from(i),
+            })
+            .expect("the pointer moves");
+        }
+    };
+    creep((middle, top - 4.0), (0.0, 0.4), 25);
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+    println!("a slow hover onto the lower mark: {seen}");
+    if seen["open"] != true || seen["on"] == "" {
+        wrong.push(format!("a hover in steps of 0.4 px: {seen}"));
+    }
+    // Off it as slowly after an Escape, far away, and back.
+    harness::eval(&tab, &format!("{escape} 'ok'"));
+    creep((right - 2.0, top + 6.0), (0.4, 0.0), 10);
+    let off = harness::probe(&tab, on);
+    hover(away);
+    point(&format!("[{middle}, {top} + 6]"));
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+    println!("an Escape, slowly off the mark (on {off} then), and back: {seen}");
+    if off != "" || seen["open"] != true || seen["on"] == "" {
+        wrong.push(format!(
+            "off the mark in steps of 0.4 px (on {off} then) and back: {seen}"
+        ));
+    }
+    // The rail taken away from under the pointer after an Escape, as the list's unfolding from the keyboard
+    // does, and back: first with the pointer where it was, then with the pointer gone meanwhile. Either way
+    // the pointer's next move onto the mark is a hover.
+    harness::eval(&tab, "(function(){ var rail = document.getElementById('sidebarMiniAgents'); rail.addEventListener('pointermove', function (e) { window.__last = [e.clientX, e.clientY]; }); rail.addEventListener('pointerleave', function (e) { window.__left = [e.clientX, e.clientY]; }); return 'ok'; })()");
+    let rail = |shown: bool| {
+        harness::eval(
+            &tab,
+            &format!("window.__list.compact({shown}); document.getElementById('sidebarMiniAgents').style.display = {:?}; 'ok'", if shown { "flex" } else { "none" }),
+        );
+    };
+    let left_at_rest = "!!window.__left && !!window.__last && window.__left[0] === window.__last[0] && window.__left[1] === window.__last[1]";
+    for goes in [false, true] {
+        away_and_shut();
+        hover(mark);
+        until_open(open, "a hover on the mark to open its flyout");
+        harness::eval(&tab, &format!("window.__left = null; {escape} 'ok'"));
+        rail(false);
+        until_open(
+            left_at_rest,
+            "the mark taken away to be left at the pointer's own point",
+        );
+        if goes {
+            hover(away);
+        }
+        rail(true);
+        std::thread::sleep(Duration::from_millis(700));
+        let still = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+        nudge(mark);
+        std::thread::sleep(Duration::from_millis(700));
+        let seen = harness::probe(&tab, &format!("({{ open: {open}, on: {on} }})"));
+        println!("the rail away and back, the pointer gone meanwhile {goes}: {still}, then {seen}");
+        if still["open"] != false || seen["open"] != true || seen["on"] != "claude" {
+            wrong.push(format!(
+                "the rail away and back after an Escape, the pointer gone meanwhile {goes}: {still}, then {seen}"
+            ));
+        }
     }
     drop(monitor);
     assert!(

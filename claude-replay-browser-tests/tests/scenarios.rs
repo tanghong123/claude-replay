@@ -28152,7 +28152,7 @@ fn app_shell_the_rail_opens_an_agent_s_sessions_and_the_filter_in_flyouts() {
     let fire = |target: &str, kind: &str| {
         eval(
             &tab,
-            &format!("(function(){{ var t = {target}; t.dispatchEvent(new PointerEvent({kind:?}, {{bubbles: {bubbles}, pointerType: 'mouse'}})); return 'ok'; }})()", bubbles = !kind.ends_with("enter") && !kind.ends_with("leave")),
+            &format!("(function(){{ var t = {target}, r = t.getBoundingClientRect(); t.dispatchEvent(new PointerEvent({kind:?}, {{bubbles: {bubbles}, pointerType: 'mouse', clientX: {x}, clientY: r.top + r.height / 2}})); return 'ok'; }})()", bubbles = !kind.ends_with("enter") && !kind.ends_with("leave"), x = if kind.ends_with("leave") { "r.right + 2" } else { "r.left + r.width / 2" }),
         );
     };
     // Open, inside the window, answering its own hit test; the session ids it lists.
@@ -28184,7 +28184,7 @@ fn app_shell_the_rail_opens_an_agent_s_sessions_and_the_filter_in_flyouts() {
         settle();
 
         // Pointing at Claude's mark opens Claude's projects and sessions, and nothing of Codex's.
-        fire(&mark("Claude Code"), "pointerenter");
+        fire(&mark("Claude Code"), "pointerover");
         until_open("the flyout for Claude Code");
         let seen = read();
         assert!(
@@ -28223,7 +28223,7 @@ fn app_shell_the_rail_opens_an_agent_s_sessions_and_the_filter_in_flyouts() {
         );
 
         // Choosing a session there selects it and closes the flyout.
-        fire(&mark("Claude Code"), "pointerenter");
+        fire(&mark("Claude Code"), "pointerover");
         until_open("the flyout again");
         eval(
             &tab,
