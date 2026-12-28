@@ -17783,7 +17783,7 @@ fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
     let _serial = serial();
     let surface = Surface::AppShell;
     let fx = view_state_fixture("scenario-deeplink-late-app");
-    let page = open(surface, &fx, 4132);
+    let page = open(surface, &fx, 4134);
     let tab = &page.tab;
     let url = eval(tab, "location.href.split('#')[0]");
     let url = url.as_str().unwrap_or_default().to_string();
