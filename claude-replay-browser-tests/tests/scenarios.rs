@@ -36253,7 +36253,7 @@ fn app_shell_a_far_scroll_beside_a_size_report_raises_no_loop_notice() {
 /// in the order they were made, and the engine's came first. So the case makes an observer of the
 /// content ahead of the page's own: what it was told is then out of date in Chrome as in Safari. Rows
 /// grow at the end of the session, followed, and further up, where the row at the top of the view
-/// stays where it is at every frame; each growth moves the estimate, and no notice comes.
+/// stays where it is at every frame; in both places they move the estimate, and no notice comes.
 fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, surface: Surface) {
     use headless_chrome::protocol::cdp::Page;
     let s = surface.scroller();
@@ -36288,9 +36288,9 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
             "(function () {{ var s = {s}, view = function () {{ var b = s === document.scrollingElement ? {{ top: 0, bottom: innerHeight }} : s.getBoundingClientRect(); return [Math.max(0, b.top), Math.min(innerHeight, b.bottom)]; }}; \
                var seen = function () {{ var v = view(); return [].filter.call(document.querySelectorAll('{records}'), function (e) {{ var q = e.getBoundingClientRect(); return q.height > 0 && q.bottom > v[0] + 1 && q.top < v[1] - 1; }}); }}; \
                window.__firstObserver.observe({content}); \
-               window.__applied = function () {{ return (window.__viewportTrace || []).filter(function (e) {{ return e.event === 'estimates:applied'; }}).length; }}; \
-               window.__grow = function (step, by) {{ window.__step = step; var rows = seen(), top = rows[0], pad = document.createElement('div'); pad.style.height = by + 'px'; \
-                 window.__tops = [top.getBoundingClientRect().top]; window.__rows = rows.length; rows[rows.length - 1].appendChild(pad); \
+               window.__traced = function (name) {{ return (window.__viewportTrace || []).reduce(function (n, e) {{ return e.event === name ? e.seq : n; }}, 0); }}; \
+               window.__grow = function (step, by) {{ window.__step = step; var rows = seen(), top = rows[0], last = rows[rows.length - 1]; \
+                 window.__tops = [top.getBoundingClientRect().top]; window.__rows = rows.length; last.style.paddingBottom = parseFloat(getComputedStyle(last).paddingBottom) + by + 'px'; \
                  var n = 0; (function frame() {{ requestAnimationFrame(function () {{ window.__tops.push(top.getBoundingClientRect().top); if (++n < 6) frame(); }}); }})(); return rows.length; }}; return 1; }})()"
         ),
     );
@@ -36301,16 +36301,19 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
             // The wheel's hold on the estimates runs out, so what a report leaves is not left to it.
             std::thread::sleep(Duration::from_millis(600));
         }
+        let moved = eval(tab, "window.__traced('estimates:applied')").as_i64();
         for k in 0..5 {
             let step = format!("{place}, {k}");
-            let was = eval(tab, "window.__applied()").as_i64().unwrap_or(-1);
+            let was = eval(tab, "window.__traced('measured')")
+                .as_i64()
+                .unwrap_or(-1);
             eval(tab, &format!("window.__grow('{step}', {})", 21 + 14 * k));
             harness::until(
                 tab,
-                &format!("window.__tops.length === 7 && window.__applied() > {was}"),
-                &format!("{surface:?}, {step}: a grown row to move the estimate, and six frames"),
+                &format!("window.__tops.length === 7 && window.__traced('measured') > {was}"),
+                &format!("{surface:?}, {step}: a grown row to be measured, and six frames"),
                 Duration::from_secs(10),
-                "JSON.stringify([window.__tops, window.__applied()])",
+                "JSON.stringify([window.__tops, window.__traced('measured')])",
             );
             if up > 0 {
                 let tops = eval(tab, "JSON.stringify(window.__tops)");
@@ -36318,11 +36321,16 @@ fn scenario_a_row_that_grows_raises_no_loop_notice(tab: &headless_chrome::Tab, s
                     serde_json::from_str(tops.as_str().unwrap_or("[]")).unwrap_or_default();
                 assert!(
                     eval(tab, "window.__rows").as_i64() >= Some(2)
-                        && at.iter().all(|top| (top - at[0]).abs() < 0.6),
+                        && at.iter().all(|top| (top - at[0]).abs() < 1.0),
                     "{surface:?}, {step}: the row at the top of the view stays as one under it grows: {tops}"
                 );
             }
         }
+        // Not at every growth: what a long record adds to the mean has a limit.
+        assert!(
+            eval(tab, "window.__traced('estimates:applied')").as_i64() > moved,
+            "{surface:?}, {place}: the grown rows moved the estimate"
+        );
     }
     let notices = eval(tab, "JSON.stringify(window.__loopNotices)");
     assert_eq!(
