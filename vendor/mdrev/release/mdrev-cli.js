@@ -3169,13 +3169,17 @@ async function changeSidecar(home, relPath, change, waitMs) {
   }
 }
 async function appendAnnotation(home, relPath, ann) {
-  const full = {
-    ...ann,
-    id: `ann-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    created: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  await placeAnnotation(home, relPath, full);
-  return full;
+  const made = /* @__PURE__ */ new Date();
+  const drawn = () => `ann-${made.getTime().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  await mkdir(dirname3(sidecarPath(home, relPath)), { recursive: true });
+  await ensureNotesIgnored(home);
+  return changeSidecar(home, relPath, (all4) => {
+    let id = drawn();
+    while (all4.some((a) => a.id === id))
+      id = drawn();
+    const full = { ...ann, id, created: made.toISOString() };
+    return { records: [...all4, full], answer: full };
+  });
 }
 async function placeAnnotation(home, relPath, full) {
   await mkdir(dirname3(sidecarPath(home, relPath)), { recursive: true });
@@ -35251,6 +35255,7 @@ var NUMBER = `(?:\\d{4}-\\d{1,2}-\\d{1,2}(?!\\d|-\\d)(?:T${CLOCK})?|(?:(?!\\d)${
 var TOKEN = new RegExp(`[${CJK_WORDS}]|\\s+|${NUMBER}|${LETTER}+|[^]`, "gu");
 var WHOLE_NUMBER = new RegExp(`^${NUMBER}$`, "u");
 var CJK_RUN = new RegExp(`[${CJK}\\u30FC\\uFF70\\uFF9E\\uFF9F]+`, "gu");
+var UNSPACED = new RegExp(`^[${CJK_WORDS}]{2,40}$`, "u");
 
 // packages/engine/dist/links.js
 var WebUrl = globalThis.URL;
@@ -43823,6 +43828,15 @@ import { resolve as resolvePath2 } from "node:path";
 import { stat as stat3 } from "node:fs/promises";
 var STREAM_ANSWERS_MS = 5e3;
 var FILE_STATUSES = /* @__PURE__ */ new Set(["A", "M", "D", "R"]);
+var isMilliseconds = (n) => n >= 1e11;
+var isSeconds = (n) => n >= 1e8 && n <= 1e10;
+function placeMissing(row) {
+  const note = row ?? {};
+  const anchor = note.anchor ?? {};
+  if (typeof anchor.exact === "string" && typeof anchor.start === "number" && typeof anchor.end === "number")
+    return null;
+  return `note ${typeof note.id === "string" ? note.id : "(no id)"} needs its place in the text, anchor: {exact: string, start: number, end: number}`;
+}
 function rowWithoutCap(rows) {
   const bare = rows.find((r) => r.status !== "D" && (typeof r.cap !== "string" || r.cap === ""));
   return bare ? `${String(bare.path)} is listed without a cap; you gave --cap, so this host refuses a path without one, and the row would not open` : null;
@@ -43894,7 +43908,7 @@ async function conform(opts, fetchImpl = fetch) {
     const type = res.headers.get("content-type") ?? "";
     if (res.status !== 200)
       fail("GET /text?rev=current", `expected 200, got ${res.status}`);
-    else if (!type.startsWith("text/plain"))
+    else if (!type.toLowerCase().startsWith("text/plain"))
       fail("GET /text?rev=current", `expected text/plain, got ${type || "no content-type"}`);
     else {
       current = await res.text();
@@ -43996,6 +44010,8 @@ async function conform(opts, fetchImpl = fetch) {
         fail("GET /recent-changes", "status must be one of A, M, D, R");
       } else if (files.some((f) => typeof f?.at !== "number")) {
         fail("GET /recent-changes", "every row needs `at`, the seconds since the epoch when it was last touched");
+      } else if (files.some((f) => isMilliseconds(f.at))) {
+        fail("GET /recent-changes", `\`at\` is seconds since the epoch, and ${files.find((f) => isMilliseconds(f.at)).at} is milliseconds`);
       } else if (files.some((f) => typeof f?.side !== "string" || !SIDES.has(f.side))) {
         fail("GET /recent-changes", "side must be before or after");
       } else if (body3.skipped === true && files.length > 0) {
@@ -44025,6 +44041,8 @@ async function conform(opts, fetchImpl = fetch) {
         fail("GET /recents", "expected [{root, path, at, cap?}]");
       else if (rows.some((r) => typeof r?.path !== "string" || typeof r?.root !== "string" || typeof r?.at !== "number"))
         fail("GET /recents", "every row needs a string root, a string path and a numeric at");
+      else if (rows.some((r) => isSeconds(r.at)))
+        fail("GET /recents", `\`at\` is milliseconds since the epoch, and ${rows.find((r) => isSeconds(r.at)).at} is seconds`);
       else if (rows.some((r, i) => i > 0 && r.at > rows[i - 1].at))
         fail("GET /recents", "newest first: the last document opened comes first");
       else if (opts.cap !== void 0 && rowWithoutCap(rows))
@@ -44045,6 +44063,8 @@ async function conform(opts, fetchImpl = fetch) {
       const body3 = await res.json();
       if (!("mtimeMs" in body3) || body3.mtimeMs !== null && typeof body3.mtimeMs !== "number")
         fail("GET /stat", "expected {mtimeMs: number | null}");
+      else if (typeof body3.mtimeMs === "number" && isSeconds(body3.mtimeMs))
+        fail("GET /stat", `mtimeMs is milliseconds since the epoch, and ${body3.mtimeMs} is seconds`);
       else
         pass("GET /stat", body3.mtimeMs === null ? "no time kept" : new Date(body3.mtimeMs).toISOString());
     }
@@ -44096,12 +44116,14 @@ async function conform(opts, fetchImpl = fetch) {
     try {
       const res = await get("events", { path: path2 }, { signal: ctl.signal });
       const type = res.headers.get("content-type") ?? "";
-      if (res.status === 204)
+      if (res.status === 404 || res.status === 501)
+        skip("GET /events", "not offered: the viewer polls");
+      else if (res.status === 204)
         pass("GET /events", "204: the viewer polls");
-      else if (res.status === 200 && type.startsWith("text/event-stream"))
+      else if (res.status === 200 && type.toLowerCase().startsWith("text/event-stream"))
         pass("GET /events", "an event stream");
       else
-        fail("GET /events", `expected 204 or text/event-stream, got ${res.status} ${type}`);
+        fail("GET /events", `expected 204 or text/event-stream, or 404 or 501 without live updates, got ${res.status} ${type}`);
       ctl.abort();
     } finally {
       clearTimeout(timer);
@@ -44113,6 +44135,7 @@ async function conform(opts, fetchImpl = fetch) {
       fail("GET /events", `${e instanceof Error ? e.message : e}`);
   }
   let before = 0;
+  let noNotes = false;
   try {
     const res = await get("annotations", { path: path2 });
     if (res.status !== 200)
@@ -44122,8 +44145,14 @@ async function conform(opts, fetchImpl = fetch) {
       if (!Array.isArray(body3))
         fail("GET /annotations", "expected a JSON array");
       else {
-        before = body3.length;
-        pass("GET /annotations", `${before} note${before === 1 ? "" : "s"}`);
+        const bad = body3.map(placeMissing).find(Boolean);
+        if (bad)
+          fail("GET /annotations", bad);
+        else {
+          noNotes = body3.length === 0;
+          before = body3.length;
+          pass("GET /annotations", `${before} note${before === 1 ? "" : "s"}`);
+        }
       }
     }
   } catch (e) {
@@ -44132,6 +44161,7 @@ async function conform(opts, fetchImpl = fetch) {
   const quote = current.split("\n").find((l) => l.trim().length > 12 && !l.startsWith("#"))?.trim().slice(0, 24) ?? "";
   const at = quote ? current.indexOf(quote) : -1;
   let id = null;
+  let writeRefused = null;
   if (at < 0)
     skip("POST /annotations", "no line of prose to anchor a note to");
   else {
@@ -44143,7 +44173,12 @@ async function conform(opts, fetchImpl = fetch) {
     };
     try {
       const res = await send("annotations", { path: path2 }, "POST", record);
-      if (res.status !== 200 && res.status !== 201)
+      if (noNotes && [404, 405, 501].includes(res.status)) {
+        writeRefused = `${res.status}: this host keeps no notes`;
+        skip("POST /annotations", writeRefused);
+      } else if (res.status === 401 || res.status === 403)
+        fail("POST /annotations", `got ${res.status}: this session may not file a note. Give the run one that may, with --header; a host that keeps no notes answers 404, 405 or 501`);
+      else if (res.status !== 200 && res.status !== 201)
         fail("POST /annotations", `expected 200 or 201, got ${res.status}`);
       else {
         const made = await res.json();
@@ -44170,10 +44205,12 @@ async function conform(opts, fetchImpl = fetch) {
     try {
       const res = await get("annotations", { path: path2 });
       const list4 = await res.json();
-      if (list4.some((a) => a.id === id))
-        pass("GET /annotations lists the new note", "");
+      const mine2 = list4.find((a) => a.id === id);
+      const bad = mine2 ? placeMissing(mine2) : `${id} not in the list`;
+      if (bad)
+        fail("GET /annotations lists the new note", bad);
       else
-        fail("GET /annotations lists the new note", `${id} not in the list`);
+        pass("GET /annotations lists the new note", "");
     } catch (e) {
       fail("GET /annotations lists the new note", `${e instanceof Error ? e.message : e}`);
     }
@@ -44269,7 +44306,7 @@ async function conform(opts, fetchImpl = fetch) {
       pass("declared review", "GET /revisions answers");
   }
   if (opts.annotate) {
-    const broke = failedOn("GET /annotations") ?? failedOn("POST /annotations");
+    const broke = failedOn("GET /annotations") ?? failedOn("POST /annotations") ?? (writeRefused ? `POST /annotations ${writeRefused}` : null);
     if (broke)
       fail("declared annotate", `declared annotate; ${broke}`);
     else

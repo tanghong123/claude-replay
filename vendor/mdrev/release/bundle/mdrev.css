@@ -1182,6 +1182,7 @@
 .mdrev-host .ann-step-line {left:var(--ann-card-left,auto);visibility:hidden;pointer-events:none;width:1px;scroll-margin-top:var(--ann-step-gap,0px);position:absolute}
 .mdrev-host .app.is-phone:not(.phone-measure).is-hosted-scroll .ann-step-line {scroll-margin-top:calc(var(--mdrev-topbar-h,0px) + var(--ann-step-gap))}
 .mdrev-host .ann-card-room {left:var(--ann-card-left,auto);width:1px;height:var(--ann-seen-room,0px);visibility:hidden;pointer-events:none;position:absolute}
+.mdrev-host .ann-card-room.is-written {height:min(var(--mdv-app-h,100vh), var(--mdrev-viewport-h,100vh))}
 .mdrev-host .ann-marker.ann-shared.ann-split {border-color:color-mix(in srgb, var(--shared) 45%, transparent) color-mix(in srgb, var(--accent) 38%, transparent) color-mix(in srgb, var(--accent) 38%, transparent) color-mix(in srgb, var(--shared) 45%, transparent);background:linear-gradient(135deg, var(--shared-soft) 50%, var(--accent-soft) 50%)}
 .mdrev-host .ann-marker.ann-shared.ann-split.is-open {background:linear-gradient(135deg, var(--shared) 50%, var(--accent) 50%);color:var(--on-accent);border-color:#0000}
 .mdrev-host .ann-badge {white-space:nowrap;border-radius:8px;padding:0 5px;font-size:10px;line-height:16px}
@@ -1690,6 +1691,12 @@
 .mdrev-host .build-toast {right:calc(16px + var(--mdv-edge-r));bottom:calc(16px + var(--mdv-edge-b));z-index:40;color:var(--ink);background:var(--bg-soft);border:1px solid var(--rule-soft);border-radius:8px;align-items:center;gap:10px;padding:8px 12px;font-size:13px;display:flex;position:fixed;box-shadow:0 4px 16px #0000001f}
 .mdrev-host .build-toast button {font:inherit;color:var(--accent);background:var(--bg);border:1px solid var(--rule-soft);cursor:pointer;border-radius:6px;padding:4px 10px}
 .mdrev-host .print-notice, .mdrev-host .signed-out {max-width:min(26rem, calc(var(--mdv-app-w,100vw) - 32px));line-height:1.4}
+.mdrev-host .app~.build-toast {--mdv-edge-l:var(--mdrev-edge-left,0px);--mdv-edge-r:var(--mdrev-edge-right,0px);--mdv-edge-t:var(--mdrev-edge-top,0px);--mdv-edge-b:var(--mdrev-edge-bottom,0px)}
+.mdrev-host .app~.build-toast.print-notice, .mdrev-host .app~.build-toast.signed-out {max-width:min(26rem, calc(var(--mdv-app-w,100vw - var(--mdv-edge-l) - var(--mdv-edge-r)) - 32px))}
+.mdrev-host :is(.app.is-phone:has(.toolbar-reveal) .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.toolbar-reveal)~.build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.toolbar-reveal) .toast.ann-undo) {--mdv-reveal-foot:calc(32px + var(--mdv-edge-t) + var(--mdrev-topbar-h,0px))}
+.mdrev-host .app.is-phone .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone~.build-toast:not(.mdv-live-many) {top:calc(max(var(--mdv-bar-h,0px), var(--mdrev-topbar-h,0px), var(--mdv-edge-t), var(--mdv-reveal-foot,0px), var(--mdv-said-foot,0px)) + 10px);bottom:auto;translate:none}
+.mdrev-host :is(.app.is-phone:has(.toast.ann-undo) .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.toast.ann-undo)~.build-toast:not(.mdv-live-many)) {top:calc(max(var(--mdv-bar-h,0px), var(--mdrev-topbar-h,0px), var(--mdv-edge-t), var(--mdv-reveal-foot,0px), var(--mdv-said-foot,0px)) + 64px)}
+.mdrev-host :is(.app.is-phone:has(.ann-draft:focus-within) .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.ann-reply-box:focus-within) .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.ann-edit:focus-within) .build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.ann-draft:focus-within)~.build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.ann-reply-box:focus-within)~.build-toast:not(.mdv-live-many), .mdrev-host .app.is-phone:has(.ann-edit:focus-within)~.build-toast:not(.mdv-live-many)) {visibility:hidden}
 .mdrev-host .print-spinner {border:2px solid var(--rule);border-top-color:var(--accent);border-radius:50%;flex:none;width:12px;height:12px;animation:.8s linear infinite mdv-spin}
 @media (prefers-reduced-motion:reduce) {
 .mdrev-host .print-spinner {animation-duration:2.4s}
@@ -2772,10 +2779,11 @@
 .mdrev-host .ann-new-line>.ann-widen {margin-right:calc(-1 * min(6px, var(--card-end,0px)))}
 .mdrev-host .ann-draft>.ann-share {grid-template-columns:22px minmax(0,1fr);align-items:center;gap:0 8px;min-height:24px;margin:6px 0 0;font-size:12px;line-height:18px;display:grid}
 .mdrev-host .ann-draft>.ann-share input {width:14px;height:14px;accent-color:var(--accent);justify-self:center;margin:0}
-.mdrev-host .ann-draft>.ann-drift, .mdrev-host .ann-draft>.ann-agent-line, .mdrev-host .ann-draft>.ann-turn-on, .mdrev-host .ann-draft>.ann-save-failed {padding-left:30px}
+.mdrev-host .ann-draft>.ann-waiting, .mdrev-host .ann-draft>.ann-drift, .mdrev-host .ann-draft>.ann-agent-line, .mdrev-host .ann-draft>.ann-turn-on, .mdrev-host .ann-draft>.ann-save-failed, .mdrev-host .ann-draft>.ann-kept {padding-left:30px}
 .mdrev-host .ann-draft>.ann-agent-line {margin-top:0;font-size:12px;line-height:18px}
 .mdrev-host .ann-draft>:not(.ann-share)+.ann-agent-line {margin-top:6px}
 .mdrev-host .ann-draft>.ann-turn-on {margin:6px 0 0;font-size:12px;line-height:18px}
+.mdrev-host .ann-draft>.ann-kept {font-size:12px;line-height:18px}
 .mdrev-host .ann-draft>.ann-composer-row>.ann-keys {margin-left:30px}
 @media (prefers-color-scheme:dark) {
 .mdrev-host:not([data-theme=light]) .ann-keys {color:var(--ink-soft)}
@@ -2811,7 +2819,7 @@
 .mdrev-host .ann-float .ann-reply-box>.ann-agent-copy {color:var(--ink-faint);background:0 0;border:0;flex:none;margin:0;padding:0 2px;font-size:11.5px;line-height:21px}
 .mdrev-host .ann-float .ann-reply-box>.ann-agent-copy:hover {color:var(--ink);background:0 0;text-decoration:underline}
 .mdrev-host .toast.ann-undo {bottom:calc(70px + var(--mdv-edge-b));border:1px solid var(--rule);background:var(--bg);color:var(--ink);pointer-events:auto;align-items:center;gap:12px;display:flex}
-.mdrev-host .app.is-phone .toast.ann-undo {top:calc(var(--mdv-bar-h,0px) + 10px);height:max-content;padding-block:0;bottom:auto}
+.mdrev-host .app.is-phone .toast.ann-undo {top:calc(max(var(--mdv-bar-h,0px), var(--mdv-reveal-foot,0px), var(--mdv-said-foot,0px)) + 10px);height:max-content;padding-block:0;bottom:auto}
 .mdrev-host .app.is-phone:has(.ann-draft:focus-within) .toast.ann-undo {visibility:hidden}
 .mdrev-host .toast.ann-undo>button {color:inherit;font:inherit;text-underline-offset:2px;cursor:pointer;background:0 0;border:0;border-radius:6px;padding:2px 6px;font-weight:600;text-decoration:underline}
 .mdrev-host .ann-composer-row:has(>.agent-send)>.ann-keys {display:none}
@@ -2876,7 +2884,7 @@
 .mdrev-host .app.is-phone .ann-new {font-size:15px}
 .mdrev-host .app.is-phone .ann-draft>.ann-share {min-height:44px;margin-top:0;font-size:15px;line-height:20px}
 .mdrev-host .app.is-phone .ann-draft>.ann-share input {width:18px;height:18px}
-.mdrev-host .app.is-phone .ann-draft>.ann-agent-line, .mdrev-host .app.is-phone .ann-draft>.ann-turn-on {font-size:14px;line-height:20px}
+.mdrev-host .app.is-phone .ann-draft>.ann-agent-line, .mdrev-host .app.is-phone .ann-draft>.ann-turn-on, .mdrev-host .app.is-phone .ann-draft>.ann-kept {font-size:14px;line-height:20px}
 .mdrev-host .app.is-phone .ann-float.is-reading>.ann-composer-row, .mdrev-host .app.is-phone .ann-float.is-reading>.ann-reply-box {min-height:62px}
 .mdrev-host .app.is-phone .ann-float .ann-reply-box>.ann-agent-copy {min-height:44px;padding:0 6px;font-size:14px}
 .mdrev-host .app.is-phone .toast.ann-undo>button {min-height:44px}
@@ -2897,16 +2905,22 @@
 .mdrev-host .app.is-phone .ann-float.is-reading.is-replying>.ann-reply-box {align-items:flex-end;gap:8px;margin-top:0;display:flex}
 .mdrev-host .app.is-phone .ann-float.is-reading.is-replying>.ann-reply-box textarea {flex:200px;width:auto;min-height:44px;max-height:58px;margin-left:0}
 .mdrev-host .app.is-phone .ann-float.is-reading.is-replying>.ann-reply-box button {flex:none;margin:0}
-.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying {flex-wrap:wrap;align-items:flex-end;gap:8px;padding-block:8px;display:flex}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying {flex-wrap:wrap;align-items:flex-end;gap:8px;padding-block:8px;scroll-padding:4px 0;display:flex}
 .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-head, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying .ann-pen, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying .ann-new, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-drift, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-agent-line, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-share {display:none}
 .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-write {flex:200px;min-width:0;padding:0;display:block}
 .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-write textarea {min-height:44px;max-height:58px;margin:0}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-kept {padding-left:0;font-size:12.5px;line-height:1.45}
 .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-composer-row {flex:none;min-height:44px;margin:0;padding:0;position:static}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-save-failed, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-waiting {flex:1 0 100%;order:1;margin:0}
 }
 .mdrev-host .ann-drop-draft.is-up {display:none}
 @media (height>=521px),(width<=520px) {
 .mdrev-host .app.is-phone .ann-float>.ann-head>.ann-drop-draft.is-up {min-height:44px;color:var(--ink-soft);background:0 0;border:0;flex:none;margin:0 0 0 auto;padding:0 0 0 16px;font-size:15px;display:block}
 .mdrev-host .app.is-phone .ann-draft>.ann-composer-row:has(>.agent-send)>.ann-drop-draft {display:none}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying {scroll-padding:4px 0 68px}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-head {position:static}
+.mdrev-host :is(.app.is-phone .ann-draft.is-reading.is-replying:has(>.ann-save-failed) .ann-field, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying:has(>.ann-waiting) .ann-field) {min-height:2lh}
+.mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-save-failed, .mdrev-host .app.is-phone .ann-draft.is-reading.is-replying>.ann-waiting {background:linear-gradient(var(--bg), var(--bg)) bottom / 100% 1lh no-repeat local, linear-gradient(transparent, color-mix(in srgb, var(--del-fg) 16%, transparent)) bottom 1px left / 100% calc(1lh - 2px) no-repeat;max-height:3lh;overflow-y:auto}
 }
 .mdrev-host .app.is-phone .ann-float>.ann-head>.ann-on>.ann-id {display:none}
 .mdrev-host .app.is-phone .ann-float .ann-reply-box button, .mdrev-host .app.is-phone .ann-float .ann-unresolve, .mdrev-host .app.is-phone .ann-float .ann-composer-row button {min-height:44px;padding-inline:16px;font-size:15px}
