@@ -2208,8 +2208,9 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 ///   [`harness::until`], which has its own deadline) and `scenarios`' `__grow` (#s1345: where a row
 ///   stands at each of six frames, polled the same way) and `__s1361` (a flick's glide, read at
 ///   every frame it draws, polled the same way: a frame not drawn is a pause the case refuses), the
-///   `__s489` sampler (self-bounded, at `20000`), `renderer_activity`'s `__cr_renderer` probe (Rust sleeps, then reads — and its
-///   whole purpose is to see frames MISSING, so a clock in it would defeat it), `track_idle`'s
+///   `__s489` sampler (self-bounded, at `20000`), `renderer_activity`'s `__cr_renderer` probe (Rust
+///   sleeps, then reads — and its whole purpose is to see frames MISSING, so a clock in it would
+///   defeat it), `track_idle`'s
 ///   shim and `scenarios`' `__inFrame` shim, `echo_shim`'s own `scrollTop` hook — the
 ///   case's, not the page's — whose installing `eval` returns at once and whose result is
 ///   polled through [`harness::until`], and `webkit_wheel_up`'s driver (#s1131), which steps a
@@ -2235,7 +2236,7 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 #[test]
 fn no_wait_in_the_crate_resolves_only_from_a_frame() {
     // Every line of code naming the call, waits and non-waits alike (the doc above says which).
-    const RAF_SITES: usize = 24;
+    const RAF_SITES: usize = 25;
     // Built from pieces: spelt out, these needles would match this very function, and a guard
     // that finds itself is a guard that passes for the wrong reason.
     let raf = concat!("request", "AnimationFrame");
