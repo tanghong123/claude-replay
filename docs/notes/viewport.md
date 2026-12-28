@@ -85,7 +85,18 @@ which drive the glide by hand through `window.__s978`). A records change
 during the glide keeps the edge as well, for an append or a run rewritten in place
 (`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
 command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
-mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
+mounts nothing by itself: the window stays as it left it until the next transaction that chooses a range.
+**Near the session's top the rows are measured before a glide can reach them** (#s1361). There the
+top pad has little left to take a correction from, so a row far taller than its estimate made the rows on
+screen jump by the difference: 333px in one frame on an iPhone, the first time a reader flicked up to a top
+they had not been to since the page was loaded. So once the view is still, where a write sticks, the
+engine mounts and measures what is unmeasured within `TOP_REACH` overscans above the window, an
+overscan at a time (`topRowsFrom`, `awaitTopRows`, the `top` transaction). It does so only where a write can be
+lost (`losesWrites`: a touch screen, or a wheel in WebKit), once for each row at the width it has
+(`measuredNow`: a turn of the phone makes every height a guess again), and never for a placeholder. One glide
+longer than that can still meet a row it has not measured, and yields as before.
+`…_flicks_up_to_the_top_leap_nowhere` holds it on both pages, upright and turned: no row moves by more
+than the scroll at any frame, nor at the rests in between. The classic page
 has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), and the
 app shell has asked the engine for it too since #s984, in place of its own copy in `Viewport`:
 `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`

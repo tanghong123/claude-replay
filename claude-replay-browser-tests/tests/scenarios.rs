@@ -1706,6 +1706,224 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
     scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: flicked up to the session's top, nothing leaps (#s1361) ───────────────────────────
+
+/// A session of short turns under one tall answer: the first turn's, `paragraphs` long and a block of
+/// code, whose lines don't wrap and so keep their height at any width. The height learned at the end
+/// says far too little of it, and one prompt alone stands above it.
+fn fixture_tall_at_the_top(name: &str, turns: u32, paragraphs: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let tall = (0..paragraphs)
+        .map(|i| {
+            format!("Paragraph {i} of the first answer, long enough to wrap on a phone screen.")
+        })
+        .collect::<Vec<_>>()
+        .join("\\n\\n")
+        + "\\n\\n```\\n"
+        + &"a line of code\\n".repeat(18)
+        + "```";
+    let mut t = String::new();
+    for turn in 0..turns {
+        let ago = u64::from(turns + 10 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        let answer = if turn == 0 {
+            tall.clone()
+        } else {
+            format!("A short answer to {turn}.")
+        };
+        t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture { base, path, turns }
+}
+
+/// One flick up and its glide, as iOS runs it (#340): the finger lands, moves and lifts, then the
+/// offset is written each frame from the glide's OWN position, so a write of the engine's does not
+/// stick. At every frame each row that was in sight in the one before is compared, wherever it is
+/// now (a leap taller than the screen leaves none in sight twice): what it moved and what the scroll moved. `window.__s1361` keeps `off`, the worst of the differences in px with where
+/// and when it came, the number of frames, and the longest pause between two; its `rested()`, called
+/// once the view has come to rest, writes `still`, the furthest a row then stands from the last frame. `blind` counts
+/// the frames with no row to compare.
+const FLICK_UP: &str = r#"(function(by, ms){
+    var classic = CLASSIC, s = SCROLLER, ev = classic ? window : s;
+    var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+    var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+    var on = classic ? document.getElementById('stream') : s, target = document.elementFromPoint(x, y);
+    if (!target || !on.contains(target)) return 'the finger is not on the transcript';
+    var touch = function (cy) { return new Touch({ identifier: 9, target: target, clientX: x, clientY: cy }); };
+    var send = function (type, t) { var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [t], bubbles: true })); };
+    var rows = function (seen) { var o = {}; document.querySelectorAll('[data-unit-index]').forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height > 0 && (!seen || (r.bottom > 0 && r.top < window.innerHeight))) o[e.dataset.unitIndex] = r.top; }); return o; };
+    var frame = function () { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); };
+    var g = window.__s1361 = { done: false, frames: 0, pause: 0, off: 0, blind: 0, at: null, still: null, from: Math.round(s.scrollTop), to: null };
+    send('touchstart', touch(y)); send('touchmove', touch(y + 30)); send('touchend', touch(y + 30));
+    (async function () {
+        var from = s.scrollTop, to = Math.max(0, from - by), t0 = performance.now(), last = t0, was = rows(true), top = from;
+        for (;;) {
+            var now = performance.now(), f = Math.min(1, (now - t0) / ms);
+            g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
+            s.scrollTop = from + (to - from) * (1 - (1 - f) * (1 - f));
+            ev.dispatchEvent(new Event('scroll'));
+            await frame();
+            var is = rows(false), at = s.scrollTop, met = 0;
+            for (var k in was) if (k in is) {
+                met++;
+                var off = is[k] - was[k] + (at - top);
+                if (Math.abs(off) > Math.abs(g.off)) { g.off = Math.round(off * 10) / 10; g.at = { unit: +k, top: Math.round(at), moved: Math.round(is[k] - was[k]), ms: Math.round(now - t0) }; }
+            }
+            if (!met) g.blind++;
+            was = rows(true); top = at; g.frames++;
+            if (f >= 1) break;
+        }
+        g.to = Math.round(s.scrollTop); g.done = true;
+        // At rest the scroll may be written, but nothing drawn may move: `was` is the last frame's.
+        g.rested = function () { var is = rows(false), met = 0; g.still = 0; for (var k in was) if (k in is) { met++; if (Math.abs(is[k] - was[k]) > Math.abs(g.still)) g.still = Math.round((is[k] - was[k]) * 10) / 10; } if (!met) g.blind++; };
+    })();
+    return 'ok';
+})(BY, MS)"#;
+
+/// #s1361, the iPhone walk of 1.722.0: flicked up to the session's top, the rows jumped 333px down in
+/// one frame while the scroll moved 14. The second unit stood 333px taller than its estimate, and the
+/// one above it was all the top pad had left to give for it (`place`'s `yield`, #372). From the end,
+/// flicks with a rest between them, the last from some 2,200px below the top: at no frame of any does a row move by more than the
+/// scroll did, nor at a rest, where the engine mounts and measures the rows near the top. Then again
+/// with the phone turned, where every height known is a guess once more.
+fn scenario_flicks_up_to_the_top_leap_nowhere(tab: &headless_chrome::Tab, surface: Surface) {
+    let mut wrong = Vec::new();
+    for (leg, w, h) in [("upright", 390, 844), ("turned", 874, 402)] {
+        // Turned at the end, so the rows at the top aren't laid out at the new width by the turn itself.
+        if leg == "turned" {
+            jump_to_end(tab, surface);
+            await_tail(tab, surface, "the session's end, before the turn");
+            std::thread::sleep(Duration::from_millis(600));
+            eval(tab, "window.__viewportTrace.length = 0; 1");
+        }
+        harness::phone(tab, w, h);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end");
+        std::thread::sleep(Duration::from_millis(600));
+        let (mut said, mut worst, mut top, mut ahead, mut blind) =
+            (Vec::new(), 0.0_f64, i64::MAX, 0, 0);
+        for flick in 0..16 {
+            // The last flick starts some 2,200px from the top: an overscan of it is mounted at that
+            // rest, and the tall answer beyond it is met in the glide, with next to nothing above it.
+            let at = eval(
+                tab,
+                &format!("Math.round({}.scrollTop)", surface.scroller()),
+            )
+            .as_i64()
+            .unwrap_or(0);
+            let by = if at > 3700 {
+                1500
+            } else if at > 2300 {
+                at - 2200
+            } else {
+                at
+            };
+            let js = FLICK_UP
+                .replace(
+                    "CLASSIC",
+                    if matches!(surface, Surface::Classic) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                )
+                .replace("SCROLLER", surface.scroller())
+                .replace("(BY, MS)", &format!("({by}, {})", 300 + by * 2 / 5));
+            assert_eq!(
+                eval(tab, &js).as_str(),
+                Some("ok"),
+                "{surface:?}, {leg}: flick {flick}"
+            );
+            until(
+                tab,
+                "window.__s1361.done",
+                "the glide to end",
+                Duration::from_secs(10),
+                "JSON.stringify(window.__s1361)",
+            );
+            // The glide ends once the view is still, and what waited for it runs then.
+            std::thread::sleep(Duration::from_millis(1200));
+            settle();
+            let v: serde_json::Value = serde_json::from_str(
+                eval(
+                    tab,
+                    "window.__s1361.rested(); JSON.stringify(window.__s1361)",
+                )
+                .as_str()
+                .unwrap_or("{}"),
+            )
+            .unwrap_or_default();
+            let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
+            let trace = trace.as_str().unwrap_or("[]").to_string();
+            assert!(
+                v["pause"].as_i64().unwrap_or(i64::MAX) < 150,
+                "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
+            );
+            ahead += trace.matches("\"top\"").count();
+            worst = worst
+                .max(v["off"].as_f64().unwrap_or(f64::MAX).abs())
+                .max(v["still"].as_f64().unwrap_or(f64::MAX).abs());
+            blind += v["blind"].as_i64().unwrap_or(1);
+            top = v["to"].as_i64().unwrap_or(-1);
+            said.push(format!("flick {flick}: {v}\n   trace {trace}"));
+            if top <= 0 {
+                break;
+            }
+        }
+        let said = said.join("\n");
+        eprintln!(
+            "{surface:?}, {leg}, #s1361: worst {worst}, measured ahead {ahead} times\n{said}"
+        );
+        if top != 0 {
+            wrong.push(format!(
+                "{leg}: the flicks end {top}px from the session's top:\n{said}"
+            ));
+        }
+        if worst > 2.0 {
+            wrong.push(format!(
+                "{leg}: a row moved {worst}px that the scroll didn't:\n{said}"
+            ));
+        }
+        if blind > 0 {
+            wrong.push(format!(
+                "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
+            ));
+        }
+        if ahead == 0 {
+            wrong.push(format!(
+                "{leg}: no row near the top was measured ahead of a flick:\n{said}"
+            ));
+        }
+    }
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_flicks_up_to_the_top_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-classic", 60, 9);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_flicks_up_to_the_top_leap_nowhere() {
+    let _serial = serial();
+    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-app", 60, 9);
+    let page = open_phone(Surface::AppShell, &fx, 9871, "trace=viewport");
+    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────
 
 /// A finger on the transcript and the momentum after its lift (`window.__s1089`), as iOS runs a
