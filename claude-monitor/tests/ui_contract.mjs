@@ -3067,7 +3067,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /for \(let scope = child; scope\.top < seenFrom; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
   assert.equal(firstVisible([{ index: 0, top: 900, bottom: 1000, height: 100 }], 0, 500, 1, false), null, "a unit below the viewport is no anchor — the scroll offset places the window");
   assert.match(src, /const row = item\.querySelector\(`\[data-block-index="\$\{position\.block\}"\]`\);/, "…and the placement puts that row back");
-  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.reporting = true;\n    try \{ this\.transact\("measure", \{ spontaneous: true, measure: true \}\); \} finally \{ this\.reporting = false; \}/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
+  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.inReport\(\(\) => this\.transact\("measure", \{ spontaneous: true, measure: true \}\)\);/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
   // #s464: a scroller its host hid has no box; every item reads as its margins and the offset as 0.
   // The engine measures nothing there, reads no position and writes none, and the first transaction
   // with the box back places `P` as it stood, reading no drift in the offset the browser gave it.
@@ -4504,9 +4504,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #372: less the top pad's debt — corrections absorbed during a touch glide shorten the pad, and the
   // model's origin moves up with them so every conversion stays exact.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
-  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = Math\.max\(0, pads\.bottom \+ this\.padHeld\);[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
+  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = pads\.bottom \+ this\.padHeld;[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
   assert.match(src, /this\.padDebt \+= shift;\n\s*if \(this\.reporting\) this\.holdHeight\(shift\);\n\s*this\.updatePads\(\);/, "#s1351: …and inside a size report, there alone, the bottom pad takes what the top one gives, so the content is as high as the browser just read it");
-  assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*if \(this\.padHeld\) \{ this\.padHeld = 0; this\.updatePads\(\); \}/, "…until the next task, which gives it back first, a hand on the page or not");
+  assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*this\.giveBackHeight\(\);/, "…until the next task, which gives it back first, a hand on the page or not");
+  assert.match(src, /giveBackHeight\(\) \{\n\s*if \(!this\.padHeld\) return;\n\s*this\.padHeld = 0;\n\s*this\.updatePads\(\);/, "…written at once");
+  assert.match(src, /onScroll\(event\) \{\n(?:\s*\/\/.*\n)*\s*if \(!this\.laidOut\(\)\) return;\n(?:\s*\/\/.*\n)*\s*this\.giveBackHeight\(\);/, "#s1367: …or the next scroll event, before it reads the offset, so a glide at the end never runs into the held room");
+  assert.match(src, /inReport\(heard\) \{\n\s*this\.reporting = true;\n\s*try \{ heard\(\); \} finally \{ this\.reporting = false; \}/, "a size report is marked as one while its delivery lasts");
+  assert.match(src, /this\.contentObserver = new ResizeObserver\(\(\) => \{\n\s*if \([^\n]*\) this\.inReport\(\(\) => this\.transact\("grown", \{ spontaneous: true \}\)\);/, "#s1367: …the content's own observer's too");
+  assert.match(src, /this\.outerObserver = new ResizeObserver\(\(\) => this\.inReport\(\(\) => this\.displaced\(\)\)\);/, "…and the one around the window");
+  assert.match(src, /this\.padsWritten = \[Math\.round\(pads\.top\), Math\.round\(\(hold \? was\.bottom : bottom\) - this\.padHeld\)\];/, "#s1367: the history's pads add up to its sums…");
+  assert.match(src, /held: this\.padHeld \? Math\.round\(this\.padHeld\) : undefined,/, "…with what the bottom pad held beside them, as the top one's debt is");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");
   // #140 step 4: and an offset handed to the sums is measured from the SAME edge. It never was —
   // `scrollTop` went in raw, which is right only when the pads are the first thing in the

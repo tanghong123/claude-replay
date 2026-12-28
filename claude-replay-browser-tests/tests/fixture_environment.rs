@@ -2234,7 +2234,7 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 #[test]
 fn no_wait_in_the_crate_resolves_only_from_a_frame() {
     // Every line of code naming the call, waits and non-waits alike (the doc above says which).
-    const RAF_SITES: usize = 25;
+    const RAF_SITES: usize = 28;
     // Built from pieces: spelt out, these needles would match this very function, and a guard
     // that finds itself is a guard that passes for the wrong reason.
     let raf = concat!("request", "AnimationFrame");

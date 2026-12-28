@@ -66,11 +66,15 @@ line stay behind the trace flag. Each state carries, with **no layout read the e
 already make** (the #192 lesson, now the cost rule):
 
 - `lo`, `hi`, `count`, `following`, `dragging`, `position` (`source:key|index`), `pending`;
-- `pads` (the values `updatePads` wrote), `sums` (`prefix[count]`), `estimate` and `live` (the
+- `pads` (the two pads' heights as the sums have them), `sums` (`prefix[count]`), `estimate` and `live` (the
   applied and the live mean of the default kind — model values);
 - `debt` and `glide` (#372, present only when set): how far the top pad is shorter than the sums say
   (corrections absorbed during a touch glide, settled by one write once still), and whether the page
   said a write would not stick (a touch glide) when the transaction ran;
+- `held` (#s1351, present only when set): how far the bottom pad is taller than the sums say, from a
+  correction absorbed inside a size report until the next task or scroll event gives it back. Giving it
+  back is no transaction and writes no state: the next state lacks the field. So the top pad on the page
+  was `pads[0] - debt`, the bottom one `pads[1] + held`, and `pads` and the window add up to `sums`;
 - `top`: the engine's BELIEF of the offset — `position.at` when the position carries the offset it
   was read or written at; else what it wrote (`wrote`, or `wrote.to` while a smooth write travels);
   else `topSeen`, the last offset `onScroll` read for its own classification. Never a fresh read.
