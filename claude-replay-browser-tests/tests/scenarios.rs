@@ -1749,7 +1749,8 @@ fn tall_at_the_top(turns: u32, paragraphs: usize) -> String {
 /// now (a leap taller than the screen leaves none in sight twice): what it moved and what the scroll moved. `window.__s1361` keeps `off`, the worst of the differences in px with where
 /// and when it came, the number of frames, and the longest pause between two; its `rested()`, called
 /// once the view has come to rest, writes `still`, the furthest a row then stands from the last frame. `blind` counts
-/// the frames with no row to compare.
+/// the frames with no row to compare, and `timers` the longest the page's own timers stood still: a pause
+/// they ran on through is one in which Chrome drew no frame.
 const FLICK_UP: &str = r#"(function(by, ms){
     var classic = CLASSIC, s = SCROLLER, ev = classic ? window : s;
     var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
@@ -1760,7 +1761,9 @@ const FLICK_UP: &str = r#"(function(by, ms){
     var send = function (type, t) { var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [t], bubbles: true })); };
     var rows = function (seen) { var o = {}; document.querySelectorAll('[data-unit-index]').forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height > 0 && (!seen || (r.bottom > 0 && r.top < window.innerHeight))) o[e.dataset.unitIndex] = r.top; }); return o; };
     var frame = function () { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); };
-    var g = window.__s1361 = { done: false, frames: 0, pause: 0, off: 0, blind: 0, at: null, still: null, from: Math.round(s.scrollTop), to: null };
+    var g = window.__s1361 = { done: false, frames: 0, pause: 0, timers: 0, off: 0, blind: 0, at: null, still: null, from: Math.round(s.scrollTop), to: null };
+    var tick = performance.now();
+    (function beat() { var now = performance.now(); g.timers = Math.max(g.timers, Math.round(now - tick)); tick = now; if (!g.done) setTimeout(beat, 10); })();
     send('touchstart', touch(y)); send('touchmove', touch(y + 30)); send('touchend', touch(y + 30));
     (async function () {
         var from = s.scrollTop, to = Math.max(0, from - by), t0 = performance.now(), last = t0, was = rows(true), top = from;
@@ -1787,15 +1790,19 @@ const FLICK_UP: &str = r#"(function(by, ms){
     return 'ok';
 })(BY, MS)"#;
 
-/// What a flick ends its try with when the machine stopped the page in the middle of it.
+/// What a flick ends its try with when Chrome stopped drawing in the middle of it.
 struct PausedFlick(String);
 
-/// Runs a case of flicks, and again from a fresh page when the machine paused a flick of it (#s1402). A
+/// Runs a case of flicks, and again from a fresh page when Chrome paused a flick of it (#s1402). A
 /// pause of 150ms ends the glide, so what follows says nothing of a glide. The try is given up there and
 /// not the flick alone: the rows it leapt over have been measured by then, and a flick over them again
 /// would no longer meet them for the first time. Any other failure is the case's at once, and three
-/// paused tries are one too, since nothing was judged. On a loaded box one pause of a second had turned a
-/// whole suite red.
+/// paused tries are one too, since nothing was judged.
+///
+/// On a loaded box headless Chrome now and then draws one frame a second: `requestAnimationFrame`
+/// answered after 1,013ms, twice in a row, while the page's timers ran on, never 16ms late, and no task
+/// of the page was long. One such pause had turned a whole suite red. A pause the timers stood still in
+/// too is the page's own work or a stopped process, so it is no reason for another try.
 fn on_whole_flicks(case: impl Fn()) {
     let mut paused = Vec::new();
     for _ in 0..3 {
@@ -1811,7 +1818,7 @@ fn on_whole_flicks(case: impl Fn()) {
         }
     }
     panic!(
-        "the machine paused a flick in every try, so nothing was judged:\n{}",
+        "Chrome paused a flick in every try, so nothing was judged:\n{}",
         paused.join("\n")
     );
 }
@@ -1925,6 +1932,10 @@ fn flicks_to_the_top(
         let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
         let trace = trace.as_str().unwrap_or("[]").to_string();
         if v["pause"].as_i64().unwrap_or(i64::MAX) >= 150 {
+            assert!(
+                v["timers"].as_i64().unwrap_or(i64::MAX) < 150,
+                "{surface:?}, {leg}: flick {flick} was paused, and the page's own timers with it: {v}"
+            );
             std::panic::resume_unwind(Box::new(PausedFlick(format!(
                 "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
             ))));
