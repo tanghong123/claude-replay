@@ -38431,8 +38431,8 @@ fn app_shell_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
     );
 }
 
-/// Forty turns, each reply with a code block of 18 to 34 lines, so that a text-size step makes every
-/// reply taller.
+/// Forty turns, each reply a code block of 18 to 34 lines, one of them long, so that wrapping long lines
+/// makes every reply a little taller.
 fn code_answers_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -38440,7 +38440,10 @@ fn code_answers_fixture(name: &str) -> Fixture {
     for i in 0..40u32 {
         transcript += &harness::user(&format!("question {i}: and then?"), i * 2);
         let code = (0..18 + i % 5 * 4)
-            .map(|line| format!("row_{i}_{line} = {line}"))
+            .map(|line| match line {
+                4 => format!("row_{i}_{line} = {}", "one_more_word ".repeat(18)),
+                _ => format!("row_{i}_{line} = {line}"),
+            })
             .collect::<Vec<_>>()
             .join("\\n");
         transcript += &harness::assistant(&format!("```python\\n{code}\\n```"), i * 2 + 1);
@@ -38453,30 +38456,34 @@ fn code_answers_fixture(name: &str) -> Fixture {
     }
 }
 
-/// #s1379, its other side: a text-size step in a glide some rows below the session's top. It clears the
-/// heights, so the sums above the window fall to their floors, and the window now reaches up to the first
-/// row, whose units grew. The pad can't hold that, so the placement leaves the reader where the glide put
-/// them, one small jump. With the pad still as tall as before the step, the jump was that height too, ten
-/// rows and more. Only the app has such a step: the offline page scales, for a width alone.
+/// #s1379, its other side: long lines are set to wrap in a finger's glide some rows below the session's
+/// top. It clears the heights, so the sums above the window fall to their floors, and the window now
+/// reaches up to the first row, whose units grew. The pad can't hold that, so the placement leaves the
+/// reader where the glide put them, one small jump: as far as the rows above them grew. With the pad still
+/// as tall as before the step, the jump was that height too, 888px and more in the review's model. A click
+/// on the menu's switch, not its key: a key ends a finger's glide. Only the app has such a step: the
+/// offline page scales, for a width alone.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_text_size_step_in_a_glide_near_the_top_moves_the_rows_no_further_than_they_grew() {
+fn app_shell_wrapping_in_a_glide_near_the_top_moves_the_rows_no_further_than_they_grew() {
     let _serial = serial();
-    let fx = code_answers_fixture("scenario-s1379-size-app");
+    let fx = code_answers_fixture("scenario-s1379-wrap-app");
     let page = open(Surface::AppShell, &fx, 4155);
     let (tab, surface) = (&page.tab, Surface::AppShell);
-    let s = surface.scroller();
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     // The first row, then down to the twelfth with every row on the way measured.
-    eval(
-        tab,
-        &format!("(function(){{ {s}.scrollTop = 0; return 1; }})()"),
-    );
+    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
     settle();
-    let unit = r#"(function () { var s = document.querySelector('#sessionView .transcript'), line = s.getBoundingClientRect().top + 60; var on = [...s.querySelectorAll('.virtual-window > [data-unit-key]')].find(function (e) { return e.getBoundingClientRect().bottom > line; }); return on ? { unit: +on.dataset.unitIndex, top: Math.round(on.getBoundingClientRect().top - line) } : { unit: -1, top: 0 }; })()"#;
+    let unit = r#"(function () { var s = document.querySelector('.transcript'), line = s.getBoundingClientRect().top + 60; var on = [...s.querySelectorAll('.virtual-window > [data-unit-key]')].find(function (e) { return e.getBoundingClientRect().bottom > line; }); return on ? +on.dataset.unitIndex : -1; })()"#;
+    assert!(
+        probe(tab, unit)
+            .as_i64()
+            .is_some_and(|at| (0..=1).contains(&at)),
+        "premise: the reader is on the first row"
+    );
     for _ in 0..60 {
-        if probe(tab, unit)["unit"].as_i64().unwrap_or(-1) >= 12 {
+        if probe(tab, unit).as_i64().unwrap_or(-1) >= 12 {
             break;
         }
         scroll_by(tab, surface, 300);
@@ -38492,27 +38499,34 @@ fn app_shell_a_text_size_step_in_a_glide_near_the_top_moves_the_rows_no_further_
     for _ in 0..4 {
         eval(tab, "window.__s978.back()");
     }
-    let before = probe(tab, unit);
+    let row = probe(tab, unit).as_i64().unwrap_or(-1);
+    let top = format!(
+        "(function () {{ var e = document.querySelector('.virtual-window > [data-unit-index=\"{row}\"]'); return e ? Math.round(e.getBoundingClientRect().top) : null; }})()"
+    );
     let step = probe(
         tab,
-        "(function () { var from = performance.now(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })); return window.__viewportHistory.states.filter(function (e) { return e.t >= from && e.cause === 'remeasure'; }).map(function (e) { return { did: e.did, glide: !!e.glide, placed: e.placed }; }); })()",
+        &format!(
+            "(function () {{ var from = performance.now(), before = {top}; document.querySelector('[data-reading-toggle=\"wrap\"]').click(); \
+             return {{ before: before, after: {top}, steps: window.__viewportHistory.states.filter(function (e) {{ return e.t >= from && e.cause === 'remeasure'; }}).map(function (e) {{ return {{ did: e.did, glide: !!e.glide, placed: e.placed }}; }}) }}; }})()"
+        ),
     );
-    let after = probe(tab, unit);
     eval(tab, "window.__s978.lift()");
     settle();
     std::thread::sleep(Duration::from_millis(1200));
-    let rested = probe(tab, unit);
-    eprintln!("{before} {step} {after} {rested}");
+    let rested = probe(tab, &top);
+    eprintln!("row {row}: {step}, {rested} at rest");
     assert!(
-        before["unit"].as_i64().is_some_and(|at| at >= 10)
-            && step
+        row >= 10
+            && step["steps"]
                 == serde_json::json!([{ "did": "clear", "glide": true, "placed": "yielded" }]),
-        "premise: one step cleared the heights in the glide, and the pad could not hold the placement: {before}, {step}"
+        "premise: one step cleared the heights in the glide, and the pad could not hold the placement: row {row}, {step}"
     );
-    let at = |seen: &serde_json::Value| seen["unit"].as_i64().unwrap_or(-1);
+    let moved = |to: &serde_json::Value| {
+        to.as_f64().unwrap_or(f64::MAX) - step["before"].as_f64().unwrap_or(0.0)
+    };
     assert!(
-        (at(&after) - at(&before)).abs() <= 1 && (at(&rested) - at(&before)).abs() <= 1,
-        "the rows jumped by more than they grew (#s1379): from {before} to {after}, and {rested} at rest"
+        moved(&step["after"]).abs() < 300.0 && moved(&rested).abs() < 300.0,
+        "the row jumped by more than the rows above it grew (#s1379): row {row}, {step}, {rested} at rest"
     );
     let broken = violations(tab);
     assert!(broken.is_empty(), "an invariant was broken: {broken:?}");
