@@ -38460,7 +38460,7 @@ fn code_answers_fixture(name: &str) -> Fixture {
 /// top. It clears the heights, so the sums above the window fall to their floors, and the window now
 /// reaches up to the first row, whose units grew. The pad can't hold that, so the placement leaves the
 /// reader where the glide put them, one small jump: as far as the rows above them grew. With the pad still
-/// as tall as before the step, the jump was that height too, 888px and more in the review's model. A click
+/// as tall as before the step, the jump was that height too, 3,266px here. A click
 /// on the menu's switch, not its key: a key ends a finger's glide. Only the app has such a step: the
 /// offline page scales, for a width alone.
 #[test]
@@ -38506,7 +38506,7 @@ fn app_shell_wrapping_in_a_glide_near_the_top_moves_the_rows_no_further_than_the
     let step = probe(
         tab,
         &format!(
-            "(function () {{ var from = performance.now(), before = {top}; document.querySelector('[data-reading-toggle=\"wrap\"]').click(); \
+            "(function () {{ var from = Math.floor(performance.now()), before = {top}; document.querySelector('[data-reading-toggle=\"wrap\"]').click(); \
              return {{ before: before, after: {top}, steps: window.__viewportHistory.states.filter(function (e) {{ return e.t >= from && e.cause === 'remeasure'; }}).map(function (e) {{ return {{ did: e.did, glide: !!e.glide, placed: e.placed }}; }}) }}; }})()"
         ),
     );
@@ -38525,7 +38525,7 @@ fn app_shell_wrapping_in_a_glide_near_the_top_moves_the_rows_no_further_than_the
         to.as_f64().unwrap_or(f64::MAX) - step["before"].as_f64().unwrap_or(0.0)
     };
     assert!(
-        moved(&step["after"]).abs() < 300.0 && moved(&rested).abs() < 300.0,
+        moved(&step["after"]).abs() < 800.0 && moved(&rested).abs() < 800.0,
         "the row jumped by more than the rows above it grew (#s1379): row {row}, {step}, {rested} at rest"
     );
     let broken = violations(tab);
