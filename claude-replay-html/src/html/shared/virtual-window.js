@@ -2706,7 +2706,12 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      let drift = across && !this.movedByReader(p0) ? 0 : moved;
+      // Nor, whatever the reader did just before, is a move up that ends on the page's end (#s1387):
+      // nobody scrolls up onto the end, so the page got shorter and the browser pulled the offset
+      // there. Within the input window of a wheel or a finger the pull was taken as theirs, and a
+      // reader 40px above the end when the column widened was moved up three records.
+      const pulled = across && moved < 0 && !this.dragging && startTop >= this.furthestTop() - 1;
+      let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -3414,8 +3419,14 @@ class VirtualWindow {
     // the transaction's read is the next event's offset, so a glide's frames still count.
     const ceiling = furthest != null && before != null ? Math.max(furthest, before) : before;
     const glided = !user && !this.following && !this.pinching && this.gliding() && before != null && seen != null && top > seen + 0.5 && top >= ceiling - 0.5;
-    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
+    // Nor does a reader acquire it on a page laid out again since the engine last read where they are
+    // (#s1387): a column that widens makes the page shorter, and the browser pulls the offset onto the
+    // new end. A wheel in the frame of the widening had that pull heard as the reader's own scroll to
+    // the end, 40px or 300px above it: the page followed from then on, and the row they were reading
+    // went. The transaction that takes the new layout says where they are; their next move decides.
+    const relaid = !this.following && !!this.position && this.relaidSince(this.position);
+    const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, relaid, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();

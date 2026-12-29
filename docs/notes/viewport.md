@@ -312,6 +312,20 @@ click's input window. The late event goes out in a microtask, not 16ms on as on 
 case checks on the trace's clock that it came well inside the 120ms window: a timer a slow runner
 delayed failed it as if the fix were missing (#s1020). It stands in for the device; the walk is the
 check.
+**A pull onto the end is the browser's, whatever the reader did just before (#s1387).** A column that
+widens near the end (a pane hidden, the list folded) makes the page shorter by more than lies below
+the view, and the browser pulls the offset onto the new end. #s1004 took that as the engine's own for
+a reader at rest; within the 300ms of a wheel, or in a touch glide, `movedByReader` counted it as
+theirs. Two things went wrong, both in headless Chrome on both pages. A wheel in the same task as the
+widening had its scroll event read the shorter page: reach 0, inside the window, so following came on.
+And up to 300ms after a wheel or a finger the whole pull was added to their move: a reader 46px above
+the end was held three records further up (326px on the classic page). So a reader not following
+acquires nothing by an event that meets the page laid out again since `P` was read (`relaid` in the
+trace's `scroll`), and a transaction takes a move up across a relayout that ends on the furthest
+offset as the browser's (`pulled`), for a glide too, not under a held thumb. The cost is the one
+#s1004 has: a reader whose own scroll reached the end in the very frame of the widening does not
+follow until their next move there. `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
+plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest.
 **An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
 thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a

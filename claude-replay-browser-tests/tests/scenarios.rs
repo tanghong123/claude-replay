@@ -38515,6 +38515,149 @@ fn app_shell_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
     );
 }
 
+/// #s1387. A reader a little above the session's end, not following, and the column widens (a pane is
+/// hidden, the list folded): the page gets shorter by more than lay below them, and the browser pulls the
+/// offset onto the new end. At rest the engine takes that pull as its own (#s1004) and holds their row. Just
+/// after a move of theirs it did not. A wheel in the same frame as the widening was heard on the shorter page
+/// as their own scroll to the end, and the page followed from then on; a wheel or a finger up to 300ms before
+/// it had the whole pull added to their move, and they were taken some records up. Their row is where it is
+/// for a reader at rest, whatever they did just before, and nothing starts following.
+fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    // The column, and the first unit that ends below the page's own bar.
+    let (column, units, edge) = match surface {
+        Surface::Classic => (
+            "document.getElementById('stream')",
+            "#stream [data-unit-key]",
+            "document.getElementById('topbar').getBoundingClientRect().bottom + 8",
+        ),
+        Surface::AppShell => (
+            "document.getElementById('sessionView')",
+            ".virtual-window > [data-unit-key]",
+            "s.getBoundingClientRect().top + 60",
+        ),
+    };
+    let s = surface.scroller();
+    let mut wrong = Vec::new();
+    for up in [40i64, 200] {
+        let mut rest = serde_json::Value::Null;
+        // How they moved, and how long before the widening: none, in the same task, or some ms.
+        for (kind, wait) in [
+            ("rest", 0u64),
+            ("wheel", 0),
+            ("wheel", 60),
+            ("wheel", 200),
+            ("touch", 60),
+        ] {
+            eval(
+                tab,
+                &format!("{column}.style.width = 'calc(100% - 300px)'; 1"),
+            );
+            settle();
+            std::thread::sleep(Duration::from_millis(700));
+            jump_to_end(tab, surface);
+            settle();
+            scroll_by(tab, surface, -up);
+            settle();
+            // Past the 300ms in which a scroll is the reader's.
+            std::thread::sleep(Duration::from_millis(900));
+            if kind == "touch" {
+                install_glide_steps(tab, surface);
+            }
+            eval(
+                tab,
+                &format!(
+                    r#"(function () {{
+                var s = {s}, column = {column}, t = window.__viewportTrace, out = window.__s1387 = {{ done: false }}, seq = t[t.length - 1].seq;
+                var row = function () {{ var line = {edge}, on = [...s.querySelectorAll('{units}')].find(function (e) {{ return e.getBoundingClientRect().bottom > line; }}); return on ? {{ unit: +on.dataset.unitIndex, top: Math.round(on.getBoundingClientRect().top) }} : null; }};
+                var gap = function () {{ return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); }};
+                var widen = function () {{
+                    out.gap = gap(); out.high = s.scrollHeight; column.style.width = ''; out.lost = out.high - s.scrollHeight; out.gapAt = gap();
+                    setTimeout(function () {{
+                        out.row = row();
+                        out.said = t.filter(function (e) {{ return e.seq > seq && e.event === 'scroll'; }}).map(function (e) {{ return e.verdict; }});
+                        out.done = true;
+                    }}, 900);
+                }};
+                if ('{kind}' === 'touch') {{ window.__s978.down(); window.__s978.write(s.scrollTop - 6); window.__s978.lift(); }}
+                else if ('{kind}' === 'wheel') {{ s.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -6, bubbles: true }})); s.scrollTop -= 6; }}
+                if ({wait}) setTimeout(widen, {wait}); else widen();
+                return 1; }})()"#
+                ),
+            );
+            until(
+                tab,
+                "window.__s1387.done",
+                "the widening to be over",
+                Duration::from_secs(20),
+                "JSON.stringify(window.__s1387)",
+            );
+            let seen = probe(tab, "window.__s1387");
+            let what = format!("{kind} {wait}ms before, {up}px above the end");
+            eprintln!("{surface:?} {what}: {seen}");
+            assert!(
+                seen["lost"].as_i64() >= seen["gap"].as_i64() && seen["gapAt"].as_i64() == Some(0),
+                "{surface:?}, {what}: premise, the page lost more than lay below the view, so the browser left the offset on its end: {seen}"
+            );
+            if kind == "rest" {
+                rest = seen["row"].clone();
+            }
+            let off = (seen["row"]["top"].as_i64().unwrap_or(i64::MAX / 2)
+                - rest["top"].as_i64().unwrap_or(0))
+            .abs();
+            // The wheel's own 6px is theirs, whether it was told apart from the pull or not.
+            if !rest["unit"].is_number() || seen["row"]["unit"] != rest["unit"] || off > 9 {
+                wrong.push(format!(
+                    "{what}: the row is {}, at rest {rest}",
+                    seen["row"]
+                ));
+            }
+            let follows = seen["said"]
+                .as_array()
+                .is_some_and(|said| said.iter().any(|one| one == "follow"));
+            if follows || is_following(tab, surface) {
+                wrong.push(format!("{what}: it follows: {}", seen["said"]));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{surface:?}: a widening moved the reader or started following (#s1387):\n{}",
+        wrong.join("\n")
+    );
+    let broken = violations(tab);
+    assert!(
+        broken.is_empty(),
+        "{surface:?}: an invariant was broken: {broken:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1387-classic", 60);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
+        &page.tab,
+        Surface::Classic,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1387-app", 60);
+    let page = open_with(Surface::AppShell, &fx, 4155, "trace=viewport");
+    scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
+        &page.tab,
+        Surface::AppShell,
+    );
+}
+
 /// Forty turns, each reply a code block of 18 to 34 lines, one of them long, so that wrapping long lines
 /// makes every reply a little taller.
 fn code_answers_fixture(name: &str) -> Fixture {
