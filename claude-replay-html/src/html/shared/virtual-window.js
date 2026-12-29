@@ -605,9 +605,9 @@ class VirtualWindow {
     // observer only hears an item's own height change; observing the content as a whole hears
     // every displacement, and any size change while following that leaves the bottom is healed
     // on the spot. Converging moves scroll, not size — no feedback loop.
-    // Marked as a size report like the others (`inReport`, #s1367), though it writes no pad today: for
-    // a follower it writes the offset or leaves the tail for later, and one held by what is on screen
-    // (`transact`, `holdTail`) is read after the growth, with nothing left to correct.
+    // Marked as a size report like the others (`inReport`, #s1367), though no pad write came of it in
+    // either state a glide was played in: with the reader on the end the tail is left for later, and
+    // with one who has just moved off it the transaction lets go of the end and places nothing.
     this.contentObserver = new ResizeObserver(() => {
       if (this.following && this.count && this.gapToBottom() > 1) this.inReport(() => this.transact("grown", { spontaneous: true }));
     });

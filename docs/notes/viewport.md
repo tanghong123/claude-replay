@@ -155,8 +155,10 @@ change. The next task gives it back (`applyAfterReport`), or the next scroll eve
 first (`giveBackHeight`, #s1367). The reader sees neither, since the bottom pad is below everything
 drawn. The amount is a whole number of quarter pixels: the browser cuts each pad to its smallest unit
 (1/64px, or 1/60 in Firefox) by itself, and a correction of any other fraction, as after a width
-change, left the two together a unit off, and the notice came all the same (#s1367). It costs two writes a growth in a glide, and nothing in ordinary reading,
-where a correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
+change, left the two together a unit off, and the notice came all the same (#s1367), on the offline page: the
+app scales its heights in the observer of a box further out, so the browser reads the content again in
+the same frame. It costs two writes a growth in a glide, and nothing in ordinary reading, where a
+correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
 bottom pad, and near the session's end that may be too short, so the error still comes there.
 `…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
 the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
