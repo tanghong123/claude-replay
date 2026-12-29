@@ -491,6 +491,15 @@ impl TranscriptAdapter for QoderAdapter {
             agents::qoderwork::discover::FAMILY_USAGE_KEYS,
             agents::qoderwork::discover::FAMILY_SYSTEM_SUBTYPES,
         );
+        // An `@` names no file here: the client looks for one in the whole prompt it was sent, what a
+        // page or a pasted text holds included, and writes a one-shot run (`-p`) as it does a
+        // person's prompt. The empty list a compaction's files come after stays.
+        let named = |m: &Message| matches!(m, Message::Mentions(names) if !names.is_empty());
+        if out[from..].iter().any(named) {
+            let mut made = out.split_off(from);
+            made.retain(|m| !named(m));
+            out.append(&mut made);
+        }
         // The files the desktop app wrote into the prompt's text, and the pictures it keeps as a web
         // address. The record is read again for them, so only where the line can hold one.
         if agents::qoder::prompt::may_draw(line) {
@@ -501,10 +510,10 @@ impl TranscriptAdapter for QoderAdapter {
             }
         }
     }
-    /// A file the person gave with their own prompt: one the desktop app listed in it, or one an
-    /// `@` in it names (`given`, which the decoder and the fold set for nothing else). Never one a
-    /// compaction put back into the context, one a tool read, or a path in somebody's words. Claude
-    /// Code's rule takes any image with a path; here that has to be `given` too.
+    /// A file the person gave with their own prompt: one the desktop app listed in it (`given`, which
+    /// the decoder and the fold set for nothing else). Never one an `@` alone names, one an agent
+    /// sent, one a compaction put back into the context, one a tool read, or a path in somebody's
+    /// words. Claude Code's rule takes any image with a path; here that has to be `given` too.
     fn hands_over(&self, a: &claude_replay_engine::model::Attachment) -> bool {
         use claude_replay_engine::model::AttachmentKind;
         a.given

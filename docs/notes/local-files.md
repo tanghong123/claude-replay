@@ -228,20 +228,53 @@ picture is in the list as the copy the app saved under `~/.qoder/tmp`, beside an
 holding only a signed web address. That address is a key to the picture: it is never read, drawn or
 fetched, and a picture opens from the saved copy or, once that is gone, not at all. One the list
 names no copy of is a card named `remote-image` that opens nothing, as Codex's is.
-Only a file the list names or an `@` names is `given`, and only where the app puts its list: the last
-paragraph of the prompt, before the long texts the person pasted or selected (each under a tag the
-app writes after the list), under a blank line, in a record that says a person sent it from the app
-(`origin.kind` `human`, `businessIdentity.product` `app`) and passes every rule a Claude prompt's
-`@` names pass. What a person picks from a page, a window or a document comes before the list, closed
-by a tag, so a list written there counts for nothing. Neither does a list in the middle of the words,
-a path that isn't a plain absolute one, a folder, a path in anybody's words, a file a tool read or
-one a compaction put back. One case can't be told apart: a person who pastes, as plain words, text
-ending in such a list, which the app itself reads as attached (Codex Desktop's envelope has the
-same). A file the prompt lists and a record holds is one card, the one that keeps its text, which the pane
-shows once the file itself is gone.
-The Qoder CLI's own prompts were not measured: a file named after an `@` there is given if its
-records have these shapes, and stays under the allowlist if not. The QoderWork family hands nothing
-over. The cases are `claude-replay-agents/tests/qoder_given_files.rs` and
+Only a file the list names is `given`, and only where the app puts its list: the last paragraph of
+the prompt, before the long texts the person pasted or selected (each under a tag the app writes
+after the list), under a blank line, in a record that says a person sent it from the app
+(`origin.kind` `human`, `businessIdentity.product` `app`) and passes every rule a Claude prompt has
+to for its `@` names to count. What a person picks from a page, a window or a document comes before
+the list, closed by a tag, so a list written there counts for nothing. Neither does a list in the
+middle of the words, a path that isn't a plain absolute one, a folder, a path in anybody's words, a
+file a tool read or one a compaction put back. A file the prompt lists and a record holds is one
+card, the one that keeps its text, which the pane shows once the file itself is gone. A record that
+says it holds only part of the file (`truncated`) gives its path alone, as a compaction's does.
+
+An `@` names nothing in a Qoder session (`QoderAdapter::decode_line` drops the names). The client
+looks for one in the whole prompt it is sent, so a page the person picked from or a text they pasted
+could name a file, and it writes `entrypoint` `cli` and `origin.kind` `human` for a one-shot run
+(`qodercli -p`) too, so nothing tells an agent's run from a person's. Nothing is lost in the app,
+whose list has every file named in its prompt box. One named at the command line stays under the
+allowlist.
+
+An agent can start a session or send a message to one with files of its choice, and the app writes
+them as it writes a person's, `origin.kind` `human` included. What tells such a prompt apart is what
+the app writes around the list (`SENT_BY_A_PROGRAM`), and one that holds any of it gives nothing.
+This is from the code of app 0.6.9, not measured in a session: `create_chat_session` and
+`send_message_to_chat_session` always put `<qoder_delegated_input_sources>` first, `create_team_task`
+only with `callbackMode` `supervise`, which is not its default. A team's prompt always holds
+`<member_request>`, whoever asked, and so does a shared discussion's; a file a person gives there
+stays under the allowlist too. Two prompts of the app end in a text the person did not write, which
+could end like the list: an agent's work on a project's issue, whose request another member may have
+written, and a hand-off, whose document an agent wrote. Each opens with a sentence of the app's.
+
+A picture whose bytes the record holds gets the path the list has for it only where the two counts
+agree and the prompt holds no pick from a page, a view, a document or a window. A pick's screenshot
+has no path and a picture over 10 MB no image block, so one of each would make a pair; with a pick,
+each gets a card of its own.
+
+What can't be told apart, all of it text that ends in such a list and reads as the person's:
+- words the person pasted as plain text, which the app itself reads as attached (Codex Desktop's
+  envelope has the same);
+- the text of a scheduled task. It is sent as it was written, with the task's files listed under it,
+  and nothing in the prompt or, in the code read, in its record says a schedule sent it. A task an
+  agent makes never has files, so a file in the list is one a person gave the task, unless the
+  agent wrote the task's own text to end like the list;
+- the text of a goal, and a message a plugin or an MCP app sends, which the app marks no more than a
+  task's;
+- a folder whose name holds a line break: what follows the break may read as another file.
+
+A prompt picked up from the queue in the middle of a turn keeps its list as words, and gives nothing.
+The QoderWork family hands nothing over. The cases are `claude-replay-agents/tests/qoder_given_files.rs` and
 `agents::qoder::prompt::tests`.
 
 **What leaves the machine can have its secrets masked** (#365, opt-in, `html_export/mask.rs`):

@@ -10959,14 +10959,16 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
             // The size the transcript recorded (#261). `numLines` is what was put into the
             // context — a Read of a slice records fewer than the file has — so it is the honest
             // one to show, and `totalLines` only stands in when the slice is not stated. A text
-            // written by itself is counted, unless it was cut for its size (`parse_marker`).
+            // written by itself is counted, unless it was cut for its size (`parse_marker`) or is
+            // only the start of the file.
+            let whole = !holds_only_part(a);
             let lines = match read {
                 Some(f) => f
                     .get("numLines")
                     .or_else(|| f.get("totalLines"))
                     .and_then(|n| n.as_u64())
                     .and_then(|n| u32::try_from(n).ok()),
-                None if parse_marker(text).is_some() => None,
+                None if !whole || parse_marker(text).is_some() => None,
                 None => u32::try_from(text.lines().count()).ok(),
             };
             Some(Attachment {
@@ -10975,10 +10977,14 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
                 kind: AttachmentKind::File,
                 name,
                 path: path.map(str::to_string),
-                content: AttachmentContent::Deferred {
-                    at: 0,
-                    index: 0,
-                    span: None,
+                content: if whole {
+                    AttachmentContent::Deferred {
+                        at: 0,
+                        index: 0,
+                        span: None,
+                    }
+                } else {
+                    AttachmentContent::None
                 },
             })
         }
@@ -11035,6 +11041,14 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
         }
         _ => None,
     }
+}
+
+/// Whether a `file` attachment whose text is `content` itself, as the Qoder client writes one, says it
+/// holds only part of the file (`truncated`). It states no line count to say so with, as a Read's
+/// result does, so its card gives the path alone: the chip never offers part of a file as the file.
+fn holds_only_part(a: &Value) -> bool {
+    a.get("truncated").and_then(Value::as_bool) == Some(true)
+        && a.get("content").is_some_and(Value::is_string)
 }
 
 /// The `attachment.type` the Qoder CLI writes when it puts files back into the model's context
@@ -11133,6 +11147,9 @@ fn load_attachment_from_event(a: &Value) -> Option<LoadedAttachment> {
     let s = |k: &str| a.get(k).and_then(|x| x.as_str());
     match a.get("type").and_then(|t| t.as_str())? {
         "file" => {
+            if holds_only_part(a) {
+                return None;
+            }
             let content = a.get("content")?;
             let text = content
                 .get("file")

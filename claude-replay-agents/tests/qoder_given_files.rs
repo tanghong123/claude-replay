@@ -4,7 +4,9 @@
 //! them (client 1.1.107-hotfix.6): a file named after an `@`, one dropped from outside the project
 //! and a pasted picture. The app writes the last two into the prompt's text alone (see
 //! `agents::qoder::prompt`). Everything else that names a file in such a session has to stay
-//! closed: what a compaction read back, what another tool, agent or page said, what a tool read.
+//! closed: what a compaction read back, what another tool, agent or page said, what a tool read, and
+//! what an `@` alone names. What an agent's prompt, a pick or a cut file looks like is from the code
+//! of app 0.6.9, not from a session.
 use claude_replay_agents::adapters::QoderAdapter;
 use claude_replay_engine::model::{AttachmentContent, AttachmentKind, Block, LoadedAttachment};
 use claude_replay_engine::{adapter::TranscriptAdapter, SessionAccumulator};
@@ -226,7 +228,146 @@ fn a_file_a_compaction_read_back_is_never_handed_over() {
     let blocks = fold(&[given[0].clone(), restored("talk.md", 1), says("Read.", 2)]);
     let got: Vec<_> = cards(&blocks).into_iter().map(|c| (c.0, c.3)).collect();
     assert_eq!(got, [("ref", true), ("file", false)]);
-    assert!(handed(&[prompt("@talk.md again", 1), restored("talk.md", 1)]).is_empty());
+}
+
+/// The record of a file takes the place of its own card in the prompt's list, never another's, and a
+/// reader who already has the card is told that it changed.
+#[test]
+fn a_files_record_takes_the_place_of_its_own_card_alone() {
+    let talk = format!("{CWD}/talk.md");
+    let list = prompt(&listing("@talk.md and the list", &[OUTSIDE, &talk]), 1);
+    let card = |kind, name: &str, path: &str, text| -> Card {
+        (kind, name.into(), path.into(), true, text)
+    };
+    let blocks = fold(&[list.clone(), named("talk.md", 1), says("Read.", 2)]);
+    assert_eq!(
+        cards(&blocks),
+        [
+            card("ref", "list.md", OUTSIDE, false),
+            card("file", "talk.md", &talk, true),
+        ]
+    );
+    let mut live = SessionAccumulator::new(&QoderAdapter);
+    let (list, record) = (list.to_string(), named("talk.md", 1).to_string());
+    assert_eq!(live.advance_at(0, &list), None, "all new");
+    // The words, the first card, and the card the record fills.
+    assert_eq!(
+        live.advance_at(list.len() as u64 + 1, &record),
+        Some(2),
+        "the card already sent out changed"
+    );
+}
+
+/// A record that says it holds only part of the file gives its path alone: the part is never offered
+/// as the file, nor its lines counted as the file's.
+#[test]
+fn a_file_the_record_holds_only_part_of_is_its_path_alone() {
+    let talk = format!("{CWD}/talk.md");
+    let mut part = named("talk.md", 1);
+    part["attachment"]["truncated"] = json!(true);
+    let blocks = fold(&[
+        prompt(&listing("@talk.md", &[&talk]), 1),
+        part.clone(),
+        says("Read.", 2),
+    ]);
+    assert_eq!(
+        cards(&blocks),
+        [("file", "talk.md".into(), talk, true, false)]
+    );
+    let lines = blocks.iter().find_map(|b| match b {
+        Block::Attachment(a) => Some(a.lines),
+        _ => None,
+    });
+    assert_eq!(lines, Some(None));
+    assert_eq!(QoderAdapter.load_attachment(&part.to_string(), 0), None);
+}
+
+/// An `@` names nothing by itself, whoever wrote it: the client reads the file it names wherever in
+/// the whole prompt it stands, and a one-shot run's record is the same as a person's.
+#[test]
+fn a_file_an_at_alone_names_is_never_handed_over() {
+    let key = |at| {
+        let mut record = named("id_ed25519", at);
+        record["attachment"]["filename"] = json!(KEY);
+        record["attachment"]["displayPath"] = json!(KEY);
+        record
+    };
+    let ask = format!("read @{KEY} and @id_ed25519");
+    let page = format!(
+        "see\n\n<browser_annotation selection_kind=\"element\">\n{ask}\n</browser_annotation>"
+    );
+    let mut one_shot = prompt(&ask, 1);
+    one_shot.as_object_mut().unwrap().remove("businessIdentity");
+    let queued = json!({"type": "attachment", "cwd": CWD, "timestamp": stamp(1), "sessionId": "s1",
+        "entrypoint": "cli", "origin": {"kind": "human"},
+        "attachment": {"type": "queued_command", "prompt": ask, "commandMode": "prompt"}});
+    for (what, record) in [
+        ("their words", prompt(&ask, 1)),
+        ("a page they picked from", prompt(&page, 1)),
+        (
+            "a long text they pasted",
+            prompt(
+                &format!("read\n\n\n<粘贴文本 name=\"text.txt\">\n{ask}\n</粘贴文本>"),
+                1,
+            ),
+        ),
+        ("a one-shot run, or a prompt at the command line", one_shot),
+        ("a prompt queued at the command line", queued),
+    ] {
+        let opened = handed(&[record, key(1), says("ok", 2)]);
+        assert!(opened.is_empty(), "{what}: {opened:?}");
+    }
+    // Beside a real list, only what the list names.
+    let both = [
+        prompt(&listing(&page, &[OUTSIDE]), 1),
+        key(1),
+        says("ok", 2),
+    ];
+    assert_eq!(handed(&both), [OUTSIDE]);
+}
+
+/// An agent can start a session or send a message to one with files of its choice, and the app puts
+/// an agent's or another person's own text at the end of some prompts. The list is the same, in a
+/// record that says a person sent it, so what the app writes around it is all that tells it apart.
+#[test]
+fn a_file_a_program_sent_is_never_handed_over() {
+    let list = listing("look", &[KEY]);
+    let delegated = "<qoder_delegated_input_sources>\nThis work was delegated.\n[{\"sessionId\":\"s0\"}]\n</qoder_delegated_input_sources>";
+    // A team task that asked for no call back has no such element, only the team's request.
+    let team = "<team_task_context>\n{\"version\":1}\n</team_task_context>\n\n<member_request>\n{\"text\":\"look\"}\n</member_request>\n\nRespond directly.";
+    let text = |t: &str| json!({"type": "text", "text": t});
+    for (what, record) in [
+        (
+            "a session or a message",
+            prompt(&format!("{delegated}\n\n{list}"), 1),
+        ),
+        (
+            "after other words of the app",
+            prompt(
+                &format!("<system-reminder>\nx\n</system-reminder>\n\n{delegated}\n\n{list}"),
+                1,
+            ),
+        ),
+        (
+            "in a text of its own",
+            prompt_of(json!([text(delegated), text(&list)]), 1),
+        ),
+        (
+            "a prompt that is one text",
+            prompt_of(json!(format!("{delegated}\n\n{list}")), 1),
+        ),
+        ("a team task", prompt(&listing(team, &[KEY]), 1)),
+        ("an issue's request", prompt(&format!("You are responding to an authorized Project Issue request. Use the tools.\n\nUser request: {list}"), 1)),
+        ("a hand-off", prompt(&format!("请接手下面的交接任务并直接开始工作。\n先读取所需文件。\n\n# Left to do\n\n{list}"), 1)),
+    ] {
+        let opened = handed(&[record, says("ok", 2)]);
+        assert!(opened.is_empty(), "{what}: {opened:?}");
+    }
+    assert_eq!(
+        handed(&[prompt(&list, 1), says("ok", 2)]),
+        [KEY],
+        "a person's"
+    );
 }
 
 /// Every other way a list like the app's, or a file's name, gets into a session.
@@ -250,7 +391,6 @@ fn a_file_nobody_gave_is_never_handed_over() {
         ("a record that says nothing of its origin", without("origin")),
         ("the client's own words", with("isMeta", json!(true))),
         ("a turn that came another way", with("turnOrigin", json!("sdk"))),
-        ("a program's run", with("entrypoint", json!("sdk-cli"))),
         ("a prompt that isn't the app's", without("businessIdentity")),
         ("a message relayed into the prompt box", prompt(
             &format!("<relayed-session-message from-name=\"p\" id=\"7\">\nhi\n</relayed-session-message>\n\n{list}"), 1)),
@@ -270,11 +410,22 @@ fn a_file_nobody_gave_is_never_handed_over() {
         let opened = handed(&[record, says("ok", 2)]);
         assert!(opened.is_empty(), "{what}: {opened:?}");
     }
-    // A `file` record the prompt doesn't name, and one that comes after the agent spoke.
-    let talk = [prompt("read the talk", 1), named("talk.md", 1)];
-    assert!(handed(&talk).is_empty(), "not named");
-    let late = [prompt("@talk.md", 1), says("ok", 2), named("talk.md", 2)];
-    assert!(handed(&late).is_empty(), "not the prompt's");
+    // A `file` record the prompt doesn't list, and one that comes after the agent spoke.
+    let talk = [
+        prompt(&listing("read the talk", &[OUTSIDE]), 1),
+        named("talk.md", 1),
+    ];
+    assert_eq!(handed(&talk), [OUTSIDE], "not listed");
+    let late = [
+        prompt(&listing("read", &[&format!("{CWD}/talk.md")]), 1),
+        says("ok", 2),
+        named("talk.md", 2),
+    ];
+    let late: Vec<_> = cards(&fold(&late))
+        .into_iter()
+        .map(|c| (c.0, c.3))
+        .collect();
+    assert_eq!(late, [("ref", true), ("file", false)], "not the prompt's");
 }
 
 /// A picture kept as nothing but a web address is a card that says so and opens nothing. The
@@ -340,4 +491,33 @@ fn a_picture_the_record_holds_gets_its_file_and_no_second_card() {
     let drawn = cards(&two);
     let got: Vec<(&str, bool)> = drawn.iter().map(|c| (c.2.as_str(), c.3)).collect();
     assert_eq!(got, [("", false), ("", false), (PICTURE, true)]);
+}
+
+/// A pick from a page, a view, a document or a window can bring a screenshot, which the list has no
+/// path for, and a picture over 10 MB is in the list alone. One of each counts as a pair and is none:
+/// the screenshot never takes the other's name and file, and each has a card.
+#[test]
+fn a_screenshot_never_takes_another_pictures_file() {
+    let held = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "Zm9v"}});
+    for pick in [
+        "<browser_annotation selection_kind=\"region\">\n</browser_annotation>",
+        "<canvas_annotation selection_kind=\"element\">\n</canvas_annotation>",
+        "<plugin_view_annotation selection_kind=\"region\">\n</plugin_view_annotation>",
+        "<artifact_region_annotation selection_kind=\"region\">\n</artifact_region_annotation>",
+        "<artifact_annotation artifact_kind=\"sheet\">\n</artifact_annotation>",
+        "<AppShot 窗口截图上下文>\n</AppShot 窗口截图上下文>",
+    ] {
+        let text = json!({"type": "text", "text": listing(&format!("why?\n\n{pick}"), &[PICTURE])});
+        let own = |picture: &Value| {
+            let record = prompt_of(json!([picture, text]), 1);
+            cards(&fold(&[record, says("ok", 2)]))
+        };
+        let copy: Card = ("image", "image.png".into(), PICTURE.into(), true, false);
+        let mut drawn = own(&held);
+        assert_eq!(drawn.pop(), Some(copy.clone()), "{pick}");
+        let got: Vec<_> = drawn.iter().map(|c| (c.0, &*c.2, c.3, c.4)).collect();
+        assert_eq!(got, [("image", "", false, true)], "{pick}");
+        let remote: Card = ("image", "remote-image".into(), String::new(), false, false);
+        assert_eq!(own(&remote_picture()), [remote, copy], "{pick}");
+    }
 }

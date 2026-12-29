@@ -22,9 +22,18 @@
 //! closed by a tag of its own and with every `<` in it escaped, so none can open or close a tag;
 //! the list; then each long text they pasted or selected, as it is, under a tag of its own. So the
 //! list is the last paragraph before the first such text. A list anywhere else is somebody's
-//! words, a page's or a pasted text's, and names nothing. One case can't be told apart: a person who
-//! pastes, as plain words, text that ends in such a list. The app itself reads those files as
-//! attached.
+//! words, a page's or a pasted text's, and names nothing.
+//!
+//! An `@` in the text names nothing either. The client looks for one in the whole joined prompt, a
+//! picked page and a pasted text included, and what a person names after an `@` in the prompt box is
+//! in the list anyway.
+//!
+//! An agent can start or continue a session with files of its choice, or with a text of its own that
+//! ends in such a list, and the record is the same as a person's. Such a prompt holds words the app
+//! writes ([`SENT_BY_A_PROGRAM`]), and its list names nothing. What still can't be told apart, all of
+//! it text that ends in such a list and reads as the person's: words they pasted as plain text, and
+//! the text of a scheduled task, of a goal, or of a message a plugin or an MCP app sends. The app
+//! itself reads those files as attached.
 use claude_replay_engine::seam::{Attachment, AttachmentContent, AttachmentKind, Message};
 use serde_json::Value;
 
@@ -33,6 +42,31 @@ const FILE: &str = "- 文件：";
 const FOLDER: &str = "- 文件夹：";
 /// What opens the text of a paste or a selection the app wrote after the list.
 const QUOTED: [&str; 2] = ["<粘贴文本 name=\"", "<选中文本 name=\""];
+/// What the app writes into a prompt that no person typed into its prompt box, read in the code of
+/// app 0.6.9. In order:
+/// - the conversations an agent's work came from: `create_chat_session` and
+///   `send_message_to_chat_session` always have it, `create_team_task` only when it asks to be
+///   called back;
+/// - the request of every team or discussion prompt, that tool's among them;
+/// - how an agent's work on a project's issue opens. Its last words are the request, which another
+///   member of the project may have written;
+/// - how a hand-off opens. Its last words are the document the agent wrote.
+const SENT_BY_A_PROGRAM: [&str; 4] = [
+    "<qoder_delegated_input_sources>",
+    "<member_request>",
+    "You are responding to an authorized Project Issue request.",
+    "请接手下面的交接任务并直接开始工作。",
+];
+/// How the elements open that hold what a person picked from a page, an artifact, a plugin's view, a
+/// document or a window. A pick can bring a screenshot, an image block the list has no path for.
+const PICKED: [&str; 6] = [
+    "<browser_annotation ",
+    "<canvas_annotation ",
+    "<plugin_view_annotation ",
+    "<artifact_region_annotation ",
+    "<artifact_annotation ",
+    "<AppShot ",
+];
 /// Before the name a file had, where the list names the app's copy of it.
 const NAMED_BEFORE: &str = "（原名：";
 /// The extensions `/file` serves as an image (`raster_type`).
@@ -110,7 +144,8 @@ fn is_picture_or_blank(block: &Value) -> bool {
 
 /// Takes the files the app listed in the prompt that record `v` is out of its words, and puts each
 /// after the prompt as an attachment the person gave. `made` is what the record decoded to; a
-/// record that isn't such a prompt leaves it as it is. Returns how many cards it made for pictures.
+/// record that isn't such a prompt leaves it as it is. Returns how many of the record's pictures those
+/// cards stand for.
 fn take_files(v: &Value, made: &mut Vec<Message>) -> usize {
     if !written_in_the_app(v) {
         return 0;
@@ -124,20 +159,15 @@ fn take_files(v: &Value, made: &mut Vec<Message>) -> usize {
         return 0;
     };
     made[at] = Message::UserText { text: words };
-    // The files' own paths are names the person gave, so the `file` record of one counts as theirs.
-    let mut names: Vec<String> = Vec::new();
-    made.retain_mut(|m| match m {
-        Message::Mentions(said) => {
-            names.append(said);
-            false
-        }
-        _ => true,
-    });
-    names.extend(listed.iter().map(|f| f.path.clone()));
+    // The `file` record of a listed file is the person's too.
+    let names = listed.iter().map(|f| f.path.clone()).collect();
     let (pictures, files): (Vec<Listed>, Vec<Listed>) =
         listed.into_iter().partition(|f| is_raster(&f.path));
     // A picture whose bytes are in the record is drawn from them already: it gets its file. Only
-    // where the counts agree, since a path on the wrong picture would open the wrong file.
+    // where the counts agree and no pick is in the prompt, since a path on the wrong picture would
+    // open the wrong file: a screenshot has no path, and a picture over 10 MB no image block, so one
+    // of each would count as a pair. Then each gets a card of its own.
+    let sure = !holds(v, &PICKED);
     let mut drawn: Vec<&mut Attachment> = made
         .iter_mut()
         .filter_map(|m| match m {
@@ -147,12 +177,14 @@ fn take_files(v: &Value, made: &mut Vec<Message>) -> usize {
         .collect();
     let mut cards: Vec<Message> = Vec::new();
     let mut from_copies = 0;
-    if drawn.len() == pictures.len() {
+    if sure && drawn.len() == pictures.len() {
         for (a, f) in drawn.iter_mut().zip(pictures) {
             (a.name, a.path, a.given) = (f.name, Some(f.path), true);
         }
     } else {
-        from_copies = pictures.len();
+        if sure {
+            from_copies = pictures.len();
+        }
         cards.extend(pictures.into_iter().map(|f| card(AttachmentKind::Image, f)));
     }
     cards.extend(files.into_iter().map(|f| card(AttachmentKind::Ref, f)));
@@ -172,14 +204,29 @@ fn card(kind: AttachmentKind, file: Listed) -> Message {
     })
 }
 
-/// A prompt the person sent from the desktop app: the record says so in words of its own, and
-/// passes every rule a Claude Code prompt has to for its `@` names to count.
+/// A prompt the person sent from the desktop app: the record says so in words of its own, passes
+/// every rule a Claude Code prompt has to for its `@` names to count, and holds nothing the app
+/// writes into one a program sent.
 fn written_in_the_app(v: &Value) -> bool {
     let says = |at: &str, want: &str| v.pointer(at).and_then(Value::as_str) == Some(want);
     says("/type", "user")
         && says("/origin/kind", "human")
         && says("/businessIdentity/product", "app")
         && crate::agents::claude::model::typed_by_the_person(v)
+        && !holds(v, &SENT_BY_A_PROGRAM)
+}
+
+/// Whether any text of the prompt that record `v` is holds one of `openings`.
+fn holds(v: &Value, openings: &[&str]) -> bool {
+    let any = |text: &str| openings.iter().any(|o| text.contains(o));
+    match v.pointer("/message/content") {
+        Some(Value::String(text)) => any(text),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .any(any),
+        _ => false,
+    }
 }
 
 /// The prompt's text without the files its list names, and those files. `None` where the text
