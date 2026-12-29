@@ -33,7 +33,7 @@ import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQue
 import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
-import { blockMoves, joinMoves, moveKept } from "../../claude-replay-html/src/html/shared/block-moves.js";
+import { blockMoves, joinMoves, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
 import { createRecordState, moveChoices } from "../../claude-monitor/src/codex-ui/view-state.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
 import { applyViewChoices, parseViewMemory, serializeViewMemory, viewChoices, viewMemoryKey } from "../../claude-monitor/src/codex-ui/view-memory.js";
@@ -2388,7 +2388,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const says = (id, text) => ({ id, kind: "assistant", body: [{ p: "md", h: `<p>${text}</p>` }] });
   const waits = (id, text) => ({ id, kind: "queue", body: [{ p: "md", h: `<p>${text}</p>` }] });
   const prompt = (id, label) => ({ id, kind: "user", label, body: [{ p: "md", h: label }] });
-  const where = (before, after) => Object.fromEntries(blockMoves(before, after) || []);
+  const where = (before, after) => Object.fromEntries(blockMoves(before, after)?.to || []);
 
   const open = [says("b1", "before"), group("b2", call("b3", "a"), call("b4", "b"))];
   assert.equal(blockMoves(open, [...open, says("b5", "more")]), null, "a tail that only grew moves nothing");
@@ -2414,21 +2414,49 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const plain = { b1: 0, b4: 1 };
   moveKept(plain, new Map([["b4", "b1"]]), (one, other) => Math.max(one, other));
   assert.deepEqual(plain, { b1: 1 }, "where two meet the page says what stays");
-  assert.deepEqual([...joinMoves(new Map([["b2", "b1"], ["b3", null]]), new Map([["b1", "b0"], ["b7", "b6"]]))], [["b2", "b0"], ["b3", null], ["b1", "b0"], ["b7", "b6"]], "two rewrites that waited are one: a block the first left where it was goes with the second");
+  const older = { to: new Map([["b2", "b1"], ["b3", null]]), formed: [["b5", "b1"], ["b5", "b8"]] }, newer = { to: new Map([["b1", "b0"], ["b7", "b6"], ["b8", null]]), formed: [["b9", "b6"]] };
+  const both = joinMoves(older, newer);
+  assert.deepEqual([...both.to], [["b2", "b0"], ["b3", null], ["b1", "b0"], ["b7", "b6"], ["b8", null]], "two rewrites that waited are one: a block the first left where it was goes with the second");
+  assert.deepEqual(both.formed, [["b5", "b0"], ["b9", "b6"]], "and so do the groups that formed");
+  assert.equal(joinMoves(null, null), null); assert.equal(joinMoves(older, null), older); assert.equal(joinMoves(null, newer), newer);
+
+  // A group that forms round a card the reader opened starts open. One that was there, or that formed
+  // round cards they left alone, keeps its own default.
+  const cards = blockMoves([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]);
+  assert.deepEqual(cards.formed, [["b1", "b2"], ["b1", "b3"]]);
+  assert.deepEqual(blockMoves([waits("b1", "next"), group("b2", call("b3", "a"))], [group("b1", call("b2", "a")), prompt("t2", "next")]).formed, [], "a group that only moved isn't new");
+  const opened = new Map([["b2", false]]), left = { b1: 0 };
+  moveKept(opened, cards.to); openFormed(opened, cards, false);
+  assert.deepEqual([...opened], [["b3", false], ["b1", false]], "the second card was open: it still is, and so is the group round it");
+  moveKept(left, cards.to); openFormed(left, cards, 1);
+  assert.deepEqual(left, { b2: 0 }, "a card the reader shut opens nothing");
 
   // Every map and set of the app's record state is moved, or is one of these: made again from the
   // records at each apply, or the engine's own (it drops the heights whose key went).
   const state = createRecordState(), remade = new Set(["heights", "taskTargets", "agentTargets"]);
-  state.filterSnapshot = { folds: new Map(), processFolds: new Map(), processExpanded: new Set() };
-  state.filterSeen = { ids: new Set() };
-  const stores = [...Object.entries(state), ...Object.entries(state.filterSnapshot).map(([k, v]) => [`filterSnapshot.${k}`, v]), ["filterSeen.ids", state.filterSeen.ids]].filter(([, v]) => v instanceof Map || v instanceof Set);
+  // What a filter keeps is made as it is set, so its fields are read where the view writes them.
+  const viewSrc3 = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8"), nested = [];
+  for (const [, holder, fields] of viewSrc3.matchAll(/recordState\.(filterSnapshot|filterSeen) = \{([^}]*)\}/g)) {
+    state[holder] = {};
+    for (const field of fields.split(",").map(part => part.trim().split(":")[0].trim())) {
+      if (field === "tools") continue; // the filter's own name
+      state[holder][field] = field.toLowerCase().endsWith("folds") ? new Map() : new Set();
+      nested.push([`${holder}.${field}`, state[holder][field]]);
+    }
+  }
+  assert.deepEqual(nested.map(([name]) => name).sort(), ["filterSeen.blocks", "filterSeen.ids", "filterSnapshot.folds", "filterSnapshot.processExpanded", "filterSnapshot.processFolds"]);
+  const stores = [...Object.entries(state), ...nested].filter(([, v]) => v instanceof Map || v instanceof Set);
   for (const [, store] of stores) for (const key of ["b4", "process:b4"]) store instanceof Map ? store.set(key, true) : store.add(key);
-  moveChoices(state, new Map([["b4", "b3"]]), new Map([["process:b4", "process:b3"]]));
+  moveChoices(state, { to: new Map([["b4", "b3"]]), formed: [] }, new Map([["process:b4", "process:b3"]]));
   for (const [name, store] of stores) assert.equal(store.has("b3") || store.has("process:b3"), !remade.has(name), `recordState.${name} follows its block`);
 
   const exportSrc3 = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
   const kept = /function keptByBlock\(\) \{\s*return \[([^\]]*)\]/.exec(exportSrc3)?.[1] || "";
-  for (const store of ["userFolds", "savedUserFolds", "savedFolds", "userFulls", "rawOne", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
+  // Every store the offline page writes by a block's id, `idIndex` apart, which it makes again with the
+  // records, and the three it writes by a copy or by a key made from the id.
+  const byId = new Set([...exportSrc3.matchAll(/\b(\w+)\[(?:\w+\.)?id\]\s*=(?!=)/g)].map(match => match[1]));
+  assert.ok(byId.delete("idIndex") && byId.size >= 5, [...byId].join());
+  for (const store of [...byId, "savedUserFolds", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
 
   // A group that began with the marker keeps its key and stays the reader's; one whose records joined
   // another's leads there.
@@ -2436,7 +2464,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const before = [prompt("t1", "go"), waits("b1", "next"), group("b2", call("b3", "a")), says("b4", "x"), group("b5", call("b6", "b"))];
   before[3].phase = "final_answer";
   const after = [prompt("t1", "go"), group("b1", call("b2", "a")), { ...before[3], id: "b3" }, group("b4", call("b5", "b")), prompt("t2", "next")];
-  assert.deepEqual([...unitMoves(units(before), units(after), after, blockMoves(before, after))], [["assistant:b4", "assistant:b3"], ["process:b5", "process:b4"]]);
+  assert.deepEqual([...unitMoves(units(before), units(after), after, blockMoves(before, after).to)], [["assistant:b4", "assistant:b3"], ["process:b5", "process:b4"]]);
   console.log("block move cases passed (#s1376)");
 }
 

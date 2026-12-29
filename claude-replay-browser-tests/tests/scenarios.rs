@@ -26360,10 +26360,12 @@ fn probe_calls(tab: &headless_chrome::Tab, surface: Surface) -> serde_json::Valu
 /// move the ids of the blocks they have: a queued prompt's marker goes at its pickup (`apart`: the
 /// calls in groups of their own; `run`: in one group; `split`: the marker stood between two runs of
 /// calls, which become one group), or, with no prompt queued, three edits drawn as cards become rows
-/// of one group when a read joins them (`edits`). The second call is still open and the others still
-/// shut. Kept by id alone, the setting reached the first or the third call, or none.
+/// of one group when a read joins them (`edits`). The second call is still open and in sight, and the
+/// others are still shut. Kept by id alone, the setting reached the first or the third call, or none;
+/// and the group round the edits started shut, over the one the reader had opened. `filtered` is
+/// `apart` under the Read filter, which opens all three: the reader shuts the second, and it stays so.
 fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16) -> Vec<String> {
-    let edit = shape == "edits";
+    let (edit, filtered) = (shape == "edits", shape == "filtered");
     let call = |id: &str, ago| probe_call(edit, id, ago);
     let (a, b, c) = (
         call("probe-a", 270),
@@ -26378,7 +26380,7 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
         probe_call(false, "probe-d", 3),
     ];
     let (tail, script) = match shape {
-        "apart" => (
+        "apart" | "filtered" => (
             queued + &a + &says(262) + &b + &says(252) + &c + &says(242),
             picked,
         ),
@@ -26404,14 +26406,26 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    let press = match surface {
-        Surface::Classic => {
-            "[...document.querySelectorAll('#stream .fold > .fold-h')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()"
-        }
-        Surface::AppShell => {
-            "[...document.querySelectorAll('.renderer[data-record-id] .renderer-head')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()"
-        }
+    let markers = probe_calls(tab, surface)["markers"].as_i64();
+    let (press, around) = match surface {
+        Surface::Classic => (
+            "[...document.querySelectorAll('#stream .fold > .fold-h')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()",
+            "for (var e = h.parentElement.parentElement; e; e = e.parentElement) if (e.classList.contains('fold') && e.dataset.open !== '1') shut = e.querySelector(':scope > .fold-h')",
+        ),
+        Surface::AppShell => (
+            "[...document.querySelectorAll('.renderer[data-record-id] .renderer-head')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()",
+            "for (var e = h.closest('.renderer').parentElement; e; e = e.parentElement) if (e.classList.contains('renderer') && e.classList.contains('closed')) shut = e.querySelector('.renderer-head')",
+        ),
     };
+    if filtered {
+        let filter = match surface {
+            Surface::Classic => PRESS_READ_FILTER,
+            Surface::AppShell => "(function(){ var it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); if (!it) { document.getElementById('filterTranscriptBtn').click(); it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); } if (!it) return 'no item'; it.click(); return 'pressed'; })()",
+        };
+        assert_eq!(eval(tab, filter), "pressed", "the Read filter");
+        settle();
+        settle();
+    }
     until(
         tab,
         &format!("!!{press}"),
@@ -26419,8 +26433,19 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
         Duration::from_secs(10),
         "''",
     );
-    eval(tab, &format!("({press}).click()"));
-    settle();
+    // As a reader would: what shuts the call away first, from the outside in, then the call itself,
+    // whose head may have a step more than open and shut.
+    for _ in 0..4 {
+        eval(tab, &format!("(function () {{ var h = {press}, shut = null; {around}; if (shut) shut.click(); return !!shut; }})()"));
+        settle();
+    }
+    for _ in 0..3 {
+        if probe_calls(tab, surface)["open"]["probe-b"] == !filtered {
+            break;
+        }
+        eval(tab, &format!("({press}).click()"));
+        settle();
+    }
     let set = probe_calls(tab, surface);
     let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
     assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
@@ -26442,11 +26467,11 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
     let calls = |seen: &serde_json::Value| {
         ["probe-a", "probe-b", "probe-c"].map(|n| seen["open"][n].as_bool())
     };
-    let want = [Some(false), Some(true), Some(false)];
+    let want = [Some(filtered), Some(!filtered), Some(filtered)];
     assert_eq!(
-        (calls(&set), set["markers"].as_i64(), after["markers"].as_i64()),
+        (calls(&set), markers, after["markers"].as_i64()),
         (want, Some(i64::from(!edit)), Some(0)),
-        "{surface:?}, {shape}: premise, the reader opened the second call alone, and the queued prompt was picked up: {set}, then {after}"
+        "{surface:?}, {shape}: premise, the reader set the second call alone, and the queued prompt was picked up: {set}, then {after}"
     );
     let mut wrong = Vec::new();
     if calls(&after) != want {
@@ -26454,7 +26479,7 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
     }
     let drawn = |seen: &serde_json::Value| seen["shown"]["probe-b"].as_bool();
     if (drawn(&set), drawn(&after)) != (Some(true), Some(true)) {
-        wrong.push(format!("{surface:?}, {shape}: the call the reader opened is out of sight (#s1376): {set}, then {after}"));
+        wrong.push(format!("{surface:?}, {shape}: the call the reader set is out of sight (#s1376): {set}, then {after}"));
     }
     wrong
 }
@@ -26463,7 +26488,7 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
     let _serial = serial();
-    let wrong = ["apart", "run", "split", "edits"]
+    let wrong = ["apart", "run", "split", "edits", "filtered"]
         .map(|shape| scenario_a_fold_stays_with_its_call(Surface::Classic, shape, 0))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -26473,7 +26498,7 @@ fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
     let _serial = serial();
-    let wrong = ["apart", "run", "split", "edits"]
+    let wrong = ["apart", "run", "split", "edits", "filtered"]
         .map(|shape| scenario_a_fold_stays_with_its_call(Surface::AppShell, shape, 4149))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

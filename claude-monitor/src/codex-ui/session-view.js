@@ -1322,7 +1322,7 @@ function applyRecords({ records, meta, changedFrom, prepended, moves }) {
   recordState.units = projection.units;
   unitsSession = recordState.session || "";
   // #s1376: what the reader set follows its block, before the units are drawn from it.
-  if (moves) moveChoices(recordState, moves, unitMoves(oldUnits.slice(changedUnit), projection.units.slice(changedUnit), records, moves));
+  if (moves) moveChoices(recordState, moves, unitMoves(oldUnits.slice(changedUnit), projection.units.slice(changedUnit), records, moves.to));
   const now = after ? unitAt(after.from) : -1;
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;

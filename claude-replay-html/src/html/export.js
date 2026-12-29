@@ -1852,7 +1852,7 @@
   // Everything this page keeps by block id. A pull that rewrites the tail can move ids (#s1376), and
   // what is not named here stays with the id, on whichever block has it next.
   function keptByBlock() {
-    return [userFolds, savedUserFolds, savedFolds, userFulls, rawOne, codeOne, capOpen];
+    return [userFolds, filterFolds, savedUserFolds, savedFolds, userFulls, rawOne, codeOne, capOpen];
   }
   // Before a pull's plan goes in: what the reader set follows its block into the new tail. Where two
   // groups became one, a fold that was open stays open.
@@ -1864,9 +1864,12 @@
       else tail = tail.concat(step.records);
     });
     var moves = shared.blockMoves(records.slice(plan.changedFrom), tail);
-    if (moves) keptByBlock().forEach(function (store) {
-      shared.moveKept(store, moves, function (one, other) { return one > other ? one : other; });
+    if (!moves) return;
+    keptByBlock().forEach(function (store) {
+      shared.moveKept(store, moves.to, function (one, other) { return one > other ? one : other; });
     });
+    shared.openFormed(userFolds, moves, 1);
+    shared.openFormed(savedUserFolds, moves, 1);
   }
   function consumePull(r) {
     var plan = shared.reducePull(pc, records.length, r);

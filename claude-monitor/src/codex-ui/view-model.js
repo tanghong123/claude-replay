@@ -616,7 +616,7 @@ export class Projection {
 
 /** Where the units of `before` are among `after` (#s1376): a Map from each key that no longer names its
  *  unit to the one that does, null for one that is gone. A unit goes where the first of its records
- *  that is still here went (`moves`, `blockMoves`), since the record it was keyed by may be the one
+ *  that is still here went (`moves`, `to` of `blockMoves`), since the record it was keyed by may be the one
  *  that left: a group that began with a queued prompt's marker. */
 export function unitMoves(before, after, records, moves) {
   if (!moves) return null;

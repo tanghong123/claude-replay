@@ -38,9 +38,11 @@ function blockList(records) {
   return list;
 }
 
-/** Where the blocks of `before` are in `after`, the tail that takes its place: a Map from each id that
- *  no longer names its block to the one that does, or to null for a block that is gone. A group goes
- *  where its first call went: two groups joined into one both lead there. Null when none moved. */
+/** Where the blocks of `before` are in `after`, the tail that takes its place, or null when none moved.
+ *  `to` is a Map from each id that no longer names its block to the one that does, or to null for a
+ *  block that is gone. A group goes where its first call went: two groups joined into one both lead
+ *  there. `formed` lists the groups that are new, as `[group, block]` for each block one took in that
+ *  stood by itself before. */
 function blockMoves(before, after) {
   const old = blockList(before), now = blockList(after), to = old.map(() => -1);
   const inStep = (a, b) => {
@@ -70,26 +72,33 @@ function blockMoves(before, after) {
   });
   const first = new Map();
   old.forEach((block, i) => { if (block.up >= 0 && to[i] >= 0 && !first.has(block.up)) first.set(block.up, to[i]); });
-  const moves = new Map();
+  const moved = new Map(), led = new Set();
   old.forEach((block, i) => {
     const at = first.has(i) ? now[first.get(i)].up : to[i];
     const id = at >= 0 ? now[at].id : null;
-    if (id !== block.id) moves.set(block.id, id);
+    led.add(at);
+    if (id !== block.id) moved.set(block.id, id);
   });
-  return moves.size ? moves : null;
+  const formed = [];
+  old.forEach((block, i) => {
+    const up = block.up < 0 && to[i] >= 0 ? now[to[i]].up : -1;
+    if (up >= 0 && !led.has(up)) formed.push([now[up].id, now[to[i]].id]);
+  });
+  return moved.size ? { to: moved, formed } : null;
 }
 
 /** Two rewrites as one, the older first: for records that waited (a finger down, a glide). */
 function joinMoves(older, newer) {
   if (!older || !newer) return older || newer || null;
-  const both = new Map();
-  for (const [id, to] of older) both.set(id, to != null && newer.has(to) ? newer.get(to) : to);
-  for (const [id, to] of newer) if (!older.has(id)) both.set(id, to);
-  return both;
+  const on = id => id != null && newer.to.has(id) ? newer.to.get(id) : id;
+  const both = new Map([...older.to].map(([id, to]) => [id, on(to)]));
+  for (const [id, to] of newer.to) if (!older.to.has(id)) both.set(id, to);
+  const formed = older.formed.map(pair => pair.map(on)).filter(pair => pair.every(id => id != null));
+  return { to: both, formed: [...formed, ...newer.formed] };
 }
 
-/** Move what `store` (a Map, a Set or a plain object) keeps by block id along `moves`, in place. A key
- *  may go on after the id (`b26:0`). What a gone block had is dropped, and `join(one, other)` says
+/** Move what `store` (a Map, a Set or a plain object) keeps by block id along `moves` (`to` of
+ *  `blockMoves`, or a Map like it), in place. A key may go on after the id (`b26:0`). What a gone block had is dropped, and `join(one, other)` says
  *  what stays where two meet: the first, unless told. */
 function moveKept(store, moves, join = one => one) {
   if (!store || !moves) return;
@@ -110,9 +119,20 @@ function moveKept(store, moves, join = one => one) {
   }
 }
 
+/** A group that forms round a block the reader opened starts open, or what they were reading would go
+ *  out of sight. `open` is how `store`, a Map or a plain object of folds, writes an open one. */
+function openFormed(store, moves, open) {
+  if (!store || !moves) return;
+  const map = store instanceof Map, get = id => map ? store.get(id) : store[id];
+  for (const [group, block] of moves.formed) {
+    if (get(block) !== open || get(group) !== undefined) continue;
+    if (map) store.set(group, open); else store[group] = open;
+  }
+}
+
 /** Every block id in `record`, its own first, then those nested in it. */
 function blockIds(record) {
   return blockList([record]).map(block => block.id);
 }
 
-export { blockMoves, joinMoves, moveKept, blockIds };
+export { blockMoves, joinMoves, moveKept, openFormed, blockIds };

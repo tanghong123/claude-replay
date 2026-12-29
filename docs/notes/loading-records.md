@@ -18,8 +18,10 @@ call joins them, with no prompt queued. So where a pull rewrites the tail, `bloc
 record changes (a call's tool and what it was asked, how a text starts), and `moveKept` moves what
 each page keeps: `keptByBlock` in `export.js`, `moveChoices` in `view-state.js`, where a unit's key
 goes with the first of its records still here. What a gone block had is dropped, so the next block to
-get its id starts fresh; where two groups become one, an open one stays open. A store added to either
-page is named in its list, and `ui_contract.mjs` fails for one of the app's that isn't. A marker with an
+get its id starts fresh; where two groups become one, an open one stays open; a group that forms round a
+card the reader opened starts open (`openFormed`), or the card would go out of their sight. A store added
+to either page is named in its list: `ui_contract.mjs` reads the stores out of both pages' source and
+fails for one that isn't. A marker with an
 id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
 covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
 the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
