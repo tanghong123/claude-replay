@@ -151,6 +151,12 @@ can start that transition late — measured, 600 ms after a resize to 820px the 
 popover is z-index 48) failed its hit test and read as a control something had painted over
 (#211). Wait for the window to reach the new width first, or the wait answers about the old
 layout.
+**Headless Chrome now and then draws one frame a second on a loaded box** (#s1402): `requestAnimationFrame`
+answered after 1,013ms, twice in a row, while the page's timers ran on, never 16ms late, with no long
+task. A case that plays a glide frame by frame is then no glide, and says nothing about one.
+`scenarios.rs`'s flick cases run in `on_whole_flicks`, which starts such a try over from a fresh page,
+three at most. A pause the page's own timers stood still in too is no such pause and fails at once.
+
 **A CDP key press the page does not `preventDefault` never comes back up** (#270): with this
 headless Chrome one unhandled `x` became 2,177 trusted keydowns in 300 ms and kept repeating into
 fields typed later, whatever the keyUp carried and with no page code involved. A case asserting a
