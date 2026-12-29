@@ -32,6 +32,7 @@
 //   the sidebar and the tree, so the demo's two rules that name the tree as the sidebar's child
 //   (`.sidebar>.tree`, and under `sidebar-off`) go on through it, `.sidebar>:where(.session-list)>.tree`,
 //   weighing what they did. reference.css keeps the demo's words; production.css writes its own so.
+//   And its `.app` is `#app` alone (#s1358), `.app:where(#app)`: a guest in the pane has one too.
 //
 // The app shell loads `app-shell.css` first, `session-list.css` next and `session-view.css` last. A
 // rule in two files is then the same rule twice, its later copy in the component's file, so for an
@@ -816,6 +817,15 @@ export function deriveStylesheets({ reference, production }) {
     report.listChild.push(out);
     return out;
   };
+  // And in every one of them `.app` is the app's own element, `#app`, and no other (#s1358). The pane
+  // holds a guest whose root is a `.app` too (mdrev's), inside `#app`, and the demo's dark ground for
+  // the app outranked the guest's own rules there: every document in the pane lay on the window's
+  // gradient. `:where()`, so each weighs what it did.
+  const ownApp = sel => {
+    const out = sel.replace(/\.app(?![\w-])/g, ".app:where(#app)");
+    if (compare(specificity(sel), specificity(out))) throw new Error(`app-shell.css: \`${out}\` weighs ${specificity(out)} where \`${sel}\` weighed ${specificity(sel)}`);
+    return out;
+  };
   // The one rewrite the view's file takes (#s911). The transcript is the virtual window's units, each
   // a `.turn` or a `.process-surface` at its root, and the window mounts a run of them: a rule keyed
   // on where a unit stands among its MOUNTED siblings measures it at the window's edge otherwise than
@@ -950,10 +960,11 @@ export function deriveStylesheets({ reference, production }) {
           });
           if (decision.kind === "an app state on the view") report.reachIn.push(sel);
           if (decision.app && listDecision.keepApp && appQuery) {
-            const gated = appGate(appSelector(decision.app), appQuery.mode, node.body);
+            const arranged = appGate(appSelector(decision.app), appQuery.mode, node.body);
+            const gated = { kind: arranged.kind, written: arranged.written && ownApp(arranged.written) };
             report.appArranged.push({ kind: gated.kind, sel: gated.written || sel });
             if (gated.written) appGated.set(gated.kind, [...(appGated.get(gated.kind) || []), gated.written]);
-          } else if (decision.app && listDecision.keepApp) app.push(appSelector(decision.app));
+          } else if (decision.app && listDecision.keepApp) app.push(ownApp(appSelector(decision.app)));
           else if (decision.app) report.list.left.push(sel);
           for (const placed of decision.view) {
             const moved = viewSelector(placed);

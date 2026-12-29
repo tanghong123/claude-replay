@@ -44957,6 +44957,120 @@ fn a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place() {
     sideways_place_set_on_a_held_page(&tab, true);
 }
 
+/// #s1359: the window in which a scroll counts as the reader's closes again. Held sideways, the output
+/// at its hit, the reader touches it and moves nothing; long after, the output goes 100px on with no
+/// input of theirs, as a scroll of the browser's own would take it. That is no place of theirs: the
+/// turn upright, which draws the output anew, brings it to its hit, and so does the turn back. With a
+/// window that never closed (the frames after a touch never counted, or 400ms that never end), it
+/// stayed 100px on. `twice`: a second touch, a frame after the first, whose frames are to be counted
+/// from the start: with the first one's count, one frame is left of it, and the window stays open.
+/// On a page that heard no touch at all this would pass too; the case that is red there is
+/// `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`, whose touch is made the same way.
+fn sideways_scroll_long_after_a_touch(tab: &headless_chrome::Tab, twice: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, 40);
+    let searched = sideways_snapshot(tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let to = n(&searched, "left") + 100;
+
+    // The page counts a frame in a callback it asks for as it hears a touch, so the case's own, asked
+    // for after the touch, runs in that same frame, once the page has counted it.
+    let touches = if twice { 2 } else { 1 };
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, left = {touches}; window.__sw.phase = 'the touch'; window.__touched = 0; function touch() {{ var r = p.getBoundingClientRect(), t = new Touch({{ identifier: 9, target: p, clientX: r.left + 100, clientY: r.top + 10 }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [t], bubbles: true }})); window.__touched++; if (--left) requestAnimationFrame(touch); }} touch(); return 1; }})()"),
+    );
+    harness::until(
+        tab,
+        &format!("window.__touched === {touches}"),
+        "every touch to be made",
+        Duration::from_secs(5),
+        "window.__touched",
+    );
+    input_grows_old(tab);
+    let touched = sideways_snapshot(tab);
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; window.__sw.phase = 'a scroll of nobody'; window.__stray = []; p.addEventListener('scroll', function(){{ window.__stray.push(Math.round(p.scrollLeft)); }}); p.scrollLeft = {to}; return 1; }})()"),
+    );
+    harness::until(
+        tab,
+        &format!("window.__stray.indexOf({to}) >= 0"),
+        "the page to hear of the scroll",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__stray)",
+    );
+    input_grows_old(tab);
+    let moved = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(tab);
+    let record = format!(
+        "searched {searched}\ntouched {touched}\nmoved {moved}\nupright {up}\nsideways again {back}\nevents {log}"
+    );
+    eprintln!("#s1359 a scroll long after a touch, twice {twice}:\n{record}");
+
+    // The premise: the touch moved nothing; the scroll took the hit out of sight, to a place inside
+    // both lines, where a place of the reader's would be kept; the turn upright draws the output anew.
+    assert!(
+        searched["whole"] == true && n(&touched, "left") == n(&searched, "left"),
+        "the search brought the output to its hit, and the touch left it there:\n{record}"
+    );
+    assert!(
+        n(&moved, "left") == to
+            && moved["whole"] == false
+            && to < n(&moved, "end")
+            && to < n(&up, "end"),
+        "the scroll took the output off its hit, inside both lines:\n{record}"
+    );
+    assert!(
+        n(&moved, "node") > 0 && n(&up, "node") != n(&moved, "node"),
+        "the turn upright draws the output anew:\n{record}"
+    );
+    assert!(
+        up["whole"] == true && back["whole"] == true,
+        "a scroll that was nobody's set no place: turned upright and back, the output is at its \
+         hit:\n{record}"
+    );
+    assert_eq!(
+        n(&back, "left"),
+        n(&searched, "left"),
+        "turned back, the output is where the search put it:\n{record}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_scroll_long_after_a_touch_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3511, "sideways-scroll-after-touch", true, true, 8, 60);
+    sideways_scroll_long_after_a_touch(&tab, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_scroll_long_after_two_quick_touches_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3512, "sideways-scroll-after-touches", true, true, 8, 60);
+    sideways_scroll_long_after_a_touch(&tab, true);
+}
+
 /// #s1059: an agent the monitor reads and finds no session for has no group in the
 /// tree, which a tester read as "not supported" while the help listed it. The list's foot now names
 /// each such agent in one plain line, with nothing to open and no folder named, in Chinese for a
