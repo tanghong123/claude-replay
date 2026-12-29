@@ -325,9 +325,10 @@ trace's `scroll`), and a transaction takes a move up across a relayout that ends
 offset as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
 still stand on the end, and each height that comes in as the page settles moves the offset once more,
 inside the window of the input before the widening: with the first half alone the row was kept and
-following came on all the same. So from a pull on, only an input that comes after it acquires the end
-(`pulledAt`). The cost is the one #s1004 has: a reader whose own scroll reached the end in the very
-frame of the widening does not follow until their next move there. `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
+following came on all the same. So from a pull on, only an input that comes after it and moves the view,
+a Tab too, acquires the end (`pulledAt`). The cost is the one #s1004 has: a reader whose own scroll
+reached the end in the very frame of the widening, or whose fling was still travelling there, does not
+follow until their next move. `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest.
 **An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main

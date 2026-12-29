@@ -3428,9 +3428,10 @@ class VirtualWindow {
     // new end. A wheel in the frame of the widening had that pull heard as the reader's own scroll to
     // the end, 40px or 300px above it: the page followed from then on, and the row they were reading
     // went. The transaction that takes the new layout says where they are; their next move decides. Nor
-    // from there on by what the page does as it settles, for as long as the input before it lasts: held at
-    // their row, they still stand on the end, and each height that comes in moves the offset once more.
-    const relaid = !this.following && ((!!this.position && this.relaidSince(this.position)) || (!this.dragging && this.lastMoveInput <= this.pulledAt));
+    // from there on by what the page does as it settles, inside the window of the input before it: held at
+    // their row, they still stand on the end, and each height that comes in moves the offset once more. An
+    // input after the pull that moves the view, a Tab too (`readerLeft`), is their own again.
+    const relaid = !this.following && ((!!this.position && this.relaidSince(this.position)) || (!this.dragging && Math.max(this.lastMoveInput, this.lastMovedInput) <= this.pulledAt));
     const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, relaid, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
