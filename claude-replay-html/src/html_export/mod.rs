@@ -7361,7 +7361,10 @@ mod tests {
             &format!("The permission prompt showed this warning:\n{WARNING}"),
         );
         let bash = || tool("Bash", "count-nests --all");
-        assert_eq!(refused(bash(), None, Some(WARNING)), [said.clone()]);
+        assert_eq!(
+            refused(bash(), None, Some(WARNING)),
+            std::slice::from_ref(&said)
+        );
         assert_eq!(
             refused(bash(), Some("the north plots only"), Some(WARNING)),
             [said.clone(), part("pre", "the north plots only")],
@@ -7371,7 +7374,7 @@ mod tests {
         for name in ["Read", "Grep", "Skill", "WebFetch"] {
             assert_eq!(
                 refused(tool(name, "nests"), None, Some(WARNING)),
-                [said.clone()],
+                std::slice::from_ref(&said),
                 "{name}"
             );
         }
