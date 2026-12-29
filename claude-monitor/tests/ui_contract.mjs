@@ -4824,7 +4824,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       const there = moved.carry ? next.onItsRow(moved) : moved;
       return { by: tagged(now).top - (next.offsetOf(there) - at) - before, there };
     };
-    const stays = (was, at, now, went, why, more) => { const { by, there } = goes(was, at, now, went, more); assert.equal(by, 0, `${why} (went ${by}px, held by ${there.key}/${there.block})`); return there; };
+    const stays = (was, at, now, went, why, more) => { const { by, there } = goes(was, at, now, went, more); assert.equal(by, 0, `${why} (went ${by}px, held by ${there.key}/${there.block})`);
+      const row = there.block == null ? null : now[there.index].querySelector(`[data-block-index="${there.block}"]`);
+      if (there.carry === undefined) assert.deepEqual([there.fallback && there.fallback.offset, row && there.blockHeight], [there.fallback && -(there.itemTop ?? there.top), row && row.height], `${why}: its model form and its row's height are the new ones`);
+      return there; };
     const M = (...pairs) => new Map(pairs), up = (...more) => ({ ...APP, keys: M(["assistant:b4", "assistant:b3"], ["assistant:b5", "assistant:b4"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"], ["b5", "b4"], ...more) });
 
     // Three answers, a marker in front of them: every one is one place up.
@@ -4871,6 +4874,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const foot = three("read")[0]; page(foot, 0);
     stays(foot, foot[0].height - BAND - 5, three("read")[1], two, "a unit's last padding: the answer after it stays");
     stays([unit("process:b1", call(0, "b1", 200), call(1, "b2", 40), call(2, "b3", 900, "read"))], 220, [unit("process:b1", call(0, "b1", 200), call(1, "b2", 900, "read"))], { ...APP, keys: M(), rows: M(["b2", null], ["b3", "b2"]) }, "the marker across the bar, nothing after its unit: the call after it stays");
+    stays([unit("process:b1", call(0, "b1", 200), call(1, "b2", 40), call(2, "b3", 40), call(3, "b4", 900, "read"))], 220, [unit("process:b1", call(0, "b1", 200), call(1, "b2", 900, "read"))], { ...APP, keys: M(), rows: M(["b2", null], ["b3", null], ["b4", "b2"]) }, "…and what follows two of them");
+    stays([unit("process:b1", node({ "data-block-index": 0 }, 600, [], 0, "read"), call(1, "b2", 50)), answer(3, 900)], 200, [unit("process:b1", node({ "data-block-index": 0 }, 600, [], 0, "read")), answer(2, 900)], two, "a row that names no record is held by its unit");
     stays([item("b1", 100), item("b2", 40), item("b3", 40), item("b4", 900, "read")], 90, [item("b1", 100), item("b2", 900, "read")], { ...OFFLINE, keys: M(["b2", null], ["b3", null], ["b4", "b2"]), rows: M(["b2", null], ["b3", null], ["b4", "b2"]) }, "two markers gone at once: what follows both stays");
     // A row that is hidden now has no place: its unit keeps its own.
     const hides = three(); hides[1][0].kids[1].hidden = true; for (const kid of hides[1][0].kids[1].all()) kid.hidden = true;
@@ -4908,6 +4913,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     offline([0, 0, 0, 0, "read"], 100, "…the first group's thoughts, which the second one's calls come over now");
     offline([0, 0, 0, 0, 0, "read"], 100, "…the second one's");
     offline([0, 0, 0, "read"], -5, "…the padding under them: the next record stays");
+    const bare = (...t) => [item("b1", 30, null, [["b2", 60], ["b3", 60]]), item("b4", 40), item("b5", 30, null, [["b6", 60, t[0]], ["b7", 60]]), item("b8", 900)];
+    stays(bare("read"), inside(bare("read"), -75), [item("b1", 30, null, [["b2", 60], ["b3", 60], ["b4", 60, "read"], ["b5", 60]]), item("b6", 900)], inOne, "…the first group's last padding, the second one next, which is no item any more: its first call stays");
     offline([0, 0, 0, "read"], 100, "…and it stays wherever it is read");
     // Folded, a record is its head: what is inside is there, and has no box.
     const closed = list => { for (const el of list) { for (const kid of el.all()) kid.hidden = true; el.height = el.above; } return list; };
@@ -4934,15 +4941,32 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const whole = (tall, [group, one, two, next]) => [item("b1", 100), item(group, 30, "read", [[one, tall], [two, 60]]), item(next, 900)];
     const at1 = list => ({ source: "anchor", key: list[1].dataset.unitKey, index: 1, commanded: true, top: list[1].top, height: list[1].height, block: null, blockTop: 0, at: 0, fallback: null });
     stays(whole(60, ["b3", "b4", "b5", "b6"]), 40, whole(160, ["b2", "b3", "b4", "b5"]), { ...OFFLINE, keys: M(["b3", "b2"], ["b6", "b5"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"], ["b5", "b4"], ["b6", "b5"]) }, "…a whole group, one of its calls growing", { landing: at1 });
+    // One held by its item (the offline page, a hit in a group's thoughts or a page opened again there) is by the text it is in.
+    const by = (row, key = "b1") => list => { const el = list[0]; return { source: "anchor", key, index: 0, commanded: true, top: el.top, itemTop: null, height: el.height, block: row, blockTop: row == null ? 0 : el.top, blockHeight: 0, at: 0, fallback: { source: "model", index: 0, offset: -el.top } }; };
+    const thoughts = groups(0, 0, 0, 0, "read"), all4 = group(0, 0, 0, 0, "read");
+    stays(thoughts, inside(thoughts, 100), all4, inOne, "…a group's thoughts, its call out of sight, the next group's calls coming over them", { landing: by(null) });
+    // In the app a hit in thoughts is held by the run's row, whose head is another's once the run has joined it.
+    const [ours, theirs] = [runs(0, 0, 0, 0, 0, "read"), joined(0, 0, 0, 0, 0, "read")], onRun = list => { const row = list[0].kids[2]; return { ...hit(null, 2)(list), block: "2", top: row.top, blockTop: row.top }; };
+    stays(ours, inside(ours, 100), theirs, join, "…the second run's thoughts, by the text and not by the first one's head", { landing: onRun });
+    const own = runs(0, 0, "read"), ahead = (page(own, 0), own[0].querySelector('[data-record-id="b3"]').top + 45 - BAND);
+    stays(own, ahead, joined(0, 0, "read"), join, "…on its head, an output of the first one's across the bar: its first call stays", { landing: onRun });
+    // A landing whose row was folded away since is its item's.
+    const shut = last => { const list = [unit("process:b1", run(0, "b1", [["b2", 60], ["b3", 60]]), call(1, "b4", 60, "read"), ...(last ? [call(2, "b7", 40)] : [])), answer(last ? 7 : 6, 900)], one = list[0].kids[0].kids[0]; for (const el of one.all()) el.hidden = true; one.height -= 120; list[0].kids[0].height -= 120; list[0].height -= 120; return list; };
+    stays(shut(true), -52, shut(false), { ...APP, keys: M(["assistant:b8", "assistant:b7"]), rows: M(["b7", null], ["b8", "b7"]) }, "…on a row that is folded away since: its unit keeps its line", { landing: by("0.1", "process:b1") });
     const dark = { laidOut: () => false }, hide = list => { for (const el of list.flatMap(one => [one, ...one.all()])) el.hidden = true; return list; };
     const seen = hit(null, 2)((page(under, 0), under)), shownLater = page(hide(over()), 0, dark);
     const kept = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong(seen, 0, up()));
     assert.deepEqual([kept.key, kept.block, kept.top, kept.blockTop, kept.itemTop], ["process:b1", "1", seen.blockTop, seen.blockTop, 0], "hidden, the row is renamed and its line kept: there is no layout to read it from");
+    const unmarked = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong({ ...hit(null, 1)(under), commanded: false }, 0, up()));
+    assert.deepEqual([unmarked.key, unmarked.block], ["process:b1", "1"], "…and where the row is gone the next one is held");
+    const whole1 = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong({ ...hit(null, 1)(under), block: null }, 0, up()));
+    assert.deepEqual([whole1.key, whole1.block], ["process:b1", null], "…and an item held whole stays the one");
     // While the browser echoes a write, `P` has its item's top from before the last growth above its row.
     const [wasOpen, nowOpen] = before(call, false);
     const stale = page(wasOpen(), 200).captureDomAnchor();
     stays(wasOpen(), 200, nowOpen(), up(), "an older top of the item is not read where a row is held", { p: { ...stale, top: stale.top + 50 } });
   }
+  assert.match(componentsText, /assistant process-commentary"[^`]*data-record-id="\$\{escapeText\(view\.id \|\| ""\)\}"/, "a progress text names its record, as every row of the app does");
   assert.match(src, /if \(p0 && p0\.carry\) this\.position = p0 = this\.onItsRow\(p0\);/, "…found once the new records are drawn, and it is `P` from there");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
   // they are on, where it stood before the growth: where the records stand is noted with `P` itself.

@@ -26888,18 +26888,23 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker is the first
 /// thing in view, alone in its group, whose head is right below the bar, and joins the group in front; `a row
 /// under the bar`: the same with the call's own head partly under it. `the marker`: that is the first thing in
-/// view, and what follows it keeps its place. `past the row`: only the foot of the call's group is in view
-/// above the answer. `above`: in front of the marker, where nothing moves.
+/// view, and what follows it keeps its place. `past the row`: the answer after the call's group is the first
+/// thing in view; `the group's foot`: the room under the group's last row is, and the answer keeps its place.
+/// `above`: in front of the marker, where nothing moves.
 ///
 /// A turn that goes on (`stop_reason` `tool_use`) has its texts between its calls, in one unit of the app's with
 /// the marker. `progress`: inside one after the marker, that fills the view. `progress above`: inside one in
 /// front of it, a call after it in view; `progress before an answer`: the next answer in view instead. `first
 /// thoughts` and `second thoughts`: the two groups on either side of the marker are open, each with thoughts of
 /// a screen and more, and the reader is in those of one as the two join: the app draws a group's thoughts over
-/// its calls, the offline page under them. `a landing`: a link brought the reader to the call after the marker,
-/// and nothing moved since; `a hidden view`: the same with a progress text between the calls, so that no group
-/// joins another, and the view hidden while the prompt is picked up (the app's: the offline page is never hidden
-/// apart from its tab).
+/// its calls, the offline page under them.
+///
+/// Landings, with nothing moved since. `a landing`: a link brought the reader to the call after the marker. `a
+/// hidden view`: the same with a progress text between the calls, so that no group joins another, and the view
+/// hidden while the prompt is picked up (the app's: the offline page is never hidden apart from its tab). `a hit
+/// in the first group` and `a hit in the second group`: a search's step landed in the thoughts of that one.
+/// `reopened in thoughts`: the page was loaded again there. The offline page holds these three by the group, and
+/// threw the reader 1,200px off the first.
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26919,14 +26924,19 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         "a row under the bar" => ("finch-2", -8),
         "the marker" => ("finch-2", -5),
         "past the row" => ("heron line 1 of it.", 6),
+        "the group's foot" => ("heron line 1 of it.", 5),
         "progress" => ("heron line 12 of it.", 10),
         "progress above" | "progress before an answer" => ("heron line 9 of it.", 10),
-        "first thoughts" => ("tern line 25 of it.", 10),
-        "second thoughts" => ("wren line 25 of it.", 10),
+        "first thoughts" | "a hit in the first group" | "reopened in thoughts" => {
+            ("tern line 25 of it.", 10)
+        }
+        "second thoughts" | "a hit in the second group" => ("wren line 25 of it.", 10),
         "a landing" | "a hidden view" => ("finch-2", 0),
         _ => ("robin line 12 of it.", 150),
     };
-    let landing = shape == "a landing" || shape == "a hidden view";
+    let link = shape == "a landing" || shape == "a hidden view";
+    let hit = shape.starts_with("a hit in");
+    let landing = link || hit || shape == "reopened in thoughts";
     let words = |bird: &str, lines: usize| {
         let lines: Vec<String> = (1..=lines)
             .map(|n| format!("{bird} line {n} of it."))
@@ -26976,7 +26986,11 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             "progress before an answer" => {
                 probe_call(false, "finch-1", 280) + &text(12, 277) + &queued(275)
             }
-            "first thoughts" | "second thoughts" => {
+            "first thoughts"
+            | "second thoughts"
+            | "a hit in the first group"
+            | "a hit in the second group"
+            | "reopened in thoughts" => {
                 thought("tern", 285)
                     + &probe_call(false, "finch-1", 280)
                     + &queued(275)
@@ -27028,6 +27042,15 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         Surface::Classic => "[...document.querySelectorAll('#stream .fold:not([data-open=\"1\"])')].filter(f => !f.parentElement.closest('.fold') && /(tern|wren) line 1 of/.test(f.textContent)).slice(0, 1).map(f => f.querySelector('.fold-h').click()).length",
         Surface::AppShell => "[...document.querySelectorAll('.renderer.closed[data-record-id]')].filter(f => !f.parentElement.closest('.renderer') && /(tern|wren) line 1 of/.test(f.textContent)).slice(0, 1).map(f => f.querySelector('.renderer-head').click()).length",
     };
+    if hit {
+        assert!(
+            harness::search(tab, surface, line) > 0,
+            "{shape}: {line} is found"
+        );
+        harness::search_next(tab, surface);
+        settle();
+        settle();
+    }
     for _ in 0..24 {
         while shape.ends_with("thoughts") && eval(tab, open_thoughts).as_f64() > Some(0.0) {
             settle();
@@ -27045,9 +27068,13 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             "(function () {{ var row = {element}, up; while ((up = row.parentElement.closest('[data-unit-key], [data-record-id]')) && !up.contains({marker})) row = up; return row; }})()"
         ),
         "the marker" => marker.to_string(),
+        // Only the room under a group's last row is across the bar: no row of it is left to hold.
+        "the group's foot" => format!(
+            "(function () {{ var unit = [...{stream}.querySelectorAll('[data-unit-key]')].find(u => u.textContent.includes('finch-2')); return {{ getBoundingClientRect: () => ({{ top: unit.getBoundingClientRect().bottom }}) }}; }})()"
+        ),
         _ => element.clone(),
     };
-    if landing {
+    if link {
         let call = match surface {
             Surface::Classic => "closest('.blk[id]').id",
             Surface::AppShell => "closest('[data-record-id]').dataset.recordId",
@@ -27059,12 +27086,24 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         settle();
     }
     // Twice: the bar shows or hides as the view comes to the turn's head.
-    for _ in 0..if landing { 0 } else { 2 } {
+    for _ in 0..if link || hit { 0 } else { 2 } {
         harness::wheel_scroll(
             tab,
             scroller,
             &format!("s.scrollTop += {at}.getBoundingClientRect().top - {edge} - {stands}"),
         );
+        settle();
+    }
+    if shape == "reopened in thoughts" {
+        eval(tab, "window.__before = 1; location.reload(); 'ok'");
+        harness::until(
+            tab,
+            &format!("!window.__before && !!({stream}) && !!{element}"),
+            "the page to open again at the line",
+            Duration::from_secs(30),
+            "document.body.innerText.length",
+        );
+        settle();
         settle();
     }
     let see = || {
@@ -27114,7 +27153,7 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             ("above" | "progress above" | "progress before an answer" | "first thoughts", foot) => {
                 foot.is_none_or(|foot| foot > 100.0)
             }
-            ("a landing" | "a hidden view", _) => true,
+            _ if landing => true,
             (_, foot) => foot.is_none_or(|foot| foot <= 1.0),
         }
         && before["top"].as_f64() < Some(400.0)
@@ -27136,13 +27175,14 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     wrong
 }
 
-const PICKUP_SHAPES: [&str; 7] = [
+const PICKUP_SHAPES: [&str; 8] = [
     "in an answer",
     "an answer on screen",
     "a row",
     "a row under the bar",
     "the marker",
     "past the row",
+    "the group's foot",
     "above",
 ];
 
@@ -27154,6 +27194,35 @@ const PICKUP_TEXTS: [&str; 6] = [
     "second thoughts",
     "a landing",
 ];
+
+/// A landing in a group's thoughts: held by the group on the offline page, by the run's row in the app (#s1388).
+const PICKUP_LANDINGS: [&str; 3] = [
+    "a hit in the first group",
+    "a hit in the second group",
+    "reopened in thoughts",
+];
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_pickup_leaves_a_landing_in_thoughts() {
+    let _serial = serial();
+    let wrong = PICKUP_LANDINGS
+        .map(|shape| scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::Classic, shape, 0))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_pickup_leaves_a_landing_in_thoughts() {
+    let _serial = serial();
+    let wrong = PICKUP_LANDINGS
+        .map(|shape| {
+            scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::AppShell, shape, 4158)
+        })
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
 
 #[test]
 #[ignore = "needs a local Chrome"]

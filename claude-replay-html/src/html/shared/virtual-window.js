@@ -2462,8 +2462,8 @@ class VirtualWindow {
    *    view, the next one that is still here.
    *  `carry.list` has these, the first to ask first, each with its line; the DOM still shows the old
    *  records here, and `onItsRow` finds the first that is drawn once the new ones are mounted. A landing
-   *  holds what it landed on, whatever else is in view. The lines are measured from what `P` holds, in
-   *  the page alone, so neither an offset still on its way nor an older height gets into them. */
+   *  on a row holds the row, whatever other text is across the bar. The lines are measured from what `P`
+   *  holds, in the page alone, so neither an offset still on its way nor an older height gets into them. */
   goAlong(p, from, { keys, rows, names, attr, words }) {
     if (!p || p.source !== "anchor" || p.index == null || p.index < from) return p;
     const now = (map, name) => (map.has(name) ? map.get(name) : name);
@@ -2475,24 +2475,24 @@ class VirtualWindow {
     if (!first) return mine ? at(mine, own, []) : p;
     const inside = (el, ask = names) => [...el.querySelectorAll(ask)];
     const nameOf = el => (el.matches(names) ? now(rows, el.getAttribute(attr)) : (home(el.dataset.unitKey) || { key: null }).key);
-    const held = p.block == null ? null : first.querySelector(`[data-block-index="${p.block}"]`);
+    const tall = el => el.getBoundingClientRect().height, laid = this.laidOut(), bar = this.band() + 1;
+    const drawn = el => !laid || tall(el) > 0, row = p.block == null ? null : first.querySelector(`[data-block-index="${p.block}"]`), held = row && drawn(row) ? row : null;
     const x = held ? (held.matches(names) ? held : held.querySelector(names)) || first : first;
     const line = el => (held ? p.blockTop : own) + el.getBoundingClientRect().top - (held || first).getBoundingClientRect().top;
-    const tall = el => el.getBoundingClientRect().height, laid = this.laidOut(), bar = this.band() + 1;
     const below = el => tall(el) > 0 && line(el) + tall(el) > bar;
-    const outer = (el, of) => { const up = el.parentElement.closest(names); return !up || !of(up); };
     const leads = new Map();
     for (const el of items.flatMap(item => [item, ...inside(item)])) { const name = nameOf(el); if (name != null && !leads.has(name)) leads.set(name, el); }
     const spot = (el, box = el, joined = leads.get(nameOf(el)) !== el) => ({ name: nameOf(el), text: box !== el, foot: joined, line: line(box) + (joined ? tall(box) : 0) });
     const lead = el => {
       if (nameOf(el) == null) return [];
-      const records = leads.get(nameOf(el)) === el ? [] : inside(el).filter(row => below(row) && outer(row, up => up !== el && el.contains(up)));
+      const records = leads.get(nameOf(el)) === el ? [] : inside(el).filter(below);
       return [...records.flatMap(lead), spot(el)];
     };
-    const text = p.commanded ? null : inside(first, words).find(box => below(box) && line(box) < bar), teller = text && text.closest(names);
-    const shown = inside(first).filter(row => tall(row) > 0), passed = !held && shown.length > 0 && !shown.some(below);
-    const after = el => !!(x.compareDocumentPosition(el) & 4) && !x.contains(el);
-    const rest = x === first ? [] : inside(first).filter(row => after(row) && outer(row, after) && (!laid || tall(row) > 0)).slice(0, 8);
+    // A landing on a row holds the row, not other text across the bar; its own, where its head is another's now.
+    const told = !p.commanded || !held ? first : leads.get(nameOf(x)) === x ? null : held;
+    const text = told && inside(told, words).find(box => below(box) && line(box) < bar), teller = text && text.closest(names);
+    const there = inside(first).filter(drawn), passed = laid && !held && there.length > 0 && !there.some(below);
+    const rest = x === first ? [] : there.filter(el => (x.compareDocumentPosition(el) & 4) && !x.contains(el)).slice(0, 8);
     const list = [...(teller && nameOf(teller) != null ? [spot(teller, text)] : []), ...(passed ? [] : [x, ...rest]).flatMap(lead)];
     if (mine && list.length) return at(mine, own, list);
     const next = items.slice(items.indexOf(first) + 1).find(item => home(item.dataset.unitKey));

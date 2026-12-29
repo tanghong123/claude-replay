@@ -43,9 +43,15 @@ they are. What is held is the row (or the item) the place was kept by, under the
 - the next record still here, where the one held is gone, as the marker is, or only the padding under a
   group's last row is in view.
 
-A landing holds what it landed on. A hidden view has no lines to measure: the place only takes its new
-name. For this every row of the app's names its record (`data-record-id`), a progress text too.
-`…_a_pickup_leaves_the_line_the_reader_is_on` and `…_a_pickup_leaves_the_text_the_reader_is_in`, on both pages.
+A landing on a row (a link, a search's step) holds the row, whatever other text is across the bar; its own
+text is asked only where the row's group joined another. One held by its item, as the offline page holds a
+hit in a group's thoughts and a page opened again there, is read like any other place. A hidden view has no
+lines to measure: the place only takes its new name. For this every row of the app's names its record
+(`data-record-id`), a progress text too. Left as it was: a head landing that was held back and is joined
+with a pickup goes by the number of records alone, and a thought that comes in the very pull that joins two
+groups moves the later group's thoughts by its height.
+`…_a_pickup_leaves_the_line_the_reader_is_on`, `…_a_pickup_leaves_the_text_the_reader_is_in` and
+`…_a_pickup_leaves_a_landing_in_thoughts`, on both pages.
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
