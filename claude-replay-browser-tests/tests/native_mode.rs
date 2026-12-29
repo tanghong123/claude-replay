@@ -641,6 +641,9 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
         phone_approval_controls(&tab, &native, &root);
     } else {
         cards_wrap(&tab, "on a desktop");
+        // The same rule there: a window of 700px gives a card no more room than a phone does (#s1318).
+        cards_held(&tab, &[(1280, 700, 66, 6)], harness::mouse_window);
+        harness::clear_metrics(&tab);
     }
     if mobile {
         let geometry = probe(&tab, "(() => {const r=document.getElementById('composer').getBoundingClientRect(); return {left:r.left,right:r.right,width:innerWidth};})()");
@@ -1250,14 +1253,30 @@ fn cards_held_sideways(tab: &headless_chrome::Tab, pane: &str) {
         "JSON.stringify({wrong:window.heldCards?.filter(c=>!c.pass),error:window.heldCardsError})",
     );
 }
+/// `cards_held` on a phone held upright, which it leaves at `width` by `height`.
+fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
+    cards_held(
+        tab,
+        &[(402, 714, 70, 6), (375, 553, 40, 3), (402, 900, 120, 6)],
+        phone,
+    );
+    phone(tab, width, height);
+}
 /// Held upright, a card that asks for much (a command of 12 lines, permissions for 14 folders), with a reason of one line,
 /// shows its title, the start of what it asks for, that more follows and both decisions with nothing scrolled (#s1308). Its
 /// text took 120px whatever the screen, and under Safari's bars that put the decisions below the card's foot. On a tall
 /// screen it still takes them. On the smallest two lines of it stay, so a folder to write shows beside the network, and the
-/// decisions' lower edge is cut, below their words.
-fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
-    for (wide, high, text) in [(402, 714, 70), (375, 553, 40), (402, 900, 120)] {
-        phone(tab, wide, high);
+/// decisions' lower edge is cut, below their words. A command without a reason keeps the line a reason would have, and
+/// stands whole beside both decisions (#s1318). A request for permissions without one says its folder there, which Codex
+/// always sends, so it gives up as much as with a reason. `sizes`: the page's width and height, how high what is asked
+/// for stands, and how many lines of a command stand whole without a reason.
+fn cards_held(
+    tab: &headless_chrome::Tab,
+    sizes: &[(u32, u32, u32, u32)],
+    size: fn(&headless_chrome::Tab, u32, u32),
+) {
+    for &(wide, high, text, plain) in sizes {
+        size(tab, wide, high);
         wait(
             tab,
             &format!("innerWidth === {wide} && innerHeight === {high}"),
@@ -1270,11 +1289,13 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
       const twelve=Array.from({length:12},(_,i)=>`count --plot ${i+1}`).join('\n'), folders=Array.from({length:14},(_,i)=>`/shared/ringing/plot-${i+1}`);
       const kinds=[['item/commandExecution/requestApproval','Approve command execution','count --plot 1',{availableDecisions:['accept','cancel'],command:twelve}],
         ['item/permissions/requestApproval','Codex requests permissions','Network',{permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
+        ['item/permissions/requestApproval','Codex requests permissions','Network',{reason:null,cwd:'/shared/ringing',permissions:{fileSystem:{write:folders},network:{enabled:true}}}],
         ['item/commandExecution/requestApproval','Approve command execution','Network',{availableDecisions:['accept','cancel'],command:twelve,additionalPermissions:{fileSystem:{write:folders},network:{enabled:true}}}],
         ['item/commandExecution/requestApproval','Approve command input','write_stdin',{kind:'writeStdin',availableDecisions:['accept','cancel'],command:`write_stdin --session-id 4 '${twelve}'`}]];
       try {
         for (const [method,says,starts,asks] of kinds) {
-          controller.state.pending=[{id:9,requestToken:'upright'+says,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
+          // A token of its own for each: a card with the token of the one before it is not drawn again.
+          controller.state.pending=[{id:9,requestToken:'upright'+cards.length,method,canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',...asks}}];
           controller.paintPending();
           const title=TITLE, box=requests.querySelector('.ws-allows,pre'), panel=requests.closest('.shared-runtime').getBoundingClientRect(), p=box.getBoundingClientRect();
           const low=innerHeight<600 ? 0.6 : 0.9, at=document.createTreeWalker(box,NodeFilter.SHOW_TEXT).nextNode(), range=document.createRange(); range.setStart(at,0); range.setEnd(at,starts.length);
@@ -1286,6 +1307,11 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
           cards.push({says,title,shown,second,more,decisions,text:box.clientHeight,panel:[panel.top,panel.bottom],
             pass:title.title===says && title.scrolled===0 && title.inside && title.clear && title.seen && shown && second && more && decisions.length===2 && decisions.every(Boolean) && Math.abs(box.clientHeight-BOX_HEIGHT)<=1});
         }
+        // A plain command without a reason: all of it, and both decisions whole.
+        controller.state.pending=[{id:9,requestToken:'plain',method:kinds[0][0],canRespond:true,params:{threadId:'synthetic',availableDecisions:['accept','cancel'],command:Array.from({length:PLAIN_LINES},(_,i)=>`count --plot ${i+1}`).join('\n')}}];
+        controller.paintPending();
+        const whole=requests.querySelector('pre'), foot=requests.closest('.shared-runtime').getBoundingClientRect().bottom, acts=[...requests.querySelectorAll('[data-decision]')].map(b=>b.getBoundingClientRect().bottom-foot);
+        cards.push({plain:PLAIN_LINES,sizes:[whole.clientHeight,whole.scrollHeight],acts,pass:whole.scrollHeight<=whole.clientHeight && !whole.hasAttribute('data-more') && acts.length===2 && acts.every(b=>b<=1)});
         // Two that ask, the second scrolled to: once the first is answered the second stands first, from its top. One that
         // comes behind it leaves the scroll as it is.
         const ask=(id,command)=>({id,requestToken:'scroll'+id,method:kinds[0][0],canRespond:true,params:{threadId:'synthetic',reason:'The count reads the ringing log.',command}}), tops=[];
@@ -1301,17 +1327,17 @@ fn cards_held_upright(tab: &headless_chrome::Tab, (width, height): (u32, u32)) {
       } finally {requests.innerHTML=saved;if(prior===undefined)delete document.body.dataset.sharedPending;else document.body.dataset.sharedPending=prior;}
     }).catch(error=>{window.uprightCardsError=String(error)});true"#
                 .replace("TITLE", CARD_TITLE)
-                .replace("BOX_HEIGHT", &text.to_string()),
+                .replace("BOX_HEIGHT", &text.to_string())
+                .replace("PLAIN_LINES", &plain.to_string()),
         );
         until(
             tab,
-            "window.uprightCards?.length===6 && window.uprightCards.every(c=>c.pass)",
+            "window.uprightCards?.length===8 && window.uprightCards.every(c=>c.pass)",
             &format!("a card that asks for much shows both decisions, upright at {wide}x{high}"),
             Duration::from_secs(10),
             "JSON.stringify({cards:window.uprightCards,error:window.uprightCardsError})",
         );
     }
-    phone(tab, width, height);
 }
 /// The text of a card wraps wherever it must, so no box of it moves sideways and the card is as wide as its room
 /// (#s1304's review). With the arrow a box had a bar at its foot, which takes a line of the text where bars take room, as on

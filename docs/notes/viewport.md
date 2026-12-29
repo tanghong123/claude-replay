@@ -292,6 +292,11 @@ event's own stamp is still what is read against the window (#156: a scroll handl
 and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
 so `confirmFollow`) already read the input.
 `a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
+**The button to the end is no input that moves the view (#s1370).** It takes the reader elsewhere, which
+`readerLeft` is told (`lastMovedInput`, #s1336), but it opens no 300ms window: the engine moves them. For
+a while it was stamped as an input (`markIntent`), and a clamp of the browser's in that window, a phone
+turned just after, read as the reader leaving the end they had asked for, 40 times out of 40 in #s1361's
+flicks. `the_end_asked_for_stays_the_end_when_the_browser_moves_it` holds it.
 **A fling's momentum onto the end takes the pin (#s1089).** On an iPhone a reader up the page flung
 back down, the finger lifted 314px short of the end, and the momentum carried the view onto it. The
 page stayed not following, so the next turn left the view 3,493px above the end. A finger pushing to

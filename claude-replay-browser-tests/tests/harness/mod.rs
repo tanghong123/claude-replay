@@ -5004,6 +5004,94 @@ pub fn mouse_click(tab: &headless_chrome::Tab, x: f64, y: f64) {
     }
 }
 
+/// A press on the words in the middle of the transcript, or with `pick` a drag over them: from the first
+/// word, or from beside the rows (`"margin"`), at the nearest point left of them whose place in the text,
+/// as the browser takes it, is none of theirs. The press is checked to have picked out none, and the
+/// drag some, begun where it says.
+pub fn press_the_text(tab: &headless_chrome::Tab, surface: Surface, pick: Option<&str>) {
+    let at = probe(
+        tab,
+        &format!(
+            r#"(function(){{
+          var s = {}, page = s === document.scrollingElement, v = page ? {{ top: 0, height: innerHeight }} : s.getBoundingClientRect();
+          var ps = document.querySelectorAll('[data-unit-key] p'), best = null;
+          for (var i = 0; i < ps.length; i++) {{
+            var g = document.createRange(); g.selectNodeContents(ps[i]);
+            var r = g.getClientRects()[0]; if (!r || r.width < 60) continue;
+            var y = r.top + r.height / 2;
+            if (y < v.top + v.height * 0.25 || y > v.top + v.height * 0.8 || !ps[i].contains(document.elementFromPoint(r.left + 4, y))) continue;
+            best = {{ x: r.left + 4, y: y, right: r.left + 54 }};
+          }}
+          if (best) for (var mx = 3, near = Infinity; mx < best.x - 8; mx += 6) for (var my = v.top + 6; my < v.top + v.height - 6; my += 12) {{
+            var c = document.caretRangeFromPoint(mx, my), n = c && c.startContainer, e = n && (n.nodeType === 1 ? n : n.parentElement), far = Math.abs(my - best.y);
+            if (e && !e.closest('[data-unit-key]') && far < near && !document.elementFromPoint(mx, my).closest('button,a,input,[data-unit-key]')) {{ near = far; best.mx = mx; best.my = my; }}
+          }}
+          return best;
+        }})()"#,
+            surface.scroller()
+        ),
+    );
+    let of = |k: &str| {
+        at[k]
+            .as_f64()
+            .unwrap_or_else(|| panic!("no {k} for words in the middle of the transcript: {at}"))
+    };
+    match pick {
+        None => mouse_click(tab, of("x"), of("y")),
+        Some("margin") => drag_select(tab, of("mx"), of("my"), of("right"), of("y")),
+        Some(_) => drag_select(tab, of("x"), of("y"), of("right"), of("y")),
+    }
+    assert_eq!(
+        selection_text(tab).is_empty(),
+        pick.is_none(),
+        "the premise: a press picks out no words, a drag does"
+    );
+    if let Some(from) = pick {
+        let inside = eval(tab, "(function(){ var a = getSelection().anchorNode, e = a.nodeType === 1 ? a : a.parentElement; return !!e.closest('[data-unit-key]'); })()");
+        assert_eq!(
+            inside.as_bool(),
+            Some(from != "margin"),
+            "the premise: the drag began at {from}"
+        );
+    }
+}
+
+/// A real Tab from the control before it to the first one that is not wholly in the view, below: the browser
+/// scrolls to it.
+/// Returns by how much.
+pub fn tab_out_of_sight(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
+    let s = surface.scroller();
+    let ready = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+          var s = {s}, page = s === document.scrollingElement, foot = page ? innerHeight : s.getBoundingClientRect().bottom;
+          var all = [].filter.call((page ? document.body : s).querySelectorAll('a[href],button,summary,input,select,textarea,[tabindex]'), function (e) {{ return e.tabIndex >= 0 && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility === 'visible'; }});
+          for (var i = 1; i < all.length; i++) {{
+            if (all[i].getBoundingClientRect().bottom < foot + 24) continue;
+            all[i - 1].focus({{ preventScroll: true }});
+            return document.activeElement === all[i - 1] ? 'ready' : 'the control before it takes no focus';
+          }}
+          return all.length + ' controls, the last ' + (all.length ? Math.round(foot - all[all.length - 1].getBoundingClientRect().bottom) : 0) + 'px above the foot';
+        }})()"#
+        ),
+    );
+    assert_eq!(
+        ready.as_str(),
+        Some("ready"),
+        "the premise: a control below the view, and one before it"
+    );
+    let before = scroll_top(tab, surface);
+    tab.press_key("Tab").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let moved = scroll_top(tab, surface) - before;
+    assert!(
+        moved > 20.0,
+        "the premise: the Tab moved the view ({moved}px)"
+    );
+    moved
+}
+
 /// The text a copy would take: the live selection as a string.
 pub fn selection_text(tab: &headless_chrome::Tab) -> String {
     eval(

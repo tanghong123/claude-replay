@@ -2178,7 +2178,24 @@ fn a_task_recorded_in_a_turn_never_read_is_found_on_the_server() {
     let o10 = turn_offset(&tab, 10);
     harness::eval(
         &tab,
-        "document.querySelector('#taskPopover [data-task-find]').click(); 'ok'",
+        "window.__holdSearch = true; document.querySelector('#taskPopover [data-task-find]').click(); 'ok'",
+    );
+    // The reader presses on the text while the server is asked, which moves nothing (#s1336).
+    harness::until(
+        &tab,
+        "window.__heldSearch.length > 0",
+        "the server asked where the task was recorded",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let at = harness::probe(
+        &tab,
+        "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + 6, y: r.top + r.height / 2 }; })()",
+    );
+    harness::mouse_click(&tab, at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    harness::eval(
+        &tab,
+        "window.__holdSearch = false; window.__releaseSearch()",
     );
     harness::until(
         &tab,
@@ -2428,6 +2445,66 @@ fn a_step_to_a_hit_still_on_its_way_lands_on_its_mark() {
     assert_eq!(
         mark.as_str().map(str::to_lowercase).as_deref(),
         Some("question 5:")
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s1336: a step asked for while the server still looks for the matches is made once they are here,
+/// though the reader pressed on the text meanwhile, which moves nothing. The turn it goes to is then
+/// read, with another press while it is on its way.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_step_waiting_for_its_answer_outlives_a_press_on_the_text() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = open(9540, "by-turn-step-press", &session(60), false, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let press = |when: &str| {
+        let at = harness::probe(
+            &tab,
+            "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + 6, y: r.top + r.height / 2 }; })()",
+        );
+        let y = "Math.round(document.querySelector('.transcript').scrollTop)";
+        let before = harness::eval(&tab, y);
+        harness::mouse_click(&tab, at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+        assert_eq!(
+            harness::eval(&tab, y),
+            before,
+            "the premise: a press moves nothing, {when}"
+        );
+    };
+    harness::eval(&tab, "window.__holdSearch = true");
+    type_and_enter(&tab, "question 5:");
+    harness::until(
+        &tab,
+        "window.__heldSearch.length > 0",
+        "the search to ask the server",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    press("the answer still out");
+    harness::eval(&tab, "window.__releaseSearch()");
+    harness::until(
+        &tab,
+        "document.getElementById('toast').textContent.indexOf('Still loading') >= 0",
+        "the step to be made once the answer is here, its turn still on its way",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    press("the turn on its way");
+    release_until(
+        &tab,
+        "(function(){ var m = document.querySelector('mark.search-mark.current'); if (!m) return false; var s = document.querySelector('.transcript').getBoundingClientRect(), r = m.getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()",
+        "the step to land on the hit's mark once its turn is here",
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),

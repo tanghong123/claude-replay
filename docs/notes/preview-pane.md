@@ -163,6 +163,9 @@ up needs no scrolling at all): `an_ipad_app_whose_page_shrinks_for_the_keyboard_
 and `an_ipad_app_whose_page_shrinks_in_steps_…` (in six steps; #s1288). Under mdrev 1.1.101 the first was red without
 ours at the shrink itself. Ours keeps the 12px under a card that mdrev keeps, or the page hops 4px after it; no case
 tells the two apart.
+Since mdrev 1.1.106 a note being written has up to a page's height of room under it, so at a phone sheet's very end
+the top of the note's field is under mdrev's own bar; the phone's pinch case stops where the whole note still shows. It is
+green under 1.1.105 and 1.1.106 without our way back from the pinch too: only the two iPad cases hold that (#s1355).
 When the focus leaves its fields, or comes to something that is no field, the layer fits again in the
 next frame, never at once (#s1253): a tap on Save takes the focus at its mousedown, and a sheet grown
 back before the mouseup clamped a document scrolled to its end, moved the note's card from under the
