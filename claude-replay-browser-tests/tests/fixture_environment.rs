@@ -2219,8 +2219,10 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 ///   `__s1351`'s glide, which steps a finger and reads one row a frame, `__put_right`'s (#s1369), which
 ///   does the same as a row out of view grows between two reports, `__s1364`'s frames after a
 ///   column's change, for the same reason and polled the same way, `__s1379`'s glide, which steps a
-///   finger while the column changes, polled the same way, and `__touched`'s two
-///   touches a frame apart (#s1359), polled the same way: a touch not made is a case refused;
+///   finger while the column changes, polled the same way, `__touched`'s two
+///   touches a frame apart (#s1359), polled the same way: a touch not made is a case refused; and
+///   `__third`'s scroll two frames after a touch (#s1394), polled the same way, its frames counted to
+///   say in which one the page heard it;
 /// - this file's own: the two pages that take the callback and never call it, the queue the
 ///   second-frame case flushes by hand, and the old shapes it races.
 ///
@@ -2239,7 +2241,7 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 #[test]
 fn no_wait_in_the_crate_resolves_only_from_a_frame() {
     // Every line of code naming the call, waits and non-waits alike (the doc above says which).
-    const RAF_SITES: usize = 33;
+    const RAF_SITES: usize = 34;
     // Built from pieces: spelt out, these needles would match this very function, and a guard
     // that finds itself is a guard that passes for the wrong reason.
     let raf = concat!("request", "AnimationFrame");
