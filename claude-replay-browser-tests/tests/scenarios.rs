@@ -1787,6 +1787,35 @@ const FLICK_UP: &str = r#"(function(by, ms){
     return 'ok';
 })(BY, MS)"#;
 
+/// What a flick ends its try with when the machine stopped the page in the middle of it.
+struct PausedFlick(String);
+
+/// Runs a case of flicks, and again from a fresh page when the machine paused a flick of it (#s1402). A
+/// pause of 150ms ends the glide, so what follows says nothing of a glide. The try is given up there and
+/// not the flick alone: the rows it leapt over have been measured by then, and a flick over them again
+/// would no longer meet them for the first time. Any other failure is the case's at once, and three
+/// paused tries are one too, since nothing was judged. On a loaded box one pause of a second had turned a
+/// whole suite red.
+fn on_whole_flicks(case: impl Fn()) {
+    let mut paused = Vec::new();
+    for _ in 0..3 {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&case)) {
+            Ok(()) => return,
+            Err(why) => match why.downcast::<PausedFlick>() {
+                Ok(p) => {
+                    eprintln!("a paused flick, so the case starts over: {}", p.0);
+                    paused.push(p.0);
+                }
+                Err(why) => std::panic::resume_unwind(why),
+            },
+        }
+    }
+    panic!(
+        "the machine paused a flick in every try, so nothing was judged:\n{}",
+        paused.join("\n")
+    );
+}
+
 /// #s1361, the iPhone walk of 1.722.0: flicked up to the session's top, the rows jumped 333px down in
 /// one frame while the scroll moved 14. The second unit stood 333px taller than its estimate, and the
 /// one above it was all the top pad had left to give for it (`place`'s `yield`, #372). From the end,
@@ -1895,10 +1924,11 @@ fn flicks_to_the_top(
         .unwrap_or_default();
         let trace = eval(tab, "JSON.stringify((window.__viewportTrace || []).splice(0).filter(function (e) { return ['yield', 'debt:clamped', 'top'].indexOf(e.event) >= 0; }).map(function (e) { return [e.event, e.top, e.pads, [e.lo, e.hi], e.shift, e.pad, e.fresh]; }))");
         let trace = trace.as_str().unwrap_or("[]").to_string();
-        assert!(
-            v["pause"].as_i64().unwrap_or(i64::MAX) < 150,
-            "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
-        );
+        if v["pause"].as_i64().unwrap_or(i64::MAX) >= 150 {
+            std::panic::resume_unwind(Box::new(PausedFlick(format!(
+                "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
+            ))));
+        }
         ahead += trace.matches("\"top\"").count();
         worst = worst
             .max(v["off"].as_f64().unwrap_or(f64::MAX).abs())
@@ -1934,18 +1964,22 @@ fn flicks_to_the_top(
 #[ignore = "needs a local Chrome"]
 fn classic_page_flicks_up_to_the_top_leap_nowhere() {
     let _serial = serial();
-    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-classic", 60, 9);
-    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
-    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::Classic);
+    on_whole_flicks(|| {
+        let fx = fixture_tall_at_the_top("scenario-flicks-to-top-classic", 60, 9);
+        let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+        scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::Classic);
+    });
 }
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_flicks_up_to_the_top_leap_nowhere() {
     let _serial = serial();
-    let fx = fixture_tall_at_the_top("scenario-flicks-to-top-app", 60, 9);
-    let page = open_phone(Surface::AppShell, &fx, 9871, "trace=viewport");
-    scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::AppShell);
+    on_whole_flicks(|| {
+        let fx = fixture_tall_at_the_top("scenario-flicks-to-top-app", 60, 9);
+        let page = open_phone(Surface::AppShell, &fx, 9871, "trace=viewport");
+        scenario_flicks_up_to_the_top_leap_nowhere(&page.tab, Surface::AppShell);
+    });
 }
 
 /// The same once every fold is opened: the rows near the top were measured shut, and stand far taller
@@ -2028,18 +2062,22 @@ fn fixture_calls_at_the_top(name: &str, turns: u32) -> Fixture {
 #[ignore = "needs a local Chrome"]
 fn classic_page_flicks_up_after_all_is_expanded_leap_nowhere() {
     let _serial = serial();
-    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-classic", 60);
-    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
-    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::Classic);
+    on_whole_flicks(|| {
+        let fx = fixture_calls_at_the_top("scenario-flicks-expanded-classic", 60);
+        let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+        scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::Classic);
+    });
 }
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_flicks_up_after_all_is_expanded_leap_nowhere() {
     let _serial = serial();
-    let fx = fixture_calls_at_the_top("scenario-flicks-expanded-app", 60);
-    let page = open_phone(Surface::AppShell, &fx, 9873, "trace=viewport");
-    scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::AppShell);
+    on_whole_flicks(|| {
+        let fx = fixture_calls_at_the_top("scenario-flicks-expanded-app", 60);
+        let page = open_phone(Surface::AppShell, &fx, 9873, "trace=viewport");
+        scenario_flicks_up_after_all_is_expanded_leap_nowhere(&page.tab, Surface::AppShell);
+    });
 }
 
 /// The same after a switch from another session, whose rows have the same keys: what the page had
@@ -2051,115 +2089,118 @@ fn app_shell_flicks_up_after_all_is_expanded_leap_nowhere() {
 fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
     const SID3: &str = "eeeeeeee-0000-4000-8000-000000000003";
     let _serial = serial();
-    let surface = Surface::AppShell;
-    let base = base("scenario-flicks-to-top-next");
-    let stores = Stores::new(&base);
-    let short: String = (0..20)
-        .map(|turn| {
-            harness::user_at(
-                &format!("short {turn}"),
-                &harness::rfc3339_secs_ago(9000 - turn * 60),
-            ) + &harness::assistant_at(
-                "A short answer.",
-                &harness::rfc3339_secs_ago(8970 - turn * 60),
-            )
-        })
-        .collect();
-    let path = stores.claude_session(SID, &short);
-    for sid in [SID2, SID3] {
-        stores.claude_session(sid, &tall_at_the_top(60, 9));
-    }
-    let fx = Fixture {
-        base,
-        path,
-        turns: 20,
-    };
-    let page = open_phone(surface, &fx, 9872, "trace=viewport");
-    let tab = &page.tab;
-    // Its rows all lie within the engine's reach, so at rest every one of them is measured.
-    std::thread::sleep(Duration::from_millis(2500));
-    let switch = |sid: &str| {
-        let row = format!("document.querySelector('.tree-row.session[data-session=\"{sid}\"]')");
-        until(
-            tab,
-            &format!("!!{row}"),
-            "the session's row in the list",
-            Duration::from_secs(20),
-            "document.querySelectorAll('.tree-row.session').length",
-        );
-        eval(
-            tab,
-            &format!("window.__viewportTrace.length = 0; {row}.click(); 1"),
-        );
-        until(
+    on_whole_flicks(|| {
+        let surface = Surface::AppShell;
+        let base = base("scenario-flicks-to-top-next");
+        let stores = Stores::new(&base);
+        let short: String = (0..20)
+            .map(|turn| {
+                harness::user_at(
+                    &format!("short {turn}"),
+                    &harness::rfc3339_secs_ago(9000 - turn * 60),
+                ) + &harness::assistant_at(
+                    "A short answer.",
+                    &harness::rfc3339_secs_ago(8970 - turn * 60),
+                )
+            })
+            .collect();
+        let path = stores.claude_session(SID, &short);
+        for sid in [SID2, SID3] {
+            stores.claude_session(sid, &tall_at_the_top(60, 9));
+        }
+        let fx = Fixture {
+            base,
+            path,
+            turns: 20,
+        };
+        let page = open_phone(surface, &fx, 9872, "trace=viewport");
+        let tab = &page.tab;
+        // Its rows all lie within the engine's reach, so at rest every one of them is measured.
+        std::thread::sleep(Duration::from_millis(2500));
+        let switch = |sid: &str| {
+            let row =
+                format!("document.querySelector('.tree-row.session[data-session=\"{sid}\"]')");
+            until(
+                tab,
+                &format!("!!{row}"),
+                "the session's row in the list",
+                Duration::from_secs(20),
+                "document.querySelectorAll('.tree-row.session').length",
+            );
+            eval(
+                tab,
+                &format!("window.__viewportTrace.length = 0; {row}.click(); 1"),
+            );
+            until(
             tab,
             &format!("!!document.querySelector('.tree-row.session.selected[data-session=\"{sid}\"]') && /question 59/.test(document.querySelector('.virtual-window').textContent)"),
             "the next session at its end",
             Duration::from_secs(20),
             "(document.querySelector('.virtual-window') || document.body).textContent.slice(-200)",
         );
-    };
-    switch(SID2);
-    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
-    // Turned at the session's end, every height is a guess again, those near the top too. A finger then
-    // rests within reach of the top, and holds the wait to measure them.
-    let finger = |kind: &str| {
-        eval(
+        };
+        switch(SID2);
+        let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
+        // Turned at the session's end, every height is a guess again, those near the top too. A finger then
+        // rests within reach of the top, and holds the wait to measure them.
+        let finger = |kind: &str| {
+            eval(
             tab,
             &format!("(function(){{ var s = {}, t = new Touch({{ identifier: 4, target: s, clientX: 200, clientY: 200 }}), down = '{kind}' === 'touchend' ? [] : [t]; s.dispatchEvent(new TouchEvent('{kind}', {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); return 1; }})()", surface.scroller()),
         )
-    };
-    let measured = || {
-        eval(
+        };
+        let measured = || {
+            eval(
             tab,
             "(window.__viewportTrace || []).filter(function (e) { return e.event === 'top'; }).length",
         )
         .as_i64()
         .unwrap_or(-1)
-    };
-    let rest_a_finger_after_a_turn = |width: u32, height: u32| {
-        jump_to_end(tab, surface);
-        await_tail(tab, surface, "the session's end, before the turn");
-        harness::phone(tab, width, height);
-        settle();
-        std::thread::sleep(Duration::from_millis(400));
-        jump_to_end(tab, surface);
-        await_tail(tab, surface, "the session's end, turned");
-        std::thread::sleep(Duration::from_millis(600));
-        eval(tab, "window.__viewportTrace.length = 0; 1");
-        finger("touchstart");
-        harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
-        std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(
-            measured(),
-            0,
-            "{width} wide: the finger didn't hold the wait, so this tests nothing"
-        );
-    };
-    // Lifted in the same session, it lets the wait go on: there was one.
-    rest_a_finger_after_a_turn(874, 402);
-    finger("touchend");
-    until(
+        };
+        let rest_a_finger_after_a_turn = |width: u32, height: u32| {
+            jump_to_end(tab, surface);
+            await_tail(tab, surface, "the session's end, before the turn");
+            harness::phone(tab, width, height);
+            settle();
+            std::thread::sleep(Duration::from_millis(400));
+            jump_to_end(tab, surface);
+            await_tail(tab, surface, "the session's end, turned");
+            std::thread::sleep(Duration::from_millis(600));
+            eval(tab, "window.__viewportTrace.length = 0; 1");
+            finger("touchstart");
+            harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 3600");
+            std::thread::sleep(Duration::from_millis(1500));
+            assert_eq!(
+                measured(),
+                0,
+                "{width} wide: the finger didn't hold the wait, so this tests nothing"
+            );
+        };
+        // Lifted in the same session, it lets the wait go on: there was one.
+        rest_a_finger_after_a_turn(874, 402);
+        finger("touchend");
+        until(
         tab,
         "(window.__viewportTrace || []).some(function (e) { return e.event === 'top'; })",
         "the rows near the top measured once the finger lifts, or it held no wait and this tests nothing",
         Duration::from_secs(10),
         "JSON.stringify((window.__viewportTrace || []).map(function (e) { return e.event; }).slice(-20))",
     );
-    rest_a_finger_after_a_turn(402, 874);
-    switch(SID3);
-    finger("touchend");
-    std::thread::sleep(Duration::from_millis(600));
-    wrong.extend(flicks_from_the_end_to_the_top(
-        tab,
-        surface,
-        "after one left under a finger",
-    ));
-    let broken = violations(tab);
-    if !broken.is_empty() {
-        wrong.push(format!("an invariant was broken: {broken:?}"));
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        rest_a_finger_after_a_turn(402, 874);
+        switch(SID3);
+        finger("touchend");
+        std::thread::sleep(Duration::from_millis(600));
+        wrong.extend(flicks_from_the_end_to_the_top(
+            tab,
+            surface,
+            "after one left under a finger",
+        ));
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("an invariant was broken: {broken:?}"));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
 }
 
 // ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────
@@ -5649,88 +5690,91 @@ fn a_read(id: &str, lines: usize, ago: u32) -> String {
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_fold_set_under_a_filter_stays_so_when_a_turn_arrives() {
     let _serial = serial();
-    let surface = Surface::Classic;
-    let fx = fixture_a_read_in_every_turn("scenario-fold-under-filter-classic", 60, 8);
-    let page = open_phone(surface, &fx, 0, "trace=viewport");
-    let tab = &page.tab;
-    jump_to_end(tab, surface);
-    await_tail(tab, surface, "a fresh open to land at the tail");
-    let select = "(function(){ var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Read\"]'); if (!it) return 'no item'; it.click(); return 'selected'; })()";
-    assert_eq!(eval(tab, select), "selected", "the Read filter is selected");
-    settle();
-    settle();
-    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
-    std::thread::sleep(Duration::from_millis(900));
-    // The first hit's row, the activity its Read sits in, and the command's output: open or shut, how tall.
-    let both = "(function(){ var top = function (e) { while (e.parentElement && e.parentElement.closest('.fold')) e = e.parentElement.closest('.fold'); return e; }; var say = function (e) { return e ? { id: e.id, open: e.dataset.open === '1', tall: Math.round(e.getBoundingClientRect().height) } : null; }; var read = document.querySelector('#stream .fold[data-tool=\"Read\"]'); return { hit: say(read && top(read)), command: say(document.querySelector('#stream .fold.uturn')) }; })()";
-    let begun = probe(tab, both);
-    assert!(
-        begun["hit"]["open"] == true && begun["hit"]["tall"].as_i64().unwrap_or(0) > 1000,
-        "the filter opens its first hit, which is tall: {begun}"
-    );
-    assert_eq!(
-        begun["command"]["open"], false,
-        "…and shuts a command's output: {begun}"
-    );
-    for (which, open) in [("command", true), ("hit", false)] {
-        let id = begun[which]["id"].as_str().unwrap_or("").to_string();
-        // A head goes through its steps, so one press may not be enough.
-        for _ in 0..3 {
-            if probe(tab, both)[which]["open"] == open {
-                break;
-            }
-            eval(
-                tab,
-                &format!(
+    on_whole_flicks(|| {
+        let surface = Surface::Classic;
+        let fx = fixture_a_read_in_every_turn("scenario-fold-under-filter-classic", 60, 8);
+        let page = open_phone(surface, &fx, 0, "trace=viewport");
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        let select = "(function(){ var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Read\"]'); if (!it) return 'no item'; it.click(); return 'selected'; })()";
+        assert_eq!(eval(tab, select), "selected", "the Read filter is selected");
+        settle();
+        settle();
+        harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
+        std::thread::sleep(Duration::from_millis(900));
+        // The first hit's row, the activity its Read sits in, and the command's output: open or shut, how tall.
+        let both = "(function(){ var top = function (e) { while (e.parentElement && e.parentElement.closest('.fold')) e = e.parentElement.closest('.fold'); return e; }; var say = function (e) { return e ? { id: e.id, open: e.dataset.open === '1', tall: Math.round(e.getBoundingClientRect().height) } : null; }; var read = document.querySelector('#stream .fold[data-tool=\"Read\"]'); return { hit: say(read && top(read)), command: say(document.querySelector('#stream .fold.uturn')) }; })()";
+        let begun = probe(tab, both);
+        assert!(
+            begun["hit"]["open"] == true && begun["hit"]["tall"].as_i64().unwrap_or(0) > 1000,
+            "the filter opens its first hit, which is tall: {begun}"
+        );
+        assert_eq!(
+            begun["command"]["open"], false,
+            "…and shuts a command's output: {begun}"
+        );
+        for (which, open) in [("command", true), ("hit", false)] {
+            let id = begun[which]["id"].as_str().unwrap_or("").to_string();
+            // A head goes through its steps, so one press may not be enough.
+            for _ in 0..3 {
+                if probe(tab, both)[which]["open"] == open {
+                    break;
+                }
+                eval(
+                    tab,
+                    &format!(
                     "document.getElementById('{id}').querySelector(':scope > .fold-h').click(); 1"
                 ),
-            );
-            settle();
+                );
+                settle();
+            }
         }
-    }
-    std::thread::sleep(Duration::from_millis(900));
-    let left = probe(tab, both);
-    assert!(
-        left["hit"]["open"] == false && left["command"]["open"] == true,
-        "the reader shut the hit and opened the command's output: {left}"
-    );
+        std::thread::sleep(Duration::from_millis(900));
+        let left = probe(tab, both);
+        assert!(
+            left["hit"]["open"] == false && left["command"]["open"] == true,
+            "the reader shut the hit and opened the command's output: {left}"
+        );
 
-    jump_to_end(tab, surface);
-    await_tail(tab, surface, "the session's end, filtered");
-    let growth = LiveGrowth::start(
-        fx.path.clone(),
-        vec![
-            user_at("one more question", &now_minus(20)),
-            a_read("late-read", 3, 15),
-            assistant_at("the late answer", &now_minus(5)),
-        ],
-        Duration::from_millis(500),
-    );
-    assert_eq!(growth.finish(Duration::from_secs(20)), 3, "it arrived");
-    let late = "(function(){ var all = document.querySelectorAll('#stream .fold[data-tool=\"Read\"]'), last = all[all.length - 1]; return !!last && /late-read/.test(last.textContent) && last.dataset.open === '1' && last.getBoundingClientRect().height > 0; })()";
-    until(
-        tab,
-        late,
-        "the arriving hit, open",
-        Duration::from_secs(20),
-        "document.getElementById('stream').textContent.slice(-300)",
-    );
-    std::thread::sleep(Duration::from_millis(600));
-    eval(tab, "window.__viewportTrace.length = 0; 1");
-    let (mut wrong, _) = flicks_to_the_top(tab, surface, "after an arrival");
-    let back = probe(tab, both);
-    for which in ["hit", "command"] {
-        if back[which]["id"] != left[which]["id"] || back[which]["open"] != left[which]["open"] {
-            wrong.push(format!(
-                "the {which} isn't as the reader left it: {left}, and after the arrival {back}"
-            ));
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the session's end, filtered");
+        let growth = LiveGrowth::start(
+            fx.path.clone(),
+            vec![
+                user_at("one more question", &now_minus(20)),
+                a_read("late-read", 3, 15),
+                assistant_at("the late answer", &now_minus(5)),
+            ],
+            Duration::from_millis(500),
+        );
+        assert_eq!(growth.finish(Duration::from_secs(20)), 3, "it arrived");
+        let late = "(function(){ var all = document.querySelectorAll('#stream .fold[data-tool=\"Read\"]'), last = all[all.length - 1]; return !!last && /late-read/.test(last.textContent) && last.dataset.open === '1' && last.getBoundingClientRect().height > 0; })()";
+        until(
+            tab,
+            late,
+            "the arriving hit, open",
+            Duration::from_secs(20),
+            "document.getElementById('stream').textContent.slice(-300)",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        eval(tab, "window.__viewportTrace.length = 0; 1");
+        let (mut wrong, _) = flicks_to_the_top(tab, surface, "after an arrival");
+        let back = probe(tab, both);
+        for which in ["hit", "command"] {
+            if back[which]["id"] != left[which]["id"] || back[which]["open"] != left[which]["open"]
+            {
+                wrong.push(format!(
+                    "the {which} isn't as the reader left it: {left}, and after the arrival {back}"
+                ));
+            }
         }
-    }
-    let broken = violations(tab);
-    if !broken.is_empty() {
-        wrong.push(format!("an invariant was broken: {broken:?}"));
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("an invariant was broken: {broken:?}"));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
 }
 
 /// The offline page's "Read" in the filter's menu: pressed once it filters, pressed again it clears.
