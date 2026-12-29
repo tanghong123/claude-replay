@@ -26890,6 +26890,16 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// under the bar`: the same with the call's own head partly under it. `the marker`: that is the first thing in
 /// view, and what follows it keeps its place. `past the row`: only the foot of the call's group is in view
 /// above the answer. `above`: in front of the marker, where nothing moves.
+///
+/// A turn that goes on (`stop_reason` `tool_use`) has its texts between its calls, in one unit of the app's with
+/// the marker. `progress`: inside one after the marker, that fills the view. `progress above`: inside one in
+/// front of it, a call after it in view; `progress before an answer`: the next answer in view instead. `first
+/// thoughts` and `second thoughts`: the two groups on either side of the marker are open, each with thoughts of
+/// a screen and more, and the reader is in those of one as the two join: the app draws a group's thoughts over
+/// its calls, the offline page under them. `a landing`: a link brought the reader to the call after the marker,
+/// and nothing moved since; `a hidden view`: the same with a progress text between the calls, so that no group
+/// joins another, and the view hidden while the prompt is picked up (the app's: the offline page is never hidden
+/// apart from its tab).
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26909,9 +26919,43 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         "a row under the bar" => ("finch-2", -8),
         "the marker" => ("finch-2", -5),
         "past the row" => ("heron line 1 of it.", 6),
+        "progress" => ("heron line 12 of it.", 10),
+        "progress above" | "progress before an answer" => ("heron line 9 of it.", 10),
+        "first thoughts" => ("tern line 25 of it.", 10),
+        "second thoughts" => ("wren line 25 of it.", 10),
+        "a landing" | "a hidden view" => ("finch-2", 0),
         _ => ("robin line 12 of it.", 150),
     };
+    let landing = shape == "a landing" || shape == "a hidden view";
+    let words = |bird: &str, lines: usize| {
+        let lines: Vec<String> = (1..=lines)
+            .map(|n| format!("{bird} line {n} of it."))
+            .collect();
+        lines.join("\n\n")
+    };
+    let part = |content: serde_json::Value, ago| {
+        serde_json::json!({
+            "type": "assistant", "timestamp": now_minus(ago),
+            "message": {"role": "assistant", "stop_reason": "tool_use", "content": [content],
+                        "usage": {"input_tokens": 10, "output_tokens": 20}},
+        })
+        .to_string()
+            + "\n"
+    };
+    let text = |lines, ago| {
+        part(
+            serde_json::json!({"type": "text", "text": words("heron", lines)}),
+            ago,
+        )
+    };
+    let thought = |bird: &str, ago| {
+        part(
+            serde_json::json!({"type": "thinking", "thinking": words(bird, 40), "signature": "x"}),
+            ago,
+        )
+    };
     let asks = "second thing to do";
+    let queued = |ago| queued_at("second thing to do", &now_minus(ago));
     let base = base(&format!(
         "scenario-s1388-{}-{}",
         shape.replace(' ', "-"),
@@ -26921,10 +26965,32 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     let jsonl = long_session(10, Shape::default())
         + &user_at("a question for the birds", &now_minus(300))
         + &answer("robin", 299)
-        + &probe_call(false, "finch-1", 280)
-        + &queued_at(asks, &now_minus(275))
-        + &probe_call(false, "finch-2", 270)
-        + &answer("heron", 268)
+        + &match shape {
+            "progress" => probe_call(false, "finch-1", 280) + &queued(275) + &text(80, 270),
+            "progress above" | "a hidden view" => {
+                probe_call(false, "finch-1", 280)
+                    + &text(12, 277)
+                    + &queued(275)
+                    + &probe_call(false, "finch-2", 270)
+            }
+            "progress before an answer" => {
+                probe_call(false, "finch-1", 280) + &text(12, 277) + &queued(275)
+            }
+            "first thoughts" | "second thoughts" => {
+                thought("tern", 285)
+                    + &probe_call(false, "finch-1", 280)
+                    + &queued(275)
+                    + &thought("wren", 273)
+                    + &probe_call(false, "finch-2", 270)
+                    + &answer("heron", 268)
+            }
+            _ => {
+                probe_call(false, "finch-1", 280)
+                    + &queued(275)
+                    + &probe_call(false, "finch-2", 270)
+                    + &answer("heron", 268)
+            }
+        }
         + &answer("stork", 266)
         + &answer("crane", 264);
     let path = stores.claude_session(SID, &jsonl);
@@ -26956,7 +27022,16 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     let element = format!(
         r#"(function () {{ var hit = null; {stream}.querySelectorAll('*').forEach(function (e) {{ if (e.textContent.trim().includes('{line}') && e.getBoundingClientRect().height > 0 && (!hit || hit.contains(e))) hit = e; }}); return hit; }})()"#
     );
-    for _ in 0..16 {
+    // A group's thoughts are read with it open: each one drawn that has some is opened, as a press does it, one
+    // at a time, since a press draws the rows again.
+    let open_thoughts = match surface {
+        Surface::Classic => "[...document.querySelectorAll('#stream .fold:not([data-open=\"1\"])')].filter(f => !f.parentElement.closest('.fold') && /(tern|wren) line 1 of/.test(f.textContent)).slice(0, 1).map(f => f.querySelector('.fold-h').click()).length",
+        Surface::AppShell => "[...document.querySelectorAll('.renderer.closed[data-record-id]')].filter(f => !f.parentElement.closest('.renderer') && /(tern|wren) line 1 of/.test(f.textContent)).slice(0, 1).map(f => f.querySelector('.renderer-head').click()).length",
+    };
+    for _ in 0..24 {
+        while shape.ends_with("thoughts") && eval(tab, open_thoughts).as_f64() > Some(0.0) {
+            settle();
+        }
         if eval(tab, &format!("!!{element}")) == true {
             break;
         }
@@ -26972,8 +27047,19 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         "the marker" => marker.to_string(),
         _ => element.clone(),
     };
+    if landing {
+        let call = match surface {
+            Surface::Classic => "closest('.blk[id]').id",
+            Surface::AppShell => "closest('[data-record-id]').dataset.recordId",
+        };
+        eval(
+            tab,
+            &format!("location.hash = '#' + encodeURIComponent({element}.{call}); 1"),
+        );
+        settle();
+    }
     // Twice: the bar shows or hides as the view comes to the turn's head.
-    for _ in 0..2 {
+    for _ in 0..if landing { 0 } else { 2 } {
         harness::wheel_scroll(
             tab,
             scroller,
@@ -26997,10 +27083,20 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         user_at(asks, &now_minus(5)),
         assistant_at("Picking that up now.", &now_minus(4)),
     ];
+    let view = |display: &str| {
+        if shape == "a hidden view" {
+            eval(
+                tab,
+                &format!("{scroller}.style.display = '{display}'; {scroller}.clientHeight"),
+            );
+        }
+    };
+    view("none");
     let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
     assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
     // The end is far below, and out of the window: the page's length says that the change is in.
     std::thread::sleep(Duration::from_millis(2500));
+    view("");
     settle();
     let after = see();
     let mut wrong: Vec<String> = violations(tab)
@@ -27010,20 +27106,25 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     harness::wheel_scroll(tab, scroller, "s.scrollTop = s.scrollHeight");
     settle();
     let end = see();
-    assert!(
-        before["top"].as_f64() > before["edge"].as_f64().map(|edge| edge - 9.5)
-            && match (shape, before["foot"].as_f64()) {
-                ("the marker", foot) => foot > Some(1.0),
-                ("above", foot) => foot.is_none_or(|foot| foot > 100.0),
-                (_, foot) => foot.is_none_or(|foot| foot <= 1.0),
+    // Under the bar for a landing on the offline page, where the browser itself puts a link's target at the top.
+    let premise = (landing
+        || before["top"].as_f64() > before["edge"].as_f64().map(|edge| edge - 9.5))
+        && match (shape, before["foot"].as_f64()) {
+            ("the marker", foot) => foot > Some(1.0),
+            ("above" | "progress above" | "progress before an answer" | "first thoughts", foot) => {
+                foot.is_none_or(|foot| foot > 100.0)
             }
-            && before["top"].as_f64() < Some(400.0)
-            && before["below"].as_f64() > Some(1000.0)
-            && after["below"] != before["below"]
-            && after["markers"] == 0
-            && end["picked"] == true,
-        "{surface:?}, {shape}: premise, the reader has {line} in view, the marker where the shape has it, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
-    );
+            ("a landing" | "a hidden view", _) => true,
+            (_, foot) => foot.is_none_or(|foot| foot <= 1.0),
+        }
+        && before["top"].as_f64() < Some(400.0)
+        && before["below"].as_f64() > Some(1000.0)
+        && after["below"] != before["below"]
+        && after["markers"] == 0
+        && end["picked"] == true;
+    if !premise {
+        wrong.push(format!("{surface:?}, {shape}: premise, the reader has {line} in view, the marker where the shape has it, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"));
+    }
     if after["top"]
         .as_f64()
         .zip(before["top"].as_f64())
@@ -27044,6 +27145,39 @@ const PICKUP_SHAPES: [&str; 7] = [
     "past the row",
     "above",
 ];
+
+const PICKUP_TEXTS: [&str; 6] = [
+    "progress",
+    "progress above",
+    "progress before an answer",
+    "first thoughts",
+    "second thoughts",
+    "a landing",
+];
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_pickup_leaves_the_text_the_reader_is_in() {
+    let _serial = serial();
+    let wrong = PICKUP_TEXTS
+        .map(|shape| scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::Classic, shape, 0))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_pickup_leaves_the_text_the_reader_is_in() {
+    let _serial = serial();
+    let wrong = PICKUP_TEXTS
+        .iter()
+        .chain(&["a hidden view"])
+        .flat_map(|shape| {
+            scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::AppShell, shape, 4157)
+        })
+        .collect::<Vec<_>>();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
 
 #[test]
 #[ignore = "needs a local Chrome"]

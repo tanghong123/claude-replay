@@ -33,12 +33,19 @@ covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose 
 answer and not following, was thrown a whole record down the page at its pickup (1,360px in the case):
 every record after the marker is one place up, so the record after theirs had the id and the index the
 place was kept by. So `recordsChanged` takes `{from, went}` too: the page says where each item and each
-row went, and the engine's `goAlong` renames the place before the new records are drawn. Where the record
-joined a group, the first row in view stays where it was (`onItsRow`), or the group's head does where the
-group is folded. Where the record itself is gone, as the marker is, or only the foot of a group is in
-view below its last row, the next one still here keeps its line, and only with none of them drawn does
-the place go by number.
-`…_a_pickup_leaves_the_line_the_reader_is_on`, on both pages.
+record inside one went, how the page names a record and where its own text is drawn, and the engine's
+`goAlong` finds what to hold, before the new records are drawn, and `onItsRow` puts it where it was once
+they are. What is held is the row (or the item) the place was kept by, under the name it has now, but:
+- the text across the bar where there is some, since a group's thoughts and its calls are drawn apart and
+  a group that joins brings some of each. The later group's text is the end of the joined one's;
+- the first call in view of a group that joined the one in front, whose head is the other's now, or that
+  group's foot where none is (it is folded);
+- the next record still here, where the one held is gone, as the marker is, or only the padding under a
+  group's last row is in view.
+
+A landing holds what it landed on. A hidden view has no lines to measure: the place only takes its new
+name. For this every row of the app's names its record (`data-record-id`), a progress text too.
+`…_a_pickup_leaves_the_line_the_reader_is_on` and `…_a_pickup_leaves_the_text_the_reader_is_in`, on both pages.
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined

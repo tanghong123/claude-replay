@@ -1877,7 +1877,7 @@
     var moves = shared.blockMoves(records.slice(plan.changedFrom), tail, plan.changedFrom);
     if (!moves) return;
     recMoves = moves.records;
-    recWent = { keys: new Map(), rows: moves.to, attr: "id" };
+    recWent = { keys: new Map(), rows: moves.to, names: ".blk[id]", attr: "id", words: ".think-body" };
     for (var i = plan.changedFrom; i < records.length; i++) {
       var place = shared.movedTo(recMoves, i);
       recWent.keys.set(String(records[i].id), place == null ? null : String(tail[place - plan.changedFrom].id));

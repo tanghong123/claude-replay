@@ -2448,64 +2448,80 @@ class VirtualWindow {
    *  (#165): once a queued prompt's marker is gone, the record after the reader's has the key AND the
    *  index theirs had, so `P` resolved, to the wrong record, and the line they read went a whole record
    *  up. `went` is what the page knows of the rewrite: `keys`, a Map from an item's identity to the one
-   *  it has now (null: gone), `rows`, the same for the rows inside, and `attr`, the attribute that names
-   *  a row. `P` names its own item again. Where that is gone, as the marker is, or the reader is past the
-   *  last of its rows, so that only its foot is in view, the next item that is still here keeps its line;
-   *  where none is mounted, the number stands, as before (I12).
+   *  it has now (null: gone); `rows`, the same for the records inside; `names`, the selector of the
+   *  elements that name a record, `attr`, the attribute they name it by, and `words`, the selector of
+   *  the box a record's own text is in, beside the records inside it.
    *
-   *  The item may have joined another, in front of it or in the middle (two runs of calls become one
-   *  group), and a row's `data-block-index` moves too. So the rows the reader could see go along, each
-   *  with its place inside the item (relative geometry: it needs no offset), the one `P` held among them. A
-   *  row with others drawn in it comes after them: a run that joined another leads to that one's top. The
-   *  item is the last to ask, since a card may be a row of a group now. The DOM still shows the old
-   *  records here; `onItsRow` finds the first of them that is drawn once the new ones are mounted. */
-  goAlong(p, from, { keys, rows, attr }) {
+   *  What `P` holds, its row or its item, is held again at the same line, under the name it has now.
+   *  Where that says nothing of what the reader sees, something else is held:
+   *  - the text across the bar, whatever comes and goes beside it (a group draws its calls and its
+   *    thoughts apart). Where two groups join, the later one's text ends the text there is now;
+   *  - for a group that joined another, whose head is the other's now, the first record in it that ends
+   *    below the bar, else its foot, which ends the group they are;
+   *  - for one that is gone, as the marker is, or of which only the padding under its last record is in
+   *    view, the next one that is still here.
+   *  `carry.list` has these, the first to ask first, each with its line; the DOM still shows the old
+   *  records here, and `onItsRow` finds the first that is drawn once the new ones are mounted. A landing
+   *  holds what it landed on, whatever else is in view. The lines are measured from what `P` holds, in
+   *  the page alone, so neither an offset still on its way nor an older height gets into them. */
+  goAlong(p, from, { keys, rows, names, attr, words }) {
     if (!p || p.source !== "anchor" || p.index == null || p.index < from) return p;
     const now = (map, name) => (map.has(name) ? map.get(name) : name);
-    const home = name => { const key = now(keys, name), index = key == null ? -1 : this.indexOfIdentity(key); return index < 0 ? null : { key, index }; };
-    const own = p.itemTop != null ? p.itemTop : p.top, band = this.band(), along = home(p.key);
-    if (along) {
-      Object.assign(along, { ...p, ...along, block: null, blockTop: 0, blockHeight: 0 });
-      if (p.fallback && p.fallback.index >= from) along.fallback = { ...p.fallback, index: Math.max(0, p.fallback.index + along.index - p.index) };
-    }
-    const items = this.laidOut() ? [...this.mount.children].filter(child => Number(child.dataset.unitIndex) >= p.index) : [];
-    const first = items.find(child => Number(child.dataset.unitIndex) === p.index);
-    if (!first) return along || p;
-    const firstTop = first.getBoundingClientRect().top, held = this.heldRow(first, p);
-    const drawn = item => [...item.querySelectorAll(`[${attr}]`)].filter(row => row.getBoundingClientRect().height > 0);
-    const carry = (item, seen) => ({ attr, rows: [...seen, item].filter(row => row && row.hasAttribute(attr))
-      .map(row => ({ name: now(rows, row.getAttribute(attr)), within: row.getBoundingClientRect().top - item.getBoundingClientRect().top })).filter(row => row.name != null) });
-    const inView = (item, all) => {
-      const line = row => own + row.getBoundingClientRect().top - firstTop;
-      return [...all.filter((row, i) => (!all[i + 1] || !row.contains(all[i + 1])) && (row === held || line(row) >= band - 1)), item === first ? held : null];
+    const home = key => { const to = now(keys, key), index = to == null ? -1 : this.indexOfIdentity(to); return index < 0 ? null : { key: to, index }; };
+    const own = p.itemTop != null ? p.itemTop : p.top, mine = home(p.key);
+    const at = (there, top, list) => ({ ...p, ...there, top, itemTop: null, block: null, blockTop: 0, blockHeight: 0,
+      fallback: { source: "model", index: there.index, offset: -top, at: p.at }, carry: { names, attr, words, list } });
+    const items = [...this.mount.children], first = items.find(child => Number(child.dataset.unitIndex) === p.index);
+    if (!first) return mine ? at(mine, own, []) : p;
+    const inside = (el, ask = names) => [...el.querySelectorAll(ask)];
+    const nameOf = el => (el.matches(names) ? now(rows, el.getAttribute(attr)) : (home(el.dataset.unitKey) || { key: null }).key);
+    const held = p.block == null ? null : first.querySelector(`[data-block-index="${p.block}"]`);
+    const x = held ? (held.matches(names) ? held : held.querySelector(names)) || first : first;
+    const line = el => (held ? p.blockTop : own) + el.getBoundingClientRect().top - (held || first).getBoundingClientRect().top;
+    const tall = el => el.getBoundingClientRect().height, laid = this.laidOut(), bar = this.band() + 1;
+    const below = el => tall(el) > 0 && line(el) + tall(el) > bar;
+    const outer = (el, of) => { const up = el.parentElement.closest(names); return !up || !of(up); };
+    const leads = new Map();
+    for (const el of items.flatMap(item => [item, ...inside(item)])) { const name = nameOf(el); if (name != null && !leads.has(name)) leads.set(name, el); }
+    const spot = (el, box = el, joined = leads.get(nameOf(el)) !== el) => ({ name: nameOf(el), text: box !== el, foot: joined, line: line(box) + (joined ? tall(box) : 0) });
+    const lead = el => {
+      if (nameOf(el) == null) return [];
+      const records = leads.get(nameOf(el)) === el ? [] : inside(el).filter(row => below(row) && outer(row, up => up !== el && el.contains(up)));
+      return [...records.flatMap(lead), spot(el)];
     };
-    const mine = drawn(first), seen = inView(first, mine), next = items.find(child => child !== first && home(child.dataset.unitKey));
-    const nextTop = next ? own + next.getBoundingClientRect().top - firstTop : Infinity;
-    // Past the last of its rows that is still here, what is left of the item in view is its foot.
-    const passed = own < band - 1 && mine.length > 0 && !carry(first, seen).rows.some(row => row.name !== now(rows, first.getAttribute(attr))) && nextTop < this.frame.clientHeight();
-    if (along && !passed) return Object.assign(along, { carry: carry(first, seen) });
-    if (!next) return p;
-    const there = { source: "anchor", ...home(next.dataset.unitKey), top: nextTop, height: next.getBoundingClientRect().height, block: null, blockTop: 0, blockHeight: 0, at: p.at, width: p.width, seen: p.seen };
-    return { ...there, fallback: { source: "model", index: there.index, offset: -nextTop, at: p.at }, carry: carry(next, inView(next, drawn(next))) };
+    const text = p.commanded ? null : inside(first, words).find(box => below(box) && line(box) < bar), teller = text && text.closest(names);
+    const shown = inside(first).filter(row => tall(row) > 0), passed = !held && shown.length > 0 && !shown.some(below);
+    const after = el => !!(x.compareDocumentPosition(el) & 4) && !x.contains(el);
+    const rest = x === first ? [] : inside(first).filter(row => after(row) && outer(row, after) && (!laid || tall(row) > 0)).slice(0, 8);
+    const list = [...(teller && nameOf(teller) != null ? [spot(teller, text)] : []), ...(passed ? [] : [x, ...rest]).flatMap(lead)];
+    if (mine && list.length) return at(mine, own, list);
+    const next = items.slice(items.indexOf(first) + 1).find(item => home(item.dataset.unitKey));
+    if (next) return at(home(next.dataset.unitKey), line(next), lead(next));
+    return mine ? at(mine, own, []) : p;
   }
 
-  /** `P0` as `goAlong` carried it, on the first of its rows that is drawn in its item now: that row
-   *  stands where it stood. By its own `data-block-index` where it has one, so that a landing in force
-   *  goes on holding its row. None is drawn (the group is folded): the item stands where the reader's did. */
-  onItsRow({ carry, ...p }) {
-    const item = [...this.mount.children].find(child => child.dataset.unitKey === p.key && Number(child.dataset.unitIndex) === p.index);
+  /** `P0` as `goAlong` carried it, on the first of its names that is drawn in its item now, at the line
+   *  it had: by the row with a `data-block-index` it is or stands in, as a capture has it, so a landing in
+   *  force goes on holding its row. Where none is drawn, the item keeps its top. */
+  onItsRow({ carry: { names, attr, words, list }, ...p }) {
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === p.key);
     if (!item) return p;
-    const named = new Map([...item.querySelectorAll(`[${carry.attr}]`)].map(row => [row.getAttribute(carry.attr), row]));
-    const found = carry.rows.find(({ name }) => named.has(name) && named.get(name).getBoundingClientRect().height > 0);
-    if (!found) return p;
-    const row = named.get(found.name), rowRect = row.getBoundingClientRect(), itemRect = item.getBoundingClientRect();
-    const line = (p.itemTop != null ? p.itemTop : p.top) + found.within, itemTop = line - (rowRect.top - itemRect.top);
-    const block = row.dataset.blockIndex != null && item.querySelector(`[data-block-index="${row.dataset.blockIndex}"]`) === row ? row.dataset.blockIndex : null;
-    const held = { ...p, top: itemTop, height: itemRect.height };
-    if (block == null) { delete held.itemTop; return held; }
-    // A landing's `top` is its row's line, and its item's own top stands beside it (`readLanding`).
-    if (p.commanded) Object.assign(held, { top: line, itemTop });
-    return { ...held, block, blockTop: line, blockHeight: rowRect.height };
+    const laid = this.laidOut(), top = el => el.getBoundingClientRect().top, tall = el => el.getBoundingClientRect().height;
+    const here = new Map([[p.key, item], ...[item, ...item.querySelectorAll(names)].filter(el => el.matches(names)).map(el => [el.getAttribute(attr), el])]);
+    for (const { name, text, foot, line } of list) {
+      const row = here.get(name), box = row && text ? [...row.querySelectorAll(words)].find(one => one.closest(names) === row) : row;
+      if (!box || (laid && !(tall(box) > 0))) continue;
+      const block = row === item ? null : row.closest("[data-block-index]"), place = top(box) + (foot ? tall(box) : 0);
+      // Hidden, nothing has a place: the item's top is as it was, and the row is held once it is shown.
+      if (laid || row === item) { p.top = line - (place - top(item)); p.fallback = { ...p.fallback, offset: -p.top }; }
+      p.height = tall(item) || p.height;
+      if (!block || block === item || !item.contains(block)) return p;
+      const blockTop = line - (place - top(block));
+      // A landing's `top` is its row's line, and its item's own top stands beside it (`readLanding`).
+      if (p.commanded) Object.assign(p, { itemTop: p.top, top: blockTop });
+      return { ...p, block: block.dataset.blockIndex, blockTop, blockHeight: tall(block) };
+    }
+    return p;
   }
 
   /** An anchor on the mounted item that followed `from`, at the index it will have once `shift`

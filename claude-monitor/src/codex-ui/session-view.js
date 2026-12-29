@@ -1328,7 +1328,7 @@ function applyRecords({ records, meta, changedFrom, prepended, moves }) {
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;
   if (metaArrived) pendingAnswerRefresh = true;
-  const went = moves ? { keys: unitsMoved || new Map(), rows: moves.to, attr: "data-record-id" } : null;
+  const went = moves ? { keys: unitsMoved || new Map(), rows: moves.to, names: "[data-record-id]", attr: "data-record-id", words: ".renderer-output" } : null;
   viewport.setUnits(recordState.units, changedUnit, shift, renamed, resizedKeys(recordState.units, changedUnit, kept, oldSizes, sizes), went);
   // The head landed whole (stage 1), or a pull replaced it: the index answers for nothing now. A
   // stage-2 prepend (the placeholders laid out) leaves the head out and the index with it.
