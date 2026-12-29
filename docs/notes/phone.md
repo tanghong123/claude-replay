@@ -301,7 +301,10 @@ toolbar in the pane is a `header.topbar` too, and `#app .topbar` outranked mdrev
 (no wrap, the row spread, the shell's padding) — the owner saw the toolbar wrap beside a cut title,
 fixed by a later re-measure, upright and sideways (`a_phone_pane_leaves_mdrevs_toolbar_its_own_layout`).
 A rule for the shell's chrome that names a generic class (`.topbar`, `.iconbtn`) inside `#app` must
-not reach into the guest. **The breakpoint is ONE query**
+not reach into the guest. `.app` is one (#s1358): mdrev's root is a `.app`, and the window's dark ground
+put a grey-green gradient under every document in the pane until the derivation wrote the app's `.app` as
+`.app:where(#app)` (`session-view-css.mjs`); `no_rule_of_the_page_reaches_the_document_in_the_pane` empties
+every rule of the page's that matches an element of the guest and reads what it changed. **The breakpoint is ONE query**
 (#s32, `PHONE_QUERY` in `shared/capabilities.js`: `(max-width:760px), (pointer:coarse) and
 (max-height:500px)`, mdrev's own phone test), written in the demo's and production's CSS and read by every
 JS check, so a landscape phone is a phone. Its complement is just as strict (#s33): every `min-width` rule means "not a phone", so each of

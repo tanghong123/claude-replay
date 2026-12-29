@@ -1906,6 +1906,113 @@ fn a_phone_pane_leaves_mdrevs_toolbar_its_own_layout() {
     }
 }
 
+/// Every rule of the page's own stylesheets that changes something of the document in the pane: each
+/// matching rule is emptied, the values it declares are read again, and what differs is its doing. A
+/// grid's property on an element that is no grid does nothing, and is left out.
+const REACHES_THE_GUEST: &str = r#"(function () {
+  var host = document.querySelector('#previewBody .mdrev-host'), out = [], read = 0;
+  var pseudo = /::?(before|after|placeholder|selection|marker|backdrop|-webkit-[\w-]+|-moz-[\w-]+)/g;
+  var walk = function (rules, file) {
+    [].forEach.call(rules, function (r) {
+      if (r.cssRules && !r.selectorText) { if (!r.media || matchMedia(r.media.mediaText).matches) walk(r.cssRules, file); return; }
+      if (!r.selectorText || !r.style.length) return;
+      read += 1;
+      var hit; try { hit = [].slice.call(host.querySelectorAll(r.selectorText.replace(pseudo, '')), 0, 60); } catch (e) { return; }
+      if (!hit.length) return;
+      var props = [].slice.call(r.style), text = r.style.cssText;
+      var values = function () { return hit.map(function (e) { var c = getComputedStyle(e); return props.map(function (p) { return /^grid-/.test(p) && !/grid/.test(c.display) ? '' : c.getPropertyValue(p); }); }); };
+      var on = values(); r.style.cssText = ''; var off = values(); r.style.cssText = text;
+      var changed = props.filter(function (p, k) { return on.some(function (v, i) { return v[k] !== off[i][k]; }); });
+      if (changed.length) out.push(file + ' | ' + r.selectorText + ' | ' + changed.join(' '));
+    });
+  };
+  [].forEach.call(document.styleSheets, function (s) {
+    var file = s.href ? s.href.split('/').pop().split('?')[0] : (s.ownerNode.id || '');
+    if (/^(app-shell|session-list|session-view)\.css$|^planted$/.test(file)) walk(s.cssRules, file);
+  });
+  return JSON.stringify({ read: read, out: out, inside: host.querySelectorAll('*').length, ground: getComputedStyle(host.querySelector('.app')).backgroundImage });
+})()"#;
+
+/// #s1358, the owner's iPad in the dark: the document in the pane lay on a grey-green gradient. mdrev's
+/// root is a `.app`, inside the shell's own `#app.app`, and the shell's dark ground for its window,
+/// `:root[data-theme="dark"] .app`, outranked mdrev's there, at every width and in every browser. The
+/// shell's `.app` is `#app` alone now, and no rule of the page's stylesheets changes anything of the
+/// document's.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn no_rule_of_the_page_reaches_the_document_in_the_pane() {
+    let _serial = serial();
+    let (base, stores, repo) = fixture("mdrev-reach");
+    let m = Monitor::spawn(Kind::V1, 4144, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    harness::resize(&tab, 1400.0, 900.0);
+    open_shell(&m, &tab);
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        "!!document.querySelector('#previewBody .mdrev-host .app h1') && !!document.querySelector('#preview .mdrev-host .topbar')",
+        "the guide in the pane with mdrev's toolbar",
+        Duration::from_secs(30),
+        PANE,
+    );
+    let reaches = || -> serde_json::Value {
+        let said = eval(&tab, REACHES_THE_GUEST);
+        serde_json::from_str(said.as_str().unwrap_or("{}")).expect("the sweep's answer")
+    };
+    // The sweep sees a rule that does reach in: one of the shell's own kind, planted and taken out.
+    eval(&tab, "(function () { var s = document.createElement('style'); s.id = 'planted'; s.textContent = ':root .app{outline-offset:7px}'; document.head.append(s); return 'ok'; })()");
+    assert_eq!(
+        reaches()["out"],
+        serde_json::json!(["planted | :root .app | outline-offset"]),
+        "a planted rule that reaches the guest is the one the sweep names"
+    );
+    eval(&tab, "document.getElementById('planted').remove(); 'ok'");
+    for theme in ["light", "dark"] {
+        eval(
+            &tab,
+            &format!("(function () {{ if ((document.documentElement.dataset.theme === 'dark') !== ('{theme}' === 'dark')) document.getElementById('themeBtn').click(); return 'ok'; }})()"),
+        );
+        until(
+            &tab,
+            &format!(
+                "(document.documentElement.dataset.theme === 'dark') === ('{theme}' === 'dark')"
+            ),
+            "the theme (the page names the dark one alone)",
+            Duration::from_secs(5),
+            "document.documentElement.dataset.theme",
+        );
+        for (w, h) in [(1400u32, 900u32), (834, 1112), (440, 956)] {
+            if w == 440 {
+                harness::phone(&tab, w, h);
+            } else {
+                harness::clear_metrics(&tab);
+                harness::resize(&tab, f64::from(w), f64::from(h));
+            }
+            until(
+                &tab,
+                &format!("Math.abs(innerWidth - {w}) < 40 && !!document.querySelector('#previewBody .mdrev-host .app h1')"),
+                "the document at the new size",
+                Duration::from_secs(10),
+                "innerWidth",
+            );
+            let seen = reaches();
+            assert!(
+                seen["read"].as_u64() > Some(1500) && seen["inside"].as_u64() > Some(40),
+                "{theme} {w}x{h}: the sweep reads the page's rules and a whole document: {seen}"
+            );
+            assert_eq!(
+                seen["out"],
+                serde_json::json!([]),
+                "{theme} {w}x{h}: no rule of the page's changes anything of the document's: {seen}"
+            );
+            assert_eq!(
+                seen["ground"], "none",
+                "{theme} {w}x{h}: the document lies on its own ground, no gradient of the window's: {seen}"
+            );
+        }
+    }
+}
+
 /// Whether the pane offers its Review control: drawn in the head, or, on a phone held sideways, folded into the
 /// head's More menu (#s663), whose button is drawn.
 const REVIEW_OFFERED: &str = "(function(){ var b = document.querySelector('.preview-review'); if (!b || b.hidden) return false; if (b.offsetWidth > 0) return true; var m = document.querySelector('#preview .preview-more'); return !!m && m.offsetWidth > 0; })()";
