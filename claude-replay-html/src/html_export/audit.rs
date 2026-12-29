@@ -318,6 +318,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 output: Some("nest 41: empty\nnest 42: could not be read".into()),
                 cut: true,
@@ -423,6 +424,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         hidden_failure: None,
                         stop_timing_unknown: false,
                         wait: None,
+                        allowed_by_hook: false,
                     });
                 }
                 b
@@ -447,6 +449,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         hidden_failure: Some(crate::model::HiddenFailure::Tests),
                         stop_timing_unknown: false,
                         wait: None,
+                        allowed_by_hook: false,
                     });
                 }
                 b

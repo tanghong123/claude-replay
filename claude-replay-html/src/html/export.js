@@ -624,14 +624,18 @@
 
   // The head is read through the shared module (#117, shared/tool-head.js): the display name
   // and the chips are one vocabulary with the app shell's state pill.
-  // #s1107: a wait note last, where it takes only the room the row has left (export.css).
+  // #s1107: a wait note last, where it takes only the room the row has left (export.css). Two notes (#s1398, that a
+  // hook allowed the call) share that box, and each shows whole or not at all, the first before the second.
   function chips(head, into) {
     var waits = [];
     shared.toolHead(head).chips.forEach(function (c) {
       if (c.c === "wait") waits.push(c);
       else into.appendChild(el("span", "chip" + (c.c ? " " + c.c : ""), c.x));
     });
-    waits.forEach(function (c) { into.appendChild(el("span", "chip wait", c.x)); });
+    if (!waits.length) return;
+    var box = el("span", "chip wait", waits.length > 1 ? "" : waits[0].x);
+    if (waits.length > 1) waits.forEach(function (c) { box.appendChild(el("span", "", c.x)); });
+    into.appendChild(box);
   }
 
   function renderBlock(b) {

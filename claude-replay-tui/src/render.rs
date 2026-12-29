@@ -8,7 +8,7 @@ use crate::model::{
 };
 use crate::present::{
     display_name, edit_summary, file_edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, turn_summary,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes, turn_summary,
     write_content, NotApplied, WRITE_PREVIEW,
 };
 use crate::tui::{markdown, theme};
@@ -1156,8 +1156,9 @@ fn with_execution(
         };
         line.spans.push(Span::styled(summary, patch(style)));
     }
-    // #s1107: a wait of a second or more before the call ran, dim, right after its time.
-    if let Some(note) = tool_wait_note(execution) {
+    // #s1107, #s1398: that a hook allowed the call, and a wait of a second or more before it ran,
+    // dim, right after its time.
+    for note in tool_notes(execution) {
         line.spans.push(Span::styled("  ", patch(Style::default())));
         line.spans.push(Span::styled(note, patch(theme::dim())));
     }
@@ -2378,6 +2379,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,
@@ -2649,6 +2651,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
 
         let collapsed = texts(&render_collapsed(&block)).join("\n");
@@ -2673,6 +2676,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             };
             let line = with_execution(tool_header("Bash", "curl x", None), Some(&execution), None);
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -2708,6 +2712,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,
@@ -2754,6 +2759,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             };
             let line = with_execution(tool_header("Bash", "rg x", None), Some(&execution), None);
             let last = line.spans.last().expect("a summary span").clone();
@@ -2783,6 +2789,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             };
             let line = with_execution(
                 tool_header("Bash", "make deploy", None),

@@ -839,6 +839,9 @@ body.selecting #toolmenu, body.selecting #agentmenu {
    them sit at the box's top, cut at its edge); no side padding, which would count in the head's
    sizing and take 2px from the command (#s1107's review). */
 .chip.wait::before { content: ""; flex: none; width: 10px; height: 16px; }
+/* #s1398: two notes in the one box, each dropped whole where the row's room ends before it. */
+.chip.wait > span { flex: none; }
+.chip.wait > span + span { padding-left: 8px; }
 
 .think-body { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--border); padding-left: 12px; }
 

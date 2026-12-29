@@ -136,7 +136,9 @@ at its edge). A head whose hidden-failure mark sits beside another badge keeps #
 give the badge column no leftover: there the note shows only where the badges stack, and is hidden
 from about 560px up, even at 1000px (the coordinator's call on #s1107's review: the command and the
 head's height are right, so it stays). A narrow view
-(620px or less) hides it with the pill and the time it qualifies. The classic page does the same
+(620px or less) hides it with the pill and the time it qualifies. That a hook, not the person, allowed
+the call (#s1398, "allowed by a hook") is a note of the same class, in the same box ahead of the wait:
+each shows whole or not at all, the wait's going first, and a phone hides both. The classic page does the same
 with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
 0px with the sandbox mark alone, and the note no longer shows beside it. A phone held sideways beside
 the open pane hides it too (#s1238), as a head with a badge column gives the pill its whole width, and
