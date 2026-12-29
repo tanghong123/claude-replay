@@ -37062,6 +37062,9 @@ fn reload_for_a_glide(tab: &headless_chrome::Tab, surface: Surface) {
 /// (`coveredBand`).
 const CLASSIC_EDGE: &str = "(function () { var bar = document.getElementById('topbar').getBoundingClientRect(), turn = document.getElementById('stickybar'), box = turn.getBoundingClientRect(); return Math.max(0, bar.bottom, box.height > 0 ? (parseFloat(getComputedStyle(turn).top) || 0) + box.height : 0); })()";
 
+/// The same on the app: below the turn bar, which sticks over its scroller's top (`s`).
+const APP_EDGE: &str = "(function () { var bar = s.querySelector(':scope > .turn-stickybar'), height = bar ? bar.getBoundingClientRect().height : 0; return s.getBoundingClientRect().top + (height > 0 ? (parseFloat(getComputedStyle(bar).top) || 0) + height : 0); })()";
+
 /// #s1367. The column changes its width while a finger's glide runs, narrower and back. Every record
 /// above the view takes another height, and the pads take the correction, since no scroll write sticks
 /// in a glide. No loop notice comes, the bottom pad holds nothing past the next task, and the first
@@ -37076,8 +37079,7 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
     tab: &headless_chrome::Tab,
     surface: Surface,
 ) {
-    // `edge`: where what the reader can see begins, which the engine holds (`band`). On the offline
-    // page that is below its two bars.
+    // `edge`: where what the reader can see begins, which the engine holds (`band`).
     let (units, column, edge) = match surface {
         Surface::Classic => (
             "#stream [data-unit-key]",
@@ -37087,7 +37089,7 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
         Surface::AppShell => (
             ".virtual-window > [data-unit-key]",
             "document.getElementById('sessionView')",
-            "s.getBoundingClientRect().top",
+            APP_EDGE,
         ),
     };
     reload_for_a_glide(tab, surface);
@@ -37469,7 +37471,8 @@ fn app_shell_a_glide_onto_the_end_never_enters_the_held_room() {
 /// reader by the record of the last read, which had left the view by then, so all that grew between
 /// that record and them moved them down, and nothing put it back. The record at the edge of what the
 /// reader sees is drawn where the glide puts it, in the frame of the growth and in every one after.
-/// Three times in a glide: the row above the view grows in the very frame its foot passes the edge.
+/// Three times in a glide: the row above the view grows in the very frame its foot passes the edge, and
+/// once more four frames on, when the engine has the record it was held by, or a later one, as its own.
 fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -37477,10 +37480,7 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
 ) {
     let (units, edge) = match surface {
         Surface::Classic => ("#stream [data-unit-key]", CLASSIC_EDGE),
-        Surface::AppShell => (
-            ".virtual-window > [data-unit-key]",
-            "s.getBoundingClientRect().top",
-        ),
+        Surface::AppShell => (".virtual-window > [data-unit-key]", APP_EDGE),
     };
     reload_for_a_glide(tab, surface);
     land_midway(tab, surface);
@@ -37497,7 +37497,8 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
         var s = {s}, edge = {edge}, trace = window.__viewportTrace, seq = trace[trace.length - 1].seq;
         var all = function () {{ return [].slice.call(document.querySelectorAll('{units}')); }};
         var foot = function (e) {{ return e.getBoundingClientRect().bottom; }};
-        var out = window.__s1369 = {{ steps: [], done: false }}, n = 0, since = 0, moved = 0, step = null, lifted = 0, above = null;
+        var out = window.__s1369 = {{ steps: [], again: [], done: false }}, n = 0, since = 0, moved = 0, step = null, lifted = 0, above = null, grown = null;
+        var grow = function (e, by) {{ e.style.transition = 'none'; e.style.paddingBottom = parseFloat(getComputedStyle(e).paddingBottom) + by + 'px'; }};
         window.__loopNotices.length = 0;
         window.__late = {late};
         (function frame() {{ requestAnimationFrame(function () {{
@@ -37508,9 +37509,9 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
                 var row = all().filter(function (e) {{ return foot(e) > edge + 1; }})[0];
                 window.__step = 'the growth';
                 step = {{ left: above.dataset.unitKey, key: row.dataset.unitKey, before: row.getBoundingClientRect().top + moved, at: [], seq: trace[trace.length - 1].seq }};
-                above.style.transition = 'none';
-                above.style.paddingBottom = parseFloat(getComputedStyle(above).paddingBottom) + 86 + 'px';
+                grow(above, 86); grown = above;
                 out.steps.push(step); since = n;
+            }} else if (grown && n - since === 4) {{ out.again.push(grown.isConnected); grow(grown, 35); grown = null;
             }} else if (out.steps.length === 3 && !lifted && n - since >= 24) {{ window.__step = 'the lift'; window.__s978.lift(); lifted = n; }}
             n++;
             if (step) {{
@@ -37556,8 +37557,10 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
         })
         .collect();
     assert!(
-        steps.len() == 3 && steps.iter().all(|(_, at)| at.len() >= 12),
-        "{surface:?}, {late}ms late: premise, a row that had just left the view grew three times in the glide: {seen}"
+        steps.len() == 3
+            && steps.iter().all(|(_, at)| at.len() >= 12)
+            && seen["again"] == serde_json::json!([true, true, true]),
+        "{surface:?}, {late}ms late: premise, three rows that had just left the view grew in the glide, each of them twice: {seen}"
     );
     let off: Vec<&Vec<f64>> = steps
         .iter()
