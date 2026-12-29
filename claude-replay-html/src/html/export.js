@@ -3188,7 +3188,12 @@
     // Any move but a turn step's own ends the step's hold on the current turn (#s487, at stepTurn).
     if (pin !== "acquire") stepLanded = null;
     for (var p = target; p; p = p.parentElement) {
-      if (p.classList && p.classList.contains("fold")) setFold(p, true);
+      if (!p.classList || !p.classList.contains("fold")) continue;
+      // What a step opens is kept as the reader's own, as `goToId` keeps its chain (#s1075, #s1368):
+      // on the record alone it lasted until the turn was emitted again, and a hit the reader had
+      // shut before was shut over the match.
+      if (p.dataset.open !== "1") keepFold(p.id, true);
+      setFold(p, true);
     }
     // Folds opened above may have moved it, so the visibility test comes after them.
     var moved = !(keepIfVisible && inComfortableView(target, band));
