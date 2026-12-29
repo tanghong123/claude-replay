@@ -230,6 +230,15 @@ wording still reports. #s993 shows each call's time from its timestamps, so the 
 nothing: census only, FOLD_VERSION unmoved. The cases:
 `a_critical_system_reminder_attachment_is_known` and `the_time_gap_sentence_is_matched_whole`.
 
+**A hook's answer to a permission prompt is known only as measured** (#s1398, Claude Code 2.1.358).
+`hook_permission_decision` is not in `ATTACHMENT_TYPES_KNOWN` either: the arm claims a record with
+exactly the four keys measured, `decision` "allow" or "deny" and `hookEvent` "PermissionRequest"
+(`hook_answered_prompt`). A third decision, another event, a reason or a hook's name reports. It
+draws nothing, since the call's own result says the same in `permissionDecision`: a no reads Blocked
+(#s600), and whether a yes says on the card that a hook gave it is asked on #s1400. Measured on
+2026-12-29 over 14 days: 11 records on denali, all in one scripted project, none on maunakea or
+hong-devserver. The case: `a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
+
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
 agent finished ("Agent "…" finished") and to one saying it waits on its own background work

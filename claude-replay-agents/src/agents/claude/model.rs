@@ -1743,6 +1743,29 @@ const SLOW_COMMAND_REMINDER: &str = "\
     mention. Still ask for authorization when you normally would, and keep working if the \
     user asked you to.";
 
+/// #s1398 (client 2.1.358): whether the attachment is a `hook_permission_decision` as measured: the
+/// four keys and no other, `decision` "allow" or "deny", `hookEvent` "PermissionRequest". The client
+/// writes one where a hook answered a permission prompt in place of the person, just before the
+/// call's result, which says the same in `permissionDecision` (11 of 11): a no reads Blocked there
+/// (#s600), a yes says nothing on the card. Measured on denali, 2026-12-29: 11 records, 8 allow and 3
+/// deny, all in one scripted test project; none on maunakea or hong-devserver in 14 days.
+///
+/// So the type is NOT in `ATTACHMENT_TYPES_KNOWN`: a third decision, another event, a reason or a
+/// hook's name still reaches the sweep. Whether the card says that a hook, not the person, let the
+/// call run is Hong's to choose (#s1400); it would be read from the result, never from here.
+fn hook_answered_prompt(a: &Value) -> bool {
+    let is = |key: &str, words: &[&str]| {
+        a.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|x| words.contains(&x))
+    };
+    a.as_object().is_some_and(|o| o.len() == 4)
+        && is("type", &["hook_permission_decision"])
+        && is("decision", &["allow", "deny"])
+        && is("hookEvent", &["PermissionRequest"])
+        && a.get("toolUseID").is_some_and(Value::is_string)
+}
+
 /// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
 /// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
 /// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
@@ -2801,6 +2824,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // "permission-rule" as Blocked, whatever its `source` (`blocked_before_run`), the
             // client's text, which names the hook or the rule, kept as its output; and auto
             // mode's kinds the same (Hong on #s610).
+            // FIRED again (#s1398, 2026-12-29, client 2.1.358): an ACCEPT from a hook, 8 records
+            // on denali (`hook_answered_prompt`), beside 42 the person allowed at the prompt
+            // (`source: "user_temporary"`) on denali and maunakea. Whether the card says who
+            // allowed the call is asked on #s1400.
             "permissionDecision",
             // #s215 (client 2.1.308): a boolean on the user record carrying a Bash tool_result —
             // whether the command ran inside Claude Code's sandbox. Every Bash result since 2.1.308
@@ -8348,6 +8375,9 @@ fn decode_record(
                 // command was slow; #s1208: its note to keep to what the person corrected.
                 // Nothing drawn, nothing reported; another content under the type falls
                 // through to the sweep below.
+            } else if a.is_some_and(hook_answered_prompt) {
+                // #s1398: a hook answered the permission prompt. The call's own result says so
+                // too, so nothing is drawn from here; a record of another shape falls through.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
@@ -18471,6 +18501,86 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s369"))
             .collect();
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
+    }
+
+    /// #s1398: the 2.1.358 attachment `hook_permission_decision`, a hook's answer to a permission
+    /// prompt, is known as measured, for a yes and a no: the session draws exactly what it draws
+    /// without the record, and nothing is reported. Any other shape is reported under the type's
+    /// name: a third decision, another event, a value that is no text, one more key, one fewer.
+    /// Removing the arm turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN`, or
+    /// leaving any one test out of `hook_answered_prompt`, the second.
+    ///
+    /// One case for the whole type, as for `critical_system_reminder`: only this one reports the
+    /// name, so its count tells whether a record was.
+    #[test]
+    fn a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured() {
+        let session = |id: &str, a: Option<&str>| {
+            let mut lines = vec![
+                format!(
+                    r#"{{"type":"user","version":"2.1.358","sessionId":"{id}","uuid":"u1","timestamp":"2026-12-29T01:00:00.000Z","message":{{"role":"user","content":"tidy the tern notes"}}}}"#
+                ),
+                format!(
+                    r#"{{"type":"assistant","version":"2.1.358","sessionId":"{id}","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-29T01:00:05.000Z","message":{{"role":"assistant","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"toolu_h1","name":"Bash","input":{{"command":"ls notes"}}}}]}}}}"#
+                ),
+            ];
+            if let Some(a) = a {
+                lines.push(format!(r#"{{"type":"attachment","version":"2.1.358","sessionId":"{id}","uuid":"m1","parentUuid":"a1","timestamp":"2026-12-29T01:00:06.000Z","attachment":{a}}}"#));
+            }
+            let parent = if a.is_some() { "m1" } else { "a1" };
+            lines.push(format!(r#"{{"type":"user","version":"2.1.358","sessionId":"{id}","uuid":"r1","parentUuid":"{parent}","timestamp":"2026-12-29T01:00:07.000Z","permissionDecision":{{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_h1","content":"terns.md"}}]}}}}"#));
+            format!("{:?}", parse(&lines.join("\n")))
+        };
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "hook_permission_decision")
+                .map_or(0, |s| s.count)
+        };
+        for (what, a, reported) in [
+            (
+                "a yes",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                0,
+            ),
+            (
+                "a no",
+                r#"{"type":"hook_permission_decision","decision":"deny","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                0,
+            ),
+            (
+                "a third decision",
+                r#"{"type":"hook_permission_decision","decision":"ask","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                1,
+            ),
+            (
+                "another event",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PreToolUse"}"#,
+                1,
+            ),
+            (
+                "an id that is no text",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":7,"hookEvent":"PermissionRequest"}"#,
+                1,
+            ),
+            (
+                "a reason beside it",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PermissionRequest","reason":"on the list"}"#,
+                1,
+            ),
+            (
+                "no event",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1"}"#,
+                1,
+            ),
+        ] {
+            let before = count();
+            assert_eq!(
+                session("s-s1398", Some(a)),
+                session("s-s1398", None),
+                "{what}: draws nothing"
+            );
+            assert_eq!(count() - before, reported, "{what}: reported so often");
+        }
     }
 
     /// #s991: a session with one Bash call, its result, and, when given, a
