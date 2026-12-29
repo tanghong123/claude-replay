@@ -1906,6 +1906,7 @@
     }, function () {
       if (r.meta && Number.isSafeInteger(r.meta_gen)) refreshOpenAnswers(plan.cursor.committed);
     });
+    recMoves = null; // this pull's own: a resync reads none of it
     pc = plan.cursor;
     return true;
   }
@@ -4012,8 +4013,8 @@
   // resync after a failed apply (`resetFrom(0)`): the rewrite emits that record again, and
   // `countNewRecord` makes its hit current again when it still holds one, as the app shell keeps
   // its current hit by record index (`recordState.landed`). The rule is by index, as the shell's
-  // is: a truncate that never emits that index again leaves it held, and a later record there that
-  // holds a hit is current. A step or a new search supersedes it.
+  // is, the one the record has now (#s1381): a truncate that never emits that index again leaves it
+  // held, and a later record there that holds a hit is current. A step or a new search supersedes it.
   var heldHit = null; // {rec, mark, marked}
   // A phone's keyboard can hide a hit no landing can show (#s996, #s1001). Mid-page the landing
   // brings the hit into the visible band above the keyboard (#s1000), but in two places it cannot.

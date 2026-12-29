@@ -33,7 +33,7 @@ import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQue
 import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
-import { blockMoves, joinMoves, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
+import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
 import { createRecordState, moveChoices } from "../../claude-monitor/src/codex-ui/view-state.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
 import { applyViewChoices, parseViewMemory, serializeViewMemory, viewChoices, viewMemoryKey } from "../../claude-monitor/src/codex-ui/view-memory.js";
@@ -2400,6 +2400,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     { b1: null, b2: "b1", b3: "b2", b4: "b3", b5: "b4", b6: "b5" }, "a queued prompt picked up: its marker is gone and each block after it is one lower, the same call asked twice too");
   assert.deepEqual(where([group("b1", call("b2", "z")), waits("b3", "next"), group("b4", call("b5", "a"), call("b6", "b"))], [group("b1", call("b2", "z"), call("b3", "a"), call("b4", "b")), prompt("t2", "next")]),
     { b3: null, b4: "b1", b5: "b3", b6: "b4" }, "the two runs around the marker become one group, and both groups lead to it");
+  const picture = (id, name = "image.png") => ({ id, kind: "attachment", head: { att_kind: "image", att_name: name } });
+  const pictured = blockMoves([group("b1", call("b2", "z")), picture("b3"), waits("b4", "next"), group("b5", call("b6", "a"))], [group("b1", call("b2", "z"), call("b3", "a")), picture("b4"), prompt("t2", "next")]);
+  assert.deepEqual([Object.fromEntries(pictured.to), [...pictured.records]], [{ b3: "b4", b4: null, b5: "b1", b6: "b3" }, [[2, null], [3, 0]]],
+    "a picture stands after its run, so the second run's calls go in front of it: it is where it was in the list, and they are still found");
   assert.deepEqual(where([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]),
     { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
   assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
@@ -2414,12 +2418,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
   // Turns made up at random, their few names asked again and again: each call and each text is found
   // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
-  // makes them: a run of calls and thoughts is one, a run of edits alone stays cards.
+  // makes them: a run of calls and thoughts is one, a run of edits alone stays cards, and a picture that
+  // came in a run stands after it. So is each record's place in the list.
   {
     let seed = 1376;
-    const draw = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+    const draw = n => { seed = ((Math.imul(seed, 1103515245) + 12345) >>> 0) % 2147483648; return Math.floor(seed / 65536) % n; };
     const shaped = raw => {
-      const out = []; let run = [], count = 0;
+      const out = []; let run = [], held = [], count = 0;
       const id = () => `b${++count}`, flush = () => {
         if (run.length && run.every(item => item.sort === "edit")) for (const item of run) out.push({ ...edit(id(), item.name), of: item });
         else if (run.length) {
@@ -2427,9 +2432,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
           const items = run.filter(item => item.sort !== "thought").map(item => ({ ...(item.sort === "edit" ? edit : call)(id(), item.name), of: item }));
           out.push({ id: whole, kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
         }
-        run = [];
+        for (const item of held) out.push({ ...picture(id()), of: item });
+        run = []; held = [];
       };
       for (const item of raw) {
+        if (item.sort === "picture") { if (run.length) held.push(item); else out.push({ ...picture(id()), of: item }); continue; }
         if (item.sort === "read" || item.sort === "edit" || item.sort === "thought") { run.push(item); continue; }
         flush();
         out.push(item.sort === "prompt" ? prompt(`t${item.name}`, `asked ${item.name}`) : { ...(item.sort === "waits" ? waits : says)(id(), item.name), of: item });
@@ -2438,11 +2445,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       return out;
     };
     const places = records => { const at = new Map(), walk = block => { if (block.of) at.set(block.of, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
-    let asked = 0, followed = 0; const lost = [];
-    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits"][draw(8)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
+    // Where each call, text, picture and marker is in the list; `heads`, the ones that say which record it is.
+    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : (record.body || []).flatMap(part => part.items || []); for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
+    let asked = 0, followed = 0, listed = 0; const lost = [];
+    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
     for (let round = 0; round < 3000; round++) {
       let raw = [], moves = null; more(raw, 2 + draw(9));
-      const start = places(shaped(raw));
+      const start = places(shaped(raw)), stood = rows(shaped(raw), true);
       for (let pull = draw(2); pull >= 0; pull--) {
         const before = shaped(raw), next = raw.slice(); more(next, draw(3));
         const first = next.findIndex(item => item.sort === "waits");
@@ -2454,8 +2463,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         const now = moves?.to.has(id) ? moves.to.get(id) : id; followed++;
         if (now !== (end.get(item) || null)) lost.push(`round ${round}: ${item.sort} ${item.name} was ${id}, is ${end.get(item) || "gone"}, read as ${now}`);
       }
+      const stands = rows(shaped(raw));
+      for (const [item, row] of stood) {
+        const now = moves ? movedTo(moves.records, row) : row; listed++;
+        if (now !== (stands.get(item) ?? null)) lost.push(`round ${round}: the record of ${item.sort} ${item.name} was at ${row}, is at ${stands.get(item) ?? "none"}, read as ${now}`);
+      }
     }
-    assert.ok(followed > 15000, `${followed} blocks followed`);
+    assert.ok(followed > 15000 && listed > 9000, `${followed} blocks and ${listed} records followed`);
     assert.equal(lost.length, 0, `${lost.length} of ${followed} blocks are not where they went, so a setting is lost or lands on another: ${lost.slice(0, 4).join("; ")}`);
   }
 

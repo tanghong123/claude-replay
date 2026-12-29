@@ -32,8 +32,9 @@ the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
-a group keeps the marks before it in the count. By place alone the current match was the neighbour, or
-none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
+a group keeps the marks before it in the count; the thoughts of such a group are drawn after its calls,
+and with a thought that matches too the mark can still be a neighbour's. By place alone the current
+match was the neighbour, or none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
 `…_the_current_match_stays_when_ids_move`, on both pages, and
 `app_shell_the_count_of_failed_calls_goes_on_when_ids_move`.
 The classic page's turn hold (`stepLanded`, #s487, #s1038, #s1039) is one such anchor: it keeps a

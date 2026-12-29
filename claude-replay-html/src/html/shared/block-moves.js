@@ -20,7 +20,7 @@ const blockSort = block => block.tool || (block.kind === "think" || block.kind =
  *  was asked (its output, its time and its state arrive later), anything else by how its text starts. */
 function blockMark(block) {
   const head = block.head || {};
-  const asked = [head.name, head.target, head.badge, head.preview].map(part => part || "").join("\n");
+  const asked = [head.name, head.target, head.badge, head.preview, head.att_name].map(part => part || "").join("\n");
   const first = asked.trim() ? null : (block.body || []).find(part => part.p !== "blocks");
   const text = first ? String(first.h ?? first.x ?? "").slice(0, 80) : "";
   return [blockSort(block), asked, block.label || "", text].join("\t");
@@ -75,11 +75,13 @@ function matchBlocks(old, now, pair) {
  *
  *  Calls and texts neither go nor change places: only groups and queued prompts' markers come and go
  *  between them. So each of the three is matched among its own. In one list, a pickup and a call that
- *  came together hid that the cards before them were the same. */
+ *  came together hid that the cards before them were the same. A picture a call brought is the fourth:
+ *  it stands after its run (`coalesce_spans`), so where two runs become one, the calls of the second
+ *  go in front of it. */
 function blockMoves(before, after, base = 0) {
   const old = blockList(before), now = blockList(after), to = old.map(() => -1);
-  const part = block => block.sort === "run" ? 1 : block.sort === "queue" ? 2 : 0;
-  for (const own of [0, 1, 2]) {
+  const part = block => block.sort === "run" ? 1 : block.sort === "queue" ? 2 : block.sort === "attachment" ? 3 : 0;
+  for (const own of [0, 1, 2, 3]) {
     const was = [...old.keys()].filter(i => part(old[i]) === own), is = [...now.keys()].filter(j => part(now[j]) === own);
     matchBlocks(was.map(i => old[i]), is.map(j => now[j]), (i, j) => { to[was[i]] = is[j]; });
   }

@@ -26527,6 +26527,8 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// its place), or the one after or none (`in the marker`: the marker's own text matched, so there was
 /// one match less in front). `one group`, on the offline page, which steps from mark to mark: the
 /// marker stood between two runs of calls, and the match is in the second, now part of the first.
+/// `a picture`: the same, and the first run's call brought a picture, which stands after its run, so the
+/// second run's call is in front of it now.
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26546,7 +26548,13 @@ fn scenario_the_current_match_stays_when_ids_move(
             queued + &says(1) + &read("probe-a", 268) + &says(3) + &read("probe-b", 266) + &says(5)
         }
         _ => {
-            read("finch-1", 280)
+            let first = if shape == "a picture" {
+                harness::read_tool_at("finch-1", "/r/finch-1.png", &now_minus(280))
+                    + &harness::image_result_at("finch-1", &now_minus(279))
+            } else {
+                read("finch-1", 280)
+            };
+            first
                 + &queued
                 + &read("finch-2", 270)
                 + &assistant_at("a word on finch-3", &now_minus(260))
@@ -26639,7 +26647,7 @@ fn scenario_the_current_match_stays_when_ids_move(
 #[ignore = "needs a local Chrome"]
 fn classic_page_the_current_match_stays_when_ids_move() {
     let _serial = serial();
-    let wrong = ["side by side", "in the marker", "one group"]
+    let wrong = ["side by side", "in the marker", "one group", "a picture"]
         .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -26681,7 +26689,8 @@ fn classic_page_the_filters_current_card_is_marked_when_it_joins_a_group() {
     jump_to_end(tab, Surface::Classic);
     await_tail(tab, Surface::Classic, "a fresh open to land at the tail");
     settle();
-    let press = PRESS_READ_FILTER.replace("\"Read\"", "\"Edit\"");
+    // The menu has an Edit under the name the page draws it by.
+    let press = PRESS_READ_FILTER.replace("\"Read\"", "\"Update\"");
     assert_eq!(eval(tab, &press), "pressed", "the Edit filter");
     settle();
     // The record whose head carries the mark, by the probes in it.
