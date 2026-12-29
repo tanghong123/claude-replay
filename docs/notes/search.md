@@ -176,13 +176,15 @@ again (#s1073). A scroll is the reader's place only when it follows their own in
 (#s1083): a finger landing on it, moving or lifting, a wheel, or a mouse's or pen's press on it
 (held until it lets go), or a sideways key. The first scroll must come within 400ms of the input,
 and each next one within 400ms of the one before, so a glide stays theirs. On a page held by its own
-work a scroll that followed the input at once is heard only when the hold ends, in the first frame
-drawn after it: a wheel, then the page held 700ms, lost the place the reader had set, and a loaded
-box did the same to two cases (#s1343). So a window also stays open until the page has drawn two
-frames since it opened (`READER_SCROLL_FRAMES`; two, since the frame that hears the input may count
-as the first), which at any usual rate is long before the 400ms are gone
+work a scroll that followed the input at once is heard only when the hold ends: a wheel, then the page
+held 700ms, lost the place the reader had set, and a loaded box did the same to two cases (#s1343). So a
+window also stays open until the page has drawn four frames since it opened (`READER_SCROLL_FRAMES`),
+which at any usual rate is long before the 400ms are gone. Nearly every such scroll comes in the first
+frame after the hold: on a loaded build box 176 of 180 did and four came in the second. While two
+frames closed the window, one CI run lost such a scroll, so it came in the third or later (#s1394)
 (`a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place`,
-`a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`). A case that waits for the
+`a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`,
+`a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place`). A case that waits for the
 window to close waits for both (`input_grows_old`). That the window closes again is held by two
 cases of their own (#s1359): a scroll of nobody's, long after a touch that moved nothing, sets no
 place (`a_phone_search_takes_no_scroll_long_after_a_touch_for_the_reader_s_place`). The lift counts

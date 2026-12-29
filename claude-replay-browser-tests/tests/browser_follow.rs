@@ -42161,13 +42161,14 @@ fn reader_scrolls_output(tab: &headless_chrome::Tab, left: i64) {
 }
 
 /// Waits until the reader's last input on a block is older than its window (#s1083): 400ms gone, and
-/// two frames drawn since (#s1343), which a loaded box can take longer over. A scroll after this is
-/// the page's or the browser's own.
+/// four frames drawn since (#s1343, #s1394), which a loaded box can take longer over. A scroll after
+/// this is the page's or the browser's own.
 fn input_grows_old(tab: &headless_chrome::Tab) {
     harness::pause(
         "the reader's input to grow older than its window",
         Duration::from_millis(600),
     );
+    harness::eval(tab, harness::TWO_FRAMES);
     harness::eval(tab, harness::TWO_FRAMES);
 }
 
@@ -44955,6 +44956,81 @@ fn a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place() {
     let (_m, _b, tab, _) =
         sideways_world_tail(3510, "sideways-place-held-glide", true, true, 8, 60);
     sideways_place_set_on_a_held_page(&tab, true);
+}
+
+/// #s1394: what a hold delays doesn't always come in the first frame after it. On a loaded box a few come
+/// in the second, and one CI run heard the reader's scroll later still, when the page had counted two
+/// frames and taken its window for closed. Here it comes in the third each time: a touch, the page held
+/// past the 400ms in the same task, and the output moved on in the second frame drawn after it, so that
+/// the page hears of it as the third begins.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3513, "sideways-place-third-frame", true, true, 8, 60);
+    let tab = &tab;
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, 40);
+    let searched = sideways_snapshot(tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let to = n(&searched, "left") + 100;
+    // The page asks for its frame as it hears the touch, so the case's own callback, asked for after the
+    // touch, runs in the same frame once the page has counted it.
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), t = new Touch({{ identifier: 9, target: p, clientX: r.left + 100, clientY: r.top + 10 }}), from = performance.now(), frames = 0; window.__sw.phase = 'the reader, the page held'; window.__third = null; p.addEventListener('scroll', function(){{ if (!window.__third) window.__third = {{ frames: frames, ms: Math.round(performance.now() - from), left: Math.round(p.scrollLeft) }}; }}, {{ passive: true }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [t], bubbles: true }})); requestAnimationFrame(function(){{ frames = 1; requestAnimationFrame(function(){{ frames = 2; p.scrollLeft = {to}; }}); }}); while (performance.now() - from < 500) {{}} return 1; }})()"),
+    );
+    harness::until(
+        tab,
+        "!!window.__third",
+        "the page to hear of the scroll",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__third)",
+    );
+    input_grows_old(tab);
+    let third = harness::eval(tab, "JSON.stringify(window.__third)");
+    let third: serde_json::Value =
+        serde_json::from_str(third.as_str().unwrap_or("null")).expect("when the scroll was heard");
+    let moved = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(tab);
+    let record = format!(
+        "heard {third}\nsearched {searched}\nmoved {moved}\nupright {up}\nsideways again {back}\nevents {log}"
+    );
+    eprintln!("#s1394 a scroll heard in the third frame:\n{record}");
+    assert!(
+        n(&third, "frames") == 2 && n(&third, "ms") >= 500 && n(&third, "left") == to,
+        "premise: the scroll to {to} is heard past the 400ms, two frames drawn before it:\n{record}"
+    );
+    assert!(
+        n(&moved, "left") == to
+            && to < n(&moved, "end")
+            && to < n(&up, "end")
+            && n(&up, "node") != n(&moved, "node"),
+        "premise: the reader's place is inside both lines, and the turn upright draws the output \
+         anew:\n{record}"
+    );
+    assert_eq!(
+        (n(&up, "left"), n(&back, "left")),
+        (to, to),
+        "turned upright and back, the output is where the reader left it:\n{record}"
+    );
 }
 
 /// #s1359: the window in which a scroll counts as the reader's closes again. Held sideways, the output
