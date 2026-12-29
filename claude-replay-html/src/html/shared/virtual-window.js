@@ -615,8 +615,11 @@ class VirtualWindow {
     // observer only hears an item's own height change; observing the content as a whole hears
     // every displacement, and any size change while following that leaves the bottom is healed
     // on the spot. Converging moves scroll, not size — no feedback loop.
+    // Marked as a size report like the others (`inReport`, #s1367), though no pad write came of it in
+    // either state a glide was played in: with the reader on the end the tail is left for later, and
+    // with one who has just moved off it the transaction lets go of the end and places nothing.
     this.contentObserver = new ResizeObserver(() => {
-      if (this.following && this.count && this.gapToBottom() > 1) this.transact("grown", { spontaneous: true });
+      if (this.following && this.count && this.gapToBottom() > 1) this.inReport(() => this.transact("grown", { spontaneous: true }));
     });
     // The MOUNTED window, not the content that also holds the pads: measuring writes the pads,
     // and a pad write inside a delivery would re-fire an observer that watched them — the loop
@@ -639,10 +642,7 @@ class VirtualWindow {
     // What was mounted or kept while hidden, owed the page's mount pass (`afterMount`, from
     // `cameBack`).
     this.mountedHidden = [];
-    this.outerObserver = new ResizeObserver(() => {
-      this.reporting = true;
-      try { this.displaced(); } finally { this.reporting = false; }
-    });
+    this.outerObserver = new ResizeObserver(() => this.inReport(() => this.displaced()));
     // BORDER-box, not the default content-box: what moves the run is often the chrome's own
     // padding — a header gaining a line of chips, a pane's inset — and a padding change leaves
     // the content box exactly as it was, so the default box hears nothing at all.
@@ -905,6 +905,15 @@ class VirtualWindow {
     return -1;
   }
 
+  /** Where the records from an anchor's own on stood when it was read, measured from its top (#s1369,
+   *  `passedAnchor`): `items`, their boxes, its own first. As far as one view below the view; a reader
+   *  who moved further since is held as before. It is kept out of a copy and out of what is saved. */
+  noteAfter(anchor, items, viewportBottom) {
+    const past = items.findIndex(item => item.top > viewportBottom + this.frame.clientHeight());
+    const after = (past < 0 ? items : items.slice(0, past)).map(item => ({ key: item.element.dataset.unitKey, index: Number(item.element.dataset.unitIndex), top: item.top - items[0].top, height: item.height }));
+    Object.defineProperty(anchor, "after", { value: after, writable: true, configurable: true });
+  }
+
   /** The reader's anchor is the first visible ROW, not the first visible item (#98): an item
    *  can hold a hundred rows, and anchored on the item a growth inside it above the visible
    *  region moves everything the reader is looking at while the item's own top never moves. An
@@ -947,6 +956,7 @@ class VirtualWindow {
     // (`rescaled`, #s913).
     const fallback = this.modelAnchor();
     const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
+    this.noteAfter(anchor, items.slice(items.indexOf(child)), viewportBottom);
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), seenFrom, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
@@ -1242,7 +1252,12 @@ class VirtualWindow {
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
       const delta = correction(current, want, PLACE_EPSILON);
       if (!delta) return true;
-      const shift = -delta; // how far the content moved down under the reader
+      // How far the content moved down under the reader. In a size report the two pads must come out as
+      // high together as they were (`holdHeight`), and the browser cuts each to its own smallest unit
+      // (1/64px in Chrome and Safari, 1/60 in Firefox): a shift of any other fraction, as a record's
+      // share at a new width gives (`rescaled`), left the content a unit off the height just read, and
+      // the notice came all the same (#s1367). A quarter of a pixel is on both grids.
+      const shift = this.reporting ? Math.round(-delta * 4) / 4 : -delta;
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
         this.padDebt += shift;
@@ -1431,8 +1446,8 @@ class VirtualWindow {
     // A held landing is read as any `P` is: at its width and time, for `movedByReader` once released (#s886), and its item's height (#s979).
     if (held && this.anchorResolves(held)) { this.readLanding(held); held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }
     // The browser echoing an earlier write (#s568) shows a layout the reader never moved to: `P` stays
-    // where the transaction placed it, at the write.
-    if (this.position && Math.abs(this.position.at - this.wrote) <= 1 && this.echoOf(this.frame.scrollTop())) { this.position.at = this.wrote; return; }
+    // where the transaction placed it, at the write. Where the records after it stand isn't read there (`after`).
+    if (this.position && Math.abs(this.position.at - this.wrote) <= 1 && this.echoOf(this.frame.scrollTop())) { this.position.at = this.wrote; if (this.position.after) this.position.after = null; return; }
     const read = this.captureDomAnchor() || this.modelAnchor();
     const exact = placed && placed.source === "anchor" && this.anchorResolves(placed) ? this.offsetOf(placed) : null;
     // How much further down the view is than the placement asked; more than a pixel is a clamp, not
@@ -1483,6 +1498,8 @@ class VirtualWindow {
       }
     }
     position.height = rect.height;
+    const items = [...this.mount.children].map(element => { const box = element.getBoundingClientRect(); return { element, top: box.top, height: box.height }; });
+    this.noteAfter(position, items.slice(items.findIndex(one => one.element === item)), this.frame.viewportTop() + this.frame.clientHeight());
   }
 
   /** Does this anchor name a mounted item at its own index? */
@@ -1692,6 +1709,30 @@ class VirtualWindow {
     if (verdict !== "unfollow") return;
     this.following = false;
     this.followChanged();
+  }
+
+  /** The anchor of a reader who has scrolled down past the record `P` names since it was read
+   *  (#s1369): the record at the edge of what they see, where it stood then, less what they moved
+   *  (`drift`); null where `P`'s own still holds them. `P` is read again in a task after a scroll event,
+   *  so a size report can come before that, by a frame, and by many on a busy page. Held by the record
+   *  they left, the reader was moved by whatever grew between it and them: the row that had just gone
+   *  out of view, by its whole growth. Where the records stood was read with `P` (`noteAfter`), so what
+   *  has grown since is in none of it, and what the page showed grown already is, told of or not. It was
+   *  worked out from the boxes after the measure and what the sums had changed by: a growth that an
+   *  update had put right before the report told of it was in the page and not yet in the sums, and was
+   *  put right again, by its whole height (the review of 13143b16). The boxes say who is passed, not the
+   *  sums, which count a record's margins: a reader in the gap under a record was still on it. `drift` is
+   *  0 for a held landing, a smooth write on its way and a view shown again (`transact`), so none of
+   *  them passes anything. */
+  passedAnchor(position, drift) {
+    if (!position || !position.after || !(drift > 0) || this.relaidSince(position)) return null;
+    const top = (position.itemTop == null ? position.top : position.itemTop) - drift, edge = this.band() + 1;
+    // As `captureDomAnchor` picks it: the first one that ends more than a pixel below the band.
+    const on = position.after.find(row => !this.skipAt(row.index) && top + row.top + row.height > edge);
+    if (!on || on.index === position.index || this.placeholderAt(on.index)) return null;
+    const anchor = { source: "anchor", key: on.key, index: on.index, top: top + on.top, height: on.height, block: null, blockTop: 0, blockHeight: 0, at: position.at + drift, width: position.width, seen: position.seen, fallback: null };
+    // A note is no box: the record may have gone from the page since, or its index names another.
+    return this.anchorResolves(anchor) ? anchor : null;
   }
 
   /** Is a move up to `top` the rubber band springing back (#s524)? While a stretch past the end lasts
@@ -2173,6 +2214,16 @@ class VirtualWindow {
     if (!this.afterReport) this.afterReport = setTimeout(() => this.applyAfterReport(), 0);
   }
 
+  /** The bottom pad gives back what it held (`holdHeight`): in the next task, or on the next scroll
+   *  event where that comes first (#s1367). Behind a busy page the task can come many frames late, and
+   *  a glide that reached the end meanwhile ran on into the held room, past the last record, and stopped
+   *  short of the end once it was gone, not following. */
+  giveBackHeight() {
+    if (!this.padHeld) return;
+    this.padHeld = 0;
+    this.updatePads();
+  }
+
   /** Does a kind's live mean differ from the estimate the sums read? */
   estimatesMoved() {
     return [...this.guesses.values()].some(guess => guess.value() !== guess.estimate());
@@ -2187,7 +2238,7 @@ class VirtualWindow {
    *  ago, and one that has grown since has a report of its own coming. */
   applyAfterReport() {
     this.afterReport = 0;
-    if (this.padHeld) { this.padHeld = 0; this.updatePads(); }
+    this.giveBackHeight();
     if (!this.estimatesMoved()) return;
     if (this.dragging || this.readerOwnsPosition()) { this.defer("estimates"); return; }
     this.transact("estimates", { spontaneous: true, mutate: () => this.applyLate() });
@@ -2200,8 +2251,14 @@ class VirtualWindow {
     // Hidden, every mounted item reports no height (`laidOut`): nothing is heard until the box comes
     // back, when every item grows back and this measure places `P` where the reader left it.
     if (!this.laidOut()) { this.wasHidden = true; return; }
+    this.inReport(() => this.transact("measure", { spontaneous: true, measure: true }));
+  }
+
+  /** Run what a size observer heard, inside its delivery: until it is over, a write that would change
+   *  the content's height waits for the next task (`settleEstimates`) or is made up for (`holdHeight`). */
+  inReport(heard) {
     this.reporting = true;
-    try { this.transact("measure", { spontaneous: true, measure: true }); } finally { this.reporting = false; }
+    try { heard(); } finally { this.reporting = false; }
   }
 
   /** The page changed a code size (#s982): the page-wide one, or one block's. The DOM has already
@@ -2265,7 +2322,9 @@ class VirtualWindow {
     // Written only where they change (#s755): a set of the value a style holds is still a write. The
     // engine compares the heights it wrote last, never the style read back, which the browser
     // serializes rounded.
-    const top = pads.top - this.padDebt, bottom = Math.max(0, pads.bottom + this.padHeld);
+    // What the bottom pad lacks it can't hold (`holdHeight`, for a row that shrinks).
+    if (pads.bottom + this.padHeld < 0) this.padHeld = -pads.bottom;
+    const top = pads.top - this.padDebt, bottom = pads.bottom + this.padHeld;
     const was = this.padsSet;
     // `holdGrowth`, the records transaction's, with a mount to follow (#s755): a bottom pad that only
     // grows waits for the mount, which writes it, while the top pad does not shrink, so the pads
@@ -2274,7 +2333,9 @@ class VirtualWindow {
     if (!was || was.top !== top) this.topPad.style.height = `${top}px`;
     if (!hold && (!was || was.bottom !== bottom)) this.bottomPad.style.height = `${bottom}px`;
     this.padsSet = { top, bottom: hold ? was.bottom : bottom };
-    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : bottom)];
+    // For the history, which has the debt and the held height beside them (`stateEntry`): as the sums
+    // say, so that pads and window add up to the sums (#s1367).
+    this.padsWritten = [Math.round(pads.top), Math.round((hold ? was.bottom : bottom) - this.padHeld)];
   }
 
   /** Whether a unit drawn again into the markup it has is the unit it was (#s755): true where a
@@ -2699,6 +2760,7 @@ class VirtualWindow {
       if (options.mutate) this.updatePads({ holdGrowth: !!options.holdGrowth && !!options.range && !returning });
       let mounted = null;
       let quiet = false;
+      let passed = false;
       if (returning) this.cameBack();
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
@@ -2712,7 +2774,10 @@ class VirtualWindow {
         // sends — changes nothing, and a tail that is placed anyway snaps back a following reader
         // who has nudged up inside the hold slack (#127): the converge follows a CHANGE, as it did
         // when it ran on `changed` alone.
+        // #s1369: a reader who has scrolled on past the record `P` names is held by the one they are on.
         quiet = !this.measureMounted();
+        const now = quiet ? null : this.passedAnchor(p0, drift);
+        if (now) { this.trace("anchor:passed", { from: p0.key, to: now.key }); p0 = now; drift = 0; passed = true; }
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they
       // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
@@ -2778,12 +2843,15 @@ class VirtualWindow {
       // inside the input window of the key or tap that changed the layout, and read as the reader's
       // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
       // end). The transaction placed the reader at that offset, so its event is the engine's own. Where
-      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013).
-      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
+      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013). Not where
+      // they are held by a record they had scrolled on to (`passed`, #s1369): that move was theirs, and its
+      // event is still to be heard as theirs. Taken as the engine's, a reader who had come to the end just
+      // before a code-size step stood on it and did not follow.
+      if (shown && across && !drift && !passed && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
-      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, across ? { moved: Math.round(moved), byReader: !!drift } : {}, options.fields || {});
+      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, across ? { moved: Math.round(moved), byReader: passed || !!drift } : {}, options.fields || {});
       // Trace only: is the viewport inside the window it left, and how the window was chosen.
       if (this.tracing) { summary.covered = this.viewportMounted(); summary.choice = this.lastRangeChoice || null; this.lastRangeChoice = null; }
     } finally {
@@ -2972,6 +3040,8 @@ class VirtualWindow {
       pending: (this.pendingTail ? "tail " : "") + (this.estimatesPending ? "estimates" : "") || null,
       pads: this.padsWritten.slice(),
       debt: this.padDebt ? Math.round(this.padDebt) : undefined,
+      // #s1367: how far the bottom pad is taller than `pads` says, until the next task (`holdHeight`).
+      held: this.padHeld ? Math.round(this.padHeld) : undefined,
       // #372: the page said a write would not stick (a touch glide) when this transaction ran.
       glide: this.absorbCorrections() || undefined,
       sums: Math.round(this.prefix[this.count] || 0),
@@ -3224,6 +3294,8 @@ class VirtualWindow {
   onScroll(event) {
     // Hidden, an offset the box lost is no move of the reader's (`laidOut`).
     if (!this.laidOut()) return;
+    // Before the offset is read: the browser may clamp it as the held room goes.
+    this.giveBackHeight();
     // #340, the glide's still test (#s947): every scroll event, of any kind, is the view moving. A
     // hidden box has no glide to time (the classic page's document is always laid out).
     if (this.glides) this.lastScrollAt = performance.now();

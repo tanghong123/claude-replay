@@ -21,7 +21,8 @@ the correction, the reader's drift, and `smooth` for the browser's own animation
 back as an event — every event of a smooth write until `arrived`), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
-`rest` that runs what waited, `reshaped` and `measured`, and a `violation` for an invariant the
+`rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
+reader had scrolled down to, not the one `P` named, #s1369), and a `violation` for an invariant the
 check mode (framework §4.12; always on, `window.__viewportViolations`) found broken — with the
 geometry it saw: the mounted
 range and count, scrollTop and scrollHeight, both pad heights, the stored position and what is
@@ -162,12 +163,35 @@ before it reports any, as Safari does (#s1345). Chrome tells of it by itself whe
 every row grows, a header say. To stop watching the content for a moment is not enough: the app shell
 watches it too, for its width (`deskObserver`), and so may a host, and each still told of it. So the
 bottom pad takes what the top one gives (`padHeld`, `holdHeight`), and the content's height does not
-change. The next task gives it back (`applyAfterReport`). The reader sees neither, since the bottom pad
-is below everything drawn. It costs two writes a growth in a glide, and nothing in ordinary reading,
-where a correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
+change. The next task gives it back (`applyAfterReport`), or the next scroll event where that comes
+first (`giveBackHeight`, #s1367). The reader sees neither, since the bottom pad is below everything
+drawn. The amount is a whole number of quarter pixels: the browser cuts each pad to its smallest unit
+(1/64px, or 1/60 in Firefox) by itself, and a correction of any other fraction, as after a width
+change, left the two together a unit off, and the notice came all the same (#s1367), on the offline page: the
+app scales its heights in the observer of a box further out, so the browser reads the content again in
+the same frame. It costs two writes a growth in a glide, and nothing in ordinary reading, where a
+correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
 bottom pad, and near the session's end that may be too short, so the error still comes there.
 `…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
 the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
+**A size report holds the reader by the record they are on, not by the one they have scrolled past**
+(#s1369). The reader's place (`P`) is read in a task after a scroll event, so the observer's report can
+come first, with `P` a frame old, or many frames old on a busy page. Held by that record, the reader was
+moved by whatever grew between it and them: a row whose foot had just gone out of view moved the screen
+by its whole growth, and nothing put it back. Both pages did it with their timers on time: 86px at each
+of three growths, in Chrome. Where the records stood is noted as the place is read. The measure takes from
+that note the first one that ends in view after the reader's move (`passedAnchor`), and holds it where it
+stood. It asks neither the page nor the sums. The sums count a record's margins, and by them a reader in the gap under a record was still on it,
+which left the offline page wrong at two growths of three. The page has the growth in it already: told apart
+by what the sums had changed by, a growth that another update had put right before the report was put right a
+second time (the review of 13143b16), and with room growing above the transcript in the same frame the wrong
+record was picked. What is left: a row inside the very record the reader is in; a reader held while the
+browser echoes a write; one who went more than a view further. The framework says so where it tells of `P`.
+`…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on
+time and 250ms late, each with and without 30px more above the transcript) holds it, and the node
+contract says for whom it is asked. `…_a_growth_put_right_before_its_report_is_put_right_once` (both pages)
+holds the second growth, and `classic_page_a_code_size_step_right_after_the_end_is_reached_follows` that a
+move the reader made just before a code-size step stays theirs.
 **The offline page scales its heights a task after its column changed, not in the observer's report**
 (#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
 mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).

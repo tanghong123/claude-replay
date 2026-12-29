@@ -203,6 +203,27 @@ reports a change that already moved the DOM never re-reads `P` either (the view 
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
 it is what keeps it both cheap and never stale when it is used.
+The observer's report is the one use that can come too early (#s1369): `P` then names a record the
+reader may have scrolled past since, by a frame as a rule, and by many where the page is busy and
+the task that reads it again is late. Held by that record, with the drift added, they were moved by
+whatever grew between it and them: a row that had just gone out of view moved the screen by its
+whole growth (86px, measured). So a measure that heard a change asks which record the reader was on
+when it ran (`passedAnchor`). Where the records from `P`'s own on stood is noted as `P` is read, from the
+same boxes (`noteAfter`): less what the reader has moved since, the first that ended below the band is the
+one they are on, and it is held where it stood. A copy of `P` carries no note, nor does what is saved of
+it, and a `P` kept while the browser echoes a write loses it: those hold as before. The note is asked and
+not the page, which has the change in it by then. The boxes after the measure, put back by what the sums
+had changed by, were asked first: a growth that an update had put right before the report told of it was in
+the page and not yet in the sums, and was put right a second time, by its whole height. Nor are the sums
+asked, which count a record's margins: on the offline page a reader in the gap under a record was still on
+it by the sums, and moved with its growth. It costs no box more than reading `P` does, save for a landing
+that is held, and goes one view below the view: a reader who went further since is held as before. It is
+asked for a reader who has moved down since `P`, by no command, in a column of the same width. One who moved
+up is held by `P`'s record, with the drift: a record above it that has come into view since, and grows
+before the task runs, moves what is over it. After a code-size step
+the move that brought them there stays theirs, and its event is heard as theirs (`ownOffset` is not told).
+What is noted is a record and not a row inside one: where `P` holds an earlier row of the very record the
+reader is in, a growth between the two still moves them, for as long as the task is late.
 What `P` holds, and where, is one answer (`held`, #s977), read by the placement and by the check
 alike. The anchor's row is held only while it is laid out; a closed fold leaves its nested rows in
 the classic page's DOM with a rect of zeros, and the item holds the reader then. An item held by its
@@ -278,7 +299,7 @@ write site); the pages' own writes are stage 4's.
 
 | # | invariant | motivated by | today | framework |
 |---|---|---|---|---|
-| **I1** | **Only the reader sets `P`.** A scroll attributed to them MOVES it: `P` keeps the offset it was read at, the reader's scroll since is drift, and a transaction the engine is about to make re-reads `P` from the DOM first when the offset has moved (a spontaneous one — the observer's — takes it as stored, with the drift; so does one on a page laid out anew since `P` was read, with the drift only where an input of the reader's that can move the view came after it or is under way, #s886); a drag end, a jump they asked for, a follow acquired or released by their scroll assign it. Nothing else — not a measure, not an estimate, not a mount, not a rewrite. | #98, #132, #138, #194, #s886 | **policy** — `syncAnchor()` re-reads `P` after every path; `scheduleSettle` DROPS an owed correction and re-reads; a model anchor was written from shifted sums (#194) | **construction** — `P` is a field; the only assignments are in the reader's handlers (§4.1) |
+| **I1** | **Only the reader sets `P`.** A scroll attributed to them MOVES it: `P` keeps the offset it was read at, the reader's scroll since is drift, and a transaction the engine is about to make re-reads `P` from the DOM first when the offset has moved (a spontaneous one — the observer's — takes it as stored, with the drift, save that a measure holds the record the reader has scrolled down to since, #s1369; so does one on a page laid out anew since `P` was read, with the drift only where an input of the reader's that can move the view came after it or is under way, #s886); a drag end, a jump they asked for, a follow acquired or released by their scroll assign it. Nothing else — not a measure, not an estimate, not a mount, not a rewrite. | #98, #132, #138, #194, #s886 | **policy** — `syncAnchor()` re-reads `P` after every path; `scheduleSettle` DROPS an owed correction and re-reads; a model anchor was written from shifted sums (#194) | **construction** — `P` is a field; the only assignments are in the reader's handlers (§4.1) |
 | **I2** | **Every `scrollTop` write is `place()`, derived from `P`.** One call site in the engine, traced with the `P` it wrote from; a page that wants to move the reader asks the engine (`jumpTo`, `pageBy`, `reveal`), which sets `P` first. | #180 ("not writing displaces them by the correction withheld"), #191, #194 | **not held** — three engine sites (`restoreDomAnchor`, `restoreModelAnchor`, `convergeBottom`), and the pages write the same scroller behind the engine's back: the app shell in four places (the jump's landing loop, `viewport.js:279`; a restore, a reveal and the page keys in `app.js`, plus `scrollIntoView` on a head), the classic page in about twelve (`window.scrollTo`/`scrollBy` on its jump, landing, restore, search, spy-click and drag-select paths). A page write carries no input stamp, so `onScroll` reads it as displacement — and heals it if following. | **construction** — `frame.scrollTo` is private to `place()`; the pages' writes become engine calls that set `P` |
 | **I3** | **The sums are a pure function of (heights, applied estimates, skips).** Rebuilt, never patched. | #94, #165 | **construction** (`prefixSums`) | same |
 | **I4** | **The applied estimate changes only inside a transaction that holds `P`.** The sums never read the live mean. | #194 | **policy** — `settleEstimates` applies at rest or arms a timer; the timer captures an anchor, applies, restores; with no anchor and not following it restores nothing (known gap) | **construction** — `apply()` is reachable only from `transact()` (§4.3) |
@@ -547,6 +568,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // waits for it while the top does not shrink (#s755: an append wrote its
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
+                               // a measure that heard a change holds the record the reader has scrolled
+                               // down to since P, where it stood, with no drift (#s1369)
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
   if reflow: P0 = relined(P0, reflow)   // the first line in sight before the step keeps its line (#s985)
   else if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
