@@ -26746,7 +26746,7 @@ fn scenario_the_current_match_stays_when_ids_move(
     let joins = filter.is_some()
         || matches!(
             shape,
-            "one group" | "a picture" | "a thought" | "a thought in front"
+            "one group" | "a picture" | "a thought" | "a thought in front" | "a notice"
         );
     let base = base(&format!(
         "scenario-s1381-{}-{surface:?}",
