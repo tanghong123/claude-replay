@@ -26658,7 +26658,8 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// one match less in front). `one group`, on the offline page, which steps from mark to mark: the
 /// marker stood between two runs of calls, and the match is in the second, now part of the first.
 /// `a picture`: the same, and the first run's call brought a picture, which stands after its run, so the
-/// second run's call is in front of it now.
+/// second run's call is in front of it now. `under a filter`: `one group` with the Read filter set, whose
+/// page has neither the marker nor the text, so the next step goes round to the first call (#s1378).
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26691,10 +26692,11 @@ fn scenario_the_current_match_stays_when_ids_move(
         }
     };
     // The one the reader steps to, and the one after it.
-    let (on, next) = if shape == "in the marker" {
-        (3, 5)
-    } else {
-        (2, 3)
+    let filtered = shape == "under a filter";
+    let (on, next) = match shape {
+        "in the marker" => (3, 5),
+        "under a filter" => (2, 1),
+        _ => (2, 3),
     };
     let base = base(&format!(
         "scenario-s1381-{}-{surface:?}",
@@ -26724,13 +26726,19 @@ fn scenario_the_current_match_stays_when_ids_move(
             ".virtual-window",
         ),
     };
-    // The bird the current match names (0: none is current), and the markers left.
+    if filtered {
+        assert_eq!(eval(tab, PRESS_READ_FILTER), "pressed", "the Read filter");
+        settle();
+        settle();
+    }
+    // The bird the current match names (0: none is current), the markers left, and whether the page
+    // has the queued prompt's words.
     let seen = || {
         probe(
             tab,
             &format!(
                 r#"(function () {{ var at = 0; for (var e = document.querySelector('{mark}'); e && !at; e = e.parentElement) {{ var n = /finch-(\d)/.exec(e.textContent); if (n) at = +n[1]; }}
-                return {{ at: at, markers: document.querySelectorAll('{marker}').length }}; }})()"#
+                return {{ at: at, markers: document.querySelectorAll('{marker}').length, asked: document.querySelector('{stream}').textContent.includes('{asks}') }}; }})()"#
             ),
         )
     };
@@ -26762,9 +26770,14 @@ fn scenario_the_current_match_stays_when_ids_move(
     harness::search_next(tab, surface);
     settle();
     let stepped = seen();
-    assert_eq!(
-        (&set["at"], &set["markers"], &after["markers"]),
-        (&on.into(), &1.into(), &0.into()),
+    // Under the filter the marker is off the page, and the prompt's card is on it once it is picked up.
+    let waited = if filtered {
+        set["asked"] == false
+    } else {
+        set["markers"] == 1
+    };
+    assert!(
+        set["at"] == on && waited && after["markers"] == 0 && after["asked"] == true,
         "{surface:?}, {shape}: premise, the reader is on the second match of {hits}, and the queued prompt was picked up: {set}, then {after}"
     );
     if (after["at"].as_i64(), stepped["at"].as_i64()) == (Some(on), Some(next)) {
@@ -26777,9 +26790,15 @@ fn scenario_the_current_match_stays_when_ids_move(
 #[ignore = "needs a local Chrome"]
 fn classic_page_the_current_match_stays_when_ids_move() {
     let _serial = serial();
-    let wrong = ["side by side", "in the marker", "one group", "a picture"]
-        .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
-        .concat();
+    let wrong = [
+        "side by side",
+        "in the marker",
+        "one group",
+        "a picture",
+        "under a filter",
+    ]
+    .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
+    .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
