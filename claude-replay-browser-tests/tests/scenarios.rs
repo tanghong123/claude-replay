@@ -20930,6 +20930,12 @@ fn reopen_as_webkit(tab: &headless_chrome::Tab, surface: Surface) {
 /// owner's export from the app). Each frame's row is the content's own move on screen, the median
 /// move of the units mounted on both frames, which is `DY` while what the reader sees follows the
 /// wheel. The result is left as JSON in `window.__s1131`.
+///
+/// A write made while the view is still stays, and the wheel that comes next goes on from it. So past
+/// 200ms without a step (the engine's still, `GLIDE_STILL_MS`) the offset is read again: a machine too
+/// busy to give the page a frame for longer had the engine write its debt back at rest, as it should,
+/// and the stand-in then took that write away, 367px of it (#s1389). A real wheel's steps reach the page
+/// without waiting for a frame. The wheel here rests three times, for 900ms each, so each run has that.
 fn webkit_wheel_up(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -20954,8 +20960,11 @@ fn webkit_wheel_up(
         var frame = function () {{ return new Promise(function (r) {{ requestAnimationFrame(function () {{ r(); }}); }}); }};
         window.__s1131 = null;
         (async function () {{
-            var rows = [], prev = tops(), mine = s.scrollTop;
+            var rows = [], prev = tops(), mine = s.scrollTop, last = performance.now();
             for (var i = 0; i < {steps}; i++) {{
+                if (i === 60 || i === 160 || i === 260) await new Promise(function (r) {{ setTimeout(r, 900); }});
+                if (performance.now() - last > 200) mine = s.scrollTop;
+                last = performance.now();
                 var under = document.elementFromPoint(x, y) || s;
                 under.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -{dy}, bubbles: true }}));
                 mine = Math.max(0, mine - {dy});
