@@ -499,7 +499,8 @@
   // open turn's records with the server's AUTHORED open state, which used to snap a
   // block the user expanded back shut (visible exactly when following the tail).
   // Every record entering the stream re-applies the user's overrides, keyed by
-  // block id (stable across re-emission; stale ids simply never match again).
+  // block id. An id is a count, so a rewritten tail can hand it to another block: `carryKept` moves
+  // what is kept to where each block went (#s1376).
   var userFolds = {};
   // …and which of them were set since the filter was (#s1368): an arrival opens the folds of the
   // filter's hits again, but never one the reader has shut meanwhile. Empty while no filter is set.
@@ -1848,6 +1849,40 @@
   function putBlock(b) {
     pushRecord(b);
   }
+  // Everything this page keeps by block id. A pull that rewrites the tail can move ids (#s1376), and
+  // what is not named here stays with the id, on whichever block has it next.
+  function keptByBlock() {
+    return [userFolds, filterFolds, savedUserFolds, savedFolds, userFulls, rawOne, codeOne, capOpen];
+  }
+  // Where the records of the pull going in went (`blockMoves`), for the search's current hit, which is
+  // kept by its record's place (#s1381, `dropHitsFrom`).
+  var recMoves = null;
+  // Before a pull's plan goes in: what the reader set follows its block into the new tail. Where two
+  // groups became one, a fold that was open stays open.
+  function carryKept(plan) {
+    recMoves = null;
+    if (plan.resync || plan.changedFrom >= records.length) return;
+    var tail = records.slice(plan.changedFrom);
+    plan.steps.forEach(function (step) {
+      if (step.op === "truncate") tail.length = Math.min(tail.length, step.to - plan.changedFrom);
+      else tail = tail.concat(step.records);
+    });
+    var moves = shared.blockMoves(records.slice(plan.changedFrom), tail, plan.changedFrom);
+    if (!moves) return;
+    recMoves = moves.records;
+    keptByBlock().forEach(function (store) {
+      shared.moveKept(store, moves.to, function (one, other) { return one > other ? one : other; });
+    });
+    shared.openFormed(userFolds, moves, 1);
+    shared.openFormed(savedUserFolds, moves, 1);
+    // The filter's current hit is a record: where its card became a row of a group, that group, since
+    // the mark is drawn on a record's own head (#s1381).
+    var cur = filterCurId != null ? idIndex[filterCurId] : null;
+    if (cur != null && cur >= plan.changedFrom) {
+      var now = shared.movedTo(recMoves, cur);
+      filterCurId = now == null ? null : tail[now - plan.changedFrom].id;
+    }
+  }
   function consumePull(r) {
     var plan = shared.reducePull(pc, records.length, r);
     if (Number.isSafeInteger(r.meta_gen) && r.meta_gen >= 0) pullMetaGen = r.meta_gen;
@@ -1857,6 +1892,7 @@
     // The plan, in order: a resync truncates to 0; a commit truncates at committed_from and
     // appends the permanent blocks; the provisional zone truncates to the committed prefix +
     // provisional_from and appends the suffix. `resetFrom` is a no-op past the end.
+    carryKept(plan);
     vw.recordsChanged(function () {
       for (var i = 0; i < plan.steps.length; i++) {
         var step = plan.steps[i];
@@ -1870,6 +1906,7 @@
     }, function () {
       if (r.meta && Number.isSafeInteger(r.meta_gen)) refreshOpenAnswers(plan.cursor.committed);
     });
+    recMoves = null; // this pull's own: a resync reads none of it
     pc = plan.cursor;
     return true;
   }
@@ -3859,7 +3896,15 @@
   function dropHitsFrom(from) {
     if (!searchNeedle || !hitRecs.length || hitRecs[hitRecs.length - 1].rec < from) return;
     var at = navPos >= 0 ? hitRecs[navPos] : null;
-    var held = at && at.rec >= from ? { rec: at.rec, mark: navMark, marked: !!curHit } : null;
+    var held = null;
+    if (at && at.rec >= from) {
+      // The record may come back in another place, or in one group with records before it, whose hits
+      // then come first (#s1381).
+      var to = recMoves ? shared.movedTo(recMoves, at.rec) : at.rec, ahead = 0;
+      if (recMoves) hitRecs.forEach(function (h) { if (h.rec >= from && h.rec < at.rec && shared.movedTo(recMoves, h.rec) === to) ahead += h.count; });
+      if (to != null) held = { rec: to, mark: ahead + navMark, marked: !!curHit };
+      recMoves = null; // once: what comes back is counted by its new place
+    }
     while (hitRecs.length && hitRecs[hitRecs.length - 1].rec >= from) hitRecs.pop();
     var last = hitRecs[hitRecs.length - 1];
     totalHits = last ? last.start + last.count : 0;
@@ -3968,8 +4013,8 @@
   // resync after a failed apply (`resetFrom(0)`): the rewrite emits that record again, and
   // `countNewRecord` makes its hit current again when it still holds one, as the app shell keeps
   // its current hit by record index (`recordState.landed`). The rule is by index, as the shell's
-  // is: a truncate that never emits that index again leaves it held, and a later record there that
-  // holds a hit is current. A step or a new search supersedes it.
+  // is, the one the record has now (#s1381): a truncate that never emits that index again leaves it
+  // held, and a later record there that holds a hit is current. A step or a new search supersedes it.
   var heldHit = null; // {rec, mark, marked}
   // A phone's keyboard can hide a hit no landing can show (#s996, #s1001). Mid-page the landing
   // brings the hit into the visible band above the keyboard (#s1000), but in two places it cannot.
