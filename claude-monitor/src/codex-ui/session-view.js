@@ -1322,12 +1322,14 @@ function applyRecords({ records, meta, changedFrom, prepended, moves }) {
   recordState.units = projection.units;
   unitsSession = recordState.session || "";
   // #s1376: what the reader set follows its block, before the units are drawn from it.
-  if (moves) moveChoices(recordState, moves, unitMoves(oldUnits.slice(changedUnit), projection.units.slice(changedUnit), records, moves.to));
+  const unitsMoved = moves && unitMoves(oldUnits.slice(changedUnit), projection.units.slice(changedUnit), records, moves.to);
+  if (moves) moveChoices(recordState, moves, unitsMoved);
   const now = after ? unitAt(after.from) : -1;
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;
   if (metaArrived) pendingAnswerRefresh = true;
-  viewport.setUnits(recordState.units, changedUnit, shift, renamed, resizedKeys(recordState.units, changedUnit, kept, oldSizes, sizes));
+  const went = moves ? { keys: unitsMoved || new Map(), rows: moves.to, names: "[data-record-id]", attr: "data-record-id", words: ".renderer-output" } : null;
+  viewport.setUnits(recordState.units, changedUnit, shift, renamed, resizedKeys(recordState.units, changedUnit, kept, oldSizes, sizes), went);
   // The head landed whole (stage 1), or a pull replaced it: the index answers for nothing now. A
   // stage-2 prepend (the placeholders laid out) leaves the head out and the index with it.
   if (prepended && !recordStore.head) recordState.headIndex = null;

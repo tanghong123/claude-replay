@@ -2408,6 +2408,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const pictured = blockMoves([group("b1", call("b2", "z")), picture("b3"), waits("b4", "next"), group("b5", call("b6", "a"))], [group("b1", call("b2", "z"), call("b3", "a")), picture("b4"), prompt("t2", "next")]);
   assert.deepEqual([Object.fromEntries(pictured.to), [...pictured.records]], [{ b3: "b4", b4: null, b5: "b1", b6: "b3" }, [[2, null], [3, 0]]],
     "a picture stands after its run, so the second run's calls go in front of it: it is where it was in the list, and they are still found");
+  // #s1386: a run that is only a thought has no call to lead by, so it goes with its words.
+  const thought = (id, ...texts) => ({ id, kind: "think", head: { summary: "Thought" }, body: [{ p: "think", h: texts.map(text => `<p>${text}</p>`).join("") }] });
+  const mused = (id, texts, ...items) => ({ ...group(id, ...items), body: [{ p: "blocks", items }, ...thought(id, ...texts).body] });
+  const withThought = (before, after) => { const moves = blockMoves(before, after); return [Object.fromEntries(moves.to), [...moves.records]]; };
+  assert.deepEqual(withThought([mused("b1", ["so"], call("b2", "a")), waits("b3", "next"), thought("b4", "hm"), says("b5", "x")], [mused("b1", ["so", "hm"], call("b2", "a")), says("b3", "x"), prompt("t2", "next")]),
+    [{ b3: null, b4: "b1", b5: "b3" }, [[1, null], [2, 0], [3, 1]]], "a lone thought that joins the run before it is where that run is");
+  assert.deepEqual(withThought([thought("b1", "one"), waits("b2", "next"), thought("b3", "two"), says("b4", "x")], [thought("b1", "one", "two"), says("b2", "x"), prompt("t2", "next"), thought("b3", "three")]),
+    [{ b2: null, b3: "b1", b4: "b2" }, [[1, null], [2, 0], [3, 1]]], "two thoughts are one, and a new thought at the end is neither");
   assert.deepEqual(where([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]),
     { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
   assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
@@ -2423,7 +2431,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Turns made up at random, their few names asked again and again: each call and each text is found
   // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
   // makes them: a run of calls and thoughts is one, a run of edits alone stays cards, and a picture that
-  // came in a run stands after it. So is each record's place in the list.
+  // came in a run stands after it. So is each record's place in the list, and a thought, which has no id of
+  // its own, is where the run it is in went (#s1386). No two
+  // thoughts say the same here: of two that do, one may be led to the other's run, where the words are the same.
   {
     let seed = 1376;
     const draw = n => { seed = ((Math.imul(seed, 1103515245) + 12345) >>> 0) % 2147483648; return Math.floor(seed / 65536) % n; };
@@ -2434,7 +2444,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         else if (run.length) {
           const thought = run.filter(item => item.sort === "thought").map(item => item.name).join(" "), whole = id();
           const items = run.filter(item => item.sort !== "thought").map(item => ({ ...(item.sort === "edit" ? edit : call)(id(), item.name), of: item }));
-          out.push({ id: whole, kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
+          out.push({ id: whole, musings: run.filter(item => item.sort === "thought"), kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
         }
         for (const item of held) out.push({ ...picture(id()), of: item });
         run = []; held = [];
@@ -2448,11 +2458,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       flush();
       return out;
     };
-    const places = records => { const at = new Map(), walk = block => { if (block.of) at.set(block.of, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
+    const places = records => { const at = new Map(), walk = block => { for (const item of [block.of, ...(block.musings || [])]) if (item) at.set(item, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
     // Where each call, text, picture and marker is in the list; `heads`, the ones that say which record it is.
-    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : (record.body || []).flatMap(part => part.items || []); for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
+    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : [...(record.body || []).flatMap(part => part.items || []), ...(record.musings || []).map(of => ({ of }))]; for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
     let asked = 0, followed = 0, listed = 0; const lost = [];
-    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
+    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : sort === "thought" ? `t${++asked}` : "abc"[draw(3)] }); } };
     for (let round = 0; round < 3000; round++) {
       let raw = [], moves = null; more(raw, 2 + draw(9));
       const start = places(shaped(raw)), stood = rows(shaped(raw), true);
@@ -3250,7 +3260,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /for \(let scope = child; scope\.top < seenFrom; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
   assert.equal(firstVisible([{ index: 0, top: 900, bottom: 1000, height: 100 }], 0, 500, 1, false), null, "a unit below the viewport is no anchor — the scroll offset places the window");
   assert.match(src, /const row = item\.querySelector\(`\[data-block-index="\$\{position\.block\}"\]`\);/, "…and the placement puts that row back");
-  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.reporting = true;\n    try \{ this\.transact\("measure", \{ spontaneous: true, measure: true \}\); \} finally \{ this\.reporting = false; \}/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
+  assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.inReport\(\(\) => this\.transact\("measure", \{ spontaneous: true, measure: true \}\)\);/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
   // #s464: a scroller its host hid has no box; every item reads as its margins and the offset as 0.
   // The engine measures nothing there, reads no position and writes none, and the first transaction
   // with the box back places `P` as it stood, reading no drift in the offset the browser gave it.
@@ -3409,7 +3419,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), [], "an open turn sent anew as it was leaves its rows measured");
     assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 80, 9, 7, 3, 3, 3]), ["process:b1"], "…a result that came late makes its own row a guess again");
     assert.deepEqual(resizedKeys(units, 1, 3, [9, 7, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), ["process:b5"], "…and so does a record more in it");
-    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\)\);/, "…as the app asks");
+    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\), went\);/, "…as the app asks");
     assert.equal(engine({ lo: 10, laidOut: () => assert.fail("the box is read") }).topRowsFrom(), -1, "far from the top the box isn't read");
     const redrawn = Object.assign(Object.create(VirtualWindow.prototype), { count: 3, lo: 0, hi: 3, measuredNow: new Set(["a"]), transact() {} });
     redrawn.rerender(); assert.equal(redrawn.measuredNow.size, 1, "one fold opened, or records come in under a filter, leaves the other rows as they were");
@@ -4752,9 +4762,293 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #372: less the top pad's debt — corrections absorbed during a touch glide shorten the pad, and the
   // model's origin moves up with them so every conversion stays exact.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
-  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = Math\.max\(0, pads\.bottom \+ this\.padHeld\);[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
+  assert.match(src, /const top = pads\.top - this\.padDebt, bottom = pads\.bottom \+ this\.padHeld;[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
   assert.match(src, /this\.padDebt \+= shift;\n\s*if \(this\.reporting\) this\.holdHeight\(shift\);\n\s*this\.updatePads\(\);/, "#s1351: …and inside a size report, there alone, the bottom pad takes what the top one gives, so the content is as high as the browser just read it");
-  assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*if \(this\.padHeld\) \{ this\.padHeld = 0; this\.updatePads\(\); \}/, "…until the next task, which gives it back first, a hand on the page or not");
+  {
+    // #s1367: what the bottom pad lacks it doesn't hold. A row shrinks by 50 over a pad of 30, and one
+    // grows by 20 in the same task: owed the whole 50, the pad stayed shut, and the page came out 20 short.
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), { prefix: [0, 100, 200, 230], lo: 1, hi: 2, count: 3, padDebt: 0, padHeld: -50, padsSet: null, topPad: { style: {} }, bottomPad: { style: {} } });
+    vw.updatePads();
+    assert.deepEqual([vw.padHeld, vw.bottomPad.style.height], [-30, "0px"], "the pad gives what it has, and no more is held against it");
+    vw.padHeld += 20;
+    vw.updatePads();
+    assert.equal(vw.bottomPad.style.height, "20px", "…so the growth after it is whole");
+  }
+  assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*this\.giveBackHeight\(\);/, "…until the next task, which gives it back first, a hand on the page or not");
+  assert.match(src, /giveBackHeight\(\) \{\n\s*if \(!this\.padHeld\) return;\n\s*this\.padHeld = 0;\n\s*this\.updatePads\(\);/, "…written at once");
+  assert.match(src, /const shift = this\.reporting \? Math\.round\(-delta \* 4\) \/ 4 : -delta;/, "#s1367: …by a shift both browsers' smallest units divide, so the two pads, each cut to that unit, come out as high together as they were");
+  assert.match(src, /onScroll\(event\) \{\n(?:\s*\/\/.*\n)*\s*if \(!this\.laidOut\(\)\) return;\n(?:\s*\/\/.*\n)*\s*this\.giveBackHeight\(\);/, "#s1367: …or the next scroll event, before it reads the offset, so a glide at the end never runs into the held room");
+  assert.match(src, /inReport\(heard\) \{\n\s*this\.reporting = true;\n\s*try \{ heard\(\); \} finally \{ this\.reporting = false; \}/, "a size report is marked as one while its delivery lasts");
+  assert.match(src, /this\.contentObserver = new ResizeObserver\(\(\) => \{\n\s*if \([^\n]*\) this\.inReport\(\(\) => this\.transact\("grown", \{ spontaneous: true \}\)\);/, "#s1367: …the content's own observer's too");
+  assert.match(src, /this\.outerObserver = new ResizeObserver\(\(\) => this\.inReport\(\(\) => this\.displaced\(\)\)\);/, "…and the one around the window");
+  assert.match(src, /this\.padsWritten = \[Math\.round\(pads\.top\), Math\.round\(\(hold \? was\.bottom : bottom\) - this\.padHeld\)\];/, "#s1367: the history's pads add up to its sums…");
+  // #s1388: a rewrite that moves records takes the reader's place along with theirs. The boxes nest as both
+  // pages nest theirs. In the app a unit holds rows with a block index, each round the element with the
+  // record's id and its output (`call`), a run's thoughts over its calls (`run`), and a progress text has
+  // both on one box (`text`). On the offline page an item is a record, its calls over its thoughts.
+  {
+    const node = (attrs, above, kids = [], foot = 0, tag = null) => {
+      const camel = name => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
+      const el = { attrs, kids, tag, above, height: above + kids.reduce((sum, kid) => sum + kid.height, 0) + foot, top: 0, parentElement: null,
+        dataset: Object.fromEntries(Object.entries(attrs).filter(([name]) => name.startsWith("data-")).map(([name, value]) => [camel(name), String(value)])) };
+      for (const kid of kids) kid.parentElement = el;
+      const all = () => kids.flatMap(kid => [kid, ...kid.all()]);
+      const matches = ask => { const [, cls, name, value] = /^(?:\.([\w-]+))?(?:\[([\w-]+)(?:="([^"]*)")?\])?$/.exec(ask); return (!cls || attrs.class === cls) && (!name || name in attrs && (value === undefined || String(attrs[name]) === value)); };
+      return Object.assign(el, { all, matches, getAttribute: name => String(attrs[name]), querySelectorAll: ask => all().filter(one => one.matches(ask)), querySelector: ask => all().find(one => one.matches(ask)) || null,
+        closest: ask => { for (let one = el; one; one = one.parentElement) if (one.matches(ask)) return one; return null; }, contains: other => other === el || all().includes(other),
+        getBoundingClientRect: () => (el.hidden ? { top: 0, bottom: 0, height: 0 } : { top: el.top, bottom: el.top + el.height, height: el.height }),
+        compareDocumentPosition: other => { let root = el; while (root.parentElement) root = root.parentElement; const list = [root, ...root.all()]; return other === el ? 0 : all().includes(other) ? 20 : list.includes(other) && list.indexOf(other) > list.indexOf(el) ? 4 : 2; } });
+    };
+    const text = (index, id, tall, tag) => node({ "data-block-index": index, "data-record-id": id }, tall, [], 0, tag);
+    const said = (tall, tag) => tall ? [node({ class: "renderer-output" }, tall, [], 0, tag)] : [];
+    const call = (index, id, tall, tag) => node({ "data-block-index": index }, 5, [node({ "data-record-id": id }, Math.min(tall, 30), said(tall - 30, tag), 0, tall > 30 ? null : tag)], 5);
+    const run = (index, id, calls, thoughts = []) => node({ "data-block-index": index }, 5, [node({ "data-record-id": id }, 30, [...(thoughts.length ? [node({ class: "renderer-output" }, 0, thoughts.map(([tall, tag]) => node({}, tall, [], 0, tag)))] : []), ...calls.map(([own, tall, tag], n) => call(`${index}.${n}`, own, tall, tag))])], 5);
+    const unit = (key, ...kids) => node({ "data-unit-key": key }, 40, kids, 10);
+    const answer = (index, tall, tag) => node({ "data-unit-key": `assistant:b${index + 1}`, "data-block-index": index, "data-record-id": `b${index + 1}` }, tall, [], 0, tag);
+    const item = (id, tall, tag, calls = [], thoughts = []) => node({ "data-unit-key": id, id, class: "blk" }, tall, [...calls.map(([own, high, its], n) => node({ id: own, class: "blk", "data-block-index": n }, high, [], 0, its)), ...(thoughts.length ? [node({ class: "think-body" }, 0, thoughts.map(([high, its]) => node({}, high, [], 0, its)))] : [])], calls.length ? 10 : 0, tag);
+    const BAND = 31;
+    const page = (list, at, engine = {}) => {
+      const lay = (el, top) => { el.top = top; let y = top + el.above; for (const kid of el.kids) { lay(kid, y); y += kid.height; } };
+      let top = 0 - at;
+      list.forEach((el, index) => { el.dataset.unitIndex = String(index); lay(el, top); top += el.height; });
+      return Object.assign(Object.create(VirtualWindow.prototype), { count: list.length, identityAt: i => list[i]?.dataset.unitKey, laidOut: () => true, band: () => BAND, readTop: () => at, skipAt: () => false, placeholderAt: () => false, headLine: () => 52,
+        relaidSince: () => false, modelAnchor: () => ({ source: "model", index: 0, offset: at, width: 700, seen: 5 }), frame: { scrollTop: () => at, viewportTop: () => 0, clientHeight: () => 800 }, mount: { children: list } }, engine);
+    };
+    const APP = { names: "[data-record-id]", attr: "data-record-id", words: ".renderer-output" }, OFFLINE = { names: ".blk[id]", attr: "id", words: ".think-body" };
+    const tagged = list => list.flatMap(el => [el, ...el.all()]).find(el => el.tag === "read");
+    /** How far the line the reader is on (`read`) goes as `was`, seen from `at`, becomes `now`; and what holds it. */
+    const goes = (was, at, now, went, { landing = null, p = null, from = 0, engine = {}, shown = {} } = {}) => {
+      const old = page(was, at, engine), place = p || (landing ? landing(was) : old.captureDomAnchor());
+      const next = page(now, at, shown), before = tagged(was).top;
+      const moved = Object.assign(old, { count: next.count, identityAt: next.identityAt }).goAlong(place, from, went);
+      const there = moved.carry ? next.onItsRow(moved) : moved;
+      return { by: tagged(now).top - (next.offsetOf(there) - at) - before, there };
+    };
+    const stays = (was, at, now, went, why, more) => { const { by, there } = goes(was, at, now, went, more); assert.equal(by, 0, `${why} (went ${by}px, held by ${there.key}/${there.block})`);
+      const row = there.block == null ? null : now[there.index].querySelector(`[data-block-index="${there.block}"]`);
+      if (there.carry === undefined) assert.deepEqual([there.fallback && there.fallback.offset, row && there.blockHeight], [there.fallback && -(there.itemTop ?? there.top), row && row.height], `${why}: its model form and its row's height are the new ones`);
+      return there; };
+    const M = (...pairs) => new Map(pairs), up = (...more) => ({ ...APP, keys: M(["assistant:b4", "assistant:b3"], ["assistant:b5", "assistant:b4"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"], ["b5", "b4"], ...more) });
+
+    // Three answers, a marker in front of them: every one is one place up.
+    const marker = () => unit("process:b2", call(1, "b2", 40)), answers = tag => [answer(0, 100), marker(), answer(2, 900, tag === 0 ? "read" : null), answer(3, 900, tag === 1 ? "read" : null), answer(4, 900)];
+    const picked = tag => [answer(0, 100), answer(1, 900, tag === 0 ? "read" : null), answer(2, 900, tag === 1 ? "read" : null), answer(3, 900)];
+    const all = { ...APP, keys: M(["process:b2", null], ["assistant:b3", "assistant:b2"], ["assistant:b4", "assistant:b3"], ["assistant:b5", "assistant:b4"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"], ["b5", "b4"]) };
+    const inAnswer = stays(answers(0), 600, picked(0), all, "a reader inside an answer stays with it, not with its number", { from: 1 });
+    assert.deepEqual([inAnswer.key, inAnswer.index, inAnswer.itemTop, inAnswer.fallback], ["assistant:b2", 1, null, { source: "model", index: 1, offset: 400, at: 600 }], "…its key, its index and its model form are the new ones");
+    const grown = goes(answers(0), 600, [answer(0, 100), answer(1, 1200, "read"), answer(2, 900), answer(3, 900)], all, { from: 1 }).there;
+    assert.equal(grown.height, 1200, "…and the height it is read at, for a change of width (`rescaled`)");
+    stays(answers(1), 600, picked(1), all, "…and so does the answer under it", { from: 1 });
+    stays(answers(0), 120, picked(0), all, "on the marker itself, which is gone, the next record keeps its line", { from: 1 });
+    stays(answers(0), 1110, picked(0), all, "at an answer's last lines too", { from: 1 });
+    const far = { source: "anchor", key: "process:b2", index: 1, top: -20, block: null, blockTop: 0, fallback: null };
+    assert.equal(page(answers(0).slice(0, 2), 120, { count: 4, identityAt: i => ["assistant:b1", "assistant:b2", "assistant:b3", "assistant:b4"][i] }).goAlong(far, 1, all), far, "…and by the number where none is mounted (I12)");
+    const above = page(answers(0), 0), first = above.captureDomAnchor();
+    assert.equal(above.goAlong(first, 1, all), first, "a reader above the rewrite stays as they are, `P` the very same");
+    const tail = Object.freeze({ source: "tail" }), away = { ...far, key: "assistant:b9", index: 9 };
+    assert.equal(above.goAlong(tail, 0, all), tail, "a follower's place is the end");
+    const toKey = key => above.goAlong(away, 1, { ...all, keys: M(["assistant:b9", key]) });
+    assert.equal(toKey("assistant:b77"), away, "a place out of the window whose record is gone stays by its number");
+    assert.deepEqual([toKey("assistant:b5").key, toKey("assistant:b5").index, toKey("assistant:b5").top], ["assistant:b5", 4, -20], "…and one whose record is here goes by its key");
+
+    // The marker inside the unit, as in a turn that goes on. In front of it nothing moves.
+    const before = (kind, at, grown = 0) => [() => [unit("process:b1", kind(0, "b1", 600, "read"), call(1, "b2", 50), ...(at ? [call(2, "b3", 40)] : [])), answer(3, 900)], () => [unit("process:b1", kind(0, "b1", 600 + grown, "read"), ...(at ? [call(1, "b3", 40)] : [])), answer(2, 900)]];
+    for (const kind of [text, call]) {
+      for (const [more, words] of [[true, "with a call after the marker"], [false, "with the next answer in view"]]) {
+        const [was, now] = before(kind, more);
+        stays(was(), 200, now(), up(), `${kind === text ? "a progress text" : "an opened call"} across the bar in front of the marker stays, ${words}`);
+      }
+      const [was, now] = before(kind, true, 200);
+      stays(was(), 200, now(), up(), "…and as its result comes in the same pull");
+      const behind = tall => [[unit("process:b1", call(0, "b1", 40), call(1, "b2", 50), kind(2, "b3", tall, "read")), answer(3, 900)], [unit("process:b1", call(0, "b1", 40), kind(1, "b2", tall, "read")), answer(2, 900)]];
+      stays(behind(1500)[0], 400, behind(1500)[1], up(), "behind the marker, the unit's last row filling the view");
+      stays(behind(300)[0], 250, behind(300)[1], up(), "…or with the answer after it in view");
+    }
+    stays([unit("process:b1", call(0, "b1", 40), call(1, "b2", 50)), answer(2, 900, "read")], 110, [unit("process:b1", call(0, "b1", 40)), answer(1, 900, "read")], { ...APP, keys: M(["assistant:b3", "assistant:b2"]), rows: M(["b2", null], ["b3", "b2"]) }, "a marker that is the unit's last row, across the bar: the answer after it stays");
+
+    // Only what can be read is held: text whose end is under the bar is not, nor is a unit of which nothing but
+    // the padding under its last row is in view, nor a record that is gone too.
+    const two = { ...APP, keys: M(["assistant:b4", "assistant:b3"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"]) };
+    const three = tag => [[unit("process:b1", text(0, "b1", 200), call(1, "b2", 40), call(2, "b3", 300, tag ? null : "read")), answer(3, 900, tag)], [unit("process:b1", text(0, "b1", 200), call(1, "b2", 300, tag ? null : "read")), answer(2, 900, tag)]];
+    stays(three()[0], 220, three()[1], two, "a text that ends under the bar, the marker in view: the call after it stays");
+    const foot = three("read")[0]; page(foot, 0);
+    stays(foot, foot[0].height - BAND - 5, three("read")[1], two, "a unit's last padding: the answer after it stays");
+    stays([unit("process:b1", call(0, "b1", 200), call(1, "b2", 40), call(2, "b3", 900, "read"))], 220, [unit("process:b1", call(0, "b1", 200), call(1, "b2", 900, "read"))], { ...APP, keys: M(), rows: M(["b2", null], ["b3", "b2"]) }, "the marker across the bar, nothing after its unit: the call after it stays");
+    stays([unit("process:b1", call(0, "b1", 200), call(1, "b2", 40), call(2, "b3", 40), call(3, "b4", 900, "read"))], 220, [unit("process:b1", call(0, "b1", 200), call(1, "b2", 900, "read"))], { ...APP, keys: M(), rows: M(["b2", null], ["b3", null], ["b4", "b2"]) }, "…and what follows two of them");
+    stays([unit("process:b1", node({ "data-block-index": 0 }, 600, [], 0, "read"), call(1, "b2", 50)), answer(3, 900)], 200, [unit("process:b1", node({ "data-block-index": 0 }, 600, [], 0, "read")), answer(2, 900)], two, "a row that names no record is held by its unit");
+    stays([item("b1", 100), item("b2", 40), item("b3", 40), item("b4", 900, "read")], 90, [item("b1", 100), item("b2", 900, "read")], { ...OFFLINE, keys: M(["b2", null], ["b3", null], ["b4", "b2"]), rows: M(["b2", null], ["b3", null], ["b4", "b2"]) }, "two markers gone at once: what follows both stays");
+    // A row that is hidden now has no place: its unit keeps its own.
+    const hides = three(); hides[1][0].kids[1].hidden = true; for (const kid of hides[1][0].kids[1].all()) kid.hidden = true;
+    page(hides[0], 260);
+    const unseen = goes(hides[0], 260, hides[1], two).there;
+    assert.deepEqual([unseen.key, unseen.block, unseen.top], ["process:b1", null, -260], "a row that is hidden now is held by its unit's own top");
+
+    // Two runs become one group: the thoughts of both, then the calls of both. What the second one's head
+    // was is the first one's now, so its calls lead, or its thoughts, which end the ones there are.
+    const runs = (...t) => [unit("process:b1", run(0, "b1", [["b2", 60, t[0]], ["b3", 60, t[1]]], t[4] || t[5] ? [[300, t[4]]] : []), call(1, "b4", 40), run(2, "b5", [["b6", 60, t[2]], ["b7", 300, t[3]]], t[4] || t[5] ? [[200, t[5]]] : [])), answer(3, 900)];
+    const joined = (...t) => [unit("process:b1", run(0, "b1", [["b2", 60, t[0]], ["b3", 60, t[1]], ["b4", 60, t[2]], ["b5", 300, t[3]]], t[4] || t[5] ? [[300, t[4]], [200, t[5]]] : [])), answer(1, 900)];
+    const join = { ...APP, keys: M(["assistant:b4", "assistant:b2"]), rows: M(["b4", null], ["b5", "b1"], ["b6", "b4"], ["b7", "b5"]) };
+    /** The view's top with `from` px of the row tagged `read` above the bar. */
+    const inside = (list, from) => { page(list, 0); return tagged(list).top + from - BAND; };
+    const both = (tags, from, why) => stays(runs(...tags), inside(runs(...tags), from), joined(...tags), join, why);
+    both([0, 0, "read"], -60, "the second run's head in view: its first call stays");
+    both([0, 0, "read"], -20, "…its head across the bar");
+    both([0, 0, "read"], 10, "…that call across the bar");
+    assert.equal(both([0, 0, 0, "read"], 100, "…and its second call, far down").block, "0.3", "held by the row it is in now, as a capture has it");
+    both([0, 0, "read"], -90, "the marker between them across the bar: what follows it stays");
+    both(["read"], 20, "a call of the first run is where it was");
+    const more = joined(0, 0, "read"); more[0].kids[0].kids[0].kids.at(-1).kids[0].kids[0].height += 200;
+    for (const el of [more[0].kids[0].kids[0].kids.at(-1).kids[0], more[0].kids[0].kids[0].kids.at(-1), more[0].kids[0].kids[0], more[0].kids[0], more[0]]) el.height += 200;
+    stays(runs(0, 0, "read"), inside(runs(0, 0, "read"), -90), more, join, "…and as the last call's result comes with the pickup");
+    both([0, 0, 0, 0, "read"], 100, "…its thoughts across the bar stay, though more come under them");
+    both([0, 0, 0, 0, 0, "read"], 100, "…and the second run's, which more come over");
+
+    // The offline page: an item is a record, so the marker is one, and a run that joined is no item any more.
+    const inOne = { ...OFFLINE, keys: M(["b4", null], ["b5", "b1"], ["b8", "b6"]), rows: M(["b4", null], ["b5", "b1"], ["b6", "b4"], ["b7", "b5"], ["b8", "b6"]) };
+    const groups = (...t) => [item("b1", 30, null, [["b2", 60], ["b3", 60]], [[300, t[4]]]), item("b4", 40), item("b5", 30, t[0], [["b6", 60, t[1]], ["b7", 60, t[2]]], [[200, t[5]]]), item("b8", 900, t[3])];
+    const group = (...t) => [item("b1", 30, t[0], [["b2", 60], ["b3", 60], ["b4", 60, t[1]], ["b5", 60, t[2]]], [[300, t[4]], [200, t[5]]]), item("b6", 900, t[3])];
+    const offline = (tags, from, why) => stays(groups(...tags), inside(groups(...tags), from), group(...tags), inOne, why);
+    offline([0, "read"], -20, "offline: the second group's head in view: its first call stays");
+    offline([0, 0, "read"], 20, "…its second call across the bar");
+    offline([0, 0, 0, 0, "read"], 100, "…the first group's thoughts, which the second one's calls come over now");
+    offline([0, 0, 0, 0, 0, "read"], 100, "…the second one's");
+    offline([0, 0, 0, "read"], -5, "…the padding under them: the next record stays");
+    const bare = (...t) => [item("b1", 30, null, [["b2", 60], ["b3", 60]]), item("b4", 40), item("b5", 30, null, [["b6", 60, t[0]], ["b7", 60]]), item("b8", 900)];
+    stays(bare("read"), inside(bare("read"), -75), [item("b1", 30, null, [["b2", 60], ["b3", 60], ["b4", 60, "read"], ["b5", 60]]), item("b6", 900)], inOne, "…the first group's last padding, the second one next, which is no item any more: its first call stays");
+    offline([0, 0, 0, "read"], 100, "…and it stays wherever it is read");
+    // A little room stands between a group's last call and its thoughts. With only that across the bar, they are read.
+    const apart = (calls, ...thoughts) => node({ "data-unit-key": "b1", id: "b1", class: "blk" }, 30, [...calls.map((id, n) => node({ id, class: "blk", "data-block-index": n }, 60)), node({}, 2), node({ class: "think-body" }, 0, thoughts.map(([high, its]) => node({}, high, [], 0, its)))], 10);
+    stays([apart(["b2"], [300, "read"]), item("b3", 40), item("b4", 30, null, [["b5", 60]], [[200]]), item("b6", 900)], 59, [apart(["b2", "b3"], [300, "read"], [200]), item("b4", 900)], { ...OFFLINE, keys: M(["b3", null], ["b4", "b1"], ["b6", "b4"]), rows: M(["b3", null], ["b4", "b1"], ["b5", "b3"], ["b6", "b4"]) }, "…the room between a group's calls and its thoughts across the bar: the thoughts stay");
+    // Folded, a record is its head: what is inside is there, and has no box.
+    const closed = list => { for (const el of list) { for (const kid of el.all()) kid.hidden = true; el.height = el.above; } return list; };
+    stays(closed(groups("read")), 50, closed(group("read")), inOne, "both folded, the group's head stands where the second one's did");
+    const [first1, first2] = [closed(groups()), closed(group())]; first1[0].tag = first2[0].tag = "read";
+    stays(first1, -5, first2, inOne, "…and the first one's head, across the bar, stays where it is");
+    // The rest of a long output, once opened, has an id too, and is no record.
+    const long = id => { const one = item(id, 100, "read"); const more = node({ id: `${id}-more` }, 500); more.parentElement = one; one.kids.push(more); one.height += 500; return one; };
+    stays([item("b1", 100), item("b4", 40), long("b5")], 300, [item("b1", 100), long("b4")], { ...OFFLINE, keys: M(["b4", null], ["b5", "b4"]), rows: M(["b4", null], ["b5", "b4"]) }, "an opened output is held by its record");
+
+    // A landing in force (a search's hit, a turn) holds its own row, whatever grows in front of it, and with the view hidden.
+    const hit = (was, row) => list => { const el = list[0].kids[row]; return { source: "anchor", key: "process:b1", index: 0, commanded: true, top: el.top, itemTop: list[0].top, height: list[0].height, block: String(row), blockTop: el.top, blockHeight: el.height, at: 0, fallback: null }; };
+    const landed = tall => [unit("process:b1", call(0, "b1", tall), call(1, "b2", 100, "read"), ...(tall > 40 ? [] : [call(2, "b3", 50)])), answer(tall > 40 ? 2 : 3, 900)];
+    const last = { ...APP, keys: M(["assistant:b4", "assistant:b3"]), rows: M(["b3", null], ["b4", "b3"]) };
+    const force = stays(landed(40), 0, landed(140), last, "a hit above the marker, a row in front of it growing with the pickup", { landing: hit(landed, 1) });
+    assert.deepEqual([force.block, force.commanded, force.top === force.blockTop, force.itemTop], ["1", true, true, -100], "…still by its row, its item's own top beside it");
+    const under = [unit("process:b1", call(0, "b1", 40), call(1, "b2", 50), call(2, "b3", 100, "read")), answer(3, 900)], over = () => [unit("process:b1", call(0, "b1", 40), call(1, "b2", 100, "read")), answer(2, 900)];
+    assert.equal(stays(under, 0, over(), up(), "…and one under it", { landing: hit(null, 2) }).block, "1");
+    const beside = [[unit("process:b1", call(0, "b1", 300), call(1, "b2", 50), call(2, "b3", 100, "read")), answer(3, 900)], [unit("process:b1", call(0, "b1", 300), call(1, "b2", 100, "read")), answer(2, 900)]];
+    stays(beside[0], 200, beside[1], up(), "…whatever other call's output is across the bar", { landing: hit(null, 2) });
+    const target = tag => [item("b1", 30, null, [["b2", 60], ["b3", 25, tag]]), item("b4", 40), item("b5", 900)], without = tag => [item("b1", 30, null, [["b2", 60], ["b3", 25, tag]]), item("b4", 900)];
+    const linked = list => { const el = list[0].kids[1]; return { ...hit(null, 0)(list), key: "b1", block: "1", top: el.top, blockTop: el.top, blockHeight: el.height }; };
+    stays(target("read"), 90, without("read"), { ...OFFLINE, keys: M(["b4", null], ["b5", "b4"]), rows: M(["b4", null], ["b5", "b4"]) }, "…itself under the bar, where a browser puts a link's target", { landing: linked });
+    const whole = (tall, [group, one, two, next]) => [item("b1", 100), item(group, 30, "read", [[one, tall], [two, 60]]), item(next, 900)];
+    const at1 = list => ({ source: "anchor", key: list[1].dataset.unitKey, index: 1, commanded: true, top: list[1].top, height: list[1].height, block: null, blockTop: 0, at: 0, fallback: null });
+    stays(whole(60, ["b3", "b4", "b5", "b6"]), 40, whole(160, ["b2", "b3", "b4", "b5"]), { ...OFFLINE, keys: M(["b3", "b2"], ["b6", "b5"]), rows: M(["b2", null], ["b3", "b2"], ["b4", "b3"], ["b5", "b4"], ["b6", "b5"]) }, "…a whole group, one of its calls growing", { landing: at1 });
+    // One held by its item (the offline page, a hit in a group's thoughts or a page opened again there) is by the text it is in.
+    const by = (row, key = "b1") => list => { const el = list[0]; return { source: "anchor", key, index: 0, commanded: true, top: el.top, itemTop: null, height: el.height, block: row, blockTop: row == null ? 0 : el.top, blockHeight: 0, at: 0, fallback: { source: "model", index: 0, offset: -el.top } }; };
+    const thoughts = groups(0, 0, 0, 0, "read"), all4 = group(0, 0, 0, 0, "read");
+    stays(thoughts, inside(thoughts, 100), all4, inOne, "…a group's thoughts, its call out of sight, the next group's calls coming over them", { landing: by(null) });
+    // …and by the row they are at, where the unit's head is out of sight: a page opened again in the app.
+    const again = [[unit("process:b1", call(0, "b1", 40), node({}, 6), call(1, "b2", 50), text(2, "b3", 1500, "read")), answer(3, 900)], [unit("process:b1", call(0, "b1", 40), node({}, 6), text(1, "b2", 1500, "read")), answer(2, 900)]];
+    stays(again[0], 400, again[1], up(), "a page opened again in a text under the marker", { landing: by(null, "process:b1") });
+    stays(again[0], 120, again[1], up(), "…with the marker across the bar", { landing: by(null, "process:b1") });
+    stays(again[0], 62, again[1], up(), "…with the room above it there", { landing: by(null, "process:b1") });
+    const calls = (grown, tall = 300) => [unit("process:b1", run(0, "b1", [["b2", 60 + grown], ["b3", tall, "read"]]), ...(grown ? [] : [call(1, "b4", 40)])), answer(grown ? 4 : 5, 900)];
+    for (const tall of [300, 30]) stays(calls(0, tall), inside(calls(0, tall), 10), calls(100, tall), { ...APP, keys: M(["assistant:b6", "assistant:b5"]), rows: M(["b4", null], ["b5", "b4"], ["b6", "b5"]) }, `…in a run's second call, ${tall > 30 ? "opened" : "folded"}, the first one's result coming`, { landing: by(null, "process:b1") });
+    const heads = marked => { const list = [unit("process:b1", ...(marked ? [call(0, "b1", 50)] : []), text(marked ? 1 : 0, marked ? "b2" : "b1", 300)), answer(marked ? 2 : 1, 900)]; list[0].tag = "read"; return list; };
+    stays(heads(true), -52, heads(false), { ...APP, keys: M(["assistant:b3", "assistant:b2"]), rows: M(["b1", null], ["b2", "b1"], ["b3", "b2"]) }, "…and by the unit where its head is in view", { landing: by(null, "process:b1") });
+    // In the app a hit in thoughts is held by the run's row, whose head is another's once the run has joined it.
+    const [ours, theirs] = [runs(0, 0, 0, 0, 0, "read"), joined(0, 0, 0, 0, 0, "read")], onRun = list => { const row = list[0].kids[2]; return { ...hit(null, 2)(list), block: "2", top: row.top, blockTop: row.top }; };
+    stays(ours, inside(ours, 100), theirs, join, "…the second run's thoughts, by the text and not by the first one's head", { landing: onRun });
+    const own = runs(0, 0, "read"), ahead = (page(own, 0), own[0].querySelector('[data-record-id="b3"]').top + 45 - BAND);
+    stays(own, ahead, joined(0, 0, "read"), join, "…on its head, an output of the first one's across the bar: its first call stays", { landing: onRun });
+    // A landing whose row was folded away since is its item's.
+    const shut = last => { const list = [unit("process:b1", run(0, "b1", [["b2", 60], ["b3", 60]]), call(1, "b4", 60, "read"), ...(last ? [call(2, "b7", 40)] : [])), answer(last ? 7 : 6, 900)], one = list[0].kids[0].kids[0]; for (const el of one.all()) el.hidden = true; one.height -= 120; list[0].kids[0].height -= 120; list[0].height -= 120; return list; };
+    stays(shut(true), -52, shut(false), { ...APP, keys: M(["assistant:b8", "assistant:b7"]), rows: M(["b7", null], ["b8", "b7"]) }, "…on a row that is folded away since: its unit keeps its line", { landing: by("0.1", "process:b1") });
+    const dark = { laidOut: () => false }, hide = list => { for (const el of list.flatMap(one => [one, ...one.all()])) el.hidden = true; return list; };
+    const seen = hit(null, 2)((page(under, 0), under)), shownLater = page(hide(over()), 0, dark);
+    const kept = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong(seen, 0, up()));
+    assert.deepEqual([kept.key, kept.block, kept.top, kept.blockTop, kept.itemTop], ["process:b1", "1", seen.blockTop, seen.blockTop, 0], "hidden, the row is renamed and its line kept: there is no layout to read it from");
+    const unmarked = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong({ ...hit(null, 1)(under), commanded: false }, 0, up()));
+    assert.deepEqual([unmarked.key, unmarked.block], ["process:b1", "1"], "…and where the row is gone the next one is held");
+    const whole1 = shownLater.onItsRow(Object.assign(page(hide(under), 0, dark), { count: 2, identityAt: shownLater.identityAt }).goAlong({ ...hit(null, 1)(under), block: null }, 0, up()));
+    assert.deepEqual([whole1.key, whole1.block], ["process:b1", null], "…and an item held whole stays the one");
+    // While the browser echoes a write, `P` has its item's top from before the last growth above its row.
+    const [wasOpen, nowOpen] = before(call, false);
+    const stale = page(wasOpen(), 200).captureDomAnchor();
+    stays(wasOpen(), 200, nowOpen(), up(), "an older top of the item is not read where a row is held", { p: { ...stale, top: stale.top + 50 } });
+  }
+  assert.match(componentsText, /assistant process-commentary"[^`]*data-record-id="\$\{escapeText\(view\.id \|\| ""\)\}"/, "a progress text names its record, as every row of the app does");
+  assert.match(src, /if \(p0 && p0\.carry\) this\.position = p0 = this\.onItsRow\(p0\);/, "…found once the new records are drawn, and it is `P` from there");
+  // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
+  // they are on, where it stood before the growth: where the records stand is noted with `P` itself.
+  {
+    // Five records, each with a margin of 10 under its box, in a view of 300. `P` is read with the reader
+    // at 100, at the second record's top; then they have moved `drift` down.
+    const spans = [100, 50, 60, 200, 80];
+    const page = (heights, at, engine = {}) => {
+      const tops = heights.reduce((all, height) => [...all, all[all.length - 1] + height], [0]);
+      const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+        count: 5, readTop: () => at, frame: { scrollTop: () => at, viewportTop: () => 0, clientHeight: () => 300 }, band: () => 0, skipAt: () => false, placeholderAt: () => false,
+        relaidSince: () => false, modelAnchor: () => ({ source: "model", width: 700, seen: 5 }),
+        mount: { children: heights.map((height, index) => ({ dataset: { unitIndex: String(index), unitKey: `k${index}` }, querySelectorAll: () => [],
+          getBoundingClientRect: () => ({ top: tops[index] - at, bottom: tops[index + 1] - 10 - at, height: height - 10 }) })) },
+      }, engine);
+      return vw;
+    };
+    const passed = (drift, { heights = spans, position = {}, engine = {} } = {}) => {
+      const vw = page(heights, 100, engine), read = vw.captureDomAnchor();
+      assert.equal(read.key, "k1");
+      const anchor = vw.passedAnchor(Object.assign(read, position), drift);
+      return anchor && [anchor.key, anchor.index, anchor.top, anchor.height, anchor.at, anchor.block];
+    };
+    assert.deepEqual(passed(55), ["k2", 2, -5, 50, 155, null], "the record whose foot was below the edge, where it stood when `P` was read, less what the reader moved");
+    assert.deepEqual(passed(45), ["k2", 2, 5, 50, 145, null], "in the gap under a record the reader has passed it, though the sums have them on it still");
+    assert.deepEqual(passed(39), ["k2", 2, 11, 50, 139, null], "one that ended within a pixel of the edge is passed, as the anchor's own pick has it");
+    assert.equal(passed(20), null, "still on the record `P` names, which holds them, by its row");
+    assert.equal(passed(0), null, "nor is anything passed by a reader who has not moved, or whose move the browser made");
+    assert.equal(passed(-80), null, "moved up: `P`'s record holds them");
+    // The review of 13143b16: the second record had grown by 30, an update that measures nothing had put
+    // the view right and read `P` again, and then the report told of it. Worked out from the sums, the 30
+    // was taken off once more, the second record counted as passed, and the third pulled up by it.
+    assert.equal(passed(55, { heights: [100, 80, 60, 200, 80] }), null, "what had grown when `P` was read is in the page the reader saw: they are on that record still");
+    assert.deepEqual(passed(75, { heights: [100, 80, 60, 200, 80] }), ["k2", 2, 5, 50, 175, null], "…and past it, the next one stands where that page had it");
+    assert.equal(passed(55, { engine: { relaidSince: () => true } }), null, "nor across a new width, where the boxes moved for another reason");
+    assert.equal(passed(55, { position: { itemTop: 20 } }), null);
+    assert.deepEqual(passed(65, { position: { itemTop: 20 } }), ["k2", 2, 5, 50, 165, null], "a landing held by a row and let go of tells its record's own top");
+    assert.equal(passed(55, { engine: { anchorResolves: () => false } }), null, "a record that has gone from the page since holds nobody");
+    assert.equal(passed(55, { engine: { placeholderAt: i => i === 2 } }), null, "a stand-in for content that has not come holds nobody");
+    assert.deepEqual(passed(55, { engine: { skipAt: i => i === 2 } }), ["k3", 3, 55, 190, 155, null], "nor a record that takes no room");
+    {
+      const vw = page(spans, 100), read = vw.captureDomAnchor();
+      vw.band = () => 60;
+      assert.equal(vw.passedAnchor(read, 55).key, "k3", "the edge is the band's: what lies under the page's bars is passed");
+      assert.equal(vw.passedAnchor({ ...read }, 55), null, "a copy of `P` (translated, or placed at another height) doesn't say where the records stood");
+      assert.equal(JSON.stringify(read).includes("after"), false, "…nor does what is saved of it");
+      assert.equal(vw.passedAnchor({ source: "model", index: 1, offset: 0, at: 100 }, 55), null);
+    }
+    {
+      // The review's four steps, as `passedAnchor` meets them: rows of 100, the reader 50 into k40. k39
+      // grew by 60 unheard, an appended record put k40 back at -50 (offset 4830) and `P` was read there.
+      // The reader moves 10 more, and the report tells of k39: they are on k40 still, at -60.
+      const heights = [...Array(39).fill(100), 160, ...Array(6).fill(100)];
+      const vw = page(heights, 4110), read = vw.captureDomAnchor();
+      assert.deepEqual([read.key, read.top], ["k40", -50]);
+      assert.equal(vw.passedAnchor(read, 10), null, "a growth already put right isn't put right a second time when the report comes");
+    }
+    {
+      // Every record mounted (find in page): the note goes one view below the view and no further.
+      const vw = page(Array(400).fill(50), 100), read = vw.captureDomAnchor();
+      assert.deepEqual([read.after[0].key, read.after.length], [read.key, 13]);
+      assert.equal(vw.passedAnchor(read, 5000), null, "a reader who went further is held as before");
+    }
+  }
+  assert.match(src, /const now = quiet \? null : this\.passedAnchor\(p0, drift\);/, "asked with the reader's own move, where a measure heard something");
+  assert.match(src, /p0 = now; drift = 0; passed = true; \}/, "…and that move is in where the record stood, so it isn't added again");
+  assert.match(src, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "a held landing, a smooth write on its way and a view shown again have no move of the reader's, so they pass nothing");
+  assert.match(src, /if \(shown && across && !drift && !passed && this\.wrote == null/, "…and the event of that move is still theirs to be heard: a code-size step just after they came to the end left them there, not following");
+  assert.match(src, /this\.position\.at = this\.wrote; if \(this\.position\.after\) this\.position\.after = null; return; \}/, "where `P` is kept while the browser echoes a write, nothing says where the records stand");
+  assert.match(src, /held: this\.padHeld \? Math\.round\(this\.padHeld\) : undefined,/, "…with what the bottom pad held beside them, as the top one's debt is");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");
   // #140 step 4: and an offset handed to the sums is measured from the SAME edge. It never was —
   // `scrollTop` went in raw, which is right only when the pads are the first thing in the
@@ -4764,7 +5058,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // item that far late.
   assert.match(src, /rangeForScroll\(this\.prefix, this\.count, this\.readTop\(\) - this\.contentTop\(\), this\.frame\.clientHeight\(\), this\.overscan\)/, "…and so is the range a scroll offset asks for (read at the latest write while an echo shows, #s568)");
   assert.match(src, /return itemTop \+ within - sat;\s*\n\s*\}\s*\n/, "the offset `P` names is derived from the anchor's own rect (offsetOf)…");
-  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,80}?      this\.frame\.scrollTo\(to\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
+  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,90}?      this\.frame\.scrollTo\(to\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
   assert.equal((src.match(/this\.frame\.scrollTo\(/g) || []).length, 2, "#196 (framework I2): the engine writes the offset in exactly ONE place, place() — its instant form and its smooth form (#196 stage 4)");
   assert.match(src, /if \(base == null\) \{ this\.trace\("place:unmounted", \{ anchor: position\.key \}\); return false; \}/, "…and an anchor the window has left behind stays put — the sums there are estimates");
   assert.match(src, /`null` for an anchor whose record is not\n\s*\*\s*mounted: nothing to hold it by\./, "…which offsetOf says in its own words");
@@ -5114,7 +5408,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const kept = { source: "anchor", key: "b298", index: 595, top: 130, at: 178289, commanded: true };
     const vw = Object.assign(Object.create(VirtualWindow.prototype), {
       following: false, count: 600, dragging: false, wasHidden: false, wrote: 178289, position: kept,
-      laidOut: () => true, readTop: () => at, anchorResolves: p => p.key === "b298",
+      laidOut: () => true, readTop: () => at, contentTop: () => 40, anchorResolves: p => p.key === "b298",
       captureDomAnchor: () => { read++; return { source: "anchor", key: "t298", index: 594, top: -40, at }; },
     });
     assert.equal(vw.positionFor({}), kept, "a held position stands where the offset moved without the reader (#s767)");
@@ -5881,7 +6175,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // reopened 426px into a 1000px record, then collapse-all, left the record's head wholly above
     // the view, as #s977 did for an anchor the reader scrolled to.
     const landing = over => ({ source: "anchor", key: "u5", index: 5, block: null, blockTop: 0, top: -426, at: null, commanded: true, ...over });
-    const read = (it, position, w = Object.create(VirtualWindow.prototype)) => { w.mount = { children: [it] }; w.readLanding(position); return position; };
+    const read = (it, position, w = Object.create(VirtualWindow.prototype)) => { w.mount = { children: [it] }; w.frame = { viewportTop: () => 0, clientHeight: () => 800, ...w.frame }; w.readLanding(position); return position; };
     const restored = read(item(1000, null), landing());
     assert.deepEqual([restored.top, restored.height], [-426, 1000], "a landing held by its item keeps its top and takes the item's height once placed (#s979)");
     assert.deepEqual(pick(item(30, null), restored), ["item", 0], "…so collapse-all folding its record under the reader lands the head on the page's line (#s979)");
@@ -6096,7 +6390,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const app = shellSource; // both modules of the app shell (#s429)
   const pages = classic + shell + app;
   assert.doesNotMatch(pages, /\b(reconcile|rangeAround|rangeForScroll|mountRange|clearWindow|applyWindow|replaceMounted|setWindow)\(/, "no page names a window: the range is the engine's, from P0 (framework I11)");
-  assert.match(engine, /recordsChanged\(mutate, after\) \{\n(?:\s*\/\/.*\n)*\s*let moved = null;\n\s*let bounded = null;\n\s*let rewrote = Infinity;\n\s*return this\.transact\("records", \{\n\s*mutate: \(\) => \{\n(?:\s*\/\/.*\n)*\s*const count0 = this\.count;\n\s*const tail0 = this\.tailSnapshot\(\);\n\s*const result = mutate \? mutate\(\) : undefined;\n(?:.*\n){0,3}?\s*const first = from == null \? Infinity : from;\n\s*rewrote = first;\n(?:.*\n){0,2}?\s*this\.pendingDelta = \{ count0, count1: this\.count, from: Math\.min\(first, count0\), tail0 \};\n(?:.*\n){0,2}?\s*return first;\n\s*\},\n\s*translate: p0 => \(moved \? this\.shiftPosition\(p0, moved\.from, moved\.shift, moved\.renamed\) : p0\),\n\s*dirtyFrom: from => bounded \|\| from,\n(?:\s*\/\/.*\n)*\s*range: p0 => \{\n\s*if \(!this\.count\) return \{ lo: 0, hi: 0 \};\n\s*const range = this\.rangeFor\(p0\);\n\s*return moved \|\| \(!bounded && rewrote < this\.hi\) \? range : this\.leadingEdge\(range\);\n\s*\},/, "the records transaction: the page's mutation, its return as dirtyFrom, the window from P0, an empty count empties the window — and the delta's shape taken around the mutation (#197), a prepend's shift in it (#314), and a bounded rewrite redraws only its run (#s277); during a touch glide an append or a run rewritten in place keeps the glide's leading edge (#s978)");
+  assert.match(engine, /recordsChanged\(mutate, after\) \{\n(?:\s*\/\/.*\n)*\s*let went = null;\n\s*let moved = null;\n\s*let bounded = null;\n\s*let rewrote = Infinity;\n\s*return this\.transact\("records", \{\n\s*mutate: \(\) => \{\n(?:\s*\/\/.*\n)*\s*const count0 = this\.count;\n\s*const tail0 = this\.tailSnapshot\(\);\n\s*const result = mutate \? mutate\(\) : undefined;\n(?:.*\n){0,3}?\s*const first = from == null \? Infinity : from;\n\s*rewrote = first;\n(?:.*\n){0,3}?\s*this\.pendingDelta = \{ count0, count1: this\.count, from: Math\.min\(first, count0\), tail0 \};\n(?:.*\n){0,2}?\s*return first;\n\s*\},\n\s*translate: p0 => \(moved \? this\.shiftPosition\(p0, moved\.from, moved\.shift, moved\.renamed\) : went \? this\.goAlong\(p0, rewrote, went\) : p0\),\n\s*dirtyFrom: from => bounded \|\| from,\n(?:\s*\/\/.*\n)*\s*range: p0 => \{\n\s*if \(!this\.count\) return \{ lo: 0, hi: 0 \};\n\s*const range = this\.rangeFor\(p0\);\n\s*return moved \|\| \(!bounded && rewrote < this\.hi\) \? range : this\.leadingEdge\(range\);\n\s*\},/, "the records transaction: the page's mutation, its return as dirtyFrom, the window from P0, an empty count empties the window — and the delta's shape taken around the mutation (#197), a prepend's shift in it (#314), and a bounded rewrite redraws only its run (#s277); during a touch glide an append or a run rewritten in place keeps the glide's leading edge (#s978)");
   // #s277 (design/slow-links.md §6.2–6.3): a placeholder is SIZED — never measured, never learned —
   // and follows the applied estimate wherever it moves; a bounded rewrite redraws its run alone.
   assert.match(engine, /measureMounted\(\) \{[\s\S]*?if \(this\.placeholderAt\(index\)\) continue;[\s\S]*?this\.learn\(index, height\);/, "a placeholder is skipped by the measure, so it never teaches the estimator (#s277)");
@@ -6166,13 +6460,20 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // first rewritten index; the epilogue no longer converges a second time.
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*while \(consumed < recs\.length\) \{/, "the whole-text consume is the transaction's mutation");
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*for \(var i = 0; i < plan\.steps\.length; i\+\+\) \{/, "…and so is the pull client's apply");
+  assert.match(classic, /recMoves = recWent = null;\n\s*if \(plan\.resync \|\| plan\.changedFrom >= records\.length\) return;/, "#s1388: each pull has its own, and one that moves nothing none");
+  assert.match(classic, /recWent = \{ keys: new Map\(\), rows: moves\.to, names: "\.blk\[id\]", attr: "id", words: "\.think-body" \};/, "…the offline page's records are named by their blocks' ids, and a group's thoughts have a box of their own");
+  assert.match(classic, /p\.p === "think" \? "think-body" : ""/, "…which is drawn so");
+  assert.match(classic, /recWent\.keys\.set\(String\(records\[i\]\.id\), place == null \? null : String\(tail\[place - plan\.changedFrom\]\.id\)\);/, "…each record leading to the one that stands where it went");
+  assert.match(engine, /if \(shaped && result\.went && !result\.shift\) went = result\.went;/, "…and a head that lands says by itself how far everything moved");
+  assert.match(classic, /return recWent \? \{ from: from, went: recWent \} : from;/, "#s1388: the offline page tells where its records went…");
+  assert.match(app, /const went = moves \? \{ keys: unitsMoved \|\| new Map\(\), rows: moves\.to, names: "\[data-record-id\]", attr: "data-record-id", words: "\.renderer-output" \} : null;/, "…and so does the app");
   assert.equal((classic.match(/return postRender\(\);/g) || []).length, 2, "each returns postRender's dirty index");
-  assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n\s*return from;/, "postRender hands the rewritten index to the engine");
+  assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n(?:\s*\/\/.*\n)*\s*return recWent \? \{ from: from, went: recWent \} : from;/, "postRender hands the rewritten index to the engine");
   assert.doesNotMatch(classic, /function toBottom|toBottom\(\)|vw\.convergeBottom\(/, "the post-apply converge is the records transaction's own tail placement");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ decide: false \}\);/, "the search walk materializes a record as an undecided landing");
   assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\{ every: true \}\); \}/, "the classic re-render is the engine's");
   // The shell: the swap is the mutation; the restore stays a command with the swap before it.
-  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
+  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*if \(shift\) return \{ from: changedUnit, shift, renamed \};\n(?:\s*\/\/.*\n)*\s*return went \? \{ from: changedUnit, went \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
   assert.match(shell, /swap\(\);\n\s*this\.rebuildPrefix\(\);\n(?:.*\n){0,3}?\s*this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "a restore swaps first and jumps, with no mount before it");
   assert.equal((shell.match(/this\.recordsChanged\(swap\);/g) || []).length, 2, "an empty list and a plain delta are the one transaction");
   assert.doesNotMatch(shell + app, /\.render\(\)/, "the shell re-renders through rerender()");
