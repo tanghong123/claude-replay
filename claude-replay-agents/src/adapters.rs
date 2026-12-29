@@ -481,6 +481,7 @@ impl TranscriptAdapter for QoderAdapter {
     // error (#s377), as it is for the family. (A reply carrying `partialStreamIndex` is drawn cut
     // off on every decoding path, #s397, so that needed nothing here.)
     fn decode_line(&self, line: &str, cwd: &mut String, out: &mut Vec<Message>) {
+        let from = out.len();
         agents::claude::model::decode_line_known(
             line,
             cwd,
@@ -489,7 +490,29 @@ impl TranscriptAdapter for QoderAdapter {
             agents::qoderwork::discover::FAMILY_RECORD_KEYS,
             agents::qoderwork::discover::FAMILY_USAGE_KEYS,
             agents::qoderwork::discover::FAMILY_SYSTEM_SUBTYPES,
-        )
+        );
+        // The files the desktop app wrote into the prompt's text, and the pictures it keeps as a web
+        // address. The record is read again for them, so only where the line can hold one.
+        if agents::qoder::prompt::may_draw(line) {
+            if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                let mut made = out.split_off(from);
+                agents::qoder::prompt::draw(&v, &mut made);
+                out.append(&mut made);
+            }
+        }
+    }
+    /// A file the person gave with their own prompt: one the desktop app listed in it, or one an
+    /// `@` in it names (`given`, which the decoder and the fold set for nothing else). Never one a
+    /// compaction put back into the context, one a tool read, or a path in somebody's words. Claude
+    /// Code's rule takes any image with a path; here that has to be `given` too.
+    fn hands_over(&self, a: &claude_replay_engine::model::Attachment) -> bool {
+        use claude_replay_engine::model::AttachmentKind;
+        a.given
+            && a.path.is_some()
+            && matches!(
+                a.kind,
+                AttachmentKind::Image | AttachmentKind::File | AttachmentKind::Ref
+            )
     }
     // Claude Code's tool vocabulary, so Claude's interactive set (#21).
     fn tool_is_interactive(&self, name: &str) -> bool {

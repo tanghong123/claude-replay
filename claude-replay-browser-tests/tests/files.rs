@@ -3604,3 +3604,181 @@ fn the_pane_s_close_is_drawn_only_where_its_toggle_is_out_of_reach() {
         "over the session, the × is drawn and in reach: {over}"
     );
 }
+
+/// What a person attached in the Qoder desktop app opens from the prompt wherever it lives, as in a
+/// Claude Code and a Codex session: a file dropped from outside the project and a pasted picture,
+/// which the app writes into the prompt's text alone, and one named after an `@`. Here an allowlist
+/// holds the project alone, so nothing else outside it opens: not a file a compaction read back, and
+/// not a path in the person's words. A file shows as it is on the disk; one that went since shows the
+/// text its record kept, and says it is gone where there is none. A picture kept only as a web
+/// address is a card that says so: no press opens it, and nothing on the page holds the address.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn what_a_person_attached_in_the_qoder_app_opens_wherever_it_lives() {
+    const SID: &str = "5e5510a1-0000-4000-8000-000000003947";
+    let _serial = serial();
+    let base = base("files-qoder-given");
+    let stores = Stores::new(&base);
+    let (repo, elsewhere) = (base.join("repo"), base.join("elsewhere"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = elsewhere.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.display().to_string()
+    };
+    let talk = file("talk.md", b"changed since it was sent\n");
+    let list = file("list.md", b"two telescopes on the ridge\n");
+    let picture = file("shot.png", &harness::base64_bytes(harness::WIDE_PNG_B64));
+    let reread = file("reread.md", b"read back by the client\n");
+    let said = file("said.md", b"named in passing\n");
+    let gone = elsewhere.join("gone.md").display().to_string();
+    let draft = elsewhere.join("draft.md").display().to_string();
+
+    let record = |v: serde_json::Value| format!("{v}\n");
+    let sent = |content: serde_json::Value, ts: &str| {
+        record(
+            serde_json::json!({"type": "user", "timestamp": ts, "cwd": repo, "sessionId": SID,
+            "isSidechain": false, "entrypoint": "cli", "version": "1.1.107-hotfix.6",
+            "origin": {"kind": "human"}, "businessIdentity": {"product": "app", "type": "agent"},
+            "message": {"role": "user", "content": content}}),
+        )
+    };
+    let text = |t: String| serde_json::json!([{"type": "text", "text": t}]);
+    let mut jsonl = sent(
+        text(format!(
+            "@{talk} @{draft} read them, and {said} is in passing\n\n附件引用：\n- 文件：{talk}\n- 文件：{draft}"
+        )),
+        &at("00:01"),
+    );
+    for (path, name) in [(&talk, "talk.md"), (&draft, "draft.md")] {
+        jsonl += &record(
+            serde_json::json!({"type": "attachment", "timestamp": at("00:01"), "attachment": {
+            "type": "file", "filename": path, "displayPath": name, "mtime": 1,
+            "content": format!("{name} as it was sent\n")}}),
+        );
+    }
+    jsonl += &harness::assistant_at("Read.", &at("00:02"));
+    jsonl += &sent(
+        text(format!(
+            "and these\n\n附件引用：\n- 文件：{list}\n- 文件：{gone}"
+        )),
+        &at("00:03"),
+    );
+    jsonl += &harness::assistant_at("Read them.", &at("00:04"));
+    jsonl += &sent(
+        serde_json::json!([
+            {"type": "image", "source": {"type": "url", "url": "https://pictures.example.com/p.png?sign=made-up"}},
+            {"type": "text", "text": format!("附件引用：\n- 文件：{picture}")}
+        ]),
+        &at("00:05"),
+    );
+    jsonl += &harness::assistant_at("Seen.", &at("00:06"));
+    jsonl += &sent(
+        serde_json::json!([
+            {"type": "image", "source": {"type": "url", "url": "https://pictures.example.com/q.png?sign=made-up"}},
+            {"type": "text", "text": "and one with no copy here"}
+        ]),
+        &at("00:06"),
+    );
+    jsonl += &harness::assistant_at("I see it.", &at("00:06"));
+    jsonl += &harness::compaction_at(&at("00:07"));
+    jsonl += &record(
+        serde_json::json!({"type": "attachment", "timestamp": at("00:07"), "attachment": {
+        "type": "post_compact_restored_files", "files": [{"filePath": reread, "displayPath": "reread.md",
+            "truncated": true, "readResult": {"type": "text", "file": {"filePath": reread, "content": "x",
+                "numLines": 1, "startLine": 1, "totalLines": 9}}}]}}),
+    );
+    jsonl += &harness::assistant_at("On it.", &at("00:08"));
+    stores.qoder_session(SID, &jsonl);
+
+    let state = base.join("state-3947");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("render-policy.json"),
+        serde_json::json!({"mode": "allowlist", "dirs": [repo]}).to_string(),
+    )
+    .unwrap();
+    let m = Monitor::spawn(Kind::V1, 3947, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    let card = |path: &str| {
+        let selector = format!("[data-attachment][data-path={path:?}]");
+        format!("document.querySelector({selector:?})")
+    };
+    // Everything on the page that names a file, card or not, and whether each may read it.
+    let named = |path: &str| {
+        format!("[].slice.call(document.querySelectorAll(\x27.transcript [data-path], .transcript [data-reference-path]\x27)).filter(function (e) {{ return (e.dataset.referencePath || e.dataset.path) === {path:?}; }}).map(function (e) {{ return !!(e.dataset.referenceFsig || e.dataset.fsig); }})")
+    };
+    let page = "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 900) : 'no transcript'";
+    until(
+        &tab,
+        &format!("!!{} && {}.length > 0", card(&picture), named(&reread)),
+        "the cards of the three prompts and the compaction's",
+        Duration::from_secs(30),
+        page,
+    );
+    let words = eval(&tab, page);
+    let words = words.as_str().unwrap_or("");
+    assert!(
+        !words.contains("附件引用"),
+        "the app's list is cards, not words: {words}"
+    );
+    let all = eval(&tab, "document.documentElement.outerHTML");
+    assert!(
+        !all.as_str().unwrap_or("").contains("pictures.example.com"),
+        "the picture's web address is nowhere on the page"
+    );
+
+    // Each opens in the pane.
+    for (path, shown) in [
+        (&talk, "changed since it was sent"),
+        (&draft, "draft.md as it was sent"),
+        (&list, "two telescopes on the ridge"),
+        (&gone, "This file is gone"),
+    ] {
+        eval(&tab, &format!("{}.click(); 'ok'", card(path)));
+        until(
+            &tab,
+            &format!("(document.getElementById('previewBody') || {{innerText: ''}}).innerText.includes({shown:?})"),
+            shown,
+            Duration::from_secs(20),
+            PANE,
+        );
+    }
+    eval(&tab, &format!("{}.click(); 'ok'", card(&picture)));
+    until(
+        &tab,
+        "(function(){ var i = document.querySelector('#previewBody .artifact-stage img'); return !!i && i.naturalWidth > 0; })()",
+        "the pasted picture from the copy on this computer",
+        Duration::from_secs(20),
+        PANE,
+    );
+
+    // The picture with no copy here: a card that says so, with no picture in it, and a press leaves
+    // the pane on what it showed.
+    let remote = "document.querySelector('.prompt-attachment[data-name=\"remote-image\"]')";
+    let shown = "document.getElementById('previewBody').innerHTML.length + ' ' + document.querySelectorAll('#previewTabs .preview-tab[data-preview-tab]').length";
+    let before = eval(&tab, shown);
+    let closed_card = eval(
+        &tab,
+        &format!("(function(){{ var c = {remote}; c.click(); return JSON.stringify([c.innerText.includes('attachment record only'), !!c.querySelector('img'), c.dataset.path, c.dataset.fsig]); }})()"),
+    );
+    assert_eq!(closed_card.as_str(), Some("[true,false,\"\",\"\"]"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(eval(&tab, shown), before, "a press opens nothing");
+
+    // What nobody gave carries no stamp to read it by.
+    let closed = eval(&tab, &format!("JSON.stringify({})", named(&reread)));
+    let closed: Vec<bool> = serde_json::from_str(closed.as_str().unwrap_or("[]")).unwrap();
+    assert!(
+        !closed.is_empty() && !closed.contains(&true),
+        "a file a compaction read back is named and stays closed: {closed:?}"
+    );
+    let passing = eval(&tab, &format!("!!{}", card(&said)));
+    assert_eq!(
+        passing, false,
+        "a path in the person's words is no attachment"
+    );
+}

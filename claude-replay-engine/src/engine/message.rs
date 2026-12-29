@@ -326,7 +326,8 @@ pub enum Message {
     /// origin, not a message relayed from another session, and for a reply only the person's own
     /// words, never what they quoted. It draws nothing. The fold marks each `File` attachment that
     /// follows the prompt block, with nothing but attachments between, and that one of the names
-    /// names ([`Attachment::named_by`]), as given: the person gave it with the prompt.
+    /// names ([`Attachment::named_by`]), as given: the person gave it with the prompt. An empty
+    /// list ends what the prompt before it gave: files a client put into the context follow.
     Mentions(Vec<String>),
     /// Where the images of the latest user prompt were saved on disk, in the order the prompt
     /// carried them (#324: Claude's `inlined_image_paths`, written a record or two after a prompt

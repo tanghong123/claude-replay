@@ -8321,7 +8321,9 @@ fn decode_record(
                     kind: NoteKind::Plain,
                 });
             } else if let Some(files) = a.and_then(restored_files) {
-                // #s1097: one chip per file a compaction put back into the context.
+                // #s1097: one chip per file a compaction put back into the context. None is the
+                // person's, even right after a prompt that names it, so that prompt's names end here.
+                msgs.push(Message::Mentions(Vec::new()));
                 msgs.extend(
                     files
                         .iter()
@@ -8522,23 +8524,12 @@ fn claude_finish(blocks: Vec<Block>) -> Vec<Block> {
 /// Every rule here costs at most a file the person did give, which then falls back to the
 /// render allowlist.
 fn persons_mentions(v: &Value, made: &[Message]) -> Option<Vec<String>> {
-    let typed = |r: &Value| {
-        r.get("isMeta").and_then(Value::as_bool) != Some(true)
-            && r.get("turnOrigin")
-                .and_then(Value::as_str)
-                .is_none_or(|o| o == "human")
-            && r.get("entrypoint")
-                .and_then(Value::as_str)
-                .is_none_or(|e| !e.starts_with("sdk"))
-    };
     let persons = match v.get("type").and_then(Value::as_str) {
-        Some("user") => relayable(v) && typed(v),
+        Some("user") => typed_by_the_person(v),
         Some("attachment") => v.get("attachment").is_some_and(|a| {
             a.get("type").and_then(Value::as_str) == Some("queued_command")
-                && relayable(a)
-                && typed(a)
-                && relayable(v)
-                && typed(v)
+                && typed_by_the_person(a)
+                && typed_by_the_person(v)
         }),
         _ => false,
     };
@@ -8558,15 +8549,31 @@ fn persons_mentions(v: &Value, made: &[Message]) -> Option<Vec<String>> {
         return Some(relayed);
     }
     let words = made.iter().rev().find_map(|m| match m {
-        Message::UserText { text } | Message::AttachmentPrompt { text } => Some(
-            (!TYPED_BY_A_TOOL.iter().any(|tag| text.contains(tag))
-                && !super::reply::candidate(text))
-            .then(|| text.clone()),
-        ),
+        Message::UserText { text } | Message::AttachmentPrompt { text } => {
+            Some(all_the_persons(text).then(|| text.clone()))
+        }
         Message::UserReply { context, .. } => Some(Some(persons_words(context))),
         _ => None,
     })??;
     Some(mentions(&words)).filter(|names| !names.is_empty())
+}
+
+/// Whether the person typed record `r`, by what it says of itself (see [`persons_mentions`]).
+pub(crate) fn typed_by_the_person(r: &Value) -> bool {
+    relayable(r)
+        && r.get("isMeta").and_then(Value::as_bool) != Some(true)
+        && r.get("turnOrigin")
+            .and_then(Value::as_str)
+            .is_none_or(|o| o == "human")
+        && r.get("entrypoint")
+            .and_then(Value::as_str)
+            .is_none_or(|e| !e.starts_with("sdk"))
+}
+
+/// Whether every line of a prompt's text is the person's: no element another tool typed into the
+/// pane, and no reply whose quotes can't be told from its words (see [`persons_mentions`]).
+pub(crate) fn all_the_persons(text: &str) -> bool {
+    !TYPED_BY_A_TOOL.iter().any(|tag| text.contains(tag)) && !super::reply::candidate(text)
 }
 
 /// How an element another tool types into the pane opens (#s838): a message another session sent
@@ -10595,18 +10602,14 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     // #236 mirror: a hook that failed, or one killed for running long.
                     out.push(Block::ToolResult(note));
                 } else if let Some(files) = a.and_then(restored_files) {
-                    // #s1097 mirror: one chip per restored file, given exactly as the `file` arm
-                    // below gives one, which the streaming fold does for both alike.
-                    for mut att in files.iter().filter_map(restored_file) {
-                        if att.kind == AttachmentKind::File {
-                            att.given = named.as_ref().is_some_and(|(at, names)| {
-                                out[at + 1..].iter().all(|b| {
-                                    matches!(b, Block::Attachment(_)) || b.is_unstated_row()
-                                }) && names.iter().any(|n| att.named_by(n))
-                            });
-                        }
-                        out.push(Block::Attachment(att));
-                    }
+                    // #s1097 mirror: one chip per restored file, none of them the person's.
+                    named = None;
+                    out.extend(
+                        files
+                            .iter()
+                            .filter_map(restored_file)
+                            .map(Block::Attachment),
+                    );
                 } else if let Some(mut att) = a.and_then(attachment_from_event) {
                     // A file/plan/edited/compact attachment — surface it so the reader
                     // can download the embedded content or reveal the path (see
@@ -10940,10 +10943,14 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
     match a.get("type").and_then(|t| t.as_str())? {
         // Full attached-file bytes, embedded → downloadable (loaded on demand).
         "file" => {
-            let f = a.get("content")?.get("file")?;
-            f.get("content").and_then(|c| c.as_str())?; // require content, but never build it
-            let path = f
-                .get("filePath")
+            let content = a.get("content")?;
+            let read = content.get("file");
+            // Require the text, but never build it: a Read's result, or the text itself, as the
+            // Qoder client writes it (1.1.107-hotfix.6: `filename`, `displayPath`, `mtime` and a
+            // string `content`).
+            let text = read.map_or(Some(content), |f| f.get("content"))?.as_str()?;
+            let path = read
+                .and_then(|f| f.get("filePath"))
                 .and_then(|p| p.as_str())
                 .or_else(|| s("filename"));
             let name = s("displayPath")
@@ -10951,12 +10958,17 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
                 .or_else(|| path.map(basename))?;
             // The size the transcript recorded (#261). `numLines` is what was put into the
             // context — a Read of a slice records fewer than the file has — so it is the honest
-            // one to show, and `totalLines` only stands in when the slice is not stated.
-            let lines = f
-                .get("numLines")
-                .or_else(|| f.get("totalLines"))
-                .and_then(|n| n.as_u64())
-                .and_then(|n| u32::try_from(n).ok());
+            // one to show, and `totalLines` only stands in when the slice is not stated. A text
+            // written by itself is counted, unless it was cut for its size (`parse_marker`).
+            let lines = match read {
+                Some(f) => f
+                    .get("numLines")
+                    .or_else(|| f.get("totalLines"))
+                    .and_then(|n| n.as_u64())
+                    .and_then(|n| u32::try_from(n).ok()),
+                None if parse_marker(text).is_some() => None,
+                None => u32::try_from(text.lines().count()).ok(),
+            };
             Some(Attachment {
                 given: false,
                 lines,
@@ -11121,8 +11133,11 @@ fn load_attachment_from_event(a: &Value) -> Option<LoadedAttachment> {
     let s = |k: &str| a.get(k).and_then(|x| x.as_str());
     match a.get("type").and_then(|t| t.as_str())? {
         "file" => {
-            let content = a.get("content")?.get("file")?.get("content")?.as_str()?;
-            Some(LoadedAttachment::Text(content.to_string()))
+            let content = a.get("content")?;
+            let text = content
+                .get("file")
+                .map_or(Some(content), |f| f.get("content"))?;
+            Some(LoadedAttachment::Text(text.as_str()?.to_string()))
         }
         "plan_file_reference" => Some(LoadedAttachment::Text(s("planContent")?.to_string())),
         _ => None,
@@ -17714,8 +17729,8 @@ mod tests {
             format!("{blocks:?}")
         );
         // Right after a prompt the person typed that names one of the files (unmeasured: a
-        // compaction sits between them in the one record seen), that chip is given as a `file`
-        // attachment's would be, on both decode paths alike.
+        // compaction sits between them in the one record seen), that chip is still what the client
+        // read back, not what the person gave, on both decode paths alike.
         let named = format!(
             "{}\n{line}",
             serde_json::json!({"type": "user", "message": {"content": "read @src/a.rs"}})
@@ -17735,7 +17750,7 @@ mod tests {
         assert_eq!(
             given,
             vec![
-                ("src/a.rs", true),
+                ("src/a.rs", false),
                 ("src/b.rs", false),
                 ("notes.md", false),
                 ("inner.rs", false),
