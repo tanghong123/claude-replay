@@ -26963,7 +26963,10 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     }
     assert_eq!(eval(tab, &format!("!!{element}")), true, "{line} is drawn");
     let at = match shape {
-        "a row" => format!("{element}.closest('[data-unit-key]')"),
+        // The app's unit holds both runs and the marker between them, so its group is a row there.
+        "a row" => format!(
+            "(function () {{ var row = {element}, up; while ((up = row.parentElement.closest('[data-unit-key], [data-record-id]')) && !up.contains({marker})) row = up; return row; }})()"
+        ),
         "the marker" => marker.to_string(),
         _ => element.clone(),
     };
@@ -26981,8 +26984,8 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             tab,
             &format!(
                 r#"(function () {{ var e = {element}, s = {scroller}, all = {stream}.textContent;
-                var units = Array.from({stream}.querySelectorAll('[data-unit-key]')), held = units.find(function (u) {{ return u.getBoundingClientRect().bottom > {edge} + 1; }}), aim = {at};
-                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, first: !!aim && !!held && aim.closest('[data-unit-key]') === held, edge: Math.round({edge}), below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
+                var queued = {marker};
+                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, foot: queued ? Math.round(queued.getBoundingClientRect().bottom - {edge}) : null, edge: Math.round({edge}), below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
                   picked: all.includes('Picking that up now.'), markers: document.querySelectorAll('#stream .qmarker, .renderer[data-renderer-kind="queue"]').length }}; }})()"#
             ),
         )
@@ -27007,13 +27010,17 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     let end = see();
     assert!(
         before["top"].as_f64() > before["edge"].as_f64().map(|edge| edge - 9.5)
-            && (before["first"] == true || shape == "an answer on screen")
+            && match (shape, before["foot"].as_f64()) {
+                ("the marker", foot) => foot > Some(1.0),
+                ("above", foot) => foot.is_none_or(|foot| foot > 100.0),
+                (_, foot) => foot.is_none_or(|foot| foot <= 1.0),
+            }
             && before["top"].as_f64() < Some(400.0)
             && before["below"].as_f64() > Some(1000.0)
             && after["below"] != before["below"]
             && after["markers"] == 0
             && end["picked"] == true,
-        "{surface:?}, {shape}: premise, the reader has {line} in view, its unit the first there, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
+        "{surface:?}, {shape}: premise, the reader has {line} in view, the marker where the shape has it, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
     );
     if after["top"]
         .as_f64()
