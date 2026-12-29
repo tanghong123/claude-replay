@@ -664,18 +664,23 @@
 .mdrev-host .doc .mdv-canvas-stage img {vertical-align:middle;border-radius:0;max-width:none;display:inline-block}
 .mdrev-host .mdv-canvas-image .mdv-canvas-ms {display:none}
 .mdrev-host .mdv-canvas:not(.is-drawn) {opacity:.6;border-style:dashed}
+.mdrev-host .mdv-canvas.is-missing {opacity:1}
+.mdrev-host .mdv-canvas.is-missing>.mdv-canvas-bar .mdv-canvas-zoom {visibility:hidden}
+.mdrev-host .mdv-canvas.is-missing>.mdv-canvas-stage {color:var(--ink-soft)}
+.mdrev-host .doc .mdv-canvas.is-missing>.mdv-canvas-stage>img {max-width:100%}
+.mdrev-host .mdv-canvas-stage[data-mdv-missing]:before {content:attr(data-mdv-missing);overflow-wrap:anywhere;margin-bottom:.5rem;font-size:13px;line-height:1.5;display:block}
 .mdrev-host article.doc img.is-selected-formula {outline:4px solid var(--accent-soft)}
 .mdrev-host .mdv-canvas.is-picked, .mdrev-host .mdv-canvas.is-selected-formula {outline:4px solid var(--accent-soft);border-color:var(--accent)}
 .mdrev-host .mdv-canvas.has-note {box-shadow:inset 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent)}
 .mdrev-host .mdv-canvas-bar::selection {background:var(--bg-soft)}
 .mdrev-host .mdv-canvas-bar ::selection {background:var(--bg-soft)}
-.mdrev-host .mdv-canvas:not(.is-drawn) .mdv-canvas-stage:after {content:"";border:2px solid var(--rule);border-top-color:var(--ink-soft);border-radius:50%;width:1.1rem;height:1.1rem;margin:.6rem auto;animation:.7s linear infinite mdv-spin;display:inline-block}
+.mdrev-host .mdv-canvas:not(.is-drawn):not(.is-missing) .mdv-canvas-stage:after {content:"";border:2px solid var(--rule);border-top-color:var(--ink-soft);border-radius:50%;width:1.1rem;height:1.1rem;margin:.6rem auto;animation:.7s linear infinite mdv-spin;display:inline-block}
 @keyframes mdv-spin {to{transform:rotate(360deg)}}
 .mdrev-host .mdv-canvas-ms {min-width:0;margin-right:calc(-1 * var(--mdv-bar-gap));letter-spacing:.01em;height:1.5em;color:var(--ink-faint);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default;-webkit-user-select:none;user-select:none;flex-flow:row-reverse wrap;flex:1 1 0;align-content:flex-start;align-self:center;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif;font-size:11px;line-height:1.5;display:flex;overflow:hidden}
 .mdrev-host .mdv-canvas-ms:before {content:"";width:calc(.55rem + var(--mdv-bar-gap));flex:none;height:1.5em}
 .mdrev-host .mdv-canvas:not(.mdv-canvas-image) .mdv-canvas-ms+.mdv-canvas-zoom {margin-left:0}
 @media (prefers-reduced-motion:reduce) {
-.mdrev-host .mdv-canvas:not(.is-drawn) .mdv-canvas-stage:after {border-top-color:var(--rule);opacity:.7;animation:none}
+.mdrev-host .mdv-canvas:not(.is-drawn):not(.is-missing) .mdv-canvas-stage:after {border-top-color:var(--rule);opacity:.7;animation:none}
 }
 .mdrev-host .mdv-canvas-bar {--mdv-bar-gap:12px;justify-content:space-between;align-items:center;gap:6px var(--mdv-bar-gap);border-bottom:1px solid var(--rule);background:var(--bg-soft);flex-wrap:wrap;padding:4px 6px;display:flex}
 .mdrev-host .mdv-canvas-zoom {margin-left:auto}
@@ -999,6 +1004,7 @@
 .mdrev-host .note-step.at-side {left:auto;right:calc(66px + var(--mdv-edge-r));transform:none}
 .mdrev-host .note-step {transition:opacity .2s}
 .mdrev-host .note-step[data-quiet]:not(:focus-within) {opacity:0;pointer-events:none}
+.mdrev-host .note-step[data-under-writing] {visibility:hidden}
 @media (prefers-reduced-motion:reduce) {
 .mdrev-host .note-step {transition:none}
 }
@@ -1680,6 +1686,14 @@
 .mdrev-host [data-mdv-lit]::highlight(mdv-ann) {-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .mdrev-host .mdv-canvas svg, .mdrev-host .mdv-canvas img {max-width:100%!important;height:auto!important}
 .mdrev-host .mdv-canvas-stage {overflow:visible!important}
+.mdrev-host .mdv-canvas-full:not([hidden]) {-webkit-backdrop-filter:none;backdrop-filter:none;background:0 0;padding:0;display:block;position:static;overflow:visible}
+.mdrev-host .mdv-canvas-full:not([hidden])>.mdv-canvas-panel {height:auto;box-shadow:none;background:0 0;border:0;border-radius:0;display:block;overflow:visible}
+.mdrev-host .mdv-canvas-panel>.mdv-canvas-stage {padding:1rem;display:block}
+.mdrev-host .mdv-canvas-panel>.mdv-canvas-stage>svg, .mdrev-host .mdv-canvas-panel>.mdv-canvas-stage>img {width:var(--mdv-held-w)}
+.mdrev-host .mdv-canvas-stage:has(>.mdv-canvas-held) {display:none}
+.mdrev-host .mdv-canvas {--mdv-app-h:initial;overflow-clip-margin:border-box;overflow:clip}
+.mdrev-host :is(.mdv-canvas-stage:not([data-mdv-missing]):has(>svg:only-child), .mdrev-host .mdv-canvas-stage:not([data-mdv-missing]):has(>img:only-child)) {min-height:0;margin-top:-1px;padding:0 0 1rem}
+.mdrev-host .mdv-canvas-stage:not([data-mdv-missing])>svg:only-child, .mdrev-host .mdv-canvas-stage:not([data-mdv-missing])>img:only-child {box-sizing:content-box;padding:1rem 1rem 0;padding-top:clamp(0px, var(--mdv-app-h,100vh) - min(var(--mdv-held-w,var(--mdv-pic-w,0px)), 100% - 2rem) * var(--mdv-pic-tall,0), 1rem);margin:0 auto;display:block;max-width:calc(100% - 2rem)!important}
 .mdrev-host .doc th {white-space:normal}
 .mdrev-host .cut-peek, .mdrev-host .file-rail-drawer {display:none!important}
 .mdrev-host h1, .mdrev-host h2, .mdrev-host h3, .mdrev-host h4, .mdrev-host h5, .mdrev-host h6 {break-after:avoid}
@@ -1781,6 +1795,8 @@
 .mdrev-host .mdv-edit-card-actions button:hover:not(:disabled) {color:var(--ink);background:var(--bg-soft);border-color:var(--ink-faint)}
 .mdrev-host .mdv-edit-card {border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:8px;padding:8px 10px;box-shadow:0 2px 8px #0000001a}
 .mdrev-host .mdv-edit-card-why {opacity:.75;margin-bottom:4px}
+.mdrev-host .mdv-stopped-ask {margin:6px 0 8px}
+.mdrev-host .mdv-stopped-ask>p {background:var(--bg-soft);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;border-radius:6px;max-height:9em;margin:4px 0 0;padding:6px 8px;overflow:auto}
 .mdrev-host .mdv-edit-card-head {align-items:flex-start;gap:8px;display:flex}
 .mdrev-host .mdv-edit-card-head>.mdv-edit-card-why {overflow-wrap:anywhere;flex:1;min-width:0;margin-bottom:0}
 .mdrev-host .mdv-edit-card-close {width:20px;height:20px;font:inherit;color:var(--ink-faint);cursor:pointer;background:0 0;border:0;border-radius:5px;flex:none;justify-content:center;align-items:center;margin:-2px -4px 0 0;padding:0;font-size:15px;line-height:1;display:inline-flex;position:relative}
