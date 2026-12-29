@@ -27068,9 +27068,10 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             "(function () {{ var row = {element}, up; while ((up = row.parentElement.closest('[data-unit-key], [data-record-id]')) && !up.contains({marker})) row = up; return row; }})()"
         ),
         "the marker" => marker.to_string(),
-        // Only the room under a group's last row is across the bar: no row of it is left to hold.
+        // Only the room under a group's last row is across the bar: no row of it is left to hold. The group
+        // may not be mounted yet as the answer is, so the first pass goes to the answer.
         "the group's foot" => format!(
-            "(function () {{ var unit = [...{stream}.querySelectorAll('[data-unit-key]')].find(u => u.textContent.includes('finch-2')); return {{ getBoundingClientRect: () => ({{ top: unit.getBoundingClientRect().bottom }}) }}; }})()"
+            "(function () {{ var unit = [...{stream}.querySelectorAll('[data-unit-key]')].find(u => u.textContent.includes('finch-2')); return {{ getBoundingClientRect: () => ({{ top: unit ? unit.getBoundingClientRect().bottom : {element}.getBoundingClientRect().top }}) }}; }})()"
         ),
         _ => element.clone(),
     };
@@ -27085,8 +27086,8 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         );
         settle();
     }
-    // Twice: the bar shows or hides as the view comes to the turn's head.
-    for _ in 0..if link || hit { 0 } else { 2 } {
+    // Again: the bar shows or hides as the view comes to the turn's head.
+    for _ in 0..if link || hit { 0 } else { 3 } {
         harness::wheel_scroll(
             tab,
             scroller,
