@@ -44964,6 +44964,8 @@ fn a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place() {
 /// window that never closed (the frames after a touch never counted, or 400ms that never end), it
 /// stayed 100px on. `twice`: a second touch, a frame after the first, whose frames are to be counted
 /// from the start: with the first one's count, one frame is left of it, and the window stays open.
+/// On a page that heard no touch at all this would pass too; the case that is red there is
+/// `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`, whose touch is made the same way.
 fn sideways_scroll_long_after_a_touch(tab: &headless_chrome::Tab, twice: bool) {
     open_every_fold(tab);
     harness::eval(tab, SIDEWAYS_RECORDER);
