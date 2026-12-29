@@ -167,14 +167,14 @@ the finger with an IntersectionObserver a frame, which tells where the row was a
 (#s1369). The reader's place (`P`) is read in a task after a scroll event, so the observer's report can
 come first, with `P` a frame old, or many frames old on a busy page. Held by that record, the reader was
 moved by whatever grew between it and them: a row whose foot had just gone out of view moved the screen
-by its whole growth, and nothing put it back. The offline page did it with its timers on time. The
-measure looks from the remembered record on for the first whose box ended in view before the change
-(`passedAnchor`), and holds that one where it stood. It asks the boxes: the sums count a record's
-margins, and by them a reader in the gap under a record was still on it, which left the offline page
-wrong at two growths of three. What is left: a row inside the very record the reader is in, since how
-far a row moved inside its record isn't known; the framework says so beside I1's rule.
-`…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on time and 250ms late) holds it,
-and the node contract says for whom it is asked.
+by its whole growth, and nothing put it back. Both pages did it with their timers on time: 86px at each
+of three growths, in Chrome. The measure looks from the remembered record on for the first whose box
+ended in view before the change (`passedAnchor`), and holds that one where it stood. It asks the boxes:
+the sums count a record's margins, and by them a reader in the gap under a record was still on it, which
+left the offline page wrong at two growths of three. What is left: a row inside the very record the
+reader is in, since how far a row moved inside its record isn't known; the framework says so beside I1's
+rule. `…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on time and 250ms late)
+holds it, and the node contract says for whom it is asked.
 **The offline page scales its heights a task after its column changed, not in the observer's report**
 (#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
 mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).
