@@ -314,6 +314,8 @@ pub fn tailnet_checks(
 
 /// The port a monitor serves: the one it asks for, or the one the system picks when it asks for 0,
 /// known only once its listener is bound (#s1409).
+/// One made from 0 has to be told by [`bound`](Self::bound): until then every read of the tailnet waits,
+/// a relay is taken to be there and no tailnet name is trusted.
 #[derive(Clone, Default)]
 pub struct ServedPort(std::sync::Arc<std::sync::OnceLock<u16>>);
 
@@ -352,8 +354,8 @@ const REFRESH_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 const RETRY_UNKNOWN: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a check made just after startup waits for the first read of the tailnet's names.
 const FIRST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-/// How long one `tailscale` status read may take before it is abandoned (#s151). Measured on
-/// hong-devserver: 74 ms for both reads together.
+/// How long one `tailscale` status read may take before it is abandoned (#s151). Measured: 74 ms for
+/// both reads together.
 const TAILSCALE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A lookup of the tailnet's names: `None` when a read failed or timed out, which keeps the names

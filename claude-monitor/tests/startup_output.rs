@@ -494,93 +494,77 @@ fn an_unpaired_monitor_is_paired_from_its_page_at_once() {
 }
 
 /// #s1409: a monitor that let the system pick its port reads what relays to that port. A stand-in
-/// `tailscale`, first on its PATH, relays the tailnet's name to the port the monitor's log names, or
-/// to another, and only a name relayed to the monitor is one of its own: a write under it is answered
-/// as one on the loopback is.
+/// `tailscale`, first on its PATH, relays one of the tailnet's names to the port the monitor's log
+/// names and another elsewhere, and only the first is the monitor's own: a write under it is
+/// answered as one on the loopback is.
 #[cfg(unix)]
 #[test]
 fn a_monitor_on_a_picked_port_knows_the_tailnet_name_relayed_to_it() {
-    for (name, target, own) in [
-        ("relay-elsewhere", "9", false),
-        ("relay-here", "$served", true),
-    ] {
-        let base = scratch(name);
-        let log = base.join("agent-monitor.log");
-        let (bin, answered) = (base.join("bin"), base.join("answered"));
-        std::fs::create_dir_all(&bin).unwrap();
-        let script = format!(
-            r#"#!/bin/sh
+    let base = scratch("relayed");
+    let log = base.join("agent-monitor.log");
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = r#"#!/bin/sh
 if [ "$1" = status ]; then
-  echo '{{"Self":{{"DNSName":"box.tail0.ts.net."}}}}'
+  echo '{"Self":{"DNSName":"box.tail0.ts.net."}}'
   exit 0
 fi
-served=
-while [ -z "$served" ]; do
+served= tries=0
+while [ -z "$served" ] && [ $tries -lt 600 ]; do
+  tries=$((tries + 1))
   sleep 0.05
-  served=$(sed -n 's|.*serving http://127.0.0.1:\([0-9]*\)/.*|\1|p' '{log}')
+  served=$(sed -n 's|.*serving http://127.0.0.1:\([0-9]*\)/.*|\1|p' "$MONITOR_LOG")
 done
-echo '{{"TCP":{{"443":{{"HTTPS":true}}}},"Web":{{"box.tail0.ts.net:443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:'"{target}"'"}}}}}}}}}}'
-: > '{answered}'
-"#,
-            log = log.display(),
-            answered = answered.display(),
-        );
-        // Copied into place by a child: written by this process and run at once, Linux can find it
-        // still open for writing in another test's child ("Text file busy").
-        std::fs::write(base.join("tailscale.sh"), script).unwrap();
-        for (tool, args) in [
-            ("cp", ["../tailscale.sh", "tailscale"]),
-            ("chmod", ["755", "tailscale"]),
-        ] {
-            let done = Command::new(tool).args(args).current_dir(&bin).status();
-            assert!(done.unwrap().success(), "{tool}");
-        }
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
-        let mut cmd = monitor(&base, &log, ANY_PORT, true);
-        cmd.env("PATH", std::env::join_paths(path).unwrap())
-            .env_remove("AGENT_MONITOR_TRUSTED_HOSTS");
-        let serving = Reap(cmd.spawn().unwrap());
-        let port = serving_port(&log);
-        let token = std::fs::read_to_string(base.join("state/auth-token")).unwrap();
-        let cookie = cookie_for(port, token.trim());
-        // A send that names no session: refused for that, once the Host is the monitor's own.
-        let write = |host: &str| {
-            let head = format!("POST /api/send HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n");
-            let answer = http(port, &head, "{}");
-            let (head, body) = answer.split_once("\r\n\r\n").expect("a reply");
-            format!("{} {body}", head.lines().next().unwrap_or(""))
-        };
-        let here = write(&format!("127.0.0.1:{port}"));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !answered.exists() {
-            assert!(Instant::now() < deadline, "tailscale was never asked");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if own {
-            loop {
-                let relayed = write("box.tail0.ts.net");
-                if relayed == here {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "the name relayed to it is not its own: {relayed}, and on the loopback {here}"
-                );
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        } else {
-            // The answer is taken in within these.
-            for _ in 0..5 {
-                std::thread::sleep(Duration::from_millis(100));
-                let relayed = write("box.tail0.ts.net");
-                assert!(
-                    relayed.starts_with("HTTP/1.1 403") && relayed != here,
-                    "a name relayed to another port is taken for its own: {relayed}"
-                );
-            }
-        }
-        drop(serving);
-        let _ = std::fs::remove_dir_all(&base);
+echo '{"TCP":{"443":{"HTTPS":true},"8443":{"HTTPS":true}},"Web":{'
+echo '"box.tail0.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}},'
+echo '"box.tail0.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:'"$served"'"}}}}}'
+"#;
+    // Copied into place by a child: written by this process and run at once, Linux can find it
+    // still open for writing in another test's child ("Text file busy").
+    std::fs::write(base.join("tailscale.sh"), script).unwrap();
+    for (tool, args) in [
+        ("cp", ["../tailscale.sh", "tailscale"]),
+        ("chmod", ["755", "tailscale"]),
+    ] {
+        let done = Command::new(tool).args(args).current_dir(&bin).status();
+        assert!(done.unwrap().success(), "{tool}");
     }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::iter::once(bin).chain(std::env::split_paths(&path));
+    let mut cmd = monitor(&base, &log, ANY_PORT, true);
+    cmd.env("PATH", std::env::join_paths(path).unwrap())
+        .env("MONITOR_LOG", &log)
+        .env_remove("AGENT_MONITOR_TRUSTED_HOSTS");
+    let serving = Reap(cmd.spawn().unwrap());
+    let port = serving_port(&log);
+    let token = std::fs::read_to_string(base.join("state/auth-token")).unwrap();
+    let cookie = cookie_for(port, token.trim());
+    // A send that names no session: refused for that, once the Host is the monitor's own.
+    let write = |host: &str| {
+        let head = format!("POST /api/send HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n");
+        let answer = http(port, &head, "{}");
+        let (head, body) = answer.split_once("\r\n\r\n").expect("a reply");
+        format!("{} {body}", head.lines().next().unwrap_or(""))
+    };
+    let here = write(&format!("127.0.0.1:{port}"));
+    // Past the first read, should it time out: a name not known has it read again after 30 s.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let relayed = write("box.tail0.ts.net:8443");
+        if relayed == here {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the name relayed to it is not its own: {relayed}, and on the loopback {here}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let elsewhere = write("box.tail0.ts.net");
+    assert!(
+        elsewhere.starts_with("HTTP/1.1 403") && elsewhere != here,
+        "a name relayed to another port is taken for its own: {elsewhere}"
+    );
+    drop(serving);
+    let _ = std::fs::remove_dir_all(&base);
 }
