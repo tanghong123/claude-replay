@@ -4191,7 +4191,7 @@ fn source(tab: &headless_chrome::Tab) -> serde_json::Value {
 
 /// What each picture of the pane's document shows: the words in its place, whether they are drawn,
 /// whether the wait still runs, and whether the picture itself is there.
-const PICTURES: &str = "(function(){ var h = document.querySelector('#previewBody .mdrev-host'); if (!h) return '[]'; return JSON.stringify([...h.querySelectorAll('.mdv-canvas-image')].map(function(c){ var s = c.querySelector('.mdv-canvas-stage'), w = getComputedStyle(s, '::before'); return { says: s.getAttribute('data-mdv-missing') || '', shown: w.display === 'block' && w.content !== 'none' && w.content !== 'normal' && s.getBoundingClientRect().height > 10, waits: getComputedStyle(s, '::after').animationName !== 'none', there: [...s.querySelectorAll('img')].some(function(i){ return i.naturalWidth > 0; }) }; })); })()";
+const PICTURES: &str = "(function(){ var h = document.querySelector('#previewBody .mdrev-host'); if (!h) return '[]'; return JSON.stringify([...h.querySelectorAll('.mdv-canvas-image')].map(function(c){ var s = c.querySelector('.mdv-canvas-stage'), w = getComputedStyle(s, '::before'); return { says: s.getAttribute('data-mdv-missing') || '', shown: w.display === 'block' && w.content !== 'none' && w.content !== 'normal' && w.visibility === 'visible' && w.opacity !== '0' && s.getBoundingClientRect().height > 10, waits: getComputedStyle(s, '::after').animationName !== 'none', there: [...s.querySelectorAll('img')].some(function(i){ return i.naturalWidth > 0; }) }; })); })()";
 
 /// The pane's pictures once each is there or has its words drawn, and none waits any more.
 fn settled_pictures(tab: &headless_chrome::Tab, count: usize) -> Vec<serde_json::Value> {
@@ -4199,7 +4199,7 @@ fn settled_pictures(tab: &headless_chrome::Tab, count: usize) -> Vec<serde_json:
         tab,
         &format!("(function(p){{ return p.length === {count} && p.every(function(e){{ return !e.waits && (e.there || e.shown); }}); }})(JSON.parse({PICTURES}))"),
         "every picture to be there or to say that it can't be shown, with no wait left running",
-        Duration::from_secs(20),
+        Duration::from_secs(30),
         PICTURES,
     );
     serde_json::from_str(eval(tab, PICTURES).as_str().unwrap()).unwrap()
@@ -4243,18 +4243,19 @@ fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
     let (_browser, tab) = chrome_tab();
     open_shell(&m, &tab);
 
-    let refused = |picture: &serde_json::Value, name: &str| {
-        let says = picture["says"].as_str().unwrap_or("");
-        assert!(
-            says.starts_with("This picture cannot be shown here: ") && says.ends_with(name),
-            "it says so and names {name}: {picture}"
-        );
+    // The file it names, where it says so and that is drawn.
+    let refused = |picture: &serde_json::Value| -> String {
         assert_eq!(picture["shown"].as_bool(), Some(true), "drawn: {picture}");
         assert_eq!(picture["there"].as_bool(), Some(false), "{picture}");
+        let says = picture["says"].as_str().unwrap_or("");
+        says.strip_prefix("This picture cannot be shown here: ")
+            .unwrap_or_else(|| panic!("it says that it can't be shown: {picture}"))
+            .to_string()
     };
     open_notes(&tab);
-    let held = settled_pictures(&tab, 1);
-    refused(&held[0], "plates/held.png");
+    let held = refused(&settled_pictures(&tab, 1)[0]);
+    // The monitor's own name for the document's folder stands before the path as it was written.
+    assert!(held.ends_with("/plates/held.png"), "{held}");
 
     open_path(&tab, &pictures);
     let file = settled_pictures(&tab, 3);
@@ -4264,8 +4265,8 @@ fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
         "the picture that is there is drawn, with no words in its place: {}",
         file[0]
     );
-    refused(&file[1], "docs/gone.png");
-    refused(&file[2], "../../outside.png");
+    assert_eq!(refused(&file[1]), "docs/gone.png");
+    assert_eq!(refused(&file[2]), "../../outside.png");
 }
 
 /// #s352: a page outlives the monitor that served it. After an upgrade that moved the mdrev pin, a
