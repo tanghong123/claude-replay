@@ -4193,11 +4193,11 @@ fn source(tab: &headless_chrome::Tab) -> serde_json::Value {
 /// whether the wait still runs, and whether the picture itself is there.
 const PICTURES: &str = "(function(){ var h = document.querySelector('#previewBody .mdrev-host'); if (!h) return '[]'; return JSON.stringify([...h.querySelectorAll('.mdv-canvas-image')].map(function(c){ var s = c.querySelector('.mdv-canvas-stage'), w = getComputedStyle(s, '::before'); return { says: s.getAttribute('data-mdv-missing') || '', shown: w.display === 'block' && w.content !== 'none' && w.content !== 'normal' && s.getBoundingClientRect().height > 10, waits: getComputedStyle(s, '::after').animationName !== 'none', there: [...s.querySelectorAll('img')].some(function(i){ return i.naturalWidth > 0; }) }; })); })()";
 
-/// The pane's pictures once none of them waits any more.
+/// The pane's pictures once each is there or has its words drawn, and none waits any more.
 fn settled_pictures(tab: &headless_chrome::Tab, count: usize) -> Vec<serde_json::Value> {
     until(
         tab,
-        &format!("(function(p){{ return p.length === {count} && p.every(function(e){{ return !e.waits; }}); }})(JSON.parse({PICTURES}))"),
+        &format!("(function(p){{ return p.length === {count} && p.every(function(e){{ return !e.waits && (e.there || e.shown); }}); }})(JSON.parse({PICTURES}))"),
         "every picture to be there or to say that it can't be shown, with no wait left running",
         Duration::from_secs(20),
         PICTURES,
@@ -4207,8 +4207,9 @@ fn settled_pictures(tab: &headless_chrome::Tab, count: usize) -> Vec<serde_json:
 
 /// #s1393: a picture that can't be shown says so and names its file. Until mdrev 1.1.107 a wait ran
 /// in its place without end. In Markdown a transcript carries, no picture has a folder to be read
-/// from. In a file, one that is gone and one outside the checkout are both refused, since the
-/// monitor offers neither, and the one that is there is drawn.
+/// from. In a file, one that is gone is refused, since the monitor offers none that isn't there, and
+/// so is one outside the checkout, there or not: mdrev never asks for a path that climbs out. The one
+/// that is there is drawn.
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
@@ -4216,6 +4217,7 @@ fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
     drop(mdrev_cli());
     let (base, stores, repo) = fixture("mdrev-pictures");
     std::fs::write(repo.join("docs/here.png"), PNG_1X1).unwrap();
+    std::fs::write(repo.parent().unwrap().join("outside.png"), PNG_1X1).unwrap();
     std::fs::write(
         repo.join("docs/pictures.md"),
         "# Pictures\n\n![here](here.png)\n\n![gone](gone.png)\n\n![outside](../../outside.png)\n",
