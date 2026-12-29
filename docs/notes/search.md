@@ -178,15 +178,15 @@ again (#s1073). A scroll is the reader's place only when it follows their own in
 and each next one within 400ms of the one before, so a glide stays theirs. On a page held by its own
 work a scroll that followed the input at once is heard only when the hold ends: a wheel, then the page
 held 700ms, lost the place the reader had set, and a loaded box did the same to two cases (#s1343). So a
-window also stays open until the page has drawn four frames since it opened (`READER_SCROLL_FRAMES`),
-which at any usual rate is long before the 400ms are gone. Nearly every such scroll comes in the first
-frame after the hold: on a loaded build box 176 of 180 did and four came in the second. While two
-frames closed the window, one CI run lost such a scroll, so it came in the third or later (#s1394). Four
-is room to spare, no bound: right after a hold the fourth never came before 17.9ms, in 180 holds
+window also stays open until the page has drawn four frames since it opened (`READER_SCROLL_FRAMES`)
 (`a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place`,
 `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`,
-`a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place`). A case
-that waits for the window to close waits for both (`input_grows_old`). That the window closes again is held by two
+`a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place`), which at
+any usual rate is long before the 400ms are gone. Nearly every such scroll comes in the first frame after
+the hold: on a loaded build box 176 of 180 did and four came in the second. While two frames closed the
+window, one CI run lost such a scroll, so it came in the third or later (#s1394). Four is room to spare,
+no bound: in 180 other holds the fourth frame never came before 17.9ms after the hold. A case that waits
+for the window to close waits for both (`input_grows_old`). That the window closes again is held by two
 cases of their own (#s1359): a scroll of nobody's, long after a touch that moved nothing, sets no
 place (`a_phone_search_takes_no_scroll_long_after_a_touch_for_the_reader_s_place`). The lift counts
 because on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
@@ -202,8 +202,8 @@ apart cheaply: a block the first look writes is one the reader has not touched u
 (a new element holds no earlier touch's target, and a kept one was put back only where the search,
 not the reader, left it), and the write lands on the search's own offset, which clears a place, or
 on the reader's place, which sets it again as it was. Only a sideways key, which names no block,
-pressed within 400ms (or four frames) before a redraw that puts a block drawn anew back at a place within 1px of the
-new line's end could reach it: taken for the reader's, that put-back would set the place again
+pressed within 400ms (or four frames) before a redraw that puts a block drawn anew back at a place
+within 1px of the new line's end could reach it: taken for the reader's, that put-back would set the place again
 with its end flag on. A put-back past the line's end, clamped there, is read as the browser lowering
 it, where a key does not count. `ui_contract.mjs` holds the line. A change of the window's width
 ends it, and so does a change of the block's own width, which can come before the window's `resize`.
