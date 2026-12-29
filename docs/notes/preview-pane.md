@@ -81,6 +81,12 @@ page (the owner, 2026-10-06), nor an image it draws itself. The cases are
 `the_pane_hands_mdrev_held_code_and_keeps_its_own_view_of_the_rest`. Since mdrev 1.1.23 (#s26) the
 display menu's text size and density reach the source view too; the first case presses its larger
 step in the pane, so a host rule that stood in the way would fail it.
+**A picture the pane can't show says so** (#s1393). Since mdrev 1.1.107 words stand in its place with
+the file's name; before, a wait ran there without end. It reads "This picture cannot be shown here"
+for one that is gone as for one that is refused: `resolve` stamps only a file that is there and may
+be served, and answers null for any other, which mdrev draws as a refusal. Markdown a transcript
+carries has no folder, so every relative picture in it is refused. The case is
+`a_picture_the_pane_cannot_show_says_so_and_names_its_file`.
 **The pane prints a Markdown document where mdrev offers no print** (#s30, the owner: "print still
 makes sense"): mdrev's own toolbar prints — on a phone from its Aa menu since 1.1.24 (#s31), which also
 made the print start from the tap in Safari — but a held reader has no toolbar, so there the pane head
