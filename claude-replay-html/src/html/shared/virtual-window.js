@@ -595,6 +595,8 @@ class VirtualWindow {
     // When the page last got shorter under a reader not following, and the browser pulled the offset onto its end
     // (#s1387, `transact`): from then until an input of theirs, being at the end is none of their doing.
     this.pulledAt = -Infinity;
+    // Did the transaction under way start on such a pull? `place` asks it.
+    this.pulledNow = false;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -1251,9 +1253,15 @@ class VirtualWindow {
     // debt is settled with one write once the view is still. Only a correction — a command's
     // destination, a smooth write and the tail are written as ever — and only where the pad can
     // hold it; the page decides what a glide is (`absorbCorrections`). The pad moves the content,
-    // not the offset, so the whole shift is absorbed, past the end or not.
+    // not the offset, so the whole shift is absorbed, past the end or not: a view a finger stretched
+    // past the end keeps its rows. But not where the browser has just pulled the offset onto the end
+    // (`pulledNow`, #s1387): there a pad that gives makes the page shorter than the offset, and the
+    // browser pulls it once more by as much, with the rows where they were. So it gives only what the
+    // end allows, as a write goes, and the record says it is held short of `want` (I7), as below.
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
-      const delta = correction(current, want, PLACE_EPSILON);
+      const aim = this.pulledNow && want > current ? Math.max(current, Math.min(want, this.furthestTop())) : want;
+      if (aim !== want) this.lastWrite = { want, got: aim };
+      const delta = correction(current, aim, PLACE_EPSILON);
       if (!delta) return true;
       // How far the content moved down under the reader. In a size report the two pads must come out as
       // high together as they were (`holdHeight`), and the browser cuts each to its own smallest unit
@@ -2801,6 +2809,7 @@ class VirtualWindow {
       // there. Within the input window of a wheel or a finger the pull was taken as theirs, and a
       // reader 40px above the end when the column widened was moved up three records.
       const pulled = across && moved < 0 && !this.dragging && startTop >= this.furthestTop() - 1;
+      this.pulledNow = pulled;
       if (pulled) this.pulledAt = performance.now();
       let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what

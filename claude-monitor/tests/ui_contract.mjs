@@ -3364,7 +3364,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -5394,6 +5394,24 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   vw.place(hold);
   assert.deepEqual(writes.at(-1), { y: 0, smooth: false }, "…nor above the top");
   assert.ok(writes.every(w => w.y >= 0 && w.y <= Math.max(0, 3000 - H)), `no write past either end: ${JSON.stringify(writes)}`);
+  // A glide's correction goes into the top pad, not the offset. On the end the browser has just pulled
+  // the reader onto, the pad gives only what the end allows: more made the page shorter than their
+  // offset, the browser pulled it again, and the placement passed for one kept whole (#s1387).
+  const inGlide = (pulledNow, base, high) => {
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { ...frame, scrollTop: () => 1600, scrollHeight: () => high }, recentWrites: [], wrote: null, lastWrite: { want: 900, got: 900 },
+      padDebt: 0, debtAhead: 0, prefix: [0, 500], lo: 1, pulledNow, offsetOf: () => base, contentTop: () => 0, updatePads: () => {}, absorbCorrections: () => true,
+    });
+    const before = writes.length;
+    assert.equal(vw.place({ source: "anchor", key: "b298", index: 595, top: 130 }), true);
+    assert.equal(writes.length, before, "no write in a glide");
+    return [vw.padDebt, Math.abs(vw.lastWrite.got - vw.lastWrite.want) <= 1];
+  };
+  assert.deepEqual(inGlide(true, 1630, 2000), [0, false], "a glide pulled onto the end gives nothing there, and I7 doesn't read the row as displaced (#s1387)");
+  assert.deepEqual(inGlide(true, 1630, 2020), [20, false], "…it gives as much as the page has below the view");
+  assert.deepEqual(inGlide(true, 1630, 2030), [30, true], "…the whole shift where the page holds it, which I7 checks");
+  assert.deepEqual(inGlide(true, 1570, 2000), [-30, true], "…and takes a shift the other way whole");
+  assert.deepEqual(inGlide(false, 1630, 2000), [30, true], "a view a finger stretched past the end keeps its rows: the whole shift, as before (#s767)");
   // An end the browser settles a pixel short of the write (iOS kept 178288 of 178289, #s767) is its
   // own rounding: the hold standing there writes nothing more, where every transaction wrote it again.
   {

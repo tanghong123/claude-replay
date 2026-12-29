@@ -38946,6 +38946,7 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
     };
     let s = surface.scroller();
     let mut wrong = Vec::new();
+    let mut told = 0;
     for up in [40i64, 200] {
         let mut rest = serde_json::Value::Null;
         // How they moved, and how long before the widening: none, in the same task, or some ms.
@@ -39025,17 +39026,21 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
             if follows || is_following(tab, surface) {
                 wrong.push(format!("{what}: it follows: {}", seen["said"]));
             }
+            // The page keeps every one it ever found: said once, for the way that broke it.
+            let broken = violations(tab);
+            if broken.len() > told {
+                wrong.push(format!(
+                    "{what}: an invariant was broken: {:?}",
+                    &broken[told..]
+                ));
+                told = broken.len();
+            }
         }
     }
     assert!(
         wrong.is_empty(),
-        "{surface:?}: a widening moved the reader or started following (#s1387):\n{}",
+        "{surface:?}: a widening moved the reader, started following or broke an invariant (#s1387):\n{}",
         wrong.join("\n")
-    );
-    let broken = violations(tab);
-    assert!(
-        broken.is_empty(),
-        "{surface:?}: an invariant was broken: {broken:?}"
     );
 }
 

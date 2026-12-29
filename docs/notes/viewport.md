@@ -327,7 +327,10 @@ offset as the browser's (`pulled`), for a glide too, not under a held thumb. Hel
 still stand on the end, and each height that comes in as the page settles moves the offset once more,
 inside the window of the input before the widening: with the first half alone the row was kept and
 following came on all the same. So from a pull on, only an input that comes after it and moves the view,
-a Tab too, acquires the end (`pulledAt`). The cost is the one #s1004 has: a reader whose own scroll
+a Tab too, acquires the end (`pulledAt`). In a glide the correction goes into the top pad, and on the
+end the pad gives only what the end allows (`pulledNow`): it gave the whole shift, the page got shorter
+by as much, the browser pulled the offset again, and I7 found the row 30 and 49px off its line. A view
+stretched past the end by a finger still keeps its rows, with the whole shift. The cost is the one #s1004 has: a reader whose own scroll
 reached the end in the very frame of the widening, or whose fling was still travelling there, does not
 follow until their next move. `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest.

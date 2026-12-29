@@ -632,7 +632,8 @@ the tail waited for good, #s431), and while it lasts:
   model's origin moves with it (`padDebt`, carried by `contentTop`, so every offset ↔ record conversion
   stays exact); the reader's content stays where the screen shows it. Inside a size report the bottom pad
   takes what the top one gives until the next task (`padHeld`, #s1351), so the content stays as high as
-  the browser just read it, and no `ResizeObserver loop` error comes;
+  the browser just read it, and no `ResizeObserver loop` error comes. Where the browser has just pulled
+  the offset onto the page's end, the pad gives only what the end allows, as a write goes (#s1387);
 - **a correction the pad cannot hold is yielded**: no write, the reader is where the glide put them,
   the window mounts around that offset and `P` is re-read there (`placed: "yielded"`; one visible jump
   at worst — only where content above was estimated far too short with too little estimated above it).
