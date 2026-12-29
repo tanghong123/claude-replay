@@ -3748,6 +3748,18 @@
   }
   var wholeAt = shared.wholeAt;
   var countOcc = shared.countOcc;
+  // The marks record `i` has once it is drawn, by `markHits`' rule: where the box or the filter names
+  // tools, only a match inside one of their calls is marked, and `countRec` counts the others too.
+  function marksOf(i) {
+    var whole = !!(searchScope && searchScope.w), tools = searchTools || filterTools();
+    if (!tools) return countRec(i, searchScope, searchNeedle, whole);
+    ensureRecText(i);
+    var wanted = scopeMask(searchScope);
+    return recSearchParts[i].reduce(function (n, part) {
+      if ((wanted && !(part.mask & wanted)) || !shared.toolMatches(part.tool, tools)) return n;
+      return n + countOcc(recText[i].slice(part.start, part.end), searchNeedle, whole);
+    }, 0);
+  }
   function kindInScope(k, set) {
     var wanted = scopeMask(set);
     return !wanted || !!(directMask(k) & wanted);
@@ -3903,9 +3915,10 @@
     var held = null;
     if (at && at.rec >= from) {
       // The record may come back in another place, or in one group with records before it, whose hits
-      // then come first (#s1381).
+      // then come first (#s1381). Counted by the marks they will have, as `navMark` counts: a record the
+      // filter hides is in no hit list, and its calls are on the page once they join a group that shows.
       var to = recMoves ? shared.movedTo(recMoves, at.rec) : at.rec, ahead = 0;
-      if (recMoves) hitRecs.forEach(function (h) { if (h.rec >= from && h.rec < at.rec && shared.movedTo(recMoves, h.rec) === to) ahead += h.count; });
+      if (recMoves && to != null) for (var r = from; r < at.rec; r++) if (shared.movedTo(recMoves, r) === to) ahead += marksOf(r);
       if (to != null) held = { rec: to, mark: ahead + navMark, marked: !!curHit };
       recMoves = null; // once: what comes back is counted by its new place
     }

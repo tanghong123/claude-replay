@@ -26660,6 +26660,9 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// `a picture`: the same, and the first run's call brought a picture, which stands after its run, so the
 /// second run's call is in front of it now. `under a filter`: `one group` with the Read filter set, whose
 /// page has neither the marker nor the text, so the next step goes round to the first call (#s1378).
+/// `a hidden call`: an edit alone is a card, which the Activity filter hides, and it comes in front in the
+/// group. `another tool's call`: the Read filter, and the first run has a Bash call that matches too, which
+/// counts as a match and gets no mark.
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26679,11 +26682,18 @@ fn scenario_the_current_match_stays_when_ids_move(
             queued + &says(1) + &read("probe-a", 268) + &says(3) + &read("probe-b", 266) + &says(5)
         }
         _ => {
-            let first = if shape == "a picture" {
-                harness::read_tool_at("finch-1", "/r/finch-1.png", &now_minus(280))
-                    + &harness::image_result_at("finch-1", &now_minus(279))
-            } else {
-                read("finch-1", 280)
+            let first = match shape {
+                "a picture" => {
+                    harness::read_tool_at("finch-1", "/r/finch-1.png", &now_minus(280))
+                        + &harness::image_result_at("finch-1", &now_minus(279))
+                }
+                "a hidden call" => probe_call(true, "finch-1", 280),
+                "another tool's call" => {
+                    harness::bash_call_at("cat /r/finch-1.toml", "finch-1", &now_minus(282))
+                        + &harness::tool_result_text("finch-1", "one line", &now_minus(281))
+                        + &read("finch-4", 280)
+                }
+                _ => read("finch-1", 280),
             };
             first
                 + &queued
@@ -26692,15 +26702,21 @@ fn scenario_the_current_match_stays_when_ids_move(
         }
     };
     // The one the reader steps to, and the one after it.
-    let filtered = shape == "under a filter";
+    let filter = match shape {
+        "under a filter" | "another tool's call" => Some("\"Read\""),
+        "a hidden call" => Some("\"Activity\""),
+        _ => None,
+    };
     let (on, next) = match shape {
         "in the marker" => (3, 5),
-        "under a filter" => (2, 1),
+        "under a filter" | "a hidden call" => (2, 1),
+        "another tool's call" => (2, 4),
         _ => (2, 3),
     };
+    let joins = filter.is_some() || matches!(shape, "one group" | "a picture");
     let base = base(&format!(
         "scenario-s1381-{}-{surface:?}",
-        shape.replace(' ', "-")
+        shape.replace([' ', '\''], "-")
     ));
     let stores = Stores::new(&base);
     let jsonl = long_session(10, Shape::default())
@@ -26726,19 +26742,21 @@ fn scenario_the_current_match_stays_when_ids_move(
             ".virtual-window",
         ),
     };
-    if filtered {
-        assert_eq!(eval(tab, PRESS_READ_FILTER), "pressed", "the Read filter");
+    if let Some(label) = filter {
+        let press = PRESS_READ_FILTER.replace("\"Read\"", label);
+        assert_eq!(eval(tab, &press), "pressed", "the {label} filter");
         settle();
         settle();
     }
-    // The bird the current match names (0: none is current), the markers left, and whether the page
-    // has the queued prompt's words.
+    // The bird the current match names (0: none is current), the markers left, whether the page has the
+    // queued prompt's words, and whether one record has the second bird's call and one before it.
     let seen = || {
         probe(
             tab,
             &format!(
                 r#"(function () {{ var at = 0; for (var e = document.querySelector('{mark}'); e && !at; e = e.parentElement) {{ var n = /finch-(\d)/.exec(e.textContent); if (n) at = +n[1]; }}
-                return {{ at: at, markers: document.querySelectorAll('{marker}').length, asked: document.querySelector('{stream}').textContent.includes('{asks}') }}; }})()"#
+                return {{ at: at, markers: document.querySelectorAll('{marker}').length, asked: document.querySelector('{stream}').textContent.includes('{asks}'),
+                  joined: [...document.querySelectorAll('{stream} [data-idx]')].some(function (e) {{ return /finch-2/.test(e.textContent) && /finch-[14]/.test(e.textContent); }}) }}; }})()"#
             ),
         )
     };
@@ -26771,13 +26789,18 @@ fn scenario_the_current_match_stays_when_ids_move(
     settle();
     let stepped = seen();
     // Under the filter the marker is off the page, and the prompt's card is on it once it is picked up.
-    let waited = if filtered {
+    let waited = if filter.is_some() {
         set["asked"] == false
     } else {
         set["markers"] == 1
     };
     assert!(
-        set["at"] == on && waited && after["markers"] == 0 && after["asked"] == true,
+        set["at"] == on
+            && waited
+            && set["joined"] == false
+            && after["markers"] == 0
+            && after["asked"] == true
+            && after["joined"] == joins,
         "{surface:?}, {shape}: premise, the reader is on the second match of {hits}, and the queued prompt was picked up: {set}, then {after}"
     );
     if (after["at"].as_i64(), stepped["at"].as_i64()) == (Some(on), Some(next)) {
@@ -26796,6 +26819,8 @@ fn classic_page_the_current_match_stays_when_ids_move() {
         "one group",
         "a picture",
         "under a filter",
+        "a hidden call",
+        "another tool's call",
     ]
     .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
     .concat();
