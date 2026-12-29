@@ -213,9 +213,11 @@ fn start_a_note_in(tab: &headless_chrome::Tab, root: &str, pick: &str) {
 /// `visible`, and the note at rest there (#s1395). mdrev answers a word of the visual viewport at once and
 /// again in its next frame, and either step may bring the note into view, so a scroll of the case's
 /// between the two is undone by the second. With that frame 330ms late on a loaded box, a case that had
-/// scrolled to the document's end stood at the note instead, before its pinch and after it alike. A case
-/// that scrolls once the note is in view waits here first: until two frames change neither the reader's
-/// place, nor the document's end, nor the scroller's foot.
+/// scrolled to the document's end stood at the note instead, before its pinch and after it alike. Where the
+/// page itself is made shorter (the iPad app), mdrev brings the note into view once 100ms have passed since
+/// the window's last resize, and two frames more. A case that scrolls once the note is in view waits here
+/// first: until 200ms and two frames change neither the reader's place, nor the document's end, nor the
+/// scroller's foot.
 fn until_the_note_rests(tab: &headless_chrome::Tab, visible: &str, what: &str, geometry: &str) {
     until(tab, visible, what, Duration::from_secs(5), geometry);
     let stands = || {
@@ -225,6 +227,10 @@ fn until_the_note_rests(tab: &headless_chrome::Tab, visible: &str, what: &str, g
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut was = stands();
     loop {
+        harness::pause(
+            "mdrev to answer the window's last resize, which it calls over after 100ms",
+            Duration::from_millis(200),
+        );
         eval(tab, harness::TWO_FRAMES);
         let now = stands();
         if now == was {
@@ -3989,15 +3995,14 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         true,
         "a pinch in at the document's end"
     );
-    until(
-        &tab,
-        &filled,
-        "the raise off while the page is zoomed",
-        Duration::from_secs(5),
-        &geometry,
-    );
+    // Read after two frames and no later: a raise that comes off late is a fault.
     eval(&tab, harness::TWO_FRAMES);
     let (clamped, zoomed) = (place().0, stands());
+    assert_eq!(
+        eval(&tab, &filled),
+        true,
+        "the raise off while the page is zoomed\nraised {raised}\nzoomed {zoomed}"
+    );
     assert!(
         (at_end - clamped - (kb - edge)).abs() <= 1,
         "the reader moved by the raise alone, {}px: {at_end} to {clamped}\nraised {raised}\nzoomed {zoomed}",
