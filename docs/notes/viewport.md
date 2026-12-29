@@ -220,8 +220,9 @@ through the view's withheld option of that name. A detached tab (`mountDetached`
 its `pageVersion` is null; its `version` is still the server's. A headless Chrome cannot lose the
 write, so `…_a_wheel_up_in_webkit_follows_the_wheel` (both pages, `scenarios.rs`) loads the page
 under WebKit's user agent and stands the lost write in: each frame sets the offset to the wheel's
-own last one less its step, whatever the engine wrote since. That proves the stand-in; the fix is
-the app's to confirm, with a fresh export.
+own last one less its step, whatever the engine wrote since. After a rest it goes on from where the
+view is, since a write at rest stays, and the wheel of the case rests three times (#s1389). That proves
+the stand-in; the fix is the app's to confirm, with a fresh export.
 **A follower's scroll to the top with no input is healed, iOS's status-bar tap on the classic page
 included; each page has a control to the top instead** (#s967; the owner kept the heal and asked
 for the control, decision s969). The follow rule (framework §1.6, #103 as #s542 amends it) heals a

@@ -20926,10 +20926,17 @@ fn reopen_as_webkit(tab: &headless_chrome::Tab, surface: Surface) {
 
 /// WebKit's wheel, stood in for: `STEPS` frames, each a wheel event on what is under the middle of
 /// the transcript and the offset set to the wheel's own last one less `DY`, whatever the engine wrote
-/// since. That is what WebKit's scrolling thread does with a write made under its wheel (#s1131, the
-/// owner's export from the app). Each frame's row is the content's own move on screen, the median
-/// move of the units mounted on both frames, which is `DY` while what the reader sees follows the
-/// wheel. The result is left as JSON in `window.__s1131`.
+/// since, but after a rest (below). That is what WebKit's scrolling thread does with a write made under
+/// its wheel (#s1131, the owner's export from the app). Each frame's row is the content's own move on
+/// screen, the median move of the units mounted on both frames, which is `DY` while what the reader sees
+/// follows the wheel. The result is left as JSON in `window.__s1131`.
+///
+/// A write made while the view is still stays, and the wheel that comes next goes on from it. The steps
+/// here come from the page's frames alone, so on a machine too busy to give it one for some 350ms the
+/// engine saw no input, took the view as still and wrote what waited for that, as it should: the debt and
+/// the learned estimates, 151px and 206px in one red run. The stand-in's next step took both away
+/// (#s1389). So past 200ms without a step, sooner than the engine ever writes, it reads the offset again.
+/// The wheel rests three times, for 900ms each, so each run has that.
 fn webkit_wheel_up(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -20954,8 +20961,11 @@ fn webkit_wheel_up(
         var frame = function () {{ return new Promise(function (r) {{ requestAnimationFrame(function () {{ r(); }}); }}); }};
         window.__s1131 = null;
         (async function () {{
-            var rows = [], prev = tops(), mine = s.scrollTop;
+            var rows = [], prev = tops(), mine = s.scrollTop, last = performance.now();
             for (var i = 0; i < {steps}; i++) {{
+                if (i === 60 || i === 160 || i === 260) await new Promise(function (r) {{ setTimeout(r, 900); }});
+                if (performance.now() - last > 200) mine = s.scrollTop;
+                last = performance.now();
                 var under = document.elementFromPoint(x, y) || s;
                 under.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -{dy}, bubbles: true }}));
                 mine = Math.max(0, mine - {dy});
@@ -21086,9 +21096,9 @@ fn scenario_a_wheel_up_in_webkit_follows_the_wheel(tab: &headless_chrome::Tab, s
         "{surface:?}: the settle once the view is still moves nothing the reader sees: {settle_move:?}"
     );
     assert!(
-        states.as_u64().is_some_and(|n| n >= 1),
-        "{surface:?}: the wheel's corrections were absorbed and settled at rest, or this case tests \
-         nothing: {states}"
+        states.as_u64().is_some_and(|n| n >= 4),
+        "{surface:?}: the wheel's corrections were absorbed, and settled at each of its three rests \
+         and at its end, or this case tests nothing: {states}"
     );
 }
 
