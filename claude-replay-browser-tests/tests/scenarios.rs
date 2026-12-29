@@ -37058,6 +37058,10 @@ fn reload_for_a_glide(tab: &headless_chrome::Tab, surface: Surface) {
     );
 }
 
+/// Where what the reader can see begins on the offline page: below its two bars, as its engine has it
+/// (`coveredBand`).
+const CLASSIC_EDGE: &str = "(function () { var bar = document.getElementById('topbar').getBoundingClientRect(), turn = document.getElementById('stickybar'), box = turn.getBoundingClientRect(); return Math.max(0, bar.bottom, box.height > 0 ? (parseFloat(getComputedStyle(turn).top) || 0) + box.height : 0); })()";
+
 /// #s1367. The column changes its width while a finger's glide runs, narrower and back. Every record
 /// above the view takes another height, and the pads take the correction, since no scroll write sticks
 /// in a glide. No loop notice comes, the bottom pad holds nothing past the next task, and the first
@@ -37078,7 +37082,7 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
         Surface::Classic => (
             "#stream [data-unit-key]",
             "document.getElementById('stream')",
-            "(function () { var bar = document.getElementById('topbar').getBoundingClientRect(), turn = document.getElementById('stickybar'), box = turn.getBoundingClientRect(); return Math.max(0, bar.bottom, box.height > 0 ? (parseFloat(getComputedStyle(turn).top) || 0) + box.height : 0); })()",
+            CLASSIC_EDGE,
         ),
         Surface::AppShell => (
             ".virtual-window > [data-unit-key]",
@@ -37456,6 +37460,149 @@ fn app_shell_a_glide_onto_the_end_never_enters_the_held_room() {
             Surface::AppShell,
             late,
         );
+    }
+}
+
+/// #s1369. A row that has just gone out of view grows while a finger's glide runs. The engine reads the
+/// reader's place in a task after a scroll event, so a size report can come before that: by a frame,
+/// and by many where the page is busy (`late`, how long a timer with no delay waits). It held the
+/// reader by the record of the last read, which had left the view by then, so all that grew between
+/// that record and them moved them down, and nothing put it back. The record at the edge of what the
+/// reader sees is drawn where the glide puts it, in the frame of the growth and in every one after.
+/// Three times in a glide: the row above the view grows in the very frame its foot passes the edge.
+fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    late: u32,
+) {
+    let (units, edge) = match surface {
+        Surface::Classic => ("#stream [data-unit-key]", CLASSIC_EDGE),
+        Surface::AppShell => (
+            ".virtual-window > [data-unit-key]",
+            "s.getBoundingClientRect().top",
+        ),
+    };
+    reload_for_a_glide(tab, surface);
+    land_midway(tab, surface);
+    install_glide_steps(tab, surface);
+    assert_eq!(
+        eval(tab, "window.__s978.down()").as_bool(),
+        Some(true),
+        "{surface:?}: the finger landed on the transcript"
+    );
+    eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var s = {s}, edge = {edge}, trace = window.__viewportTrace, seq = trace[trace.length - 1].seq;
+        var all = function () {{ return [].slice.call(document.querySelectorAll('{units}')); }};
+        var foot = function (e) {{ return e.getBoundingClientRect().bottom; }};
+        var out = window.__s1369 = {{ steps: [], done: false }}, n = 0, since = 0, moved = 0, step = null, lifted = 0, above = null;
+        window.__loopNotices.length = 0;
+        window.__late = {late};
+        (function frame() {{ requestAnimationFrame(function () {{
+            // The record across the edge before this frame's move, and whether the move takes it out of view.
+            above = all().filter(function (e) {{ return foot(e) > edge + 1; }})[0];
+            if (!lifted) {{ var was = s.scrollTop; window.__s978.write(was + 12); moved += s.scrollTop - was; }}
+            if (out.steps.length < 3 && n - since >= 24 && foot(above) <= edge) {{
+                var row = all().filter(function (e) {{ return foot(e) > edge + 1; }})[0];
+                window.__step = 'the growth';
+                step = {{ left: above.dataset.unitKey, key: row.dataset.unitKey, before: row.getBoundingClientRect().top + moved, at: [], seq: trace[trace.length - 1].seq }};
+                above.style.transition = 'none';
+                above.style.paddingBottom = parseFloat(getComputedStyle(above).paddingBottom) + 86 + 'px';
+                out.steps.push(step); since = n;
+            }} else if (out.steps.length === 3 && !lifted && n - since >= 24) {{ window.__step = 'the lift'; window.__s978.lift(); lifted = n; }}
+            n++;
+            if (step) {{
+                var mine = step, by = moved, io = new IntersectionObserver(function (es) {{ io.disconnect(); mine.at.push(es[0].boundingClientRect.top + by); }});
+                var seen = all().filter(function (e) {{ return e.dataset.unitKey === mine.key; }})[0];
+                if (seen) io.observe(seen);
+            }}
+            if (n < 1200 && !(lifted && n > lifted + 40)) {{ frame(); return; }}
+            setTimeout(function () {{
+                window.__late = 0;
+                out.steps.forEach(function (e) {{ e.absorbed = trace.filter(function (one) {{ return one.seq > e.seq && one.event === 'absorb'; }}).map(function (one) {{ return one.shift; }}).slice(0, 1); }});
+                out.passed = trace.filter(function (one) {{ return one.seq > seq && one.event === 'anchor:passed'; }}).length;
+                out.debt = window.__viewportHistory.states.slice(-1)[0].debt || 0;
+                out.notices = window.__loopNotices.slice(); out.frames = n; out.done = true;
+            }}, 600);
+        }}); }})();
+        return 1;
+    }})()"#,
+            s = surface.scroller(),
+        ),
+    );
+    until(
+        tab,
+        "window.__s1369.done",
+        "the glide's frames to run",
+        Duration::from_secs(60),
+        "JSON.stringify(window.__s1369)",
+    );
+    let seen = probe(tab, "window.__s1369");
+    eprintln!("{surface:?}, {late}ms late: {seen}");
+    let steps: Vec<(f64, Vec<f64>)> = seen["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|step| {
+            let before = step["before"].as_f64().unwrap_or(f64::NAN);
+            let at = step["at"].as_array().into_iter().flatten();
+            (
+                before,
+                at.map(|top| top.as_f64().unwrap_or(f64::NAN) - before)
+                    .collect(),
+            )
+        })
+        .collect();
+    assert!(
+        steps.len() == 3 && steps.iter().all(|(_, at)| at.len() >= 12),
+        "{surface:?}, {late}ms late: premise, a row that had just left the view grew three times in the glide: {seen}"
+    );
+    let off: Vec<&Vec<f64>> = steps
+        .iter()
+        .map(|(_, at)| at)
+        .filter(|at| !at.iter().all(|by| by.abs() < 1.5))
+        .collect();
+    assert!(
+        off.is_empty(),
+        "{surface:?}, {late}ms late: a row that had just left the view grew, and moved what the reader sees (#s1369): {off:?}\n{seen}"
+    );
+    assert_eq!(
+        (
+            seen["notices"].as_array().map(Vec::len),
+            seen["debt"].as_f64()
+        ),
+        (Some(0), Some(0.0)),
+        "{surface:?}, {late}ms late: no loop notice, and the pad's debt settled: {seen}"
+    );
+    let violations = eval(tab, "JSON.stringify(window.__viewportViolations || [])");
+    assert_eq!(
+        violations.as_str(),
+        Some("[]"),
+        "{surface:?}, {late}ms late: the engine's invariants held"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn classic_page_a_row_that_just_left_the_view_grows_in_a_glide() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1369-classic", 60, 4);
+    let page = open_with(Surface::Classic, &fx, 4144, "trace=viewport");
+    for late in [0, 250] {
+        scenario_a_row_that_just_left_the_view_grows_in_a_glide(&page.tab, Surface::Classic, late);
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_row_that_just_left_the_view_grows_in_a_glide() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1369-app_she", 60, 4);
+    let page = open_with(Surface::AppShell, &fx, 4145, "trace=viewport");
+    for late in [0, 250] {
+        scenario_a_row_that_just_left_the_view_grows_in_a_glide(&page.tab, Surface::AppShell, late);
     }
 }
 

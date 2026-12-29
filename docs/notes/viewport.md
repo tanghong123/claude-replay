@@ -162,6 +162,16 @@ correction is a scroll write and no pad's. One case is left: a row that shrinks 
 bottom pad, and near the session's end that may be too short, so the error still comes there.
 `…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
 the finger with an IntersectionObserver a frame, which tells where the row was as the frame was drawn.
+**A size report holds the reader by the record they are on, not by the one they have scrolled past**
+(#s1369). The reader's place (`P`) is read in a task after a scroll event, so the observer's report can
+come first, with `P` a frame old, or many frames old on a busy page. Held by that record, the reader was
+moved by whatever grew between it and them: a row whose foot had just gone out of view moved the screen
+by its whole growth, and nothing put it back. The offline page did it with its timers on time. The
+measure asks the sums, before it changes them, which record the reader has come down to
+(`recordPassedTo`), and holds that one where it stood (`anchorBefore`). What is left: a row inside the
+very record the reader is in, since the sums know records alone; the framework says so beside I1's
+rule. `…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on time and 250ms late)
+holds it, and the node contract says for whom it is asked.
 **The offline page scales its heights a task after its column changed, not in the observer's report**
 (#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
 mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).

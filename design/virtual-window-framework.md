@@ -203,6 +203,18 @@ reports a change that already moved the DOM never re-reads `P` either (the view 
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
 it is what keeps it both cheap and never stale when it is used.
+The observer's report is the one use that can come too early (#s1369): `P` then names a record the
+reader may have scrolled past since, by a frame as a rule, and by many where the page is busy and the
+task that reads it again is late. Held by that record, with the drift added, they were moved by
+whatever grew between it and them: a row that had just gone out of view moved the screen by its whole
+growth (86px, measured). So a measure first asks which record the reader is on now (`recordPassedTo`),
+of the sums, which are still those from before the growth. After it, that record is held where it
+stood: where it is now, less what the sums above it changed by (`anchorBefore`). The question reads no
+record's box, and the answer one, only where something was measured. It is asked for a reader who has
+moved down past `P`'s record, by no command, in a window that was measured while shown (every mount
+ends in a measure, so its sums are the page's own to half a pixel a record). One who moved up keeps `P`'s record, which is still in view: what grows above it grows out
+of sight. The sums know records, not the rows inside one: where `P` holds an earlier row of the very
+record the reader is in, a growth between the two still moves them, for as long as the task is late.
 What `P` holds, and where, is one answer (`held`, #s977), read by the placement and by the check
 alike. The anchor's row is held only while it is laid out; a closed fold leaves its nested rows in
 the classic page's DOM with a rect of zeros, and the item holds the reader then. An item held by its
@@ -547,6 +559,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // waits for it while the top does not shrink (#s755: an append wrote its
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
+                               // a measure that heard a change holds the record the reader has scrolled
+                               // down to since P, where it stood, with no drift (#s1369)
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
   if reflow: P0 = relined(P0, reflow)   // the first line in sight before the step keeps its line (#s985)
   else if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)

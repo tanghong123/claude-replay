@@ -1665,6 +1665,35 @@ class VirtualWindow {
     this.followChanged();
   }
 
+  /** The record at the edge of what the reader sees, where they have scrolled down past the one `P`
+   *  names since it was read (#s1369); null where they have not. `P` is read again in a task after a
+   *  scroll event, so a size report can come before that, by a frame, and by many on a busy page. Held
+   *  by the record they left, the reader was moved by whatever grew between it and them: the row that
+   *  had just gone out of view, by its whole growth. Asked before the measure, while the sums are
+   *  still those from before the growth, so no record's box is read. They are the page's own here, to
+   *  half a pixel a record: every mount ends in a measure. One that came out at its estimate has no
+   *  height of its own stored (`heightChanged`), which is no sign that it wasn't measured. */
+  recordPassedTo(position, top) {
+    if (!position || position !== this.position || position.source !== "anchor" || position.commanded) return null;
+    if (this.dragging || this.inFlight() || this.frame.scrollTop() !== top || !(top > position.at) || this.relaidSince(position)) return null;
+    // As `captureDomAnchor` picks it: the first one that ends more than a pixel below the edge.
+    const y = top - this.contentTop() + this.band() + 1;
+    let index = Math.max(this.lo, this.indexAt(y));
+    while (index < this.hi && (this.skipAt(index) || this.prefix[index + 1] <= y)) index++;
+    if (index >= this.hi || index <= position.index || this.placeholderAt(index)) return null;
+    return { index, from: this.prefix[index], height: this.heightOf(index) };
+  }
+
+  /** The anchor on that record as it stood before the measure: where it is now, less what the sums
+   *  above it have changed by. Not read from the sums alone, which leave out what a height changed by
+   *  under half a pixel (`heightChanged`). */
+  anchorBefore(onto, position, top) {
+    const item = [...this.mount.children].find(child => Number(child.dataset.unitIndex) === onto.index);
+    if (!item) return null;
+    const moved = this.prefix[onto.index] - onto.from;
+    return { source: "anchor", key: item.dataset.unitKey, index: onto.index, top: item.getBoundingClientRect().top - this.frame.viewportTop() - moved, height: onto.height, block: null, blockTop: 0, blockHeight: 0, at: top, width: position.width, seen: position.seen, fallback: null };
+  }
+
   /** Is a move up to `top` the rubber band springing back (#s524)? While a stretch past the end lasts
    *  (`springEnd`), a move that stays at or below its lowest end is: the band rises to that end and
    *  no further. One test for the scroll handler and a transaction that meets the move first. A
@@ -2690,7 +2719,11 @@ class VirtualWindow {
         // sends — changes nothing, and a tail that is placed anyway snaps back a following reader
         // who has nudged up inside the hold slack (#127): the converge follows a CHANGE, as it did
         // when it ran on `changed` alone.
+        // #s1369: a reader who has scrolled on past the record `P` names is held by the one they are on.
+        const onto = returning ? null : this.recordPassedTo(p0, startTop);
         quiet = !this.measureMounted();
+        const now = onto && !quiet ? this.anchorBefore(onto, p0, startTop) : null;
+        if (now) { this.trace("anchor:passed", { from: p0.key, to: now.key }); p0 = now; drift = 0; }
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they
       // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
