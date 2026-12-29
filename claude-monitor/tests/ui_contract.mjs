@@ -2404,6 +2404,60 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
   assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
   assert.deepEqual(where([waits("b1", "one")], [prompt("t2", "one")]), { b1: null }, "a marker that was the last thing there");
+  assert.deepEqual(where([waits("b1", "one")], [prompt("t2", "one"), waits("b1", "three")]), { b1: null }, "and another that came as it went has nothing of its");
+  const edit = (id, target) => call(id, target, { kind: "edit", tool: "Edit", head: { name: "Edit", target } });
+  assert.deepEqual(where([edit("b1", "a"), edit("b2", "b"), waits("b3", "next")], [group("b1", edit("b2", "a"), edit("b3", "b"), call("b4", "c")), prompt("t2", "next"), says("b5", "on it")]),
+    { b1: "b2", b2: "b3", b3: null }, "a call and the pickup in one update: nothing after the cards reads the same, and each still leads to itself");
+
+  assert.deepEqual(where([waits("b1", "next"), call("b2", "a run"), says("b3", "x")], [call("b1", "a run, named by its result"), says("b2", "x"), prompt("t2", "next")]),
+    { b1: null, b2: "b1", b3: "b2" }, "a call that reads otherwise in the update that moves it is still that call");
+
+  // Turns made up at random, their few names asked again and again: each call and each text is found
+  // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
+  // makes them: a run of calls and thoughts is one, a run of edits alone stays cards.
+  {
+    let seed = 1376;
+    const draw = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+    const shaped = raw => {
+      const out = []; let run = [], count = 0;
+      const id = () => `b${++count}`, flush = () => {
+        if (run.length && run.every(item => item.sort === "edit")) for (const item of run) out.push({ ...edit(id(), item.name), of: item });
+        else if (run.length) {
+          const thought = run.filter(item => item.sort === "thought").map(item => item.name).join(" "), whole = id();
+          const items = run.filter(item => item.sort !== "thought").map(item => ({ ...(item.sort === "edit" ? edit : call)(id(), item.name), of: item }));
+          out.push({ id: whole, kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
+        }
+        run = [];
+      };
+      for (const item of raw) {
+        if (item.sort === "read" || item.sort === "edit" || item.sort === "thought") { run.push(item); continue; }
+        flush();
+        out.push(item.sort === "prompt" ? prompt(`t${item.name}`, `asked ${item.name}`) : { ...(item.sort === "waits" ? waits : says)(id(), item.name), of: item });
+      }
+      flush();
+      return out;
+    };
+    const places = records => { const at = new Map(), walk = block => { if (block.of) at.set(block.of, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
+    let asked = 0, followed = 0; const lost = [];
+    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits"][draw(8)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
+    for (let round = 0; round < 3000; round++) {
+      let raw = [], moves = null; more(raw, 2 + draw(9));
+      const start = places(shaped(raw));
+      for (let pull = draw(2); pull >= 0; pull--) {
+        const before = shaped(raw), next = raw.slice(); more(next, draw(3));
+        const first = next.findIndex(item => item.sort === "waits");
+        if (first >= 0 && draw(3)) { const [gone] = next.splice(first, 1); next.push({ sort: "prompt", name: gone.name }); more(next, draw(3)); }
+        moves = joinMoves(moves, blockMoves(before, shaped(next))); raw = next;
+      }
+      const end = places(shaped(raw));
+      for (const [item, id] of start) {
+        const now = moves?.to.has(id) ? moves.to.get(id) : id; followed++;
+        if (now !== (end.get(item) || null)) lost.push(`round ${round}: ${item.sort} ${item.name} was ${id}, is ${end.get(item) || "gone"}, read as ${now}`);
+      }
+    }
+    assert.ok(followed > 15000, `${followed} blocks followed`);
+    assert.equal(lost.length, 0, `${lost.length} of ${followed} blocks are not where they went, so a setting is lost or lands on another: ${lost.slice(0, 4).join("; ")}`);
+  }
 
   const folds = new Map([["b3", true], ["b5", false], ["b9", true]]);
   moveKept(folds, new Map([["b3", null], ["b5", "b3"]]));
@@ -2420,8 +2474,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(both.formed, [["b5", "b0"], ["b9", "b6"]], "and so do the groups that formed");
   assert.equal(joinMoves(null, null), null); assert.equal(joinMoves(older, null), older); assert.equal(joinMoves(null, newer), newer);
 
-  // A group that forms round a card the reader opened starts open. One that was there, or that formed
-  // round cards they left alone, keeps its own default.
+  // A group that forms round a card the reader opened starts open. One that formed round cards they
+  // left alone keeps its own default.
   const cards = blockMoves([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]);
   assert.deepEqual(cards.formed, [["b1", "b2"], ["b1", "b3"]]);
   assert.deepEqual(blockMoves([waits("b1", "next"), group("b2", call("b3", "a"))], [group("b1", call("b2", "a")), prompt("t2", "next")]).formed, [], "a group that only moved isn't new");
@@ -2430,6 +2484,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual([...opened], [["b3", false], ["b1", false]], "the second card was open: it still is, and so is the group round it");
   moveKept(left, cards.to); openFormed(left, cards, 1);
   assert.deepEqual(left, { b2: 0 }, "a card the reader shut opens nothing");
+  // So does one that was there and shut, when the card joins it; the reader's own shut stays.
+  const joined = blockMoves([group("b1", call("b2", "z")), waits("b3", "next"), edit("b4", "a"), edit("b5", "b")], [group("b1", call("b2", "z"), edit("b3", "a"), edit("b4", "b")), prompt("t2", "next")]);
+  for (const [was, is] of [[{ b5: 1 }, { b4: 1, b1: 1 }], [{ b5: 1, b1: 0 }, { b1: 0, b4: 1 }]]) { moveKept(was, joined.to); openFormed(was, joined, 1); assert.deepEqual(was, is); }
 
   // Every map and set of the app's record state is moved, or is one of these: made again from the
   // records at each apply, or the engine's own (it drops the heights whose key went).
@@ -2456,6 +2513,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // records, and the three it writes by a copy or by a key made from the id.
   const byId = new Set([...exportSrc3.matchAll(/\b(\w+)\[(?:\w+\.)?id\]\s*=(?!=)/g)].map(match => match[1]));
   assert.ok(byId.delete("idIndex") && byId.size >= 5, [...byId].join());
+  assert.match(exportSrc3, /if \(moves\.to\.has\(filterCurId\)\) filterCurId = moves\.to\.get\(filterCurId\);/, "and so does the filter's current hit, one id and no store");
   for (const store of [...byId, "savedUserFolds", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
 
   // A group that began with the marker keeps its key and stays the reader's; one whose records joined

@@ -1870,6 +1870,7 @@
     });
     shared.openFormed(userFolds, moves, 1);
     shared.openFormed(savedUserFolds, moves, 1);
+    if (moves.to.has(filterCurId)) filterCurId = moves.to.get(filterCurId);
   }
   function consumePull(r) {
     var plan = shared.reducePull(pc, records.length, r);

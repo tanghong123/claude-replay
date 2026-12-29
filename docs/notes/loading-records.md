@@ -16,10 +16,14 @@ between become one group once it goes, and edits drawn as cards become rows of a
 call joins them, with no prompt queued. So where a pull rewrites the tail, `blockMoves`
 (`html/shared/block-moves.js`) matches the blocks it replaces with the new ones, by what no later
 record changes (a call's tool and what it was asked, how a text starts), and `moveKept` moves what
-each page keeps: `keptByBlock` in `export.js`, `moveChoices` in `view-state.js`, where a unit's key
+each page keeps. Calls and texts neither go nor change places, only groups and queue markers come and go
+between them, so each of the three is matched among its own, and by order where the words changed: in
+one list, a call and the pickup in one pull put a setting on the neighbour. The contract follows every
+call through turns made up at random. What is kept: `keptByBlock` in `export.js`, `moveChoices` in `view-state.js`, where a unit's key
 goes with the first of its records still here. What a gone block had is dropped, so the next block to
-get its id starts fresh; where two groups become one, an open one stays open; a group that forms round a
-card the reader opened starts open (`openFormed`), or the card would go out of their sight. A store added
+get its id starts fresh; where two groups become one, an open one stays open; a group that takes in a
+card the reader opened opens (`openFormed`) unless they shut it themselves, or the card would go out of
+their sight. A store added
 to either page is named in its list: `ui_contract.mjs` reads the stores out of both pages' source and
 fails for one that isn't. A marker with an
 id outside the count would not have been enough, since a group that comes or goes moves ids too. Not

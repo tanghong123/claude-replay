@@ -38,13 +38,10 @@ function blockList(records) {
   return list;
 }
 
-/** Where the blocks of `before` are in `after`, the tail that takes its place, or null when none moved.
- *  `to` is a Map from each id that no longer names its block to the one that does, or to null for a
- *  block that is gone. A group goes where its first call went: two groups joined into one both lead
- *  there. `formed` lists the groups that are new, as `[group, block]` for each block one took in that
- *  stood by itself before. */
-function blockMoves(before, after) {
-  const old = blockList(before), now = blockList(after), to = old.map(() => -1);
+/** Match two lists whose order holds: `pair(i, j)` for each of `old` that is still in `now`. Where the
+ *  marks differ, the nearest place at which both are in step again says how many went and came. As many
+ *  of each, or no such place, and what is there only changed how it reads. */
+function matchBlocks(old, now, pair) {
   const inStep = (a, b) => {
     for (let n = 0; n < MOVE_RUN; n++) {
       if (a + n >= old.length || b + n >= now.length) return n > 0;
@@ -52,37 +49,46 @@ function blockMoves(before, after) {
     }
     return true;
   };
-  for (let i = 0, j = 0; i < old.length;) {
-    if (j < now.length && old[i].mark === now[j].mark) { to[i++] = j++; continue; }
+  // A queued prompt never changes its words: another is another prompt.
+  const same = (a, b) => old[a].sort === now[b].sort && old[a].sort !== "queue";
+  for (let i = 0, j = 0; i < old.length && j < now.length;) {
+    if (old[i].mark === now[j].mark) { pair(i++, j++); continue; }
     let gone = -1, came = -1;
     for (let d = 1; d <= MOVE_REACH && gone < 0; d++) {
       for (let a = Math.min(d, old.length - i); a >= 0 && d - a < now.length - j; a--) {
         if (inStep(i + a, j + d - a)) { gone = a; came = d - a; break; }
       }
     }
-    if (gone < 0) break;
+    if (gone < 0) { while (i < old.length && j < now.length && same(i, j)) pair(i++, j++); return; }
+    if (gone === came) for (let n = 0; n < gone; n++) if (same(i + n, j + n)) pair(i + n, j + n);
     i += gone; j += came;
   }
-  // One that reads as gone, where its id is on a block of the same sort that nothing else became, only
-  // changed how it reads: it is still itself.
-  const taken = new Set(to), own = new Map(now.map((block, j) => [block.id, j]));
-  old.forEach((block, i) => {
-    const j = to[i] < 0 && own.has(block.id) ? own.get(block.id) : -1;
-    if (j >= 0 && !taken.has(j) && now[j].sort === block.sort) { to[i] = j; taken.add(j); }
-  });
+}
+
+/** Where the blocks of `before` are in `after`, the tail that takes its place, or null when none moved.
+ *  `to` is a Map from each id that no longer names its block to the one that does, or to null for a
+ *  block that is gone. A group goes where its first call went: two groups joined into one both lead
+ *  there. `formed` has `[group, block]` for each block that stood by itself before and sits in a group
+ *  now, one that was there or one that is new.
+ *
+ *  Calls and texts neither go nor change places: only groups and queued prompts' markers come and go
+ *  between them. So each of the three is matched among its own. In one list, a pickup and a call that
+ *  came together hid that the cards before them were the same. */
+function blockMoves(before, after) {
+  const old = blockList(before), now = blockList(after), to = old.map(() => -1);
+  const part = block => block.sort === "run" ? 1 : block.sort === "queue" ? 2 : 0;
+  for (const own of [0, 1, 2]) {
+    const was = [...old.keys()].filter(i => part(old[i]) === own), is = [...now.keys()].filter(j => part(now[j]) === own);
+    matchBlocks(was.map(i => old[i]), is.map(j => now[j]), (i, j) => { to[was[i]] = is[j]; });
+  }
   const first = new Map();
   old.forEach((block, i) => { if (block.up >= 0 && to[i] >= 0 && !first.has(block.up)) first.set(block.up, to[i]); });
-  const moved = new Map(), led = new Set();
+  const moved = new Map(), formed = [];
   old.forEach((block, i) => {
-    const at = first.has(i) ? now[first.get(i)].up : to[i];
+    const at = first.has(i) ? now[first.get(i)].up : to[i], up = block.up < 0 && at >= 0 ? now[at].up : -1;
     const id = at >= 0 ? now[at].id : null;
-    led.add(at);
     if (id !== block.id) moved.set(block.id, id);
-  });
-  const formed = [];
-  old.forEach((block, i) => {
-    const up = block.up < 0 && to[i] >= 0 ? now[to[i]].up : -1;
-    if (up >= 0 && !led.has(up)) formed.push([now[up].id, now[to[i]].id]);
+    if (up >= 0) formed.push([now[up].id, id]);
   });
   return moved.size ? { to: moved, formed } : null;
 }
@@ -119,8 +125,8 @@ function moveKept(store, moves, join = one => one) {
   }
 }
 
-/** A group that forms round a block the reader opened starts open, or what they were reading would go
- *  out of sight. `open` is how `store`, a Map or a plain object of folds, writes an open one. */
+/** A group that takes in a block the reader opened is open too, or what they were reading would go out
+ *  of sight. One they set themselves stays as they set it. `open` is how `store`, a Map or a plain object of folds, writes an open one. */
 function openFormed(store, moves, open) {
   if (!store || !moves) return;
   const map = store instanceof Map, get = id => map ? store.get(id) : store[id];

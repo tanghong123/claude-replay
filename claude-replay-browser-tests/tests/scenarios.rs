@@ -26364,8 +26364,12 @@ fn probe_calls(tab: &headless_chrome::Tab, surface: Surface) -> serde_json::Valu
 /// others are still shut. Kept by id alone, the setting reached the first or the third call, or none;
 /// and the group round the edits started shut, over the one the reader had opened. `filtered` is
 /// `apart` under the Read filter, which opens all three: the reader shuts the second, and it stays so.
+/// `at once`: two edits, and one write holds a read, the pickup and a text, so nothing after the edits
+/// reads as it did (the third call is left out: with it the tail is found again). `joined`: the edits
+/// join the shut group that was there before the marker, which opens for the one the reader opened.
 fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16) -> Vec<String> {
-    let (edit, filtered) = (shape == "edits", shape == "filtered");
+    let filtered = shape == "filtered";
+    let edit = ["edits", "at once", "joined"].contains(&shape);
     let call = |id: &str, ago| probe_call(edit, id, ago);
     let (a, b, c) = (
         call("probe-a", 270),
@@ -26385,7 +26389,14 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
             picked,
         ),
         "run" => (queued + &a + &b + &c, picked),
-        "split" => (call("probe-z", 280) + &queued + &a + &b + &c, picked),
+        "split" | "joined" => (
+            probe_call(false, "probe-z", 280) + &queued + &a + &b + &c,
+            picked,
+        ),
+        "at once" => (
+            a + &b + &queued,
+            vec![probe_call(false, "probe-d", 6) + &picked[..2].concat()],
+        ),
         _ => (a + &b + &c, vec![probe_call(false, "probe-d", 5)]),
     };
     let base = base(&format!("scenario-s1376-{shape}-{surface:?}"));
@@ -26467,10 +26478,11 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
     let calls = |seen: &serde_json::Value| {
         ["probe-a", "probe-b", "probe-c"].map(|n| seen["open"][n].as_bool())
     };
-    let want = [Some(filtered), Some(!filtered), Some(filtered)];
+    let third = (shape != "at once").then_some(filtered);
+    let want = [Some(filtered), Some(!filtered), third];
     assert_eq!(
         (calls(&set), markers, after["markers"].as_i64()),
-        (want, Some(i64::from(!edit)), Some(0)),
+        (want, Some(i64::from(shape != "edits")), Some(0)),
         "{surface:?}, {shape}: premise, the reader set the second call alone, and the queued prompt was picked up: {set}, then {after}"
     );
     let mut wrong = Vec::new();
@@ -26484,11 +26496,15 @@ fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16)
     wrong
 }
 
+const FOLD_SHAPES: [&str; 7] = [
+    "apart", "run", "split", "edits", "filtered", "at once", "joined",
+];
+
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
     let _serial = serial();
-    let wrong = ["apart", "run", "split", "edits", "filtered"]
+    let wrong = FOLD_SHAPES
         .map(|shape| scenario_a_fold_stays_with_its_call(Surface::Classic, shape, 0))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -26498,7 +26514,7 @@ fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
     let _serial = serial();
-    let wrong = ["apart", "run", "split", "edits", "filtered"]
+    let wrong = FOLD_SHAPES
         .map(|shape| scenario_a_fold_stays_with_its_call(Surface::AppShell, shape, 4149))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
