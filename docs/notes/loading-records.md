@@ -27,8 +27,16 @@ their sight. A store added
 to either page is named in its list: `ui_contract.mjs` reads the stores out of both pages' source and
 fails for one that isn't. A marker with an
 id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
-covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
-the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone.
+`…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+**The reader's place goes with its record** (#s1388). A reader below a queued prompt's marker, inside an
+answer and not following, was thrown a whole record down the page at its pickup (1,360px in the case):
+every record after the marker is one place up, so the record after theirs had the id and the index the
+place was kept by. So `recordsChanged` takes `{from, went}` too: the page says where each item and each
+row went, and the engine's `goAlong` renames the place before the new records are drawn. Where the record
+joined a group, the first row in view stays where it was (`onItsRow`), or the group's head does where the
+group is folded. By number only where the record itself is gone, as the marker is.
+`…_a_pickup_leaves_the_line_the_reader_is_on`, on both pages.
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined

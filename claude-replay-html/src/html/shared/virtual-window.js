@@ -2376,6 +2376,10 @@ class VirtualWindow {
     // A page that rewrote a bounded run of items in place — records filled in where they stand
     // (design/slow-links.md §6.3), each keeping its index and key — returns `{ from, to }`: only
     // `[from, to)` is redrawn, and nothing moves in the index space.
+    //
+    // A page whose rewrite moved items or rows (a queued prompt's marker goes at its pickup, #165) adds
+    // `went` to `{ from }`: where each of them is now (#s1388, `goAlong`).
+    let went = null;
     let moved = null;
     let bounded = null;
     let rewrote = Infinity;
@@ -2393,12 +2397,13 @@ class VirtualWindow {
         rewrote = first;
         if (shaped && result.shift) moved = { from: first, shift: result.shift, renamed: result.renamed || null };
         if (shaped && result.to != null && !result.shift) bounded = { from: first, to: Math.max(first, result.to) };
+        if (shaped && result.went && !result.shift) went = result.went;
         this.pendingDelta = { count0, count1: this.count, from: Math.min(first, count0), tail0 };
         if (moved) this.pendingDelta.shift = moved.shift;
         if (bounded) this.pendingDelta.to = bounded.to;
         return first;
       },
-      translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : p0),
+      translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : went ? this.goAlong(p0, rewrote, went) : p0),
       dirtyFrom: from => bounded || from,
       // #s978: during a touch glide the edge it heads toward is kept here as in a scroll update
       // (`leadingEdge`): a records change mid-glide that trimmed it had the glide mount it again at
@@ -2437,6 +2442,57 @@ class VirtualWindow {
     const translated = { ...p, index: index + shift, key: rename(p.key) };
     if (p.fallback) translated.fallback = { ...p.fallback, index: p.fallback.index > from ? p.fallback.index + shift : p.fallback.index };
     return translated;
+  }
+
+  /** `P0` across a rewrite that moved what it names (#s1388). Identities are places in the list
+   *  (#165): once a queued prompt's marker is gone, the record after the reader's has the key AND the
+   *  index theirs had, so `P` resolved, to the wrong record, and the line they read went a whole record
+   *  up. `went` is what the page knows of the rewrite: `keys`, a Map from an item's identity to the one
+   *  it has now (null: gone), `rows`, the same for the rows inside, and `attr`, the attribute that names
+   *  a row. `P` names its own item again; where that is gone, the number stands, as before (I12).
+   *
+   *  The item may have joined another, in front of it or in the middle (two runs of calls become one
+   *  group), and a row's `data-block-index` moves too. So the rows the reader could see go along, each
+   *  with its place inside the item (relative geometry: it needs no offset), the one `P` held first. The
+   *  item is the last to ask, since a card may be a row of a group now. The DOM still shows the old
+   *  records here; `onItsRow` finds the first of them that is drawn once the new ones are mounted. */
+  goAlong(p, from, { keys, rows, attr }) {
+    if (!p || p.source !== "anchor" || p.index == null || p.index < from) return p;
+    const now = (map, name) => (map.has(name) ? map.get(name) : name);
+    const key = now(keys, p.key), index = key == null ? -1 : this.indexOfIdentity(key);
+    if (index < 0) return p;
+    const along = { ...p, key, index, block: null, blockTop: 0, blockHeight: 0 };
+    if (p.fallback && p.fallback.index >= from) along.fallback = { ...p.fallback, index: Math.max(0, p.fallback.index + index - p.index) };
+    const item = this.laidOut() && [...this.mount.children].find(child => Number(child.dataset.unitIndex) === p.index);
+    if (!item) return along;
+    const itemTop = item.getBoundingClientRect().top, own = p.itemTop != null ? p.itemTop : p.top, band = this.band();
+    const seen = [...item.querySelectorAll(`[${attr}]`)].filter(row => {
+      const { top, height } = row.getBoundingClientRect();
+      return height > 0 && own + top - itemTop >= band - 1;
+    });
+    const held = this.heldRow(item, p);
+    along.carry = { attr, rows: [held, ...seen, item].filter(row => row && row.hasAttribute(attr))
+      .map(row => ({ name: now(rows, row.getAttribute(attr)), within: row.getBoundingClientRect().top - itemTop })).filter(row => row.name != null) };
+    return along;
+  }
+
+  /** `P0` as `goAlong` carried it, on the first of its rows that is drawn in its item now: that row
+   *  stands where it stood. By its own `data-block-index` where it has one, so that a landing in force
+   *  goes on holding its row. None is drawn (the group is folded): the item stands where the reader's did. */
+  onItsRow({ carry, ...p }) {
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === p.key && Number(child.dataset.unitIndex) === p.index);
+    if (!item) return p;
+    const named = new Map([...item.querySelectorAll(`[${carry.attr}]`)].map(row => [row.getAttribute(carry.attr), row]));
+    const found = carry.rows.find(({ name }) => named.has(name) && named.get(name).getBoundingClientRect().height > 0);
+    if (!found) return p;
+    const row = named.get(found.name), rowRect = row.getBoundingClientRect(), itemRect = item.getBoundingClientRect();
+    const line = (p.itemTop != null ? p.itemTop : p.top) + found.within, itemTop = line - (rowRect.top - itemRect.top);
+    const block = row.dataset.blockIndex != null && item.querySelector(`[data-block-index="${row.dataset.blockIndex}"]`) === row ? row.dataset.blockIndex : null;
+    const held = { ...p, top: itemTop, height: itemRect.height };
+    if (block == null) { delete held.itemTop; return held; }
+    // A landing's `top` is its row's line, and its item's own top stands beside it (`readLanding`).
+    if (p.commanded) Object.assign(held, { top: line, itemTop });
+    return { ...held, block, blockTop: line, blockHeight: rowRect.height };
   }
 
   /** An anchor on the mounted item that followed `from`, at the index it will have once `shift`
@@ -2765,6 +2821,9 @@ class VirtualWindow {
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
         mounted = this.mountRange(range.lo, range.hi, dirtyFrom, p0);
+        // Its row can be found once it is drawn (#s1388). It is `P` from here: while the browser echoes
+        // a write, `syncPosition` keeps `P` as it stands, and the old one names another record.
+        if (p0 && p0.carry) this.position = p0 = this.onItsRow(p0);
         // Back from hidden with the window as it was: what was mounted while hidden is measured now.
         if (returning && !mounted) this.measureMounted();
         // The pads a mount that kept its range did not write (each only where it changes).

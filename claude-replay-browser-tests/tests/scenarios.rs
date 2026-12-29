@@ -26881,6 +26881,163 @@ fn app_shell_the_current_match_stays_when_ids_move() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #s1388. The reader is below a queued prompt's marker, not following, and the prompt is picked up: the
+/// marker goes and every record after it is one place up. The place was kept by the record's id and its
+/// number, which the next record has now, so the line they read went a whole record up (1,360px here) and the
+/// next answer's words stood where theirs had. `in an answer`: inside the first of three long ones.
+/// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker stands alone,
+/// its group's head in view, and joins the group in front; `a row under the bar`: the same with that head
+/// out of sight, so the place is held by a row. `above`: in front of the marker, where nothing moves.
+fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
+    surface: Surface,
+    shape: &str,
+    port: u16,
+) -> Vec<String> {
+    let answer = |bird: &str, ago| {
+        let lines: Vec<String> = (1..=40)
+            .map(|n| format!("{bird} line {n} of it."))
+            .collect();
+        assistant_at(&lines.join("\\n\\n"), &now_minus(ago))
+    };
+    let (line, stands) = match shape {
+        "in an answer" => ("heron line 12 of it.", 220),
+        "an answer on screen" => ("stork line 1 of it.", 220),
+        "a row" => ("finch-2", 260),
+        "a row under the bar" => ("finch-2", 110),
+        _ => ("robin line 12 of it.", 220),
+    };
+    let asks = "second thing to do";
+    let base = base(&format!(
+        "scenario-s1388-{}-{}",
+        shape.replace(' ', "-"),
+        format!("{surface:?}").to_lowercase()
+    ));
+    let stores = Stores::new(&base);
+    let jsonl = long_session(10, Shape::default())
+        + &user_at("a question for the birds", &now_minus(300))
+        + &answer("robin", 299)
+        + &probe_call(false, "finch-1", 280)
+        + &queued_at(asks, &now_minus(275))
+        + &probe_call(false, "finch-2", 270)
+        + &answer("heron", 268)
+        + &answer("stork", 266)
+        + &answer("crane", 264);
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(surface, &fx, port);
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (scroller, stream) = match surface {
+        Surface::Classic => (
+            "document.scrollingElement",
+            "document.querySelector('#stream')",
+        ),
+        Surface::AppShell => (
+            harness::APP_SCROLLER,
+            "document.querySelector('.virtual-window')",
+        ),
+    };
+    // The innermost element with the line's words, or null where it isn't drawn.
+    let element = format!(
+        r#"(function () {{ var hit = null; {stream}.querySelectorAll('*').forEach(function (e) {{ if (e.textContent.trim().includes('{line}') && e.getBoundingClientRect().height > 0 && (!hit || hit.contains(e))) hit = e; }}); return hit; }})()"#
+    );
+    for _ in 0..16 {
+        if eval(tab, &format!("!!{element}")) == true {
+            break;
+        }
+        harness::wheel_scroll(tab, scroller, "s.scrollTop -= 400");
+        settle();
+    }
+    assert_eq!(eval(tab, &format!("!!{element}")), true, "{line} is drawn");
+    harness::wheel_scroll(
+        tab,
+        scroller,
+        &format!("s.scrollTop += {element}.getBoundingClientRect().top - {stands}"),
+    );
+    settle();
+    let see = || {
+        probe(
+            tab,
+            &format!(
+                r#"(function () {{ var e = {element}, s = {scroller}, all = {stream}.textContent;
+                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
+                  picked: all.includes('Picking that up now.'), markers: document.querySelectorAll('#stream .qmarker, .renderer[data-renderer-kind="queue"]').length }}; }})()"#
+            ),
+        )
+    };
+    let before = see();
+    let script = vec![
+        user_at(asks, &now_minus(5)),
+        assistant_at("Picking that up now.", &now_minus(4)),
+    ];
+    let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
+    assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
+    // The end is far below, and out of the window: the marker's going says that the change is in.
+    std::thread::sleep(Duration::from_millis(2500));
+    settle();
+    let after = see();
+    let broken = violations(tab);
+    assert!(
+        broken.is_empty(),
+        "{shape}: an invariant was broken: {broken:?}"
+    );
+    // Where the marker was drawn it is gone now; far from it, the last answer is reached to see the pickup.
+    harness::wheel_scroll(tab, scroller, "s.scrollTop = s.scrollHeight");
+    settle();
+    let end = see();
+    assert!(
+        before["top"].as_f64().is_some_and(|top| (top - f64::from(stands)).abs() <= 1.5)
+            && before["below"].as_f64() > Some(1000.0)
+            && after["markers"] == 0
+            && end["picked"] == true,
+        "{surface:?}, {shape}: premise, the reader is {stands}px down on {line}, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
+    );
+    if after["top"]
+        .as_f64()
+        .zip(before["top"].as_f64())
+        .is_some_and(|(now, was)| (now - was).abs() <= 1.5)
+    {
+        return Vec::new();
+    }
+    vec![format!("{surface:?}, {shape}: the line the reader is on moved as a queued prompt was picked up (#s1388): {before}, then {after}")]
+}
+
+const PICKUP_SHAPES: [&str; 5] = [
+    "in an answer",
+    "an answer on screen",
+    "a row",
+    "a row under the bar",
+    "above",
+];
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_pickup_leaves_the_line_the_reader_is_on() {
+    let _serial = serial();
+    let wrong = PICKUP_SHAPES
+        .map(|shape| scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::Classic, shape, 0))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_pickup_leaves_the_line_the_reader_is_on() {
+    let _serial = serial();
+    let wrong = PICKUP_SHAPES
+        .map(|shape| {
+            scenario_a_pickup_leaves_the_line_the_reader_is_on(Surface::AppShell, shape, 4156)
+        })
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #s1381, the offline page's filter. The reader stands on one of three edits drawn as cards, and a
 /// read makes rows of one group of them. The page marks the head of the filter's current record, so the
 /// mark is on that group's head now: kept by the card's id, it was on none.

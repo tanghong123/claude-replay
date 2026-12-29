@@ -3419,7 +3419,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), [], "an open turn sent anew as it was leaves its rows measured");
     assert.deepEqual(resizedKeys(units, 0, 0, [5, 9, 9, 9, 7, 3, 3, 3], [5, 9, 80, 9, 7, 3, 3, 3]), ["process:b1"], "…a result that came late makes its own row a guess again");
     assert.deepEqual(resizedKeys(units, 1, 3, [9, 7, 3, 3], [5, 9, 9, 9, 7, 3, 3, 3]), ["process:b5"], "…and so does a record more in it");
-    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\)\);/, "…as the app asks");
+    assert.match(viewSource, /viewport\.setUnits\(recordState\.units, changedUnit, shift, renamed, resizedKeys\(recordState\.units, changedUnit, kept, oldSizes, sizes\), went\);/, "…as the app asks");
     assert.equal(engine({ lo: 10, laidOut: () => assert.fail("the box is read") }).topRowsFrom(), -1, "far from the top the box isn't read");
     const redrawn = Object.assign(Object.create(VirtualWindow.prototype), { count: 3, lo: 0, hi: 3, measuredNow: new Set(["a"]), transact() {} });
     redrawn.rerender(); assert.equal(redrawn.measuredNow.size, 1, "one fold opened, or records come in under a filter, leaves the other rows as they were");
@@ -4782,6 +4782,52 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.contentObserver = new ResizeObserver\(\(\) => \{\n\s*if \([^\n]*\) this\.inReport\(\(\) => this\.transact\("grown", \{ spontaneous: true \}\)\);/, "#s1367: …the content's own observer's too");
   assert.match(src, /this\.outerObserver = new ResizeObserver\(\(\) => this\.inReport\(\(\) => this\.displaced\(\)\)\);/, "…and the one around the window");
   assert.match(src, /this\.padsWritten = \[Math\.round\(pads\.top\), Math\.round\(\(hold \? was\.bottom : bottom\) - this\.padHeld\)\];/, "#s1367: the history's pads add up to its sums…");
+  // #s1388: a rewrite that moves records takes the reader's place along with theirs. A page of items, each
+  // `[key, height, [[row's name, its top inside, its height, its block index]]]`, the view's top at `at`.
+  {
+    const page = (list, at, engine = {}) => {
+      let top = -at;
+      const children = list.map(([unitKey, height, rows = []], unitIndex) => {
+        const box = (from, tall, name, blockIndex) => ({ dataset: blockIndex == null ? {} : { blockIndex }, hasAttribute: () => name != null, getAttribute: () => name, getBoundingClientRect: () => ({ top: from, bottom: from + tall, height: tall }) });
+        const inside = rows.map(([name, from, tall, blockIndex]) => box(top + from, tall, name, blockIndex));
+        const item = Object.assign(box(top, height, unitKey), { dataset: { unitKey, unitIndex: String(unitIndex) }, querySelectorAll: () => inside,
+          querySelector: ask => inside.find(row => `[data-block-index="${row.dataset.blockIndex}"]` === ask) || null });
+        top += height;
+        return item;
+      });
+      return Object.assign(Object.create(VirtualWindow.prototype), { count: list.length, identityAt: i => list[i]?.[0], laidOut: () => true, band: () => 0, mount: { children } }, engine);
+    };
+    const P = (key, index, top, more = {}) => ({ source: "anchor", key, index, top, height: 100, block: null, blockTop: 0, blockHeight: 0, fallback: { source: "model", index, offset: -top }, ...more });
+    /** Where `p`, read on `was` at `at`, stands once `now` is drawn. */
+    const along = (was, at, p, went, now, engine) => {
+      const moved = Object.assign(page(was, at, engine), { count: now.length, identityAt: i => now[i]?.[0] }).goAlong(p, 1, { rows: new Map(), attr: "id", ...went });
+      const there = moved.carry ? page(now, 0).onItsRow(moved) : moved;
+      return { key: there.key, index: there.index, top: there.top, block: there.block, blockTop: there.blockTop, fallback: there.fallback.index, itemTop: there.itemTop };
+    };
+    const texts = [["b1", 100], ["b2", 40], ["b3", 900], ["b4", 900]], picked = [["b1", 100], ["b2", 900], ["b3", 900], ["b4", 60]];
+    const up = { keys: new Map([["b1", "b1"], ["b2", null], ["b3", "b2"], ["b4", "b3"]]), rows: new Map([["b2", null], ["b3", "b2"], ["b4", "b3"]]) };
+    const at = { block: null, blockTop: 0, itemTop: undefined };
+    assert.deepEqual(along(texts, 500, P("b3", 2, -360), up, picked), { key: "b2", index: 1, top: -360, fallback: 1, ...at }, "the marker in front of the reader's record goes: the place goes with the record, not with its number");
+    assert.deepEqual(along(texts, 500, P("b3", 2, -360), up, picked, { laidOut: () => false }), { key: "b2", index: 1, top: -360, fallback: 1, ...at }, "…with the view hidden too");
+    assert.equal(along(texts, 500, P("b3", 2, -360, { block: "2", blockTop: -20 }), up, picked, { laidOut: () => false }).block, null, "…where no row can be looked for, and the old one's number names another");
+    assert.equal(page(texts, 0).goAlong(P("b1", 0, 0), 1, up).key, "b1", "a reader above the rewrite stays as they are");
+    const marker = P("b2", 1, 20), tail = Object.freeze({ source: "tail" });
+    assert.equal(page(picked, 0).goAlong(marker, 1, { ...up, attr: "id" }), marker, "on the marker itself, which is gone, the number stands: the next record takes its place (I12)");
+    assert.equal(page(picked, 0).goAlong(tail, 1, up), tail, "a follower's place is the end");
+    // Two runs become one group: the second's row is held where it stood, under the first's.
+    const runs = [["b1", 100], ["b2", 100, [["b3", 30, 60]]], ["b4", 40], ["b5", 100, [["b6", 30, 60]]]];
+    const joins = { keys: new Map([["b4", null], ["b5", "b2"]]), rows: new Map([["b4", null], ["b5", "b2"], ["b6", "b4"]]) };
+    const one = tall => [["b1", 100], ["b2", 160, [["b3", 30, tall], ["b4", 30 + tall, tall]]], ["b5", 60]];
+    assert.deepEqual(along(runs, 200, P("b5", 3, 40), joins, one(60)), { key: "b2", index: 1, top: -20, fallback: 1, ...at }, "its row at 70 before is at 70 now, so the group begins above the view");
+    assert.deepEqual(along(runs, 200, P("b5", 3, 40), joins, one(0)), { key: "b2", index: 1, top: 40, fallback: 1, ...at }, "…and where the group is folded, its head stands where the reader's did");
+    // The app's rows carry the record's number, which moves too: held by it, the next row took this one's place.
+    const steps = [["u0", 100], ["process:b1", 700, [["b1", 20, 40, "1"], ["b2", 60, 300, "2"], ["b3", 360, 300, "3"]]]];
+    const fewer = [["u0", 100], ["process:b1", 660, [["b1", 20, 300, "1"], ["b2", 320, 300, "2"]]]];
+    const inside = { keys: new Map(), rows: new Map([["b1", null], ["b2", "b1"], ["b3", "b2"]]) };
+    assert.deepEqual(along(steps, 260, P("process:b1", 1, -160, { block: "2", blockTop: -100, blockHeight: 300 }), inside, fewer), { key: "process:b1", index: 1, top: -120, block: "1", blockTop: -100, fallback: 1, itemTop: undefined }, "a row keeps its line as its number moves");
+    assert.deepEqual(along(steps, 60, P("process:b1", 1, 100, { commanded: true, itemTop: 40, block: "2", blockTop: 100, blockHeight: 300 }), inside, fewer), { key: "process:b1", index: 1, top: 100, block: "1", blockTop: 100, fallback: 1, itemTop: 80 }, "…and so does a landing in force, its item's own top beside it");
+  }
+  assert.match(src, /if \(p0 && p0\.carry\) this\.position = p0 = this\.onItsRow\(p0\);/, "…found once the new records are drawn, and it is `P` from there");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
   // they are on, where it stood before the growth: where the records stand is noted with `P` itself.
   {
@@ -6192,7 +6238,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const app = shellSource; // both modules of the app shell (#s429)
   const pages = classic + shell + app;
   assert.doesNotMatch(pages, /\b(reconcile|rangeAround|rangeForScroll|mountRange|clearWindow|applyWindow|replaceMounted|setWindow)\(/, "no page names a window: the range is the engine's, from P0 (framework I11)");
-  assert.match(engine, /recordsChanged\(mutate, after\) \{\n(?:\s*\/\/.*\n)*\s*let moved = null;\n\s*let bounded = null;\n\s*let rewrote = Infinity;\n\s*return this\.transact\("records", \{\n\s*mutate: \(\) => \{\n(?:\s*\/\/.*\n)*\s*const count0 = this\.count;\n\s*const tail0 = this\.tailSnapshot\(\);\n\s*const result = mutate \? mutate\(\) : undefined;\n(?:.*\n){0,3}?\s*const first = from == null \? Infinity : from;\n\s*rewrote = first;\n(?:.*\n){0,2}?\s*this\.pendingDelta = \{ count0, count1: this\.count, from: Math\.min\(first, count0\), tail0 \};\n(?:.*\n){0,2}?\s*return first;\n\s*\},\n\s*translate: p0 => \(moved \? this\.shiftPosition\(p0, moved\.from, moved\.shift, moved\.renamed\) : p0\),\n\s*dirtyFrom: from => bounded \|\| from,\n(?:\s*\/\/.*\n)*\s*range: p0 => \{\n\s*if \(!this\.count\) return \{ lo: 0, hi: 0 \};\n\s*const range = this\.rangeFor\(p0\);\n\s*return moved \|\| \(!bounded && rewrote < this\.hi\) \? range : this\.leadingEdge\(range\);\n\s*\},/, "the records transaction: the page's mutation, its return as dirtyFrom, the window from P0, an empty count empties the window — and the delta's shape taken around the mutation (#197), a prepend's shift in it (#314), and a bounded rewrite redraws only its run (#s277); during a touch glide an append or a run rewritten in place keeps the glide's leading edge (#s978)");
+  assert.match(engine, /recordsChanged\(mutate, after\) \{\n(?:\s*\/\/.*\n)*\s*let went = null;\n\s*let moved = null;\n\s*let bounded = null;\n\s*let rewrote = Infinity;\n\s*return this\.transact\("records", \{\n\s*mutate: \(\) => \{\n(?:\s*\/\/.*\n)*\s*const count0 = this\.count;\n\s*const tail0 = this\.tailSnapshot\(\);\n\s*const result = mutate \? mutate\(\) : undefined;\n(?:.*\n){0,3}?\s*const first = from == null \? Infinity : from;\n\s*rewrote = first;\n(?:.*\n){0,3}?\s*this\.pendingDelta = \{ count0, count1: this\.count, from: Math\.min\(first, count0\), tail0 \};\n(?:.*\n){0,2}?\s*return first;\n\s*\},\n\s*translate: p0 => \(moved \? this\.shiftPosition\(p0, moved\.from, moved\.shift, moved\.renamed\) : went \? this\.goAlong\(p0, rewrote, went\) : p0\),\n\s*dirtyFrom: from => bounded \|\| from,\n(?:\s*\/\/.*\n)*\s*range: p0 => \{\n\s*if \(!this\.count\) return \{ lo: 0, hi: 0 \};\n\s*const range = this\.rangeFor\(p0\);\n\s*return moved \|\| \(!bounded && rewrote < this\.hi\) \? range : this\.leadingEdge\(range\);\n\s*\},/, "the records transaction: the page's mutation, its return as dirtyFrom, the window from P0, an empty count empties the window — and the delta's shape taken around the mutation (#197), a prepend's shift in it (#314), and a bounded rewrite redraws only its run (#s277); during a touch glide an append or a run rewritten in place keeps the glide's leading edge (#s978)");
   // #s277 (design/slow-links.md §6.2–6.3): a placeholder is SIZED — never measured, never learned —
   // and follows the applied estimate wherever it moves; a bounded rewrite redraws its run alone.
   assert.match(engine, /measureMounted\(\) \{[\s\S]*?if \(this\.placeholderAt\(index\)\) continue;[\s\S]*?this\.learn\(index, height\);/, "a placeholder is skipped by the measure, so it never teaches the estimator (#s277)");
@@ -6262,13 +6308,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // first rewritten index; the epilogue no longer converges a second time.
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*while \(consumed < recs\.length\) \{/, "the whole-text consume is the transaction's mutation");
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*for \(var i = 0; i < plan\.steps\.length; i\+\+\) \{/, "…and so is the pull client's apply");
+  assert.match(classic, /return recWent \? \{ from: from, went: recWent \} : from;/, "#s1388: the offline page tells where its records went…");
+  assert.match(app, /const went = moves \? \{ keys: unitsMoved \|\| new Map\(\), rows: moves\.to, attr: "data-record-id" \} : null;/, "…and so does the app");
   assert.equal((classic.match(/return postRender\(\);/g) || []).length, 2, "each returns postRender's dirty index");
-  assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n\s*return from;/, "postRender hands the rewritten index to the engine");
+  assert.match(classic, /var from = dirtyFrom;\n\s*dirtyFrom = Infinity;\n(?:\s*\/\/.*\n)*\s*return recWent \? \{ from: from, went: recWent \} : from;/, "postRender hands the rewritten index to the engine");
   assert.doesNotMatch(classic, /function toBottom|toBottom\(\)|vw\.convergeBottom\(/, "the post-apply converge is the records transaction's own tail placement");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ decide: false \}\);/, "the search walk materializes a record as an undecided landing");
   assert.match(classic, /function refreshWindow\(\) \{ vw\.rerender\(\{ every: true \}\); \}/, "the classic re-render is the engine's");
   // The shell: the swap is the mutation; the restore stays a command with the swap before it.
-  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*return shift \? \{ from: changedUnit, shift, renamed \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
+  assert.match(shell, /const swap = \(\) => \{\n(?:.*\n){0,12}?\s*this\.units = units;\n(?:\s*\/\/.*\n)*\s*for \(const key of resized\) this\.measuredNow\.delete\(key\);\n(?:\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);\n(?:\s*\/\/.*\n)*\s*if \(shift\) return \{ from: changedUnit, shift, renamed \};\n(?:\s*\/\/.*\n)*\s*return went \? \{ from: changedUnit, went \} : changedUnit;\n\s*\};/, "the units swap re-stamps the kept elements' neighbours (#201) and returns the first rebuilt unit — with the shift when a tail-first head landed (#314)");
   assert.match(shell, /swap\(\);\n\s*this\.rebuildPrefix\(\);\n(?:.*\n){0,3}?\s*this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "a restore swaps first and jumps, with no mount before it");
   assert.equal((shell.match(/this\.recordsChanged\(swap\);/g) || []).length, 2, "an empty list and a plain delta are the one transaction");
   assert.doesNotMatch(shell + app, /\.render\(\)/, "the shell re-renders through rerender()");

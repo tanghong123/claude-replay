@@ -1786,7 +1786,8 @@
     matEls().forEach(function (e) { stampNext(e, +e.dataset.idx); });
     var from = dirtyFrom;
     dirtyFrom = Infinity;
-    return from;
+    // The reader's place goes with its record (#s1388): the engine is told where each one went.
+    return recWent ? { from: from, went: recWent } : from;
   }
 
   // Whole-text, record-counter based: the inline snapshot and the single-file `-f`
@@ -1860,10 +1861,13 @@
   // Where the records of the pull going in went (`blockMoves`), for the search's current hit, which is
   // kept by its record's place (#s1381, `dropHitsFrom`).
   var recMoves = null;
+  // The same by id, for the engine (`goAlong`, #s1388): the records', which are the window's items, and
+  // every block's, a record's `id` being its element's.
+  var recWent = null;
   // Before a pull's plan goes in: what the reader set follows its block into the new tail. Where two
   // groups became one, a fold that was open stays open.
   function carryKept(plan) {
-    recMoves = null;
+    recMoves = recWent = null;
     if (plan.resync || plan.changedFrom >= records.length) return;
     var tail = records.slice(plan.changedFrom);
     plan.steps.forEach(function (step) {
@@ -1873,6 +1877,11 @@
     var moves = shared.blockMoves(records.slice(plan.changedFrom), tail, plan.changedFrom);
     if (!moves) return;
     recMoves = moves.records;
+    recWent = { keys: new Map(), rows: moves.to, attr: "id" };
+    for (var i = plan.changedFrom; i < records.length; i++) {
+      var place = shared.movedTo(recMoves, i);
+      recWent.keys.set(String(records[i].id), place == null ? null : String(tail[place - plan.changedFrom].id));
+    }
     keptByBlock().forEach(function (store) {
       shared.moveKept(store, moves.to, function (one, other) { return one > other ? one : other; });
     });
@@ -1909,7 +1918,7 @@
     }, function () {
       if (r.meta && Number.isSafeInteger(r.meta_gen)) refreshOpenAnswers(plan.cursor.committed);
     });
-    recMoves = null; // this pull's own: a resync reads none of it
+    recMoves = recWent = null; // this pull's own: a resync reads none of it
     pc = plan.cursor;
     return true;
   }
