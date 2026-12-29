@@ -4570,6 +4570,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
   assert.match(src, /const top = pads\.top - this\.padDebt, bottom = pads\.bottom \+ this\.padHeld;[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
   assert.match(src, /this\.padDebt \+= shift;\n\s*if \(this\.reporting\) this\.holdHeight\(shift\);\n\s*this\.updatePads\(\);/, "#s1351: …and inside a size report, there alone, the bottom pad takes what the top one gives, so the content is as high as the browser just read it");
+  {
+    // #s1367: what the bottom pad lacks it doesn't hold. A row shrinks by 50 over a pad of 30, and one
+    // grows by 20 in the same task: owed the whole 50, the pad stayed shut, and the page came out 20 short.
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), { prefix: [0, 100, 200, 230], lo: 1, hi: 2, count: 3, padDebt: 0, padHeld: -50, padsSet: null, topPad: { style: {} }, bottomPad: { style: {} } });
+    vw.updatePads();
+    assert.deepEqual([vw.padHeld, vw.bottomPad.style.height], [-30, "0px"], "the pad gives what it has, and no more is held against it");
+    vw.padHeld += 20;
+    vw.updatePads();
+    assert.equal(vw.bottomPad.style.height, "20px", "…so the growth after it is whole");
+  }
   assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*this\.giveBackHeight\(\);/, "…until the next task, which gives it back first, a hand on the page or not");
   assert.match(src, /giveBackHeight\(\) \{\n\s*if \(!this\.padHeld\) return;\n\s*this\.padHeld = 0;\n\s*this\.updatePads\(\);/, "…written at once");
   assert.match(src, /const shift = this\.reporting \? Math\.round\(-delta \* 4\) \/ 4 : -delta;/, "#s1367: …by a shift both browsers' smallest units divide, so the two pads, each cut to that unit, come out as high together as they were");
