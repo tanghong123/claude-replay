@@ -17976,7 +17976,8 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
 /// once, 150ms after it ran, so records that took longer left the reader at the top with the link
 /// lost: the case above failed so on a busy machine. The records are held back here until the page has
 /// looked, on the live page and on an exported bundle a plain file server gives, which reads its records
-/// with a fetch of its own. A reader who moved while they were on their way is left where they are.
+/// with a fetch of its own. A reader who moved while they were on their way is left where they are; a
+/// press on the page moves nothing, and the link still lands (#s1336).
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_link_lands_when_its_record_comes_late() {
@@ -18034,12 +18035,14 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
     let at_js = format!(
         "(function(){{ var e = document.getElementById('{id}'), r = e && e.getBoundingClientRect(); return {{ items: document.querySelectorAll('[data-unit-key]').length, y: Math.round(scrollY), row: r ? Math.round(r.top) : null, rowH: r ? Math.round(r.height) : null }}; }})()"
     );
-    for (link, moved) in [
-        (&live, false),
-        (&live, true),
-        (&bundle, false),
-        (&bundle, true),
+    for (link, reader) in [
+        (&live, "waits"),
+        (&live, "presses"),
+        (&live, "moves"),
+        (&bundle, "waits"),
+        (&bundle, "moves"),
     ] {
+        let moved = reader == "moves";
         tab.navigate_to("about:blank").unwrap();
         tab.wait_until_navigated().unwrap();
         tab.navigate_to(link).unwrap();
@@ -18061,6 +18064,10 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
             scroll_by(tab, surface, 240);
             settle();
         }
+        if reader == "presses" {
+            let at = harness::probe(tab, "({ x: innerWidth / 2, y: innerHeight / 2 })");
+            harness::mouse_click(tab, at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+        }
         eval(tab, "window.__letRecordsCome(); 1");
         if moved {
             until(
@@ -18081,7 +18088,271 @@ fn classic_page_a_link_lands_when_its_record_comes_late() {
             until(
                 tab,
                 &format!("(function(){{ var x = {at_js}; return x.rowH > 0 && x.row > 0 && x.row < innerHeight / 2; }})()"),
-                &format!("a link to land once its record is here: {link}"),
+                &format!("a link to land once its record is here, for a reader who {reader}: {link}"),
+                Duration::from_secs(20),
+                &at_js,
+            );
+        }
+    }
+}
+
+/// #s1336, on the live offline page: a link to a turn not written yet, which the page opens at its top. A
+/// press on the text leaves the link to come. A reader has gone on who picked out words from the margin
+/// inward, or all of the page, whose Tab moved the view, or who went to the end by its button: the turn
+/// is written and they are left where they are, words and all. The turn is taller than the view, so
+/// one who follows the end sees its foot and never its head.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_went_on() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    for (n, reader) in [
+        "presses",
+        "picks from the margin",
+        "picks all",
+        "tabs",
+        "goes to the end",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // A session of their own: once a tall turn is out of the view the page only expects its height
+        // again, so a second late turn can leave the page shorter than it was.
+        let fx = view_state_fixture(&format!("scenario-deeplink-unwritten-classic-{n}"));
+        let page = open(surface, &fx, 0);
+        let tab = &page.tab;
+        let url = eval(tab, "location.href.split('#')[0]");
+        let url = url.as_str().unwrap_or_default().to_string();
+        // Left at the tail, so there is no place of the reader's to reopen at.
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the tail before leaving");
+        settle();
+        // The next record's id: they are `b` and their place, the last of which is drawn at the tail.
+        let last = eval(tab, "Math.max.apply(null, [].map.call(document.querySelectorAll('[data-unit-key] [id], [data-unit-key][id]'), function (e) { return /^b\\d+$/.test(e.id) ? +e.id.slice(1) : -1; }))");
+        let last = last.as_f64().unwrap_or(-1.0) as i64;
+        assert!(last > 0, "the premise: the last record drawn has an id");
+        let late = format!("b{}", last + 1);
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(&format!("{url}#{late}")).unwrap();
+        tab.wait_until_navigated().unwrap();
+        let at_js = format!(
+            "(function(){{ var t = document.getElementById('{late}'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top) : null, view: innerHeight, y: Math.round(scrollY), height: document.documentElement.scrollHeight, picked: getSelection().toString().length }}; }})()"
+        );
+        until(
+            tab,
+            "document.querySelectorAll('[data-unit-key]').length > 0 && performance.now() > performance.timing.domContentLoadedEventEnd - performance.timing.navigationStart + 1000",
+            "the page drawn, and its link looked for",
+            Duration::from_secs(20),
+            &at_js,
+        );
+        settle();
+        match reader {
+            "presses" => harness::press_the_text(tab, surface, None),
+            "picks from the margin" => harness::press_the_text(tab, surface, Some("margin")),
+            "picks all" => {
+                harness::press_the_text(tab, surface, None);
+                eval(tab, "document.execCommand('selectAll'); 1");
+            }
+            "tabs" => {
+                harness::tab_out_of_sight(tab, surface);
+            }
+            _ => {
+                harness::click_pill(tab, surface);
+                await_tail(tab, surface, "the end, by its button");
+            }
+        }
+        settle();
+        let before = harness::probe(tab, &at_js);
+        assert!(
+            before["top"].is_null(),
+            "the premise: the linked turn is not written yet: {before}"
+        );
+        harness::append(
+            &fx.path,
+            &(harness::user("a late question", 30)
+                + &harness::assistant(&"A line of the late answer.\\n\\n".repeat(60), 31)),
+        );
+        // Far below the view a turn has only the height the page expects of it.
+        until(
+            tab,
+            &format!(
+                "(function(){{ return {at_js}.height > {} + 60; }})()",
+                before["height"]
+            ),
+            &format!("the late turn to come, for a reader who {reader}"),
+            Duration::from_secs(20),
+            &at_js,
+        );
+        if reader == "presses" {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.top != null && x.top >= 0 && x.top < x.view / 2; }})()"),
+                "a reader who only pressed on the text to be taken to the turn",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            continue;
+        }
+        settle();
+        settle();
+        let after = harness::probe(tab, &at_js);
+        if reader == "goes to the end" {
+            assert!(
+                gap_of(tab, surface) <= 2 && !after["top"].is_null() && num(&after, "top") < 0,
+                "a reader who went to the end follows it, past the late turn's head: {before} then {after}"
+            );
+            continue;
+        }
+        assert!(
+            (num(&after, "y") - num(&before, "y")).abs() <= 2,
+            "a reader who {reader} is left where they were: {before} then {after}"
+        );
+        if reader.starts_with("picks") {
+            assert!(
+                num(&after, "picked") > 0,
+                "a reader who {reader} keeps the words: {before} then {after}"
+            );
+        }
+    }
+}
+
+/// #s1317, the app shell's half of the case above: a session opened at a link to a turn it hasn't
+/// written yet. The turn comes while the page is open: a reader who moved nothing is taken to it, and
+/// one who scrolled up from the end meanwhile is left where they are. The app shell let go of a link
+/// only once an index named its record, so this one took the reader away. The late turn is taller than
+/// the view: a page that only follows the end shows its foot and never its head. A link left while it
+/// waited and opened again once its turn is there lands, though the reader had scrolled in between.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_link_to_a_turn_not_yet_written_leaves_a_reader_who_moved() {
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let fx = view_state_fixture("scenario-deeplink-late-app");
+    let page = open(surface, &fx, 4139);
+    let tab = &page.tab;
+    let url = eval(tab, "location.href.split('#')[0]");
+    let url = url.as_str().unwrap_or_default().to_string();
+    // The second round writes a turn more, so the last one's is the fourth.
+    for (n, reader) in [(1, "presses"), (2, "moves"), (4, "leaves the link")] {
+        let at_second = 30 + 2 * n;
+        // Left at the tail, so there is no place of the reader's to reopen at.
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the tail before leaving");
+        settle();
+        // A turn's record id is t and its number, and these are the turns after the fixture's.
+        let late = format!("t{}", fx.turns + n);
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(&format!("{url}#{late}")).unwrap();
+        tab.wait_until_navigated().unwrap();
+        await_tail(tab, surface, "a link to nothing yet to open at the tail");
+        settle();
+        let at_js = format!(
+            "(function(){{ var s = document.querySelector('.transcript'), t = s.querySelector('[data-record-id=\"{late}\"]'), r = t && t.getBoundingClientRect(); return {{ top: r ? Math.round(r.top - s.getBoundingClientRect().top) : null, view: s.clientHeight, y: Math.round(s.scrollTop), height: s.scrollHeight, hash: location.hash }}; }})()"
+        );
+        if reader == "leaves the link" {
+            // Left before they scroll: a page that kept the wait takes that scroll for its end.
+            eval(tab, "location.hash = ''; true");
+            settle();
+        }
+        if reader == "leaves the link" {
+            // So far that the late turn is not drawn: to one that is, the browser goes by itself, by its id.
+            scroll_by(tab, surface, -6000);
+        } else if reader == "moves" {
+            scroll_by(tab, surface, -350);
+        } else {
+            // A press on the text moves nothing, and the link still waits.
+            let at = harness::probe(
+                tab,
+                "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + 6, y: r.top + r.height / 2 }; })()",
+            );
+            tab.click_point(headless_chrome::browser::tab::point::Point {
+                x: at["x"].as_f64().unwrap(),
+                y: at["y"].as_f64().unwrap(),
+            })
+            .unwrap();
+        }
+        settle();
+        let before = harness::probe(tab, &at_js);
+        assert!(
+            before["top"].is_null(),
+            "the premise: the linked turn is not written yet: {before}"
+        );
+        harness::append(
+            &fx.path,
+            &(harness::user(&format!("late question {n}"), at_second)
+                + &harness::assistant(
+                    &"A line of the late answer.\\n\\n".repeat(60),
+                    at_second + 1,
+                )),
+        );
+        until(
+            tab,
+            &format!(
+                "(function(){{ return {at_js}.height > {} + {}; }})()",
+                before["height"],
+                // Far below the view a turn has only the height the page expects of it.
+                if reader == "leaves the link" {
+                    100
+                } else {
+                    600
+                }
+            ),
+            &format!("the late turn to come, for a reader who {reader}"),
+            Duration::from_secs(20),
+            &at_js,
+        );
+        if reader == "leaves the link" {
+            // Opened again it is a new link: what the reader did while it first waited doesn't end it.
+            settle();
+            let far = harness::probe(tab, &at_js);
+            assert!(
+                far["top"].is_null(),
+                "the premise: the late turn is not drawn, so only the page can go there: {far}"
+            );
+            eval(tab, &format!("location.hash = '#{late}'; true"));
+        }
+        if reader == "moves" {
+            settle();
+            settle();
+            let after = harness::probe(tab, &at_js);
+            assert!(
+                (num(&after, "y") - num(&before, "y")).abs() <= 2,
+                "a reader who moved before the linked turn came is left where they were: {before} then {after}"
+            );
+            // The link is let go of for good, not for that one look: the next turn doesn't bring it back.
+            harness::append(
+                &fx.path,
+                &(harness::user("a turn after the late one", at_second + 2)
+                    + &harness::assistant(
+                        &"A line of the next answer.\\n\\n".repeat(60),
+                        at_second + 3,
+                    )),
+            );
+            // It comes far below the view, where a turn has only the height the page expects of it.
+            until(
+                tab,
+                &format!(
+                    "(function(){{ return {at_js}.height > {} + 100; }})()",
+                    after["height"]
+                ),
+                "the turn after the late one to come",
+                Duration::from_secs(20),
+                &at_js,
+            );
+            settle();
+            settle();
+            let next = harness::probe(tab, &at_js);
+            assert!(
+                (num(&next, "y") - num(&before, "y")).abs() <= 2,
+                "and stays there at the next turn too: {before} then {next}"
+            );
+        } else {
+            until(
+                tab,
+                &format!("(function(){{ var x = {at_js}; return x.top != null && x.top >= 0 && x.top < x.view / 2; }})()"),
+                &format!("the link to land once its turn is written, for a reader who {reader}"),
                 Duration::from_secs(20),
                 &at_js,
             );
@@ -37418,7 +37689,7 @@ fn scenario_a_glide_onto_the_end_never_enters_the_held_room(
 fn classic_page_a_glide_whose_heights_change_gives_the_held_room_back() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1367-classic", 60, 4);
-    let page = open_with(Surface::Classic, &fx, 4143, "trace=viewport");
+    let page = open_with(Surface::Classic, &fx, 4146, "trace=viewport");
     scenario_a_width_change_in_a_glide_raises_no_loop_notice(&page.tab, Surface::Classic);
     scenario_a_window_that_grows_under_a_followers_finger_writes_no_pad(
         &page.tab,
@@ -37444,7 +37715,7 @@ fn app_shell_a_glide_whose_heights_change_gives_the_held_room_back() {
 fn classic_page_a_glide_onto_the_end_never_enters_the_held_room() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1367-end-classic", 60, 4);
-    let page = open_with(Surface::Classic, &fx, 4141, "trace=viewport");
+    let page = open_with(Surface::Classic, &fx, 4147, "trace=viewport");
     for late in [0, 250] {
         scenario_a_glide_onto_the_end_never_enters_the_held_room(&page.tab, Surface::Classic, late);
     }
@@ -37592,7 +37863,7 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
 fn classic_page_a_row_that_just_left_the_view_grows_in_a_glide() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1369-classic", 60, 4);
-    let page = open_with(Surface::Classic, &fx, 4144, "trace=viewport");
+    let page = open_with(Surface::Classic, &fx, 4148, "trace=viewport");
     for late in [0, 250] {
         scenario_a_row_that_just_left_the_view_grows_in_a_glide(&page.tab, Surface::Classic, late);
     }

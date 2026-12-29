@@ -3356,7 +3356,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.ok(viewSrc.includes("afterRender: () => { applyFilters(); paintCodeBars(); markSearch();") && viewSrc.includes("drawn: root => { paintCodeBars(root); markRoots(root); },"), "#s760: the code bars are painted before the marks, in the window and in a unit just drawn alike");
   assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
   assert.ok(viewSrc.includes("const lowered = (place ? place.left : was.left) > end + 1 && left >= end - 1;\n  seen.reader = lowered ? !!place && readerScrolled(block, false) : readerScrolled(block);\n  if (!seen.reader) {\n    if (!place) was.left = left;\n    return;\n  }"), "#s1083: a sideways scroll that follows no input of the reader's (a turn's settle, a widening, the page's own write) records no place of the reader's, and leaves a place they set as they set it; one of theirs on the block that lands at the line's end where their place lay past it is a place at the end (#s1083 review)");
-  assert.ok(viewSrc.includes("function readerMoves(event) {\n  const target = event.target, type = event.type;\n  noteReaderInput(event);") && /\|\| \(!!input && now - input\.at < READER_SCROLL_GAP && \(\(keys && input\.key\) \|\| block\.contains\(input\.target\)\)\);/.test(viewSrc), "#s1083: the reader's input counts for a block's scroll only on that block (a key names none), and only shortly before it");
+  assert.ok(viewSrc.includes("function readerMoves(event) {\n  const target = event.target, type = event.type;\n  noteReaderInput(event);") && /\|\| \(!!input && readerWindowOpen\(input\.at, now\) && \(\(keys && input\.key\) \|\| block\.contains\(input\.target\)\)\);/.test(viewSrc), "#s1083: the reader's input counts for a block's scroll only on that block (a key names none), and only shortly before it");
   assert.match(viewSrc, /function revealSideways\(mark\) \{[^]*?const want = Math\.max\(0, block\.scrollLeft \+ m\.left - b\.left - Math\.min\(48, b\.width \/ 4\)\);\n\s+block\.scrollLeft = want;\n(?:\s*\/\/.*\n)*\s+stepPlace\(block, want\);\n\s+return;/, "#s1083: a step's sideways move is a place of the reader's, written as one rather than let in as their input, so a block drawn anew is put back where the step moved it and a held step's landing opens no input window");
   assert.ok(viewSrc.includes("  endReaderInput(block);\n  readerPlaces.set(holdsOf(block), { left, end: false, searched: was.left, from: was.from });"), "#s1083 review: a step's place is where the step wanted the block, never a place at the line's end that stopped it, and the step's scroll ends the reader's input on the block, so it is not taken for theirs");
   assert.ok(!/function revealSideways\(mark\) \{[^}]*readerInput/.test(viewSrc), "#s1083: a step opens no window of the reader's input");
@@ -4570,6 +4570,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
   assert.match(src, /const top = pads\.top - this\.padDebt, bottom = pads\.bottom \+ this\.padHeld;[\s\S]{0,700}if \(!was \|\| was\.top !== top\) this\.topPad\.style\.height = `\$\{top\}px`;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
   assert.match(src, /this\.padDebt \+= shift;\n\s*if \(this\.reporting\) this\.holdHeight\(shift\);\n\s*this\.updatePads\(\);/, "#s1351: …and inside a size report, there alone, the bottom pad takes what the top one gives, so the content is as high as the browser just read it");
+  {
+    // #s1367: what the bottom pad lacks it doesn't hold. A row shrinks by 50 over a pad of 30, and one
+    // grows by 20 in the same task: owed the whole 50, the pad stayed shut, and the page came out 20 short.
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), { prefix: [0, 100, 200, 230], lo: 1, hi: 2, count: 3, padDebt: 0, padHeld: -50, padsSet: null, topPad: { style: {} }, bottomPad: { style: {} } });
+    vw.updatePads();
+    assert.deepEqual([vw.padHeld, vw.bottomPad.style.height], [-30, "0px"], "the pad gives what it has, and no more is held against it");
+    vw.padHeld += 20;
+    vw.updatePads();
+    assert.equal(vw.bottomPad.style.height, "20px", "…so the growth after it is whole");
+  }
   assert.match(src, /applyAfterReport\(\) \{\n\s*this\.afterReport = 0;\n\s*this\.giveBackHeight\(\);/, "…until the next task, which gives it back first, a hand on the page or not");
   assert.match(src, /giveBackHeight\(\) \{\n\s*if \(!this\.padHeld\) return;\n\s*this\.padHeld = 0;\n\s*this\.updatePads\(\);/, "…written at once");
   assert.match(src, /const shift = this\.reporting \? Math\.round\(-delta \* 4\) \/ 4 : -delta;/, "#s1367: …by a shift both browsers' smallest units divide, so the two pads, each cut to that unit, come out as high together as they were");
@@ -5902,7 +5912,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var cur = landedTurn\(\);\n\s*if \(!cur && records\.length\) \{/, "…and whose bar keeps the turn a step landed while the view stays where the step left it");
   assert.match(shell, /this\.jumpTo\(\{ key: memory\.key, index, top: memory\.top \}, \{ dirtyFrom: changedUnit \}\);/, "…its memory restore is a landing with no stamp");
   assert.doesNotMatch(shell, /toBottom\(/, "…and the pill is the engine's follow, with no wrapper left on the shell");
-  assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
+  assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\{ intent: true \}\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
   assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing, pin: "drop" \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988), the follow pin kept dropped, the true end included (#s1075)");
@@ -5934,7 +5944,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /var bottom = firstLine \? Math\.min\(r\.bottom, r\.top \+ LINE_H\) : r\.bottom;\n(?:\s*\/\/[^\n]*\n)*\s*if \(r\.top >= b\.clear && bottom <= b\.foot\) return;/, "a hit under the bars is not shown, so the step that cannot move it out puts the keyboard down (#s1017); goToId's record is judged by its first line, a search mark whole (#s1037)");
   assert.match(classic, /if \(!b\.holds\) return Math\.max\(b\.origin \+ GOTO_Y, b\.cover \+ 8\);\n[^\n]*\n\s*var line = Math\.max\(b\.top \+ GOTO_Y, b\.ctop\);\n\s*if \(line \+ h <= b\.cfoot\) return line;/, "a landing is never above the comfortable band's top: the bars reach 111px of GOTO_Y's 120, and a taller turn bar must not send every jump to the third-of-band fallback (#s1017)");
   assert.match(classic, /vw\.reveal\(h, \{ top: 160, smooth: true, intent: true \}\);/, "stepHead is a smooth reveal, stamped: its key is no move of the view's by itself (#s905)");
-  assert.equal((classic.match(/vw\.follow\(\);/g) || []).length, 3, "the badge, the restore's tail and a live open take the pin through the engine");
+  assert.equal((classic.match(/vw\.follow\(/g) || []).length, 3, "the badge, the restore's tail and a live open take the pin through the engine");
+  assert.equal((classic.match(/vw\.follow\(\{ intent: true \}\);/g) || []).length, 1, "…and the badge alone is the reader's (#s1336)");
   console.log("#196 stage 4 cases passed");
 }
 

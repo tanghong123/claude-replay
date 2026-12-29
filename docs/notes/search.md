@@ -175,7 +175,15 @@ the block's own scroll events, and the new block is put back there rather than m
 again (#s1073). A scroll is the reader's place only when it follows their own input on that block
 (#s1083): a finger landing on it, moving or lifting, a wheel, or a mouse's or pen's press on it
 (held until it lets go), or a sideways key. The first scroll must come within 400ms of the input,
-and each next one within 400ms of the one before, so a glide stays theirs. The lift counts because
+and each next one within 400ms of the one before, so a glide stays theirs. On a page held by its own
+work a scroll that followed the input at once is heard only when the hold ends, in the first frame
+drawn after it: a wheel, then the page held 700ms, lost the place the reader had set, and a loaded
+box did the same to two cases (#s1343). So a window also stays open until the page has drawn two
+frames since it opened (`READER_SCROLL_FRAMES`; two, since the frame that hears the input may count
+as the first), which at any usual rate is long before the 400ms are gone
+(`a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place`,
+`a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`). A case that waits for the
+window to close waits for both (`input_grows_old`). The lift counts because
 on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
 line's end began 33ms after the lift, past the window the last move had opened: the place stayed
 at the finger's stop and was written back at each turn, the hit cut upright in 11 of 12 runs
@@ -250,7 +258,9 @@ an offset of theirs within 1px of the edge, so the place stays where it was (a s
 inside the line first counts); and once the band has landed, a second scroll at the edge in the same
 chain reads as the reader's scroll to the end, a place at the end. Apart from the band, a finger
 that rests more than 400ms after it lands and then pans with no touchmove reaching the page is not
-heard as the reader's.
+heard as the reader's. A window stays open as long as the page draws no frame, as on a hidden page:
+the browser delivers no scroll there either, so what it can take in are the scrolls of the first two
+frames once the page is shown again (by reading, #s1343).
 `a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
 offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
 its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the
