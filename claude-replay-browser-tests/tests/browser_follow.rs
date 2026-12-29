@@ -8877,6 +8877,90 @@ fn a_follower_the_browser_moves_with_no_input_keeps_following() {
     );
 }
 
+/// #s1370: the reader asks for the end with its button, and in the next moments the browser clamps the
+/// offset (a phone turned, a keyboard gone) in a layout the engine has not met. That is no move of
+/// theirs, and they stay at the end. The button was stamped as an input that moves the view, so the
+/// clamp read as the reader leaving again: the session was left above its end, no longer following.
+/// The button, the clamp and the transaction that meets it (the code-size key) are one task, inside
+/// the intent window whatever the box is doing.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_end_asked_for_stays_the_end_when_the_browser_moves_it() {
+    let _serial = serial();
+    let base = base("end-asked-for-clamp");
+    let stores = Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-0000000003a7".to_string();
+    stores.claude_session(&sid, &harness::long_session(30, harness::Shape::default()));
+    let monitor = Monitor::spawn(Kind::V1, 4143, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::resize(&tab, 1280.0, 800.0);
+    monitor.open(&tab, &format!("?ui=app&session={sid}&trace=viewport"));
+    harness::until(
+        &tab,
+        &format!("!!document.querySelector('.virtual-window .turn.user') && {VIEW_CAUGHT_UP}"),
+        "the session drawn",
+        Duration::from_secs(20),
+        "document.body.innerText.slice(0, 200)",
+    );
+    let rest = || {
+        harness::eval(&tab, TWO_FRAMES);
+        std::thread::sleep(Duration::from_millis(900));
+    };
+    harness::jump_to_end(&tab, harness::Surface::AppShell);
+    rest();
+    let read = "(function(){ var s = document.querySelector('.transcript'); var h = window.__viewportHistory.states; var t = (window.__viewportTrace || []).filter(function (e) { return e.t >= (window.__t0 || 0); }); return { gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), following: h.length ? h[h.length - 1].following : null, verdicts: t.filter(function (e) { return e.event === 'follow:unheard'; }).map(function (e) { return e.verdict; }) }; })()";
+    // The reader goes up, and rests: no input of theirs is near when they press the button.
+    harness::wheel_scroll(
+        &tab,
+        "document.querySelector('.transcript')",
+        "s.scrollTop -= 900",
+    );
+    rest();
+    let up = harness::probe(&tab, read);
+    let asked = harness::probe(
+        &tab,
+        "(function(){ var s = document.querySelector('.transcript'); var h = window.__viewportHistory.states; window.__t0 = performance.now(); window.__heldEvents = []; window.__hold = function (e) { if (e.target === s) { e.stopImmediatePropagation(); window.__heldEvents.push(e); } }; window.addEventListener('scroll', window.__hold, true); document.getElementById('jumpToBottom').click(); var at = { gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), following: h[h.length - 1].following }; var gone = [...s.querySelectorAll('.virtual-window > [data-unit-index]')].slice(-3); var top = s.scrollTop; gone.forEach(function (e) { e.style.display = 'none'; }); var clamped = s.scrollTop; gone.forEach(function (e) { e.style.display = ''; }); var before = h.length; document.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, cancelable: true })); return { at: at, top: Math.round(top), clamped: Math.round(clamped), ran: h.length - before, following: h[h.length - 1].following }; })()",
+    );
+    harness::eval(
+        &tab,
+        "(function(){ var s = document.querySelector('.transcript'); window.removeEventListener('scroll', window.__hold, true); window.__heldEvents.forEach(function (e) { s.dispatchEvent(e); }); if (!window.__heldEvents.length) s.dispatchEvent(new Event('scroll')); return 'ok'; })()",
+    );
+    rest();
+    let after = harness::probe(&tab, read);
+    let violations = harness::probe(
+        &tab,
+        "JSON.stringify((window.__viewportViolations || []).slice(0, 4))",
+    );
+    drop(monitor);
+    assert!(
+        up["following"] == serde_json::json!(false) && up["gap"].as_i64().unwrap_or(0) > 400,
+        "the reader is above the end before they ask for it: {up}"
+    );
+    assert!(
+        asked["at"]["following"] == serde_json::json!(true)
+            && asked["at"]["gap"].as_i64().unwrap_or(9999).abs() <= 2
+            && asked["ran"].as_i64().unwrap_or(0) > 0
+            && asked["clamped"].as_i64().unwrap_or(0) < asked["top"].as_i64().unwrap_or(0) - 100,
+        "the button takes them to the end, the browser clamps the offset well above it, and a transaction meets that: {asked}"
+    );
+    assert_eq!(
+        asked["following"],
+        serde_json::json!(true),
+        "the clamp is no move of theirs, so the end they asked for is still followed: asked {asked}, after {after}"
+    );
+    assert!(
+        after["following"] == serde_json::json!(true)
+            && after["gap"].as_i64().unwrap_or(9999).abs() <= 2,
+        "and they are at the end once the clamp's event has come: asked {asked}, after {after}"
+    );
+    assert_eq!(
+        violations,
+        serde_json::json!("[]"),
+        "the engine broke none of its invariants"
+    );
+}
+
 /// #s481, the other half of the rule: a follower's own move that a transaction meets before its scroll
 /// event lets go of the end. Their wheel, then a transaction that knows the offset again, then the move
 /// it made (a scroll the browser animates lands after transactions that ran since its input), then

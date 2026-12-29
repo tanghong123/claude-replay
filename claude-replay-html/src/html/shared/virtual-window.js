@@ -525,6 +525,7 @@ class VirtualWindow {
     // The last input that DID move the view, whatever it was (`readerLeft`, #s1336): a Tab moves it where
     // the control it goes to is out of sight, and is no input of the kind above. Set as the scroll it made
     // is heard (`onScroll`), to the input's time and not the scroll's: a glide goes on after its input.
+    // The button to the end sets it too (`follow`): the view it moves is no scroll of the reader's.
     this.lastMovedInput = -1e9;
     // When words of the text were last picked out (`readerLeft`, #s1336). Noted as it happens: the rows
     // are drawn anew as records land, and the pick may be gone with them before anybody could ask for it.
@@ -3513,7 +3514,10 @@ class VirtualWindow {
    *  the commanded converge — the one that does not wait for rest (#165) — the page told, the
    *  memory written. */
   follow(options = {}) {
-    if (options.intent) this.markIntent();
+    // Asked for by the reader, it takes them elsewhere (`readerLeft`, #s1336). It is no input that moves
+    // the view, as a jump's stamp is: the engine moves it, and where the browser then clamps the offset
+    // (a phone turned just after), that read as the reader leaving the end they had asked for (#s1370).
+    if (options.intent) this.lastMovedInput = performance.now();
     this.record("actions", { kind: "follow", intent: !!options.intent });
     // The pin is set even before there is anything to converge on (a live page opening ahead of
     // its first records, #196 stage 4: bailing on an empty page left every fresh classic open
