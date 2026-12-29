@@ -4383,6 +4383,19 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       vw.onScroll({ timeStamp: performance.now() });
       assert.equal(vw.following, follows, follows ? "a reader's own scroll to the end follows, as before" : "…and the end a wider column pulled them onto is not their asking for it (#s1387)");
     }
+    // Nor is it while the page settles after that pull, on a page as wide as they were read on by then and still
+    // within the window of the input before it: only a move of theirs that comes after the pull asks for the end.
+    for (const [say, pulled, held, follows] of [
+      ["the window of an input from before the pull", 1, false, false], ["an input that came after it", -1, false, true], ["a finger on the page", 1, true, true],
+    ]) {
+      const top = { at: 960 }, gap = { at: 40 };
+      const vw = following(top, gap, { following: false, wrote: null, recentWrites: [], topSeen: 960, position: { source: "anchor", at: 960, width: 600, seen: now }, mount: { getBoundingClientRect: () => ({ width: 600 }) }, releaseHold: () => {} });
+      vw.markIntent(performance.now());
+      vw.pulledAt = vw.lastMoveInput + pulled; vw.dragging = held;
+      top.at = 1000; gap.at = 0;
+      vw.onScroll({ timeStamp: performance.now() });
+      assert.equal(vw.following, follows, `the end reached in ${say} ${follows ? "is their asking for it" : "is not their asking for it"} (#s1387)`);
+    }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new
     // one: moves up, but not the reader's, so the view keeps following as main's hold did (the

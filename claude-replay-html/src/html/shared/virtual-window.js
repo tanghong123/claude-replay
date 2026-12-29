@@ -592,6 +592,9 @@ class VirtualWindow {
     // while it is: zoomed in on iOS, a spread whose fingers are at the foot of the screen keeps the
     // view on the document's end, and its first scroll read 1px short of the furthest end.
     this.pinching = false;
+    // When the page last got shorter under a reader not following, and the browser pulled the offset onto its end
+    // (#s1387, `transact`): from then until an input of theirs, being at the end is none of their doing.
+    this.pulledAt = -Infinity;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -2711,6 +2714,7 @@ class VirtualWindow {
       // there. Within the input window of a wheel or a finger the pull was taken as theirs, and a
       // reader 40px above the end when the column widened was moved up three records.
       const pulled = across && moved < 0 && !this.dragging && startTop >= this.furthestTop() - 1;
+      if (pulled) this.pulledAt = performance.now();
       let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
@@ -3423,8 +3427,10 @@ class VirtualWindow {
     // (#s1387): a column that widens makes the page shorter, and the browser pulls the offset onto the
     // new end. A wheel in the frame of the widening had that pull heard as the reader's own scroll to
     // the end, 40px or 300px above it: the page followed from then on, and the row they were reading
-    // went. The transaction that takes the new layout says where they are; their next move decides.
-    const relaid = !this.following && !!this.position && this.relaidSince(this.position);
+    // went. The transaction that takes the new layout says where they are; their next move decides. Nor
+    // from there on by what the page does as it settles, for as long as the input before it lasts: held at
+    // their row, they still stand on the end, and each height that comes in moves the offset once more.
+    const relaid = !this.following && ((!!this.position && this.relaidSince(this.position)) || (!this.dragging && this.lastMoveInput <= this.pulledAt));
     const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, relaid, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
