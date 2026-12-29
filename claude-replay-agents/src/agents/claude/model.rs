@@ -26065,7 +26065,10 @@ mod tests {
         // `a_plugins_kept_state_is_known_only_as_measured` (#s1224, a record with no text), and
         // `a_task_delivery_is_known_only_as_measured` and
         // `a_yield_call_id_is_known_only_on_a_task_notice` (#s1221, #s1222, a pickup's), and
-        // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's).
+        // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's), and
+        // `a_refused_call_carries_the_warning_its_prompt_showed` and
+        // `a_denial_by_the_person_is_known_only_as_measured` (#s1397, #s1399, a refused call's one
+        // failed result).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
@@ -26078,6 +26081,8 @@ mod tests {
             PLUGIN_ROW,
             TASK_DELIVERY,
             YIELD_CALL_ID,
+            TOOL_DENIAL_NOTE,
+            TOOL_DENIAL_BY_PERSON,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
