@@ -37901,6 +37901,140 @@ fn app_shell_a_row_that_just_left_the_view_grows_in_a_glide() {
     }
 }
 
+/// #s1369, from the review of 13143b16. A row out of view grows in a task, and the glide's own window
+/// update puts the view right before any size report has told of the growth. The reader moves on, and then
+/// the report comes. The growth is put right once: taken for a move of the records a second time, it moved
+/// the view by the row's whole growth (86px, on both pages, three times of three).
+fn scenario_a_growth_put_right_before_its_report_is_put_right_once(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (units, edge) = match surface {
+        Surface::Classic => ("#stream [data-unit-key]", CLASSIC_EDGE),
+        Surface::AppShell => (".virtual-window > [data-unit-key]", APP_EDGE),
+    };
+    reload_for_a_glide(tab, surface);
+    land_midway(tab, surface);
+    install_glide_steps(tab, surface);
+    assert_eq!(eval(tab, "window.__s978.down()").as_bool(), Some(true));
+    eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var s = {s}, edge = {edge}, trace = window.__viewportTrace;
+        var all = function () {{ return [].slice.call(document.querySelectorAll('{units}')); }};
+        var foot = function (e) {{ return e.getBoundingClientRect().bottom; }};
+        var out = window.__put_right = {{ steps: [], done: false }}, n = 0, since = 0, moved = 0, step = null, arm = null, set = false, lifted = 0;
+        var grow = function (e, by) {{ e.style.transition = 'none'; e.style.paddingBottom = parseFloat(getComputedStyle(e).paddingBottom) + by + 'px'; }};
+        // Ahead of the engine's own listener, so this task comes before its window update.
+        window.addEventListener('scroll', function () {{ if (arm && !set) {{ set = true; var e = arm; setTimeout(function () {{ grow(e, 86); }}, 0); }} }}, true);
+        (function frame() {{ requestAnimationFrame(function () {{
+            if (!lifted) {{ var was = s.scrollTop; window.__s978.write(was + 12); moved += s.scrollTop - was; }}
+            var rows = all(), i = rows.findIndex(function (e) {{ return foot(e) > edge + 1; }}), f = foot(rows[i]);
+            if (set && step === null) {{
+                // The frame before the growth's task: a row far below grows a little, so that a report reads the place.
+                grow(rows[rows.length - 1], 4);
+                step = {{ passed: rows[i].dataset.unitKey, key: rows[i + 1].dataset.unitKey, before: rows[i + 1].getBoundingClientRect().top + moved, at: [], seq: trace[trace.length - 1].seq }};
+                out.steps.push(step); since = n; arm = null;
+            }} else if (out.steps.length < 3 && !arm && i > 0 && n - since >= 24 && f > edge + 13.5 && f <= edge + 24.5) {{ arm = rows[i - 1]; set = false; step = null; }}
+            else if (out.steps.length === 3 && !lifted && n - since >= 24) {{ window.__s978.lift(); lifted = n; }}
+            n++;
+            if (step) {{
+                var mine = step, by = moved, io = new IntersectionObserver(function (es) {{ io.disconnect(); mine.at.push(Math.round((es[0].boundingClientRect.top + by - mine.before) * 10) / 10); }});
+                var seen = all().filter(function (e) {{ return e.dataset.unitKey === mine.key; }})[0];
+                if (seen) io.observe(seen);
+            }}
+            if (n < 1500 && !(lifted && n > lifted + 40)) {{ frame(); return; }}
+            setTimeout(function () {{
+                out.steps.forEach(function (e) {{ e.trace = trace.filter(function (one) {{ return one.seq > e.seq; }}).slice(0, 14).map(function (one) {{ return one.event + (one.shift ? ':' + one.shift : ''); }}); }});
+                out.frames = n; out.done = true;
+            }}, 600);
+        }}); }})();
+        return 1;
+    }})()"#,
+            s = surface.scroller(),
+        ),
+    );
+    until(
+        tab,
+        "window.__put_right.done",
+        "the glide's frames to run",
+        Duration::from_secs(60),
+        "JSON.stringify(window.__put_right)",
+    );
+    let seen = probe(tab, "window.__put_right");
+    eprintln!("{surface:?}: {seen}");
+    let steps = seen["steps"].as_array().cloned().unwrap_or_default();
+    assert_eq!(steps.len(), 3, "{seen}");
+    for step in &steps {
+        let at: Vec<f64> = step["at"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_f64())
+            .collect();
+        assert!(at.len() > 12 && at.iter().all(|by| by.abs() < 1.5), "{surface:?}: a growth put right before its report was put right again (#s1369): {at:?}\n{seen}");
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn classic_page_a_growth_put_right_before_its_report_is_put_right_once() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1369-once-classic", 60, 4);
+    let page = open_with(Surface::Classic, &fx, 4648, "trace=viewport");
+    scenario_a_growth_put_right_before_its_report_is_put_right_once(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_growth_put_right_before_its_report_is_put_right_once() {
+    let _serial = serial();
+    let fx = fixture_process_tail("scenario-s1369-once-app", 60, 4);
+    let page = open_with(Surface::AppShell, &fx, 4645, "trace=viewport");
+    scenario_a_growth_put_right_before_its_report_is_put_right_once(&page.tab, Surface::AppShell);
+}
+
+/// #s1369, from the same review: a reader who isn't following scrolls to the session's end and presses
+/// minus before the browser has told of the move. The step holds them by the record they came to, and the
+/// move stays theirs: its event, once it comes, switches following on. Taken as the engine's own, it left
+/// them standing on the end while new records ran on below.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_code_size_step_right_after_the_end_is_reached_follows() {
+    let _serial = serial();
+    let fx = code_size_end_fixture("scenario-s1369-end-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::Classic);
+    await_tail(tab, Surface::Classic, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, Surface::Classic);
+    jump_to_end(tab, Surface::Classic);
+    settle();
+    harness::wheel_scroll(
+        tab,
+        Surface::Classic.scroller(),
+        "s.scrollTop = s.scrollTop - 700",
+    );
+    settle();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(
+        !is_following(tab, Surface::Classic),
+        "premise: not following, 700px up"
+    );
+    let before = eval(tab, "(function () { var s = document.scrollingElement, t = window.__viewportTrace; window.__endSeq = t[t.length - 1].seq; var h = s.scrollHeight; dispatchEvent(new WheelEvent('wheel', { deltaY: 700, bubbles: true })); s.scrollTop = 1e7; document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, cancelable: true })); return JSON.stringify([h, s.scrollHeight, s.scrollHeight - s.clientHeight - s.scrollTop]); })()");
+    settle();
+    settle();
+    let trace = eval(tab, "JSON.stringify(window.__viewportTrace.filter(function (e) { return e.seq > window.__endSeq; }).slice(0, 12).map(function (e) { return [e.event, e.verdict || null, e.gap == null ? null : e.gap]; }))");
+    let following = is_following(tab, Surface::Classic);
+    eprintln!("heights and gap {before}; following {following}; {trace}");
+    assert!(
+        following,
+        "the reader reached the end and does not follow (#s1369): {trace}"
+    );
+}
+
 /// #s1364. The transcript's column changes its width while the window keeps its size: the page's own
 /// scrollbar comes or goes, wide mode is switched, a host moves its box. The page heard it inside an
 /// observer's report and scaled every remembered height there, so the content was no longer as high
