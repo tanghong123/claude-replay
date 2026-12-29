@@ -623,7 +623,7 @@ export class RecordStore {
       }
     }
     if (reply.meta) this.meta = reply.meta;
-    const moves = tail && blockMoves(tail, this.records.slice(plan.changedFrom));
+    const moves = tail && blockMoves(tail, this.records.slice(plan.changedFrom), plan.changedFrom);
     // The update gate is what the store must REPAINT (changedFrom), not the classic page's
     // idle rule (both zones empty): a shorter provisional zone with nothing to append is idle
     // by that rule yet truncates the store, and the viewport must hear it.

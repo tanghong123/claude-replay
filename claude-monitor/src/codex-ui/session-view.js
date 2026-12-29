@@ -1718,9 +1718,9 @@ function landOnHash() {
  *  step (`jumpToRecord`), so the call stays where it landed. The cursor moves once the call has landed, so a press that
  *  cannot land spends no step. Every id is a record the page holds: the counts are read off the
  *  records drawn, and the Turns pane counts no turn still on its way (`placeholderUnit`). */
-let failCursor = null;
 function landOnFailure(ids) {
   if (!ids?.length) return false;
+  const { failCursor } = recordState;
   const goesOn = failCursor?.session === recordState.session && failCursor.ids.every(id => ids.includes(id));
   const at = goesOn ? (ids.indexOf(failCursor.last) + 1) % ids.length : 0;
   const id = ids[at];
@@ -1730,7 +1730,7 @@ function landOnFailure(ids) {
   for (const rid of chain) recordState.folds.set(rid, false);
   viewport.noteAction("failure", { id, at, of: ids.length });
   if (!jumpToRecord(index, "failure")) return false;
-  failCursor = { session: recordState.session, ids, last: id };
+  recordState.failCursor = { session: recordState.session, ids, last: id };
   const row = viewport.window.querySelector(`[data-record-id="${CSS.escape(id)}"]`);
   // The rows behind its own caps are drawn already; a press on each shows them in place and keeps
   // a small one open (`bindComponentEvents`), as the reader's own press would.

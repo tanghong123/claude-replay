@@ -29,12 +29,12 @@ function blockMark(block) {
 /** Every block of `records` in document order, each with the place of the one it sits in (-1: none). */
 function blockList(records) {
   const list = [];
-  const walk = (block, up) => {
+  const walk = (block, up, record) => {
     if (!block || !block.id) return;
-    const at = list.push({ id: block.id, mark: blockMark(block), sort: blockSort(block), up }) - 1;
-    for (const part of block.body || []) if (part.p === "blocks") for (const item of part.items || []) walk(item, at);
+    const at = list.push({ id: block.id, mark: blockMark(block), sort: blockSort(block), up, record }) - 1;
+    for (const part of block.body || []) if (part.p === "blocks") for (const item of part.items || []) walk(item, at, record);
   };
-  for (const record of records) walk(record, -1);
+  records.forEach((record, index) => walk(record, -1, index));
   return list;
 }
 
@@ -69,12 +69,14 @@ function matchBlocks(old, now, pair) {
  *  `to` is a Map from each id that no longer names its block to the one that does, or to null for a
  *  block that is gone. A group goes where its first call went: two groups joined into one both lead
  *  there. `formed` has `[group, block]` for each block that stood by itself before and sits in a group
- *  now, one that was there or one that is new.
+ *  now, one that was there or one that is new. `records` is a Map from each record's place in the list
+ *  to the one it has now, for those that moved (null: gone), counted from `base`, the first one
+ *  rewritten: a record that joined a group is where the group is (#s1381).
  *
  *  Calls and texts neither go nor change places: only groups and queued prompts' markers come and go
  *  between them. So each of the three is matched among its own. In one list, a pickup and a call that
  *  came together hid that the cards before them were the same. */
-function blockMoves(before, after) {
+function blockMoves(before, after, base = 0) {
   const old = blockList(before), now = blockList(after), to = old.map(() => -1);
   const part = block => block.sort === "run" ? 1 : block.sort === "queue" ? 2 : 0;
   for (const own of [0, 1, 2]) {
@@ -83,24 +85,34 @@ function blockMoves(before, after) {
   }
   const first = new Map();
   old.forEach((block, i) => { if (block.up >= 0 && to[i] >= 0 && !first.has(block.up)) first.set(block.up, to[i]); });
-  const moved = new Map(), formed = [];
+  const moved = new Map(), formed = [], records = new Map();
   old.forEach((block, i) => {
-    const at = first.has(i) ? now[first.get(i)].up : to[i], up = block.up < 0 && at >= 0 ? now[at].up : -1;
+    const here = first.has(i) ? first.get(i) : to[i], place = here >= 0 ? now[here].record : null;
+    if (block.up < 0 && place !== block.record) records.set(base + block.record, place == null ? null : base + place);
+    const at = first.has(i) ? now[here].up : here, up = block.up < 0 && at >= 0 ? now[at].up : -1;
     const id = at >= 0 ? now[at].id : null;
     if (id !== block.id) moved.set(block.id, id);
     if (up >= 0) formed.push([now[up].id, id]);
   });
-  return moved.size ? { to: moved, formed } : null;
+  return moved.size || records.size ? { to: moved, formed, records } : null;
+}
+
+/** Where `moves` (`to` or `records` of `blockMoves`) leads from `key`: itself where it has not moved,
+ *  null where it is gone. */
+function movedTo(moves, key) {
+  return key != null && moves.has(key) ? moves.get(key) : key;
 }
 
 /** Two rewrites as one, the older first: for records that waited (a finger down, a glide). */
 function joinMoves(older, newer) {
   if (!older || !newer) return older || newer || null;
-  const on = id => id != null && newer.to.has(id) ? newer.to.get(id) : id;
-  const both = new Map([...older.to].map(([id, to]) => [id, on(to)]));
-  for (const [id, to] of newer.to) if (!older.to.has(id)) both.set(id, to);
-  const formed = older.formed.map(pair => pair.map(on)).filter(pair => pair.every(id => id != null));
-  return { to: both, formed: [...formed, ...newer.formed] };
+  const goOn = (one, two) => {
+    const both = new Map([...one].map(([key, to]) => [key, movedTo(two, to)]));
+    for (const [key, to] of two) if (!one.has(key)) both.set(key, to);
+    return both;
+  };
+  const formed = older.formed.map(pair => pair.map(id => movedTo(newer.to, id))).filter(pair => pair.every(id => id != null));
+  return { to: goOn(older.to, newer.to), formed: [...formed, ...newer.formed], records: goOn(older.records, newer.records) };
 }
 
 /** Move what `store` (a Map, a Set or a plain object) keeps by block id along `moves` (`to` of
@@ -141,4 +153,4 @@ function blockIds(record) {
   return blockList([record]).map(block => block.id);
 }
 
-export { blockMoves, joinMoves, moveKept, openFormed, blockIds };
+export { blockMoves, joinMoves, movedTo, moveKept, openFormed, blockIds };

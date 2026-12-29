@@ -29,6 +29,13 @@ fails for one that isn't. A marker with an
 id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
 covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
 the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+A search's and a filter's matches are places in the list of records, which move too, so each goes with
+its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
+the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
+a group keeps the marks before it in the count. By place alone the current match was the neighbour, or
+none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
+`…_the_current_match_stays_when_ids_move`, on both pages, and
+`app_shell_the_count_of_failed_calls_goes_on_when_ids_move`.
 The classic page's turn hold (`stepLanded`, #s487, #s1038, #s1039) is one such anchor: it keeps a
 record id, that record's top and the turn it names, and stays only while the record with that id is
 still at that top. A pickup can pass the id to a record across a turn record and still at that top:

@@ -2468,10 +2468,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const plain = { b1: 0, b4: 1 };
   moveKept(plain, new Map([["b4", "b1"]]), (one, other) => Math.max(one, other));
   assert.deepEqual(plain, { b1: 1 }, "where two meet the page says what stays");
-  const older = { to: new Map([["b2", "b1"], ["b3", null]]), formed: [["b5", "b1"], ["b5", "b8"]] }, newer = { to: new Map([["b1", "b0"], ["b7", "b6"], ["b8", null]]), formed: [["b9", "b6"]] };
+  const older = { to: new Map([["b2", "b1"], ["b3", null]]), formed: [["b5", "b1"], ["b5", "b8"]], records: new Map([[6, 5], [7, null], [8, 6]]) }, newer = { to: new Map([["b1", "b0"], ["b7", "b6"], ["b8", null]]), formed: [["b9", "b6"]], records: new Map([[5, 4], [6, 4], [3, 2]]) };
   const both = joinMoves(older, newer);
   assert.deepEqual([...both.to], [["b2", "b0"], ["b3", null], ["b1", "b0"], ["b7", "b6"], ["b8", null]], "two rewrites that waited are one: a block the first left where it was goes with the second");
   assert.deepEqual(both.formed, [["b5", "b0"], ["b9", "b6"]], "and so do the groups that formed");
+  assert.deepEqual([...both.records], [[6, 4], [7, null], [8, 4], [5, 4], [3, 2]], "and the places in the list");
   assert.equal(joinMoves(null, null), null); assert.equal(joinMoves(older, null), older); assert.equal(joinMoves(null, newer), newer);
 
   // A group that forms round a card the reader opened starts open. One that formed round cards they
@@ -2487,6 +2488,22 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // So does one that was there and shut, when the card joins it; the reader's own shut stays.
   const joined = blockMoves([group("b1", call("b2", "z")), waits("b3", "next"), edit("b4", "a"), edit("b5", "b")], [group("b1", call("b2", "z"), edit("b3", "a"), edit("b4", "b")), prompt("t2", "next")]);
   for (const [was, is] of [[{ b5: 1 }, { b4: 1, b1: 1 }], [{ b5: 1, b1: 0 }, { b1: 0, b4: 1 }]]) { moveKept(was, joined.to); openFormed(was, joined, 1); assert.deepEqual(was, is); }
+
+  // #s1381: the places too. The marker is gone, the runs on either side of it are one record, and the
+  // text after them is two places up; the prompt at the end is new.
+  const runs = [says("b1", "x"), group("b2", call("b3", "a")), waits("b4", "next"), group("b5", call("b6", "b")), says("b7", "y"), says("b8", "z")];
+  const joinedRuns = blockMoves(runs, [says("b1", "x"), group("b2", call("b3", "a"), call("b4", "b")), says("b5", "y"), says("b6", "z"), prompt("t2", "next")], 10);
+  assert.deepEqual([...joinedRuns.records], [[12, null], [13, 11], [14, 12], [15, 13]]);
+  const search = (more) => ({ ...createRecordState(), ...more });
+  const searched = search({ search: "needle", matches: [11, 13, 14, 15], match: 2, landed: 14, filterMatches: [13] });
+  moveChoices(searched, joinedRuns, new Map());
+  assert.deepEqual([searched.matches, searched.match, searched.landed, searched.filterMatches], [[11, 12, 13], 1, 12, [11]], "the current match stays current, two in one record are one");
+  const marker = search({ search: "needle", matches: [12, 14, 15], match: 0 });
+  moveChoices(marker, joinedRuns, new Map());
+  assert.deepEqual([marker.matches, marker.match, marker.landed ?? null], [[12, 13], 0, null], "the marker was the match: the next one has its place");
+  const filtered = search({ filterMatches: [11, 13], match: 1, failCursor: { session: "s", ids: ["b3", "b6"], last: "b3" } });
+  moveChoices(filtered, joinedRuns, new Map());
+  assert.deepEqual([filtered.filterMatches, filtered.match, filtered.failCursor], [[11], 0, { session: "s", ids: ["b3", "b4"], last: "b3" }], "a filter's match and the failed calls go along");
 
   // Every map and set of the app's record state is moved, or is one of these: made again from the
   // records at each apply, or the engine's own (it drops the heights whose key went).
@@ -2504,7 +2521,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(nested.map(([name]) => name).sort(), ["filterSeen.blocks", "filterSeen.ids", "filterSnapshot.folds", "filterSnapshot.processExpanded", "filterSnapshot.processFolds"]);
   const stores = [...Object.entries(state), ...nested].filter(([, v]) => v instanceof Map || v instanceof Set);
   for (const [, store] of stores) for (const key of ["b4", "process:b4"]) store instanceof Map ? store.set(key, true) : store.add(key);
-  moveChoices(state, { to: new Map([["b4", "b3"]]), formed: [] }, new Map([["process:b4", "process:b3"]]));
+  moveChoices(state, { to: new Map([["b4", "b3"]]), formed: [], records: new Map() }, new Map([["process:b4", "process:b3"]]));
   for (const [name, store] of stores) assert.equal(store.has("b3") || store.has("process:b3"), !remade.has(name), `recordState.${name} follows its block`);
 
   const exportSrc3 = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
@@ -2513,7 +2530,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // records, and the three it writes by a copy or by a key made from the id.
   const byId = new Set([...exportSrc3.matchAll(/\b(\w+)\[(?:\w+\.)?id\]\s*=(?!=)/g)].map(match => match[1]));
   assert.ok(byId.delete("idIndex") && byId.size >= 5, [...byId].join());
-  assert.match(exportSrc3, /if \(moves\.to\.has\(filterCurId\)\) filterCurId = moves\.to\.get\(filterCurId\);/, "and so does the filter's current hit, one id and no store");
+  assert.match(exportSrc3, /var now = shared\.movedTo\(recMoves, cur\);\n\s*filterCurId = now == null \? null : tail\[now - plan\.changedFrom\]\.id;/, "and so does the filter's current hit, by the record it is in");
   for (const store of [...byId, "savedUserFolds", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
 
   // A group that began with the marker keeps its key and stays the reader's; one whose records joined

@@ -1,5 +1,5 @@
 import { DEFAULT_READING, READING_KEY, parseReading } from "./shared/reading.js";
-import { moveKept, openFormed } from "./shared/block-moves.js";
+import { movedTo, moveKept, openFormed } from "./shared/block-moves.js";
 
 const json = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || "") || fallback; }
@@ -26,6 +26,24 @@ export function moveChoices(state, moves, units) {
   for (const folds of [state.processFolds, snapshot?.processFolds]) moveKept(folds, units, open);
   for (const kept of [state.processExpanded, snapshot?.processExpanded, state.processChosen, state.promptExpanded, state.rawTurns, state.filterSeen?.blocks]) moveKept(kept, units);
   moveKept(state.processBulk, units, (one, other) => one || other);
+  moveMatches(state, moves);
+}
+
+/** The matches of a search or a filter are places in the list of records, so each goes with its record
+ *  and the current one stays current (#s1381). The count of failed calls a press goes on through keeps
+ *  its calls by id. */
+function moveMatches(state, { to, records }) {
+  const live = state.search ? "matches" : "filterMatches";
+  for (const list of ["matches", "filterMatches"]) {
+    const places = state[list];
+    if (!places?.length) continue;
+    const current = list === live ? movedTo(records, places[state.match]) : null;
+    state[list] = [...new Set(places.map(at => movedTo(records, at)).filter(at => at != null))].sort((one, other) => one - other);
+    if (current != null) state.match = state[list].indexOf(current);
+  }
+  state.landed = movedTo(records, state.landed);
+  const fail = state.failCursor;
+  if (fail) state.failCursor = { ...fail, ids: fail.ids.map(id => movedTo(to, id)).filter(id => id != null), last: movedTo(to, fail.last) };
 }
 
 /** The open session's records and how they are drawn. */
@@ -49,6 +67,8 @@ export const createRecordState = () => ({
   // Where each head sits in its click cycle (#129), by record id.
   headSteps: new Map(),
   following: true, newRecords: 0, search: "", matches: [], match: -1,
+  // The failed call the last press of a count landed, `{session, ids, last}` (`landOnFailure`).
+  failCursor: null,
   // Per-turn raw overrides (#109): a value FLIPS away from what the turn shows — for a user
   // turn that is the global `rawUser` preference (the text as typed), for an assistant turn
   // the record view. Mirrored here from the reading preferences so the renderer sees one state.
