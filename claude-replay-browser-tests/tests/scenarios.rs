@@ -39061,7 +39061,7 @@ fn classic_page_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
 fn app_shell_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
     let _serial = serial();
     let fx = uneven_answers_fixture("scenario-s1387-app", 60);
-    let page = open_with(Surface::AppShell, &fx, 4155, "trace=viewport");
+    let page = open_with(Surface::AppShell, &fx, 4168, "trace=viewport");
     scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
         &page.tab,
         Surface::AppShell,
