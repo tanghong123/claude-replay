@@ -38283,6 +38283,154 @@ fn app_shell_a_row_that_grows_above_a_glide_raises_no_loop_notice() {
     scenario_a_row_that_grows_above_a_glide_raises_no_loop_notice(&page.tab, Surface::AppShell);
 }
 
+/// #s1379. A finger's glide a little above the session's end, and the column takes another width and
+/// gets its own back. The heights above the reader are scaled by thousands of pixels, more than there is
+/// below them. No write sticks in a glide, so the offset goes only where the finger takes it. Written to
+/// the sums first, the top pad made the page shorter than where the reader was for one layout, and the
+/// browser pulled the offset back: on an iPhone the glide went on from its own offset, and the rows were
+/// thousands of pixels away and back in three frames. The finger lifts with the column narrow, so with
+/// thousands of pixels still owed, and the settle gives them back with the reader's row where it was.
+fn scenario_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    // The column, and the first unit that ends below the page's own bar.
+    let (column, units, edge) = match surface {
+        Surface::Classic => (
+            "document.getElementById('stream')",
+            "#stream [data-unit-key]",
+            "document.getElementById('topbar').getBoundingClientRect().bottom + 8",
+        ),
+        Surface::AppShell => (
+            "document.getElementById('sessionView')",
+            ".virtual-window > [data-unit-key]",
+            "s.getBoundingClientRect().top + 60",
+        ),
+    };
+    let s = surface.scroller();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    scroll_by(tab, surface, -900);
+    settle();
+    settle();
+    std::thread::sleep(Duration::from_millis(1200));
+    install_glide_steps(tab, surface);
+    assert_eq!(
+        eval(tab, "window.__s978.down()").as_bool(),
+        Some(true),
+        "{surface:?}: the finger landed on the transcript"
+    );
+    eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var s = {s}, column = {column}, states = window.__viewportHistory.states, from = performance.now();
+        var widths = [160, 0, 72, 0, 160], out = window.__s1379 = {{ off: [], rows: [], done: false }}, n = 0, at = s.scrollTop;
+        out.row = function () {{
+            var line = {edge}, on = [...s.querySelectorAll('{units}')].find(function (e) {{ return e.getBoundingClientRect().bottom > line; }});
+            return on ? {{ unit: +on.dataset.unitIndex, top: on.getBoundingClientRect().top }} : null;
+        }};
+        var last = out.row().unit;
+        // A few pixels a frame, and a reader held at a new width by their share of the row: never two units on.
+        var reads = function (n) {{ var row = out.row(), unit = row ? row.unit : null; if (unit === null || Math.abs(unit - last) > 1) out.rows.push([n, last, unit]); if (unit !== null) last = unit; }};
+        (function frame() {{ requestAnimationFrame(function () {{
+            var seen = s.scrollTop;
+            reads(n);
+            if (Math.abs(seen - at) > 1) out.off.push([n, Math.round(seen - at)]);
+            window.__s978.write(seen - 3); at = s.scrollTop;
+            if (n % 14 === 7 && n / 14 < widths.length) {{ var less = widths[(n - 7) / 14]; column.style.width = less ? 'calc(100% - ' + less + 'px)' : ''; }}
+            // The change's own layout and what the engine makes of it, before the next frame.
+            setTimeout(function () {{ if (Math.abs(s.scrollTop - at) > 1) out.off.push([n + 0.5, Math.round(s.scrollTop - at)]); at = s.scrollTop; reads(n + 0.5); }}, 4);
+            if (++n < 14 * widths.length + 14) {{ frame(); return; }}
+            var since = states.filter(function (e) {{ return e.t >= from && e.cause === 'remeasure'; }});
+            out.scaled = since.map(function (e) {{ return [e.did, !!e.glide, e.debt || 0]; }});
+            out.room = Math.round(s.scrollHeight - s.clientHeight - s.scrollTop);
+            out.owed = (states[states.length - 1].debt) || 0;
+            out.done = true;
+        }}); }})();
+        return 1;
+    }})()"#
+        ),
+    );
+    until(
+        tab,
+        "window.__s1379.done",
+        "the glide's frames to run",
+        Duration::from_secs(60),
+        "JSON.stringify(window.__s1379)",
+    );
+    let seen = probe(tab, "window.__s1379");
+    eprintln!("{surface:?}: {seen}");
+    let scaled = seen["scaled"].as_array().cloned().unwrap_or_default();
+    let most = scaled
+        .iter()
+        .filter_map(|one| one[2].as_f64())
+        .fold(0.0, |a: f64, b| a.max(b.abs()));
+    let room = seen["room"].as_f64().unwrap_or(f64::MAX);
+    assert!(
+        scaled.len() == 5
+            && scaled.iter().all(|one| one[0] == "scale" && one[1] == true)
+            && most > room
+            && seen["owed"].as_f64().is_some_and(|owed| owed > room),
+        "{surface:?}: premise, each width scaled the heights in the glide, by more than the {room}px below the reader: {seen}"
+    );
+    assert_eq!(
+        seen["off"],
+        serde_json::json!([]),
+        "{surface:?}: the offset moved by more than the finger's own steps, [frame, px] (#s1379): {seen}"
+    );
+    assert_eq!(
+        seen["rows"],
+        serde_json::json!([]),
+        "{surface:?}: the row at the edge was another one, [frame, unit, unit] (#s1379): {seen}"
+    );
+    let before = probe(tab, "window.__s1379.row()");
+    eval(tab, "window.__s978.lift()");
+    until(
+        tab,
+        "(window.__viewportHistory.states || []).some(function (e) { return e.t >= window.__s978.t1 && e.cause === 'settle' && !e.debt; })",
+        "the settle once the glide is still",
+        Duration::from_secs(20),
+        "JSON.stringify((window.__viewportHistory.states || []).slice(-3))",
+    );
+    settle();
+    let after = probe(tab, "window.__s1379.row()");
+    let moved = after["top"].as_f64().unwrap_or(f64::MAX) - before["top"].as_f64().unwrap_or(0.0);
+    assert!(
+        before["unit"].is_number() && after["unit"] == before["unit"] && moved.abs() <= 1.0,
+        "{surface:?}: the settle moved the reader's row (#s1379): {before}, then {after}"
+    );
+    let broken = violations(tab);
+    assert!(
+        broken.is_empty(),
+        "{surface:?}: an invariant was broken: {broken:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1379-classic", 120);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset(
+        &page.tab,
+        Surface::Classic,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1379-app", 120);
+    let page = open(Surface::AppShell, &fx, 4154);
+    scenario_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset(
+        &page.tab,
+        Surface::AppShell,
+    );
+}
+
 /// #s1364. The transcript's column changes its width while the window keeps its size: the page's own
 /// scrollbar comes or goes, wide mode is switched, a host moves its box. The page heard it inside an
 /// observer's report and scaled every remembered height there, so the content was no longer as high

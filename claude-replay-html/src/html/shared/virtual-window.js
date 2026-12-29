@@ -2653,6 +2653,7 @@ class VirtualWindow {
       // destination: growth above a target mid-flight re-targets the animation rather than
       // cancelling it with an instant write.
       const smooth = !!options.smooth || this.inFlight();
+      const above = this.prefix[this.lo] || 0;
       const changed = options.mutate ? options.mutate() : undefined;
       // A mutation that moved the index space (a prepend, #314) translates `P0` to it — the same
       // item, the same place on screen, under its new index. Not a move: I1 holds.
@@ -2662,6 +2663,16 @@ class VirtualWindow {
       // What the mount rebuilds from: given, or a function of what the mutation returned (§4.11).
       const dirtyFrom = typeof options.dirtyFrom === "function" ? options.dirtyFrom(changed) : options.dirtyFrom;
       this.rebuildPrefix();
+      // #s1379: in a glide the top pad keeps its height as the column's new width scales the heights:
+      // what the sums above the window gave or took is debt, as `place` makes it a moment later. With
+      // the pad written to the sums first, the page was shorter for one layout than where a reader near
+      // its end was, and the browser pulled the offset back. The placement kept the rows still, but
+      // iOS's glide went on from the offset it had, and the rows were thousands of pixels off and back.
+      if (options.relaid && shown && !returning && !smooth && p0 && p0.source !== "tail" && !p0.commanded && this.absorbCorrections()) {
+        const by = (this.prefix[this.lo] || 0) - above;
+        this.padDebt += by;
+        if (this.lastContentTop !== null) this.lastContentTop -= by;
+      }
       // The pads follow the sums at once (framework I6): a mutation that moved them — an estimate
       // applied, heights scaled — has moved where every record IS, and a mount that finds its
       // range unchanged writes nothing. Left stale, the DOM and the sums disagree, the placement
