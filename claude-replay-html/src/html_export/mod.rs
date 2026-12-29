@@ -6110,7 +6110,7 @@ mod tests {
             "if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) {"
         ));
         assert!(engine.contains(
-            "if (this.position && this.relaidSince(this.position, options)) return this.position;\n      this.positionFrom = this.contentTop();\n      this.position = this.captureDomAnchor() || this.modelAnchor();"
+            "if (this.position && this.relaidSince(this.position, options)) return this.position;\n      this.position = this.captureDomAnchor() || this.modelAnchor();"
         ));
         assert!(engine.contains(
             "if (held && this.anchorResolves(held)) { this.readLanding(held); held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }"

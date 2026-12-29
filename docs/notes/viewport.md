@@ -168,16 +168,19 @@ the finger with an IntersectionObserver a frame, which tells where the row was a
 come first, with `P` a frame old, or many frames old on a busy page. Held by that record, the reader was
 moved by whatever grew between it and them: a row whose foot had just gone out of view moved the screen
 by its whole growth, and nothing put it back. Both pages did it with their timers on time: 86px at each
-of three growths, in Chrome. The measure looks from the remembered record on for the first whose box
-ended in view before the change (`passedAnchor`), and holds that one where it stood. It asks the boxes:
-the sums count a record's margins, and by them a reader in the gap under a record was still on it, which
-left the offline page wrong at two growths of three. How far a box has moved is what the sums before it
-changed by, and what the content's own top did since the place was read: with room growing above the
-transcript in the same frame, the wrong record was picked without it. What is left: a row inside the
-very record the reader is in, since how far a row moved inside its record isn't known; the framework
-says so beside I1's rule. `…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on
+of three growths, in Chrome. Where the records stood is noted as the place is read. The measure takes from
+that note the first one that ends in view after the reader's move (`passedAnchor`), and holds it where it
+stood. It asks neither the page nor the sums. The sums count a record's margins, and by them a reader in the gap under a record was still on it,
+which left the offline page wrong at two growths of three. The page has the growth in it already: told apart
+by what the sums had changed by, a growth that another update had put right before the report was put right a
+second time (the review of 13143b16), and with room growing above the transcript in the same frame the wrong
+record was picked. What is left: a row inside the very record the reader is in; a reader held while the
+browser echoes a write; one who went more than a view further. The framework says so where it tells of `P`.
+`…_a_row_that_just_left_the_view_grows_in_a_glide` (both pages, timers on
 time and 250ms late, each with and without 30px more above the transcript) holds it, and the node
-contract says for whom it is asked.
+contract says for whom it is asked. `…_a_growth_put_right_before_its_report_is_put_right_once` (both pages)
+holds the second growth, and `classic_page_a_code_size_step_right_after_the_end_is_reached_follows` that a
+move the reader made just before a code-size step stays theirs.
 **The offline page scales its heights a task after its column changed, not in the observer's report**
 (#s1364). The column changes its width with no `resize` where the page's scrollbar comes or goes, wide
 mode is switched, or a host moves its box, and the page hears it from an observer of its own (#s492).

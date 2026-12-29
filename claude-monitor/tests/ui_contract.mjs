@@ -3092,7 +3092,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(src, /restore:deferred|this\.owed|scheduleSettle|settleTimer|bottomTimer|estimatesTimer/, "#196 stage 2: no correction is owed, deferred or dropped any more — a placement lands at once, whatever the reader is doing (framework I7); the tail and the estimates wait for rest on the one timer");
   assert.match(src, /defer\(what\) \{\n    if \(what === "tail"\) this\.pendingTail = true;\n    else this\.estimatesPending = true;\n    this\.armRest\(\);/, "…and that timer is the only thing that waits (framework §4.2)");
   assert.match(src, /this\.updatePads\(\);\n    \/\/ A fresh placeholder[^\n]*\n    this\.fitPlaceholders\(fresh\);\n(?:    \/\/.*\n)*    if \(this\.laidOut\(\)\) this\.afterMount\(again\);\n    else this\.mountedHidden = \[\.\.\.this\.mountedHidden\.filter\(element => element\.isConnected && !again\.includes\(element\)\), \.\.\.again\];\n    this\.measureMounted\(\);\n    this\.updatePads\(\);/, "PAD, then measure (#179): `fitPlaceholders` (#s277: it reads the margins of a placeholder it sizes), `afterMount` (the classic page's clamp pass) and `measureMounted` all force layout, and until the pads are written the page is short by whatever the new window dropped off its top — a browser clamps `scrollTop` to it and a reader on the tail is pulled up by the whole difference (262px on the shell, 228 on the classic page)");
-  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) \{\n(?:\s*\/\/.*\n)*\s*if \(this\.position && this\.relaidSince\(this\.position, options\)\) return this\.position;\n\s*this\.positionFrom = this\.contentTop\(\);\n\s*this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), a command's hold stands, which only the reader's signal releases (#s767), or the page was laid out anew since, where the record at the old offset is another (#s886)");
+  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) \{\n(?:\s*\/\/.*\n)*\s*if \(this\.position && this\.relaidSince\(this\.position, options\)\) return this\.position;\n\s*this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), a command's hold stands, which only the reader's signal releases (#s767), or the page was laid out anew since, where the record at the old offset is another (#s886)");
   // #s886, held by what the engine does: when the page counts as laid out anew since `P` was read, and
   // whose a move across that is. A remeasure says so for any stored position, a command's hold too;
   // a column of another width says so for a position that recorded one. A move is the reader's only
@@ -3164,7 +3164,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // change it"), and with the call inside the window it fired on the runaway replay: one I13,
   // `{from: true, to: false}`, on a `records` transaction, in two runs of three.
   assert.match(src, /if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;/, "…as the deferred half of the scroll handler, outside what I13 measures (#213)");
-  assert.match(src, /syncPosition\(placed = null\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;\n    if \(this\.following \|\| this\.dragging \|\| !this\.count\) \{ this\.position = null; return; \}\n    this\.positionFrom = this\.contentTop\(\);\n(?:.*\n){0,6}?    const read = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…and every transaction re-reads it where it left the reader (a landing the reader asked for excepted, #196 stage 4)");
+  assert.match(src, /syncPosition\(placed = null\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;\n    if \(this\.following \|\| this\.dragging \|\| !this\.count\) \{ this\.position = null; return; \}\n(?:.*\n){0,6}?    const read = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…and every transaction re-reads it where it left the reader (a landing the reader asked for excepted, #196 stage 4)");
   // #s291: the remainder a whole-pixel placement leaves is the engine's, not the reader's — read back
   // as the new `P`, a run of fills walked a reader 1.3px.
   assert.match(src, /const left = exact == null \? 0 : this\.readTop\(\) - exact;\n\s*if \(left && Math\.abs\(left\) <= 1\) \{/, "…less the remainder of the anchor it placed, never a clamp's (#s291)");
@@ -4589,41 +4589,73 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.outerObserver = new ResizeObserver\(\(\) => this\.inReport\(\(\) => this\.displaced\(\)\)\);/, "…and the one around the window");
   assert.match(src, /this\.padsWritten = \[Math\.round\(pads\.top\), Math\.round\(\(hold \? was\.bottom : bottom\) - this\.padHeld\)\];/, "#s1367: the history's pads add up to its sums…");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
-  // they are on, where it stood before the growth.
+  // they are on, where it stood before the growth: where the records stand is noted with `P` itself.
   {
-    // Five records, each with a margin of 10 under it, which the sums count and its box doesn't. The
-    // second has grown by 30: the boxes and the sums have it, `was` doesn't.
-    const spans = [100, 50, 60, 200, 80], grown = [100, 80, 60, 200, 80];
-    const sums = heights => heights.reduce((all, height) => [...all, all[all.length - 1] + height], [0]);
-    const passed = (top, { position = {}, engine = {}, debt = 0, above = 0 } = {}) => {
-      const now = engine.prefix || sums(grown), box = i => ({ top: now[i] - top - debt + above, bottom: now[i + 1] - 10 - top - debt + above });
+    // Five records, each with a margin of 10 under its box, in a view of 300. `P` is read with the reader
+    // at 100, at the second record's top; then they have moved `drift` down.
+    const spans = [100, 50, 60, 200, 80];
+    const page = (heights, at, engine = {}) => {
+      const tops = heights.reduce((all, height) => [...all, all[all.length - 1] + height], [0]);
       const vw = Object.assign(Object.create(VirtualWindow.prototype), {
-        prefix: now, count: 5, lo: 0, hi: 5, padDebt: debt, positionFrom: 0, topPad: { getBoundingClientRect: () => ({ top: above - top }) }, dragging: false, frame: { scrollTop: () => top, viewportTop: () => 0 },
-        inFlight: () => false, relaidSince: () => false, band: () => 0, skipAt: () => false, placeholderAt: () => false,
-        mount: { children: [0, 1, 2, 3, 4].map(i => ({ dataset: { unitIndex: String(i), unitKey: `k${i}` }, getBoundingClientRect: () => box(i) })) },
-        position: { source: "anchor", key: "k1", index: 1, at: 100, width: 700, seen: 5, ...position },
+        count: 5, readTop: () => at, frame: { scrollTop: () => at, viewportTop: () => 0, clientHeight: () => 300 }, band: () => 0, skipAt: () => false, placeholderAt: () => false,
+        relaidSince: () => false, modelAnchor: () => ({ source: "model", width: 700, seen: 5 }),
+        mount: { children: heights.map((height, index) => ({ dataset: { unitIndex: String(index), unitKey: `k${index}` }, querySelectorAll: () => [],
+          getBoundingClientRect: () => ({ top: tops[index] - at, bottom: tops[index + 1] - 10 - at, height: height - 10 }) })) },
       }, engine);
-      const anchor = vw.passedAnchor(vw.position, top, engine.was || sums(spans));
+      return vw;
+    };
+    const passed = (drift, { heights = spans, position = {}, engine = {} } = {}) => {
+      const vw = page(heights, 100, engine), read = vw.captureDomAnchor();
+      assert.equal(read.key, "k1");
+      const anchor = vw.passedAnchor(Object.assign(read, position), drift);
       return anchor && [anchor.key, anchor.index, anchor.top, anchor.height, anchor.at, anchor.block];
     };
-    assert.deepEqual(passed(155), ["k2", 2, -5, 50, 155, null], "the record whose foot was below the edge, where it stood before the growth");
-    assert.deepEqual(passed(145), ["k2", 2, 5, 50, 145, null], "in the gap under a record the reader has passed it, though the sums have them on it still");
-    assert.deepEqual(passed(139), ["k2", 2, 11, 50, 139, null], "one that ended within a pixel of the edge is passed, as the anchor's own pick has it");
-    assert.equal(passed(120), null, "still on the record `P` names, which holds them, by its row");
-    assert.equal(passed(20), null, "moved up: `P`'s record is still in view, and holds them");
-    assert.deepEqual(passed(155, { above: 30 }), ["k2", 2, -5, 50, 155, null], "what grew above the transcript meanwhile moved every record alike, and is no move of the reader's");
-    assert.deepEqual(passed(155, { debt: 30 }), ["k2", 2, -5, 50, 155, null], "nor is what the top pad took on");
-    assert.deepEqual(passed(155, { debt: 20, above: 30 }), ["k2", 2, -5, 50, 155, null], "…each counted once, together too");
-    assert.equal(passed(155, { engine: { positionFrom: null } }), null, "with nowhere noted that the content began, there is no telling how far a record moved");
-    assert.equal(passed(155, { position: { commanded: true } }), null, "a landing a command set is never let go of here");
-    assert.equal(passed(155, { position: { source: "model" } }), null);
-    assert.equal(passed(155, { engine: { dragging: true } }), null);
-    assert.equal(passed(155, { engine: { inFlight: () => true } }), null, "nor while a smooth write travels");
-    assert.equal(passed(155, { engine: { relaidSince: () => true } }), null, "nor across a new width, where the boxes moved for another reason");
-    assert.deepEqual(passed(155, { engine: { band: () => 60 } }), ["k3", 3, 55, 190, 155, null], "the edge is the band's: what lies under the page's bars is passed");
-    assert.equal(passed(155, { engine: { placeholderAt: i => i === 2 } }), null, "a stand-in for content that has not come holds nobody");
-    assert.deepEqual(passed(155, { engine: { skipAt: i => i === 2, prefix: sums([100, 80, 0, 200, 80]), was: sums([100, 50, 0, 200, 80]) } }), ["k3", 3, -5, 190, 155, null], "nor a record that takes no room");
+    assert.deepEqual(passed(55), ["k2", 2, -5, 50, 155, null], "the record whose foot was below the edge, where it stood when `P` was read, less what the reader moved");
+    assert.deepEqual(passed(45), ["k2", 2, 5, 50, 145, null], "in the gap under a record the reader has passed it, though the sums have them on it still");
+    assert.deepEqual(passed(39), ["k2", 2, 11, 50, 139, null], "one that ended within a pixel of the edge is passed, as the anchor's own pick has it");
+    assert.equal(passed(20), null, "still on the record `P` names, which holds them, by its row");
+    assert.equal(passed(0), null, "nor is anything passed by a reader who has not moved, or whose move the browser made");
+    assert.equal(passed(-80), null, "moved up: `P`'s record holds them");
+    // The review of 13143b16: the second record had grown by 30, an update that measures nothing had put
+    // the view right and read `P` again, and then the report told of it. Worked out from the sums, the 30
+    // was taken off once more, the second record counted as passed, and the third pulled up by it.
+    assert.equal(passed(55, { heights: [100, 80, 60, 200, 80] }), null, "what had grown when `P` was read is in the page the reader saw: they are on that record still");
+    assert.deepEqual(passed(75, { heights: [100, 80, 60, 200, 80] }), ["k2", 2, 5, 50, 175, null], "…and past it, the next one stands where that page had it");
+    assert.equal(passed(55, { engine: { relaidSince: () => true } }), null, "nor across a new width, where the boxes moved for another reason");
+    assert.equal(passed(55, { position: { itemTop: 20 } }), null);
+    assert.deepEqual(passed(65, { position: { itemTop: 20 } }), ["k2", 2, 5, 50, 165, null], "a landing held by a row and let go of tells its record's own top");
+    assert.equal(passed(55, { engine: { anchorResolves: () => false } }), null, "a record that has gone from the page since holds nobody");
+    assert.equal(passed(55, { engine: { placeholderAt: i => i === 2 } }), null, "a stand-in for content that has not come holds nobody");
+    assert.deepEqual(passed(55, { engine: { skipAt: i => i === 2 } }), ["k3", 3, 55, 190, 155, null], "nor a record that takes no room");
+    {
+      const vw = page(spans, 100), read = vw.captureDomAnchor();
+      vw.band = () => 60;
+      assert.equal(vw.passedAnchor(read, 55).key, "k3", "the edge is the band's: what lies under the page's bars is passed");
+      assert.equal(vw.passedAnchor({ ...read }, 55), null, "a copy of `P` (translated, or placed at another height) doesn't say where the records stood");
+      assert.equal(JSON.stringify(read).includes("after"), false, "…nor does what is saved of it");
+      assert.equal(vw.passedAnchor({ source: "model", index: 1, offset: 0, at: 100 }, 55), null);
+    }
+    {
+      // The review's four steps, as `passedAnchor` meets them: rows of 100, the reader 50 into k40. k39
+      // grew by 60 unheard, an appended record put k40 back at -50 (offset 4830) and `P` was read there.
+      // The reader moves 10 more, and the report tells of k39: they are on k40 still, at -60.
+      const heights = [...Array(39).fill(100), 160, ...Array(6).fill(100)];
+      const vw = page(heights, 4110), read = vw.captureDomAnchor();
+      assert.deepEqual([read.key, read.top], ["k40", -50]);
+      assert.equal(vw.passedAnchor(read, 10), null, "a growth already put right isn't put right a second time when the report comes");
+    }
+    {
+      // Every record mounted (find in page): the note goes one view below the view and no further.
+      const vw = page(Array(400).fill(50), 100), read = vw.captureDomAnchor();
+      assert.deepEqual([read.after[0].key, read.after.length], [read.key, 13]);
+      assert.equal(vw.passedAnchor(read, 5000), null, "a reader who went further is held as before");
+    }
   }
+  assert.match(src, /const now = quiet \? null : this\.passedAnchor\(p0, drift\);/, "asked with the reader's own move, where a measure heard something");
+  assert.match(src, /p0 = now; drift = 0; passed = true; \}/, "…and that move is in where the record stood, so it isn't added again");
+  assert.match(src, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "a held landing, a smooth write on its way and a view shown again have no move of the reader's, so they pass nothing");
+  assert.match(src, /if \(shown && across && !drift && !passed && this\.wrote == null/, "…and the event of that move is still theirs to be heard: a code-size step just after they came to the end left them there, not following");
+  assert.match(src, /this\.position\.at = this\.wrote; if \(this\.position\.after\) this\.position\.after = null; return; \}/, "where `P` is kept while the browser echoes a write, nothing says where the records stand");
   assert.match(src, /held: this\.padHeld \? Math\.round\(this\.padHeld\) : undefined,/, "…with what the bottom pad held beside them, as the top one's debt is");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");
   // #140 step 4: and an offset handed to the sums is measured from the SAME edge. It never was —
@@ -4991,7 +5023,6 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(read, 0, "…and is not read again from what is on screen");
     vw.anchorResolves = () => false;
     assert.notEqual(vw.positionFor({}), kept, "a held anchor that no longer resolves is read again, as before");
-    assert.equal(vw.positionFrom, 40, "…with where the content began then (#s1369)");
     vw.position = kept; vw.anchorResolves = p => p.key === "b298"; at = 178249;
     assert.equal(vw.positionFor({}).key, "t298", "…and so is one whose offset moved further than the engine's own echo, a move no event told of yet");
     vw.position = kept; at = 178288; vw.releaseHold();
@@ -5752,7 +5783,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // reopened 426px into a 1000px record, then collapse-all, left the record's head wholly above
     // the view, as #s977 did for an anchor the reader scrolled to.
     const landing = over => ({ source: "anchor", key: "u5", index: 5, block: null, blockTop: 0, top: -426, at: null, commanded: true, ...over });
-    const read = (it, position, w = Object.create(VirtualWindow.prototype)) => { w.mount = { children: [it] }; w.readLanding(position); return position; };
+    const read = (it, position, w = Object.create(VirtualWindow.prototype)) => { w.mount = { children: [it] }; w.frame = { viewportTop: () => 0, clientHeight: () => 800, ...w.frame }; w.readLanding(position); return position; };
     const restored = read(item(1000, null), landing());
     assert.deepEqual([restored.top, restored.height], [-426, 1000], "a landing held by its item keeps its top and takes the item's height once placed (#s979)");
     assert.deepEqual(pick(item(30, null), restored), ["item", 0], "…so collapse-all folding its record under the reader lands the head on the page's line (#s979)");

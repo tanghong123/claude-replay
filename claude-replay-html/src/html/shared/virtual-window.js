@@ -543,9 +543,6 @@ class VirtualWindow {
     // and at the start of one the engine is about to make when the offset has moved since. Null
     // while following (the tail is the position) and while a thumb is held (#98).
     this.position = null;
-    // Where the content began (`contentTop`) when `P` was last read: what it has moved by since, every
-    // record has (`passedAnchor`). Noted wherever `P` is read.
-    this.positionFrom = null;
     this.dragging = false;
     this.rememberTimer = 0;
     // The one timer (framework §4.2): the reader is resting once `userIntentMs` has passed since
@@ -907,6 +904,15 @@ class VirtualWindow {
     return -1;
   }
 
+  /** Where the records from an anchor's own on stood when it was read, measured from its top (#s1369,
+   *  `passedAnchor`): `items`, their boxes, its own first. As far as one view below the view; a reader
+   *  who moved further since is held as before. It is kept out of a copy and out of what is saved. */
+  noteAfter(anchor, items, viewportBottom) {
+    const past = items.findIndex(item => item.top > viewportBottom + this.frame.clientHeight());
+    const after = (past < 0 ? items : items.slice(0, past)).map(item => ({ key: item.element.dataset.unitKey, index: Number(item.element.dataset.unitIndex), top: item.top - items[0].top, height: item.height }));
+    Object.defineProperty(anchor, "after", { value: after, writable: true, configurable: true });
+  }
+
   /** The reader's anchor is the first visible ROW, not the first visible item (#98): an item
    *  can hold a hundred rows, and anchored on the item a growth inside it above the visible
    *  region moves everything the reader is looking at while the item's own top never moves. An
@@ -949,6 +955,7 @@ class VirtualWindow {
     // (`rescaled`, #s913).
     const fallback = this.modelAnchor();
     const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
+    this.noteAfter(anchor, items.slice(items.indexOf(child)), viewportBottom);
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), seenFrom, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
@@ -1404,7 +1411,6 @@ class VirtualWindow {
       // at 390px, named the record five units above the reader's and held THAT one, 2,000px above
       // the tail. `P` is taken as stored, and `transact` adds the move only where it was theirs.
       if (this.position && this.relaidSince(this.position, options)) return this.position;
-      this.positionFrom = this.contentTop();
       this.position = this.captureDomAnchor() || this.modelAnchor();
     }
     return this.position;
@@ -1428,13 +1434,12 @@ class VirtualWindow {
     // Hidden, there is nowhere to read `P` from, and it stands (`laidOut`).
     if (!this.laidOut()) return;
     if (this.following || this.dragging || !this.count) { this.position = null; return; }
-    this.positionFrom = this.contentTop();
     const held = this.position && this.position.commanded ? this.position : null;
     // A held landing is read as any `P` is: at its width and time, for `movedByReader` once released (#s886), and its item's height (#s979).
     if (held && this.anchorResolves(held)) { this.readLanding(held); held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }
     // The browser echoing an earlier write (#s568) shows a layout the reader never moved to: `P` stays
-    // where the transaction placed it, at the write.
-    if (this.position && Math.abs(this.position.at - this.wrote) <= 1 && this.echoOf(this.frame.scrollTop())) { this.position.at = this.wrote; return; }
+    // where the transaction placed it, at the write. Where the records after it stand isn't read there (`after`).
+    if (this.position && Math.abs(this.position.at - this.wrote) <= 1 && this.echoOf(this.frame.scrollTop())) { this.position.at = this.wrote; if (this.position.after) this.position.after = null; return; }
     const read = this.captureDomAnchor() || this.modelAnchor();
     const exact = placed && placed.source === "anchor" && this.anchorResolves(placed) ? this.offsetOf(placed) : null;
     // How much further down the view is than the placement asked; more than a pixel is a clamp, not
@@ -1485,6 +1490,8 @@ class VirtualWindow {
       }
     }
     position.height = rect.height;
+    const items = [...this.mount.children].map(element => { const box = element.getBoundingClientRect(); return { element, top: box.top, height: box.height }; });
+    this.noteAfter(position, items.slice(items.findIndex(one => one.element === item)), this.frame.viewportTop() + this.frame.clientHeight());
   }
 
   /** Does this anchor name a mounted item at its own index? */
@@ -1697,32 +1704,27 @@ class VirtualWindow {
   }
 
   /** The anchor of a reader who has scrolled down past the record `P` names since it was read
-   *  (#s1369): the record at the edge of what they see, where it stood before the measure that has
-   *  just run; null where `P`'s own still holds them. `P` is read again in a task after a scroll event,
+   *  (#s1369): the record at the edge of what they see, where it stood then, less what they moved
+   *  (`drift`); null where `P`'s own still holds them. `P` is read again in a task after a scroll event,
    *  so a size report can come before that, by a frame, and by many on a busy page. Held by the record
    *  they left, the reader was moved by whatever grew between it and them: the row that had just gone
-   *  out of view, by its whole growth. A box stands where the content begins plus the sums before it, so
-   *  what those two changed by since `P` was read is how far it has moved: `sums` is the sums from before
-   *  the measure, and `contentTop` has both what grew above the transcript and the top pad's debt. A
-   *  measure can change that debt: where the records above the window come out smaller than it, its own
-   *  `updatePads` cuts it down to them. The boxes say who is passed, not the sums, which count a record's
-   *  margins: a reader in the gap under a record was still on it. */
-  passedAnchor(position, top, sums) {
-    if (!position || position !== this.position || position.source !== "anchor" || position.commanded || this.positionFrom == null) return null;
-    if (this.dragging || this.inFlight() || this.frame.scrollTop() !== top || !(top > position.at) || this.relaidSince(position)) return null;
-    const view = this.frame.viewportTop(), down = this.contentTop() - this.positionFrom;
-    const moved = index => this.prefix[index] - sums[index] + down;
-    for (const child of this.mount.children) {
-      const index = Number(child.dataset.unitIndex);
-      if (!(index >= position.index) || this.skipAt(index)) continue;
-      // As `captureDomAnchor` picks it: the first one that ends more than a pixel below the band.
-      const rect = child.getBoundingClientRect(), foot = rect.bottom - view - moved(index + 1);
-      if (foot <= this.band() + 1) continue;
-      if (index === position.index || this.placeholderAt(index)) return null;
-      const from = rect.top - view - moved(index);
-      return { source: "anchor", key: child.dataset.unitKey, index, top: from, height: foot - from, block: null, blockTop: 0, blockHeight: 0, at: top, width: position.width, seen: position.seen, fallback: null };
-    }
-    return null;
+   *  out of view, by its whole growth. Where the records stood was read with `P` (`noteAfter`), so what
+   *  has grown since is in none of it, and what the page showed grown already is, told of or not. It was
+   *  worked out from the boxes after the measure and what the sums had changed by: a growth that an
+   *  update had put right before the report told of it was in the page and not yet in the sums, and was
+   *  put right again, by its whole height (the review of 13143b16). The boxes say who is passed, not the
+   *  sums, which count a record's margins: a reader in the gap under a record was still on it. `drift` is
+   *  0 for a held landing, a smooth write on its way and a view shown again (`transact`), so none of
+   *  them passes anything. */
+  passedAnchor(position, drift) {
+    if (!position || !position.after || !(drift > 0) || this.relaidSince(position)) return null;
+    const top = (position.itemTop == null ? position.top : position.itemTop) - drift, edge = this.band() + 1;
+    // As `captureDomAnchor` picks it: the first one that ends more than a pixel below the band.
+    const on = position.after.find(row => !this.skipAt(row.index) && top + row.top + row.height > edge);
+    if (!on || on.index === position.index || this.placeholderAt(on.index)) return null;
+    const anchor = { source: "anchor", key: on.key, index: on.index, top: top + on.top, height: on.height, block: null, blockTop: 0, blockHeight: 0, at: position.at + drift, width: position.width, seen: position.seen, fallback: null };
+    // A note is no box: the record may have gone from the page since, or its index names another.
+    return this.anchorResolves(anchor) ? anchor : null;
   }
 
   /** Is a move up to `top` the rubber band springing back (#s524)? While a stretch past the end lasts
@@ -2737,6 +2739,7 @@ class VirtualWindow {
       if (options.mutate) this.updatePads({ holdGrowth: !!options.holdGrowth && !!options.range && !returning });
       let mounted = null;
       let quiet = false;
+      let passed = false;
       if (returning) this.cameBack();
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
@@ -2751,10 +2754,9 @@ class VirtualWindow {
         // who has nudged up inside the hold slack (#127): the converge follows a CHANGE, as it did
         // when it ran on `changed` alone.
         // #s1369: a reader who has scrolled on past the record `P` names is held by the one they are on.
-        const sums = this.prefix;
         quiet = !this.measureMounted();
-        const now = quiet || returning ? null : this.passedAnchor(p0, startTop, sums);
-        if (now) { this.trace("anchor:passed", { from: p0.key, to: now.key }); p0 = now; drift = 0; }
+        const now = quiet ? null : this.passedAnchor(p0, drift);
+        if (now) { this.trace("anchor:passed", { from: p0.key, to: now.key }); p0 = now; drift = 0; passed = true; }
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they
       // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
@@ -2820,12 +2822,15 @@ class VirtualWindow {
       // inside the input window of the key or tap that changed the layout, and read as the reader's
       // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
       // end). The transaction placed the reader at that offset, so its event is the engine's own. Where
-      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013).
-      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
+      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013). Not where
+      // they are held by a record they had scrolled on to (`passed`, #s1369): that move was theirs, and its
+      // event is still to be heard as theirs. Taken as the engine's, a reader who had come to the end just
+      // before a code-size step stood on it and did not follow.
+      if (shown && across && !drift && !passed && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
-      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, across ? { moved: Math.round(moved), byReader: !!drift } : {}, options.fields || {});
+      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, across ? { moved: Math.round(moved), byReader: passed || !!drift } : {}, options.fields || {});
       // Trace only: is the viewport inside the window it left, and how the window was chosen.
       if (this.tracing) { summary.covered = this.viewportMounted(); summary.choice = this.lastRangeChoice || null; this.lastRangeChoice = null; }
     } finally {
