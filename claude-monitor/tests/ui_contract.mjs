@@ -424,6 +424,10 @@ let droppedAttention = "";
   // sidebar's child, which go on through the list's element at the same weight.
   assert.deepEqual(derived.report.listChild, [".app.sidebar-off .sidebar>:where(.session-list)>.tree", ".sidebar>:where(.session-list)>.tree"], "the demo's two sidebar>tree rules go on through #sessionList, and only they");
   assert.doesNotMatch(productionCss, /\.sidebar>\.(?:tree|arrange-strip)(?![\w-])/, "production.css names no part of the list as the sidebar's child");
+  // #s1358: and `.app` there is the app's own element. mdrev's root in the pane is a `.app` too, inside
+  // `#app`, and the demo's dark ground for the window outranked mdrev's own on it.
+  assert.ok((derived.app.match(/\.app:where\(#app\)/g) || []).length > 20 && !/\.app(?![\w-])(?!:where\(#app\))/.test(derived.app), "the app's file names `.app` as #app alone");
+  assert.ok(styles.deriveStylesheets({ reference: '.app{color:red}:root[data-theme="dark"] .app>.sidebar{color:red}', production: "@media(max-width:760px),(pointer:coarse) and (max-height:500px){.app{color:blue}}" }).app.split("\n").filter(l => /\.app/.test(l)).every(l => /\.app:where\(#app\)/.test(l)), "…as it is written, under a page state and where the order decides");
   // #s911: the view's file takes one rewrite, a window unit's first or last child read as the
   // session's first or last unit; the demo's `.turn:first-child` is the one rule it meets today.
   assert.deepEqual(derived.report.unitEdges, [":where(#sessionView) .turn:first-child:where(:not([data-prev-type]))"], "the demo's .turn:first-child reads the session's first unit, and it is the only edge rule on a unit");
