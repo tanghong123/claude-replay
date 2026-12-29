@@ -26886,8 +26886,9 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// number, which the next record has now, so the line they read went a whole record up (1,360px here) and the
 /// next answer's words stood where theirs had. `in an answer`: inside the first of three long ones.
 /// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker stands alone,
-/// its group's head in view, and joins the group in front; `a row under the bar`: the same with that head
-/// out of sight, so the place is held by a row. `above`: in front of the marker, where nothing moves.
+/// its group's head at the bar's edge, and joins the group in front; `a row under the bar`: the same with that
+/// head out of sight. `the marker`: that is the first thing in view, and what follows it keeps its place.
+/// `above`: in front of the marker, where nothing moves.
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26899,12 +26900,14 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             .collect();
         assistant_at(&lines.join("\\n\\n"), &now_minus(ago))
     };
+    // The line, and how far it stands under the bar that lies over the view (`the marker`: how far that does).
     let (line, stands) = match shape {
-        "in an answer" => ("heron line 12 of it.", 220),
-        "an answer on screen" => ("stork line 1 of it.", 220),
-        "a row" => ("finch-2", 260),
-        "a row under the bar" => ("finch-2", 110),
-        _ => ("robin line 12 of it.", 220),
+        "in an answer" => ("heron line 12 of it.", 150),
+        "an answer on screen" => ("stork line 1 of it.", 150),
+        "a row" => ("finch-2", 40),
+        "a row under the bar" => ("finch-2", 4),
+        "the marker" => ("finch-2", -5),
+        _ => ("robin line 12 of it.", 150),
     };
     let asks = "second thing to do";
     let base = base(&format!(
@@ -26933,14 +26936,18 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    let (scroller, stream) = match surface {
+    let (scroller, stream, edge, marker) = match surface {
         Surface::Classic => (
             "document.scrollingElement",
             "document.querySelector('#stream')",
+            CLASSIC_EDGE,
+            "document.querySelector('#stream .qmarker')",
         ),
         Surface::AppShell => (
             harness::APP_SCROLLER,
             "document.querySelector('.virtual-window')",
+            APP_EDGE,
+            "document.querySelector('.renderer[data-renderer-kind=\"queue\"]')",
         ),
     };
     // The innermost element with the line's words, or null where it isn't drawn.
@@ -26955,18 +26962,26 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         settle();
     }
     assert_eq!(eval(tab, &format!("!!{element}")), true, "{line} is drawn");
-    harness::wheel_scroll(
-        tab,
-        scroller,
-        &format!("s.scrollTop += {element}.getBoundingClientRect().top - {stands}"),
-    );
-    settle();
+    let at = if shape == "the marker" {
+        marker
+    } else {
+        &element
+    };
+    // Twice: the bar shows or hides as the view comes to the turn's head.
+    for _ in 0..2 {
+        harness::wheel_scroll(
+            tab,
+            scroller,
+            &format!("s.scrollTop += {at}.getBoundingClientRect().top - {edge} - {stands}"),
+        );
+        settle();
+    }
     let see = || {
         probe(
             tab,
             &format!(
                 r#"(function () {{ var e = {element}, s = {scroller}, all = {stream}.textContent;
-                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
+                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, edge: Math.round({edge}), below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
                   picked: all.includes('Picking that up now.'), markers: document.querySelectorAll('#stream .qmarker, .renderer[data-renderer-kind="queue"]').length }}; }})()"#
             ),
         )
@@ -26978,41 +26993,43 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     ];
     let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
     assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
-    // The end is far below, and out of the window: the marker's going says that the change is in.
+    // The end is far below, and out of the window: the page's length says that the change is in.
     std::thread::sleep(Duration::from_millis(2500));
     settle();
     let after = see();
-    let broken = violations(tab);
-    assert!(
-        broken.is_empty(),
-        "{shape}: an invariant was broken: {broken:?}"
-    );
-    // Where the marker was drawn it is gone now; far from it, the last answer is reached to see the pickup.
+    let mut wrong: Vec<String> = violations(tab)
+        .iter()
+        .map(|broken| format!("{surface:?}, {shape}: an invariant was broken (#s1388): {broken}"))
+        .collect();
     harness::wheel_scroll(tab, scroller, "s.scrollTop = s.scrollHeight");
     settle();
     let end = see();
     assert!(
-        before["top"].as_f64().is_some_and(|top| (top - f64::from(stands)).abs() <= 1.5)
+        before["top"].as_f64() > before["edge"].as_f64()
+            && before["top"].as_f64() < Some(400.0)
             && before["below"].as_f64() > Some(1000.0)
+            && after["below"] != before["below"]
             && after["markers"] == 0
             && end["picked"] == true,
-        "{surface:?}, {shape}: premise, the reader is {stands}px down on {line}, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
+        "{surface:?}, {shape}: premise, the reader has {line} in view, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
     );
     if after["top"]
         .as_f64()
         .zip(before["top"].as_f64())
         .is_some_and(|(now, was)| (now - was).abs() <= 1.5)
     {
-        return Vec::new();
+        return wrong;
     }
-    vec![format!("{surface:?}, {shape}: the line the reader is on moved as a queued prompt was picked up (#s1388): {before}, then {after}")]
+    wrong.push(format!("{surface:?}, {shape}: the line the reader is on moved as a queued prompt was picked up (#s1388): {before}, then {after}"));
+    wrong
 }
 
-const PICKUP_SHAPES: [&str; 5] = [
+const PICKUP_SHAPES: [&str; 6] = [
     "in an answer",
     "an answer on screen",
     "a row",
     "a row under the bar",
+    "the marker",
     "above",
 ];
 

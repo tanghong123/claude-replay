@@ -35,7 +35,8 @@ every record after the marker is one place up, so the record after theirs had th
 place was kept by. So `recordsChanged` takes `{from, went}` too: the page says where each item and each
 row went, and the engine's `goAlong` renames the place before the new records are drawn. Where the record
 joined a group, the first row in view stays where it was (`onItsRow`), or the group's head does where the
-group is folded. By number only where the record itself is gone, as the marker is.
+group is folded. Where the record itself is gone, as the marker is, the next one still here keeps its
+line, and only with none of them drawn does the place go by number.
 `…_a_pickup_leaves_the_line_the_reader_is_on`, on both pages.
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and

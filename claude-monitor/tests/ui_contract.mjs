@@ -4788,7 +4788,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const page = (list, at, engine = {}) => {
       let top = -at;
       const children = list.map(([unitKey, height, rows = []], unitIndex) => {
-        const box = (from, tall, name, blockIndex) => ({ dataset: blockIndex == null ? {} : { blockIndex }, hasAttribute: () => name != null, getAttribute: () => name, getBoundingClientRect: () => ({ top: from, bottom: from + tall, height: tall }) });
+        const box = (from, tall, name, blockIndex) => ({ dataset: blockIndex == null ? {} : { blockIndex }, hasAttribute: () => name != null, getAttribute: () => name, getBoundingClientRect: () => ({ top: from, bottom: from + tall, height: tall }),
+          contains(other) { const r = other.getBoundingClientRect(); return other !== this && r.top >= from && r.bottom <= from + tall; } });
         const inside = rows.map(([name, from, tall, blockIndex]) => box(top + from, tall, name, blockIndex));
         const item = Object.assign(box(top, height, unitKey), { dataset: { unitKey, unitIndex: String(unitIndex) }, querySelectorAll: () => inside,
           querySelector: ask => inside.find(row => `[data-block-index="${row.dataset.blockIndex}"]` === ask) || null });
@@ -4812,7 +4813,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(along(texts, 500, P("b3", 2, -360, { block: "2", blockTop: -20 }), up, picked, { laidOut: () => false }).block, null, "…where no row can be looked for, and the old one's number names another");
     assert.equal(page(texts, 0).goAlong(P("b1", 0, 0), 1, up).key, "b1", "a reader above the rewrite stays as they are");
     const marker = P("b2", 1, 20), tail = Object.freeze({ source: "tail" });
-    assert.equal(page(picked, 0).goAlong(marker, 1, { ...up, attr: "id" }), marker, "on the marker itself, which is gone, the number stands: the next record takes its place (I12)");
+    assert.deepEqual(along(texts, 80, marker, up, picked), { key: "b2", index: 1, top: 60, fallback: 1, ...at }, "on the marker itself, which is gone, the next record that is still here keeps its line");
+    assert.equal(Object.assign(page(texts.slice(0, 2), 80), { count: 4, identityAt: i => picked[i]?.[0] }).goAlong(marker, 1, { ...up, attr: "id" }), marker, "…and by the number where none of them is drawn (I12)");
     assert.equal(page(picked, 0).goAlong(tail, 1, up), tail, "a follower's place is the end");
     // Two runs become one group: the second's row is held where it stood, under the first's.
     const runs = [["b1", 100], ["b2", 100, [["b3", 30, 60]]], ["b4", 40], ["b5", 100, [["b6", 30, 60]]]];
@@ -4826,6 +4828,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const inside = { keys: new Map(), rows: new Map([["b1", null], ["b2", "b1"], ["b3", "b2"]]) };
     assert.deepEqual(along(steps, 260, P("process:b1", 1, -160, { block: "2", blockTop: -100, blockHeight: 300 }), inside, fewer), { key: "process:b1", index: 1, top: -120, block: "1", blockTop: -100, fallback: 1, itemTop: undefined }, "a row keeps its line as its number moves");
     assert.deepEqual(along(steps, 60, P("process:b1", 1, 100, { commanded: true, itemTop: 40, block: "2", blockTop: 100, blockHeight: 300 }), inside, fewer), { key: "process:b1", index: 1, top: 100, block: "1", blockTop: 100, fallback: 1, itemTop: 80 }, "…and so does a landing in force, its item's own top beside it");
+    // In the app a run is a row of a unit, its calls inside it: the second run leads to the first one's top.
+    const unit = [["u0", 100], ["process:b1", 300, [["b1", 20, 100, "1"], ["b2", 60, 50], ["b3", 130, 20, "2"], ["b4", 160, 100, "3"], ["b5", 200, 50]]]];
+    const whole = [["u0", 100], ["process:b1", 180, [["b1", 20, 150, "1"], ["b2", 60, 50], ["b3", 110, 50]]]];
+    const joined = { keys: new Map(), rows: new Map([["b3", null], ["b4", "b1"], ["b5", "b3"]]) };
+    assert.deepEqual(along(unit, 260, P("process:b1", 1, -160, { block: "3", blockTop: 0, blockHeight: 100 }), joined, whole), { key: "process:b1", index: 1, top: -70, fallback: 1, ...at }, "its call at 40 before is at 40 now, not under the first run's");
   }
   assert.match(src, /if \(p0 && p0\.carry\) this\.position = p0 = this\.onItsRow\(p0\);/, "…found once the new records are drawn, and it is `P` from there");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
