@@ -23,14 +23,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// Kills the serving monitor however the test ends, so a failed assertion strands nothing.
 struct Reap(std::process::Child);
 impl Drop for Reap {
@@ -78,8 +70,9 @@ fn stubs(dir: &Path, calls: &Path) {
 }
 
 /// The monitor, paired, with every store, state and cache root inside `base`, and its log, its
-/// PATH's stubs and their calls in `run`, beside it.
-fn monitor(base: &Path, run: &Path, port: u16) -> Command {
+/// PATH's stubs and their calls in `run`, beside it. The system picks its port as it binds: one
+/// picked before the start can be another program's by then (#s1404).
+fn monitor(base: &Path, run: &Path) -> Command {
     let stores = base.join("stores");
     let log = std::fs::File::create(run.join("monitor.log")).unwrap();
     let bin = run.join("bin");
@@ -90,7 +83,7 @@ fn monitor(base: &Path, run: &Path, port: u16) -> Command {
         std::env::var("PATH").unwrap_or_default()
     );
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-monitor"));
-    cmd.args(["--pair", "--no-open", "--port", &port.to_string()])
+    cmd.args(["--pair", "--no-open", "--port", "0"])
         .env("PATH", path)
         // The token alone admits, on Linux as on macOS (the browser harness's reason, #366).
         .env("AGENT_MONITOR_TOKEN_ONLY", "1")
@@ -194,17 +187,23 @@ fn the_conformance_check_passes_against_a_paired_agent_monitor() {
     let run = scratch("monitor-run");
     let sid = "5a5a5a5a-0000-4000-8000-00000000c0f1";
     conform_kit::write_session(&base.join("stores/claude"), &base.join("tern-harbour"), sid);
-    let port = free_port();
-    let _serving = Reap(monitor(&base, &run, port).spawn().unwrap());
+    let _serving = Reap(monitor(&base, &run).spawn().unwrap());
     let started = Instant::now();
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+    // Where it serves, by its own word; the line can be read half written, so up to the slash.
+    let port: u16 = loop {
+        let log = std::fs::read_to_string(run.join("monitor.log")).unwrap_or_default();
+        let said = log
+            .split_once("agent-monitor serving http://127.0.0.1:")
+            .and_then(|(_, rest)| rest.split_once('/'));
+        if let Some((port, _)) = said {
+            break port.parse().expect("a port in the serving line");
+        }
         assert!(
             started.elapsed() < Duration::from_secs(60),
-            "the monitor never listened on {port}: {}",
-            std::fs::read_to_string(run.join("monitor.log")).unwrap_or_default()
+            "the monitor never said it was serving: {log}"
         );
         std::thread::sleep(Duration::from_millis(100));
-    }
+    };
     let token = std::fs::read_to_string(base.join("state/auth-token")).unwrap();
     let token = token.trim().to_string();
     let bearer = format!("Authorization: Bearer {token}");
