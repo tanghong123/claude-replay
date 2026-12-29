@@ -26665,7 +26665,8 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// counts as a match and gets no mark. `a thought` (#s1386): the second run is a thought alone, which joins
 /// the first one's group, behind the thought there. `a thought in front`: the first run has a thought too, and a group's thoughts
 /// stand after its calls, so the second run's call comes in front of it. `a notice`: a background command
-/// ended between the two runs, and its row, which stood by itself, is one of the group's now.
+/// ended between the two runs, and its row, which stood by itself, is one of the group's now, among its
+/// calls; the first run's thought stands after them all, so it is the next one.
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26734,7 +26735,7 @@ fn scenario_the_current_match_stays_when_ids_move(
     let (on, next) = match shape {
         "in the marker" => (3, 5),
         "under a filter" | "a hidden call" => (2, 1),
-        "another tool's call" | "a thought in front" => (2, 4),
+        "another tool's call" | "a thought in front" | "a notice" => (2, 4),
         _ => (2, 3),
     };
     // The app steps from record to record and marks the first match in one: a group's thoughts are drawn
