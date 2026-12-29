@@ -580,7 +580,10 @@
     vw.rebuildPrefix();
     recText.push(null);
     recSearchParts.push(null);
-    recHit.push(false);
+    // Whether it answers the filter, known before the search counts it (#s1378): a record taken for
+    // hidden is not counted, and the hit the reader stood on lost its marker. Its folds open later
+    // (`computeFilterHits`).
+    recHit.push(!!filter && !isTurnKind(b) && recMatch(b, parseFilterSel(filter)));
     recTurn.push(b.turn != null ? b.turn : recTurn.length ? recTurn[recTurn.length - 1] : null);
     indexIds(b, records.length - 1);
     if (b.turn != null) addTurn(b);
@@ -3228,8 +3231,9 @@
       if (!p.classList || !p.classList.contains("fold")) continue;
       // What a step opens is kept as the reader's own, as `goToId` keeps its chain (#s1075, #s1368):
       // on the record alone it lasted until the turn was emitted again, and a hit the reader had
-      // shut before was shut over the match.
-      if (p.dataset.open !== "1") keepFold(p.id, true);
+      // shut before was shut over the match. One that stands open already is kept too (#s1378): a
+      // filter that has been changed since may have opened it, on the record alone.
+      keepFold(p.id, true);
       setFold(p, true);
     }
     // Folds opened above may have moved it, so the visibility test comes after them.

@@ -106,7 +106,9 @@ made a peer card 10px shorter at the window's top edge than in place, and Hong's
 one unit on every scroll event. A unit's height must not depend on where the window starts or ends
 (#201): the contract holds the rewrite (`report.unitEdges`), and
 `scenario_a_unit_height_does_not_depend_on_the_window_edge` holds the heights on both pages, on a
-fixture with peer cards. A rule is still written in
+fixture with peer cards. The app's file takes one rewrite too (#s1358): `.app` becomes
+`.app:where(#app)`, of the same weight, so the rule passes by a guest whose root is a `.app` as well
+(`phone.md`). A rule is still written in
 `production.css`; then run the script. A new class the app draws goes in one of the classifier's
 lists, which the contract checks against `app-mount.js` and the shell (which the mount draws from
 `app-shell-markup.js`, generated beside `app-shell.html` and held to it byte for byte). **The view draws no class the

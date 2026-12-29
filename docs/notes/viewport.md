@@ -405,7 +405,11 @@ engine knew its height as shut. The app shell opens a record's fold once for eac
 `app_shell_a_section_made_short_under_a_filter_stays_so_when_a_turn_arrives` hold it. A search step
 keeps what it opens as well (`goTo`): on the record alone, a hit the reader had shut before was shut
 over the match once its turn grew
-(`classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows`). An app shell that opens at a link while following places the tail and
+(`classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows`). A fold that stands open
+already is kept too: an earlier filter may have opened it (#s1378). And an arriving record says whether it
+answers the filter as it comes in (`pushRecord`), before the search counts it: taken for hidden until the
+filter's own pass, it left the count, and the hit the reader stood on lost its marker
+(`classic_page_a_search_hit_keeps_its_marker_under_a_filter_when_its_turn_grows`). An app shell that opens at a link while following places the tail and
 lands the link in the same task, before the browser reports that write, and the link's jump and its
 reveal find the view already there and write nothing (#s1081). The jump's intent stamp forgot the
 tail's write, so that write's late scroll event, at the true end inside the stamp's window, was read
