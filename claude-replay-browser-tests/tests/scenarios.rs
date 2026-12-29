@@ -5761,18 +5761,29 @@ fn set_read_fold(tab: &headless_chrome::Tab, name: &str, open: bool) {
 /// that only its result holds: the step opens it. Another Read arrives in that turn, so the turn is
 /// drawn anew, and the hit stays open. The step used to write the record alone, and the reader's older
 /// press shut the fold over the match again: under a filter since #s1368, and without one always.
+/// "another-filter" (#s1378): the Read filter opened that Read, the reader has chosen Bash since, and a
+/// search that names Read in the box steps to it. It stood open, so nobody kept it, and the arrival shut
+/// it over the match.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
     let _serial = serial();
     let surface = Surface::Classic;
     let mut wrong = Vec::new();
-    for (leg, filtered) in [("filtered", true), ("unfiltered", false)] {
+    for (leg, filtered) in [
+        ("filtered", true),
+        ("unfiltered", false),
+        ("another-filter", true),
+    ] {
+        let another = leg == "another-filter";
         let fx = fixture_a_read_in_every_turn(&format!("scenario-step-opens-{leg}"), 24, 2);
         let mut last = user_at("the last question", &now_minus(60));
         last += &a_read("plain-one", 3, 50);
         last += &harness::read_tool_at("the-hit", "/r/the-hit.toml", &now_minus(40));
         last += &harness::tool_result_text("the-hit", "a line with zanzibar in it", &now_minus(38));
+        if another {
+            last += &harness::named_tool_at("a-command", "Bash", "ls", &now_minus(36));
+        }
         let whole = std::fs::read_to_string(&fx.path).expect("the session") + &last;
         std::fs::write(&fx.path, whole).expect("the last turn is written");
         let page = open_with(surface, &fx, 0, "trace=viewport");
@@ -5788,14 +5799,35 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
             settle();
             settle();
         }
-        set_read_fold(tab, "the-hit", true);
-        set_read_fold(tab, "the-hit", false);
-        let shut = probe(tab, &read_fold("the-hit"));
-        assert!(
-            shut["open"] == false && shut["around"] == true,
-            "{leg}: the reader shut the Read itself: {shut}"
-        );
-        eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.value = 'zanzibar'; q.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()");
+        if another {
+            assert_eq!(
+                eval(tab, &PRESS_READ_FILTER.replace("Read", "Bash")),
+                "pressed",
+                "{leg}: the Bash filter"
+            );
+            settle();
+            settle();
+            let left = probe(tab, &read_fold("the-hit"));
+            assert_eq!(
+                left["open"], true,
+                "{leg}: the Read filter's hit stands open under the next filter, or this shows nothing: {left}"
+            );
+        } else {
+            set_read_fold(tab, "the-hit", true);
+            set_read_fold(tab, "the-hit", false);
+            let shut = probe(tab, &read_fold("the-hit"));
+            assert!(
+                shut["open"] == false && shut["around"] == true,
+                "{leg}: the reader shut the Read itself: {shut}"
+            );
+        }
+        // With a filter set the search counts that tool's calls alone, unless the box names another.
+        let asked = if another {
+            "o(Read): zanzibar"
+        } else {
+            "zanzibar"
+        };
+        eval(tab, &format!("(function(){{ var q = document.getElementById('q'); q.focus(); q.value = '{asked}'; q.dispatchEvent(new Event('input', {{ bubbles: true }})); return 1; }})()"));
         std::thread::sleep(Duration::from_millis(900));
         eval(tab, "document.getElementById('qnext').click(); 1");
         std::thread::sleep(Duration::from_millis(600));
@@ -5803,6 +5835,12 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
         assert!(
             stepped["open"] == true && stepped["around"] == true,
             "{leg}: the search step opens its hit: {stepped}"
+        );
+        assert_eq!(
+            eval(tab, "(function(){ var m = document.querySelector('#stream mark.hl.cur'), f = m && m.closest('.fold[data-tool=\"Read\"]'); return !!f && f.querySelector(':scope > .fold-h').textContent.indexOf('the-hit.toml') >= 0; })()"),
+            true,
+            "{leg}: the step lands on its hit, or this shows nothing: {}",
+            eval(tab, "document.getElementById('qcount').textContent")
         );
         let growth = LiveGrowth::start(
             fx.path.clone(),
@@ -5823,6 +5861,98 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
             wrong.push(format!(
                 "{leg}: the hit isn't as the step left it: {stepped}, and once its turn grew {grown}"
             ));
+        }
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("{leg}: an invariant was broken: {broken:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1378: under a filter, a search step lands on a word in a Read of the session's last turn, and another
+/// Read with that word in it arrives in that turn. The hit keeps its marker, and the count takes the
+/// new match in, as both do without a filter; a match in a turn with no Read is not on the filtered page
+/// and isn't counted. The arriving record was counted before the page knew that it answers the filter,
+/// so it was taken for hidden: the marker went, and the count said no hits.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_hit_keeps_its_marker_under_a_filter_when_its_turn_grows() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let marked = "(function(){ var c = Array.from(document.querySelectorAll('#stream mark.hl.cur')), f = c[0] && c[0].closest('.fold[data-tool=\"Read\"]'); return { current: c.length, text: c.map(function (m) { return m.textContent; }).join(), in: f ? f.querySelector(':scope > .fold-h').textContent.indexOf('the-hit.toml') >= 0 : null, marks: document.querySelectorAll('#stream mark.hl').length, count: document.getElementById('qcount').textContent }; })()";
+    let mut wrong = Vec::new();
+    for (leg, filtered) in [("filtered", true), ("unfiltered", false)] {
+        let fx = fixture_a_read_in_every_turn(&format!("scenario-marker-{leg}"), 24, 2);
+        let read = |name: &str, text: &str, ago: u64| {
+            harness::read_tool_at(name, &format!("/r/{name}.toml"), &now_minus(ago))
+                + &harness::tool_result_text(name, text, &now_minus(ago - 1))
+        };
+        let mut last = user_at("the last question", &now_minus(60));
+        last += &a_read("plain-one", 3, 50);
+        last += &read("the-hit", "a line with zanzibar in it", 40);
+        let whole = std::fs::read_to_string(&fx.path).expect("the session") + &last;
+        std::fs::write(&fx.path, whole).expect("the last turn is written");
+        let page = open_with(surface, &fx, 0, "trace=viewport");
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        if filtered {
+            assert_eq!(
+                eval(tab, PRESS_READ_FILTER),
+                "pressed",
+                "{leg}: the Read filter"
+            );
+            settle();
+            settle();
+        }
+        eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.value = 'zanzibar'; q.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()");
+        std::thread::sleep(Duration::from_millis(900));
+        eval(tab, "document.getElementById('qnext').click(); 1");
+        std::thread::sleep(Duration::from_millis(600));
+        let stepped = probe(tab, marked);
+        assert!(
+            stepped["current"] == 1 && stepped["in"] == true && stepped["count"] == "1/1",
+            "{leg}: the step lands on the one match: {stepped}"
+        );
+        let elsewhere = user_at("one more question", &now_minus(8))
+            + &harness::named_tool_at("late-bash", "Bash", "echo zanzibar", &now_minus(7));
+        for (name, seen, line, count) in [
+            (
+                "late-hit",
+                "late-hit.toml",
+                read("late-hit", "one more line with zanzibar in it", 15),
+                "1/2",
+            ),
+            (
+                "late-plain",
+                "late-plain.toml",
+                read("late-plain", "a line without the word", 12),
+                "1/2",
+            ),
+            (
+                "a turn with no Read",
+                "one more question",
+                elsewhere,
+                if filtered { "1/2" } else { "1/3" },
+            ),
+        ] {
+            let growth = LiveGrowth::start(fx.path.clone(), vec![line], Duration::from_millis(500));
+            assert_eq!(growth.finish(Duration::from_secs(20)), 1, "it arrived");
+            until(
+                tab,
+                &format!("document.getElementById('stream').textContent.indexOf('{seen}') >= 0"),
+                "the arriving Read",
+                Duration::from_secs(20),
+                "document.getElementById('stream').textContent.slice(-300)",
+            );
+            std::thread::sleep(Duration::from_millis(600));
+            let grown = probe(tab, marked);
+            if !(grown["current"] == 1 && grown["in"] == true && grown["count"] == count) {
+                wrong.push(format!(
+                    "{leg}: once {name} arrived, the hit isn't current any more, or the count isn't {count}: {stepped}, then {grown}"
+                ));
+            }
         }
         let broken = violations(tab);
         if !broken.is_empty() {
