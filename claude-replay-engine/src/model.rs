@@ -100,6 +100,26 @@ pub struct ToolExecution {
     /// one as `wait_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<ToolDuration>,
+    /// A hook, not the person, said yes to the permission prompt this call raised (#s1398, Hong's
+    /// choice on #s1400): Claude Code 2.1.358 records it in the result's `permissionDecision`. The
+    /// pages and the TUI say so beside the time (`present::tool_notes`); `--json` carries it as
+    /// `allowed_by: "hook"`. A yes the person gave says nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed_by_hook: bool,
+}
+
+impl ToolExecution {
+    /// A call of which nothing is known yet: what a fact that comes before any other is put on.
+    pub const NONE: Self = Self {
+        status: None,
+        exit_code: None,
+        duration: None,
+        outside_sandbox: false,
+        hidden_failure: None,
+        stop_timing_unknown: false,
+        wait: None,
+        allowed_by_hook: false,
+    };
 }
 
 /// What a command's output reported that its exit code hid (`ToolExecution::hidden_failure`,

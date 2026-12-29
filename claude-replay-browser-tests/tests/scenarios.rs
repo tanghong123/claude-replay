@@ -35909,6 +35909,256 @@ fn app_shell_notes_a_call_that_waited() {
     scenario_a_call_that_waited_says_so(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a call a hook allowed at its permission prompt says so (#s1398)
+
+/// Hong's choice on #s1400: where a hook, not the person, said yes to a permission prompt, the call's
+/// card says "allowed by a hook", muted, beside its time and ahead of how long it waited; a yes the
+/// person gave says nothing. Three calls of one length and one time: the first allowed by a hook
+/// after 1.2 s, the second by a hook with no wait known, the third by the person. The two notes share
+/// one box, and as the head narrows each shows whole or not at all, the wait's going first, never
+/// taking the command's room. On a phone the app shell hides them with the time they stand beside.
+fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    harness::resize(tab, 1600.0, 900.0);
+    settle();
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
+             .filter(function(h){ return /3 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(
+        opened,
+        serde_json::json!(true),
+        "{surface:?}: the run of three commands"
+    );
+    // Each head's notes by themselves (`WAIT_NOTE` reads a box whole): the words, and whether any
+    // or all of them fall inside the box that clips them. One note alone is the classic chip's text.
+    let read = |width: Option<u32>| -> serde_json::Value {
+        let js = format!(
+            "(function(){{ \
+               var heads = {{}}; \
+               {HOOKED:?}.forEach(function(needle){{ \
+                 var h = [...document.querySelectorAll('.fold-h, .renderer-head')].filter(function(h){{ \
+                   var t = h.querySelector('.tool-target, .renderer-target'); \
+                   return t && t.textContent.trim() === needle; }})[0]; \
+                 if (!h) return; \
+                 h.style.width = {w}; \
+                 var t = h.querySelector('.tool-target, .renderer-target'); \
+                 var box = h.querySelector('.chip.wait, .renderer-change > .wait'); \
+                 var br = box && box.getBoundingClientRect(), hr = h.getBoundingClientRect(); \
+                 var each = !box ? [] : box.children.length ? [...box.children] : [box]; \
+                 heads[needle] = {{ \
+                   target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                   whole: t.scrollWidth <= t.clientWidth + 1, \
+                   time: /(^|[^0-9.])3s/.test(h.textContent), \
+                   notes: each.map(function(n){{ \
+                     var r = document.createRange(); r.selectNodeContents(n); \
+                     var x = r.getBoundingClientRect(); \
+                     var iw = Math.min(x.right, br.right, hr.right) - Math.max(x.left, br.left); \
+                     var ih = Math.min(x.bottom, br.bottom) - Math.max(x.top, br.top); \
+                     var shown = x.width > 0 && iw > 0.5 && ih > 0.5; \
+                     return {{ text: n.textContent.trim(), shown: shown, left: x.left, \
+                              whole: shown && iw >= x.width - 1 && ih >= x.height - 1, \
+                              bg: getComputedStyle(n).backgroundColor }}; }}) }}; \
+               }}); \
+               return JSON.stringify({{ w: innerWidth, heads: heads }}); \
+             }})()",
+            w = width.map_or("''".to_string(), |w| format!("'{w}px'")),
+        );
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = read(None);
+            if HOOKED.iter().all(|n| last["heads"][n].is_object()) && done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let shown = |v: &serde_json::Value, needle: &str| -> Vec<String> {
+        v["heads"][needle]["notes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["shown"] == true)
+            .map(|n| n["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let check = |v: &serde_json::Value, at: &str| {
+        // The three commands are of one length, so what the third shows with no note beside it is
+        // what the others would. Shown whole, a head's box may still be wider than its words.
+        let plain = &v["heads"][HOOKED[2]];
+        let wide = |h: &serde_json::Value| h["target"].as_f64().unwrap_or(-1.0);
+        for needle in HOOKED {
+            let h = &v["heads"][needle];
+            assert!(wide(h) > 0.0, "{surface:?} {at} {needle}: a command: {v}");
+            assert!(
+                h["whole"] == plain["whole"]
+                    && (h["whole"] == true || (wide(h) - wide(plain)).abs() <= 0.5),
+                "{surface:?} {at} {needle}: as much of the command as with no note: {v}"
+            );
+            for n in h["notes"].as_array().unwrap() {
+                assert_eq!(
+                    n["shown"], n["whole"],
+                    "{surface:?} {at} {needle}: each note whole or not at all: {v}"
+                );
+                if n["shown"] == true {
+                    assert_eq!(
+                        h["whole"], true,
+                        "{surface:?} {at} {needle}: only beside a whole command: {v}"
+                    );
+                }
+            }
+        }
+        let first = shown(v, HOOKED[0]);
+        assert!(
+            first.is_empty()
+                || first == ["allowed by a hook"]
+                || first == ["allowed by a hook", "waited 1.20s"],
+            "{surface:?} {at}: the wait's note goes first: {v}"
+        );
+        assert!(
+            v["heads"][HOOKED[2]]["notes"]
+                .as_array()
+                .is_some_and(|n| n.is_empty()),
+            "{surface:?} {at}: the person's yes says nothing: {v}"
+        );
+        first.len()
+    };
+    let desk = poll("the three calls on a desktop", &|v| {
+        v["w"] == 1600 && shown(v, HOOKED[0]).len() == 2
+    });
+    check(&desk, "at 1600px");
+    assert_eq!(
+        shown(&desk, HOOKED[1]),
+        ["allowed by a hook"],
+        "{surface:?}: a hook's yes with no wait known: {desk}"
+    );
+    for needle in HOOKED {
+        assert_eq!(
+            desk["heads"][needle]["time"], true,
+            "{surface:?} {needle}: its time as it was: {desk}"
+        );
+        for n in desk["heads"][needle]["notes"].as_array().unwrap() {
+            assert_eq!(
+                n["bg"], "rgba(0, 0, 0, 0)",
+                "{surface:?} {needle}: muted, no badge of its own: {desk}"
+            );
+        }
+    }
+    let notes = desk["heads"][HOOKED[0]]["notes"].as_array().unwrap();
+    assert!(
+        notes[0]["left"].as_f64() < notes[1]["left"].as_f64(),
+        "{surface:?}: the hook's note stands first: {desk}"
+    );
+    // Narrower and narrower: both, then the hook's alone, then neither.
+    let counts: Vec<usize> = (12..=40)
+        .rev()
+        .map(|i| check(&read(Some(i * 20)), &format!("at head {}", i * 20)))
+        .collect();
+    assert!(
+        counts.windows(2).all(|w| w[0] >= w[1]),
+        "{surface:?}: a note once gone stays gone as the head narrows: {counts:?}"
+    );
+    for n in [2, 1, 0] {
+        assert!(
+            counts.contains(&n),
+            "{surface:?}: some width shows {n} of the two notes: {counts:?}"
+        );
+    }
+    read(None);
+    if surface == Surface::AppShell {
+        harness::phone(tab, 390, 844);
+        harness::until(
+            tab,
+            &format!(
+                "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                harness::VIEW_CAUGHT_UP
+            ),
+            "the view to read its phone's box",
+            Duration::from_secs(10),
+            "document.getElementById('sessionView').className",
+        );
+        let phone = poll("no note at a phone's width, where no time shows", &|v| {
+            v["w"] == 390 && HOOKED.iter().all(|n| shown(v, n).is_empty())
+        });
+        check(&phone, "at 390px");
+    }
+}
+
+/// The commands of [`hook_fixture`]'s three calls, all of one length: the first allowed by a hook
+/// after 1.2 s, the second by a hook, the third by the person.
+const HOOKED: [&str; 3] = [
+    "count-terns --north",
+    "count-terns --south",
+    "count-terns --coast",
+];
+
+/// Twelve turns, then a turn of three Bash calls of 3 s each ([`HOOKED`]), whose results say who
+/// answered the permission prompt (`permissionDecision`, Claude Code 2.1.358).
+fn hook_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at("Count the terns.", &at(60_000));
+    for (i, cmd) in HOOKED.iter().enumerate() {
+        let (id, called) = (format!("toolu_hook{i}"), 50_000 - 5_000 * i as u64);
+        if i == 0 {
+            transcript += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(called - 1_200), "toolUseId": id,
+                "name": "Bash", "input": {"command": cmd}, "promptUuid": "u-hook", "lastRowUuid": "u-hook"
+            }));
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.358",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}
+        }));
+        let source = if i == 2 { "user_temporary" } else { "hook" };
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(called - 3_000), "version": "2.1.358",
+            "permissionDecision": {"decision": "accept", "source": source, "reasonType": "hook", "reasonCode": "safetyCheck"},
+            "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
+        }));
+    }
+    transcript += &assistant_at("Forty-two terns.", &at(30_000));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_notes_a_call_a_hook_allowed() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_notes_a_call_a_hook_allowed() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-app");
+    let page = open(Surface::AppShell, &fx, 9551);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)
 
 /// Claude Code 2.1.334 records `hiddenRunFailure` on a Bash result whose output reports a failure

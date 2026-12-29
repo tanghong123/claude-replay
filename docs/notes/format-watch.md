@@ -230,6 +230,32 @@ wording still reports. #s993 shows each call's time from its timestamps, so the 
 nothing: census only, FOLD_VERSION unmoved. The cases:
 `a_critical_system_reminder_attachment_is_known` and `the_time_gap_sentence_is_matched_whole`.
 
+**A hook's answer to a permission prompt is known only as measured** (#s1398, Claude Code 2.1.358).
+`hook_permission_decision` is not in `ATTACHMENT_TYPES_KNOWN` either: the arm claims a record with
+exactly the four keys measured, `decision` "allow" or "deny" and `hookEvent` "PermissionRequest"
+(`hook_answered_prompt`). A third decision, another event, a reason or a hook's name reports. It
+draws nothing, since the call's own result says the same in `permissionDecision`: a no reads Blocked
+(#s600), and a yes says on the card that a hook gave it (next). Measured on 2026-12-29 over 14 days:
+11 records on denali, all in one scripted project, none on maunakea or hong-devserver. The case:
+`a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
+
+**A call a hook allowed says so** (#s1398, Hong's choice on #s1400: "Say "allowed by a hook" on that
+card"). A hook can answer a permission prompt in the person's place, and nothing told its yes from
+theirs. The call's result says it: `permissionDecision` with `decision` "accept" and `source` "hook"
+(`hook_allowed_call`), read only from a record holding one result. The decoder makes it a message
+(`Message::AllowedByHook`) and the fold marks the call (`ToolExecution::allowed_by_hook`,
+`mark_allowed_by_hook`, shared with the golden reference; FOLD_VERSION 160). The pages and the TUI
+draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited
+(`present::tool_notes`; a second `wait` chip, RECORD_SCHEMA 47; `app-shell.md` says where), and
+`--json` adds `allowed_by: "hook"`, absent otherwise. A yes the person gave says nothing, by the same
+choice. Measured on 2026-12-29 over 14 days on maunakea and denali: 8 accepts, all of 2.1.358 on
+denali, each with `reasonCode` "safetyCheck". One with `hook:PreToolUse` is left out: none has been
+seen, and such a hook answers before the person would be asked. Held by
+`a_hooks_yes_to_a_permission_prompt_marks_its_call`, `a_call_a_hook_allowed_says_so_in_the_stream`,
+`a_call_a_hook_allowed_wears_a_note_before_its_wait`, `a_call_a_hook_allowed_says_so_beside_its_time`
+(the TUI) and the browser cases `classic_page_notes_a_call_a_hook_allowed` and
+`app_shell_notes_a_call_a_hook_allowed`.
+
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
 agent finished ("Agent "…" finished") and to one saying it waits on its own background work

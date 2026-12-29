@@ -6697,6 +6697,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(both, /<span class="renderer-state" title="[^"]* · waited 12s">/, "the state's hover says it");
   assert.match(one, /<span class="renderer-change"><span class="wait"><span>waited 12s<\/span><\/span><\/span>/, "one file keeps its note");
   assert.match(one, /<span class="renderer-state" title="[^"·]*">/, "and its state's hover is as it was");
+  // #s1398: that a hook allowed the call is a note of the same class. The two share one box, each in words of its own so
+  // that each drops by itself, and neither touches the state, the exit code, the time or the pill.
+  const call = notes => viewRecord({ t: "block", id: "h1", kind: "bash", tool: "Bash", fold: true, open: 0, head: { name: "Bash", target: "count-terns", chips: [{ x: "exit 0 · 3.25s" }, ...notes.map(x => ({ c: "wait", x })), { x: "2 lines" }] }, body: [{ p: "text", text: "42" }] });
+  const bare = call([]), noted = call(["allowed by a hook", "waited 1.60s"]);
+  for (const k of ["state", "error", "word", "exit", "duration", "pill"]) assert.deepEqual(noted[k], bare[k], `the notes leave the call's ${k} as it was`);
+  assert.equal(changeBadgeHtml(noted.change), '<span class="renderer-change"><span class="wait"><span>allowed by a hook</span><span>waited 1.60s</span></span></span>', "two notes, one box");
+  assert.equal(changeBadgeHtml(call(["allowed by a hook"]).change), '<span class="renderer-change"><span class="wait"><span>allowed by a hook</span></span></span>', "the hook's alone");
+  // The same words as chips of a head read whole, as the classic page and the terminal's readers take them.
+  const facts = chips => { const { state, status, exit, duration, lines, failed } = toolHead({ name: "Bash", chips }); return { state, status, exit, duration, lines, failed }; };
+  assert.deepEqual(facts([{ x: "exit 0 · 3.25s" }, { c: "wait", x: "allowed by a hook" }, { c: "wait", x: "waited 1.60s" }]), facts([{ x: "exit 0 · 3.25s" }]), "neither note reads as a fact of the call");
   // A `:has()` before a last part that names no class, id or attribute: any text that changes then restyles every
   // element of that tag, whatever the page holds (the search box's placeholder, #s731, then a badge's span, #s1239).
   // `a_text_change_beside_a_large_page_restyles_only_what_it_touched` measures it, in a real Chrome.
