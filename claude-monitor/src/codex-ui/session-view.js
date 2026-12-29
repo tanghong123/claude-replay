@@ -3120,7 +3120,8 @@ function holdsOf(block) {
 // on a loaded box 176 of 180 did and four came in the second, and one CI run lost a scroll to a window
 // of two frames, so it came in the third or later (#s1394).
 // So a window also stays open until the page has drawn `READER_SCROLL_FRAMES` frames since it opened,
-// which at any usual rate is long before the gap has passed.
+// which at any usual rate is long before the gap has passed. Four is room to spare, no bound: right after
+// a hold the first frames come at once, the third as soon as 1.5ms on, the fourth never before 17.9ms.
 const READER_SCROLL_GAP = 400;
 const READER_SCROLL_FRAMES = 4;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);

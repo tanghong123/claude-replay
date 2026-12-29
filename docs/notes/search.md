@@ -181,11 +181,12 @@ held 700ms, lost the place the reader had set, and a loaded box did the same to 
 window also stays open until the page has drawn four frames since it opened (`READER_SCROLL_FRAMES`),
 which at any usual rate is long before the 400ms are gone. Nearly every such scroll comes in the first
 frame after the hold: on a loaded build box 176 of 180 did and four came in the second. While two
-frames closed the window, one CI run lost such a scroll, so it came in the third or later (#s1394)
+frames closed the window, one CI run lost such a scroll, so it came in the third or later (#s1394). Four
+is room to spare, no bound: right after a hold the fourth never came before 17.9ms, in 180 holds
 (`a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place`,
 `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`,
-`a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place`). A case that waits for the
-window to close waits for both (`input_grows_old`). That the window closes again is held by two
+`a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_reader_s_place`). A case
+that waits for the window to close waits for both (`input_grows_old`). That the window closes again is held by two
 cases of their own (#s1359): a scroll of nobody's, long after a touch that moved nothing, sets no
 place (`a_phone_search_takes_no_scroll_long_after_a_touch_for_the_reader_s_place`). The lift counts
 because on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
@@ -201,7 +202,7 @@ apart cheaply: a block the first look writes is one the reader has not touched u
 (a new element holds no earlier touch's target, and a kept one was put back only where the search,
 not the reader, left it), and the write lands on the search's own offset, which clears a place, or
 on the reader's place, which sets it again as it was. Only a sideways key, which names no block,
-pressed within 400ms before a redraw that puts a block drawn anew back at a place within 1px of the
+pressed within 400ms (or four frames) before a redraw that puts a block drawn anew back at a place within 1px of the
 new line's end could reach it: taken for the reader's, that put-back would set the place again
 with its end flag on. A put-back past the line's end, clamped there, is read as the browser lowering
 it, where a key does not count. `ui_contract.mjs` holds the line. A change of the window's width
@@ -263,8 +264,8 @@ inside the line first counts); and once the band has landed, a second scroll at 
 chain reads as the reader's scroll to the end, a place at the end. Apart from the band, a finger
 that rests more than 400ms after it lands and then pans with no touchmove reaching the page is not
 heard as the reader's. A window stays open as long as the page draws no frame, as on a hidden page:
-the browser delivers no scroll there either, so what it can take in are the scrolls of the first two
-frames once the page is shown again (by reading, #s1343).
+the browser delivers no scroll there either, so what it can take in are the scrolls of the first four
+frames once the page is shown again (by reading, #s1343, #s1394).
 `a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
 offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
 its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the

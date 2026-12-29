@@ -44993,7 +44993,7 @@ fn a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_r
     // touch, runs in the same frame once the page has counted it.
     harness::eval(
         tab,
-        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), t = new Touch({{ identifier: 9, target: p, clientX: r.left + 100, clientY: r.top + 10 }}), from = performance.now(), frames = 0; window.__sw.phase = 'the reader, the page held'; window.__third = null; p.addEventListener('scroll', function(){{ if (!window.__third) window.__third = {{ frames: frames, ms: Math.round(performance.now() - from), left: Math.round(p.scrollLeft) }}; }}, {{ passive: true }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [t], bubbles: true }})); requestAnimationFrame(function(){{ frames = 1; requestAnimationFrame(function(){{ frames = 2; p.scrollLeft = {to}; }}); }}); while (performance.now() - from < 500) {{}} return 1; }})()"),
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), t = new Touch({{ identifier: 9, target: p, clientX: r.left + 100, clientY: r.top + 10 }}), from = performance.now(), frames = 0; window.__sw.phase = 'the reader, the page held'; window.__third = null; p.addEventListener('scroll', function(){{ if (!window.__third) window.__third = {{ frames: frames, ms: Math.round(performance.now() - from), left: Math.round(p.scrollLeft) }}; }}, {{ passive: true }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [t], bubbles: true }})); requestAnimationFrame(function go(){{ if (++frames === 2) p.scrollLeft = {to}; if (frames < 9) requestAnimationFrame(go); }}); while (performance.now() - from < 500) {{}} return 1; }})()"),
     );
     harness::until(
         tab,
@@ -45039,7 +45039,7 @@ fn a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_r
 /// turn upright, which draws the output anew, brings it to its hit, and so does the turn back. With a
 /// window that never closed (the frames after a touch never counted, or 400ms that never end), it
 /// stayed 100px on. `twice`: a second touch, a frame after the first, whose frames are to be counted
-/// from the start: with the first one's count, one frame is left of it, and the window stays open.
+/// from the start: with the first one's count, three frames are left of it, and the window stays open.
 /// On a page that heard no touch at all this would pass too; the case that is red there is
 /// `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`, whose touch is made the same way.
 fn sideways_scroll_long_after_a_touch(tab: &headless_chrome::Tab, twice: bool) {
