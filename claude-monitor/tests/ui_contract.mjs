@@ -4579,34 +4579,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.outerObserver = new ResizeObserver\(\(\) => this\.inReport\(\(\) => this\.displaced\(\)\)\);/, "…and the one around the window");
   assert.match(src, /this\.padsWritten = \[Math\.round\(pads\.top\), Math\.round\(\(hold \? was\.bottom : bottom\) - this\.padHeld\)\];/, "#s1367: the history's pads add up to its sums…");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one
-  // they are on, where it stood before the growth. Asked of the sums from before the measure.
+  // they are on, where it stood before the growth.
   {
-    const heights = [100, 50, 60, 200, 80], sums = [0, 100, 150, 210, 410, 490];
-    const at = (top, fields = {}) => {
-      const position = { source: "anchor", key: "k1", index: 1, at: 100, width: 700, seen: 5, ...fields.position };
-      return [Object.assign(Object.create(VirtualWindow.prototype), {
-        position, prefix: sums, count: 5, lo: 0, hi: 5, padDebt: 0, dragging: false, frame: { scrollTop: () => top, viewportTop: () => 0 },
-        inFlight: () => false, relaidSince: () => false, contentTop: () => 0, band: () => 0, skipAt: () => false, placeholderAt: () => false, heightFor: i => heights[i],
-      }, fields.engine), position, top];
+    // Five records, each with a margin of 10 under it, which the sums count and its box doesn't. The
+    // second has grown by 30: the boxes and the sums have it, `was` doesn't.
+    const spans = [100, 50, 60, 200, 80], grown = [100, 80, 60, 200, 80];
+    const sums = heights => heights.reduce((all, height) => [...all, all[all.length - 1] + height], [0]);
+    const passed = (top, { position = {}, engine = {}, debt = 0 } = {}) => {
+      const now = engine.prefix || sums(grown), box = i => ({ top: now[i] - top - debt, bottom: now[i + 1] - 10 - top - debt });
+      const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+        prefix: now, count: 5, lo: 0, hi: 5, padDebt: debt, dragging: false, frame: { scrollTop: () => top, viewportTop: () => 0 },
+        inFlight: () => false, relaidSince: () => false, band: () => 0, skipAt: () => false, placeholderAt: () => false,
+        mount: { children: [0, 1, 2, 3, 4].map(i => ({ dataset: { unitIndex: String(i), unitKey: `k${i}` }, getBoundingClientRect: () => box(i) })) },
+        position: { source: "anchor", key: "k1", index: 1, at: 100, width: 700, seen: 5, ...position },
+      }, engine);
+      const anchor = vw.passedAnchor(vw.position, top, { sums: engine.was || sums(spans), debt: 0 });
+      return anchor && [anchor.key, anchor.index, anchor.top, anchor.height, anchor.at, anchor.block];
     };
-    const onto = (top, fields) => { const [vw, position, y] = at(top, fields); return vw.recordPassedTo(position, y); };
-    assert.deepEqual(onto(155), { index: 2, from: 150, height: 60 }, "the record whose foot is below the edge now");
-    assert.deepEqual(onto(149), { index: 2, from: 150, height: 60 }, "one that ends within a pixel of the edge is passed, as the anchor's own pick has it");
-    assert.equal(onto(120), null, "still on the record `P` names: it holds them, by its row");
-    assert.equal(onto(20), null, "moved up: `P`'s record is still in view, and holds them");
-    assert.equal(onto(155, { position: { commanded: true } }), null, "a landing a command set is never let go of here");
-    assert.equal(onto(155, { position: { source: "model" } }), null);
-    assert.equal(onto(155, { engine: { dragging: true } }), null);
-    assert.equal(onto(155, { engine: { inFlight: () => true } }), null, "nor while a smooth write travels");
-    assert.equal(onto(155, { engine: { relaidSince: () => true } }), null, "nor across a new width, where the sums are the old one's");
-    assert.deepEqual(onto(155, { engine: { heightFor: i => (i === 1 || i === 2 ? 0 : heights[i]), estimateAt: i => heights[i] } }), { index: 2, from: 150, height: 60 }, "a mounted record that came out at its estimate has no height stored, and the sums are right for it");
-    assert.equal(onto(155, { engine: { placeholderAt: i => i === 2 } }), null, "a stand-in for content that has not come holds nobody");
-    assert.deepEqual(onto(155, { engine: { band: () => 60 } }), { index: 3, from: 210, height: 200 }, "the edge is the band's: what lies under the page's bars is passed");
-    assert.deepEqual(onto(155, { engine: { skipAt: i => i === 2, prefix: [0, 100, 150, 150, 350, 430] } }), { index: 3, from: 150, height: 200 }, "a record that takes no room is no place to be");
-    // Record 1 grew by 30 and the sums have it: record 2's box is at 25, and it stood at -5.
-    const [vw, position, top] = at(155, { engine: { prefix: [0, 100, 180, 240, 440, 520], mount: { children: [{ dataset: { unitIndex: "2", unitKey: "k2" }, getBoundingClientRect: () => ({ top: 25 }) }] } } });
-    const held = vw.anchorBefore({ index: 2, from: 150, height: 60 }, position, top);
-    assert.deepEqual([held.key, held.index, held.top, held.at, held.block], ["k2", 2, -5, 155, null], "it is held where it stood");
+    assert.deepEqual(passed(155), ["k2", 2, -5, 50, 155, null], "the record whose foot was below the edge, where it stood before the growth");
+    assert.deepEqual(passed(145), ["k2", 2, 5, 50, 145, null], "in the gap under a record the reader has passed it, though the sums have them on it still");
+    assert.deepEqual(passed(139), ["k2", 2, 11, 50, 139, null], "one that ended within a pixel of the edge is passed, as the anchor's own pick has it");
+    assert.equal(passed(120), null, "still on the record `P` names, which holds them, by its row");
+    assert.equal(passed(20), null, "moved up: `P`'s record is still in view, and holds them");
+    assert.deepEqual(passed(155, { debt: 30 }), ["k2", 2, -5, 50, 155, null], "what the top pad took on meanwhile is no move of the reader's");
+    assert.equal(passed(155, { position: { commanded: true } }), null, "a landing a command set is never let go of here");
+    assert.equal(passed(155, { position: { source: "model" } }), null);
+    assert.equal(passed(155, { engine: { dragging: true } }), null);
+    assert.equal(passed(155, { engine: { inFlight: () => true } }), null, "nor while a smooth write travels");
+    assert.equal(passed(155, { engine: { relaidSince: () => true } }), null, "nor across a new width, where the boxes moved for another reason");
+    assert.deepEqual(passed(155, { engine: { band: () => 60 } }), ["k3", 3, 55, 190, 155, null], "the edge is the band's: what lies under the page's bars is passed");
+    assert.equal(passed(155, { engine: { placeholderAt: i => i === 2 } }), null, "a stand-in for content that has not come holds nobody");
+    assert.deepEqual(passed(155, { engine: { skipAt: i => i === 2, prefix: sums([100, 80, 0, 200, 80]), was: sums([100, 50, 0, 200, 80]) } }), ["k3", 3, -5, 190, 155, null], "nor a record that takes no room");
   }
   assert.match(src, /held: this\.padHeld \? Math\.round\(this\.padHeld\) : undefined,/, "…with what the bottom pad held beside them, as the top one's debt is");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");

@@ -204,17 +204,20 @@ read has already moved). Reading it per scroll EVENT would be a rect per mounted
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
 it is what keeps it both cheap and never stale when it is used.
 The observer's report is the one use that can come too early (#s1369): `P` then names a record the
-reader may have scrolled past since, by a frame as a rule, and by many where the page is busy and the
-task that reads it again is late. Held by that record, with the drift added, they were moved by
-whatever grew between it and them: a row that had just gone out of view moved the screen by its whole
-growth (86px, measured). So a measure first asks which record the reader is on now (`recordPassedTo`),
-of the sums, which are still those from before the growth. After it, that record is held where it
-stood: where it is now, less what the sums above it changed by (`anchorBefore`). The question reads no
-record's box, and the answer one, only where something was measured. It is asked for a reader who has
-moved down past `P`'s record, by no command, in a window that was measured while shown (every mount
-ends in a measure, so its sums are the page's own to half a pixel a record). One who moved up keeps `P`'s record, which is still in view: what grows above it grows out
-of sight. The sums know records, not the rows inside one: where `P` holds an earlier row of the very
-record the reader is in, a growth between the two still moves them, for as long as the task is late.
+reader may have scrolled past since, by a frame as a rule, and by many where the page is busy and
+the task that reads it again is late. Held by that record, with the drift added, they were moved by
+whatever grew between it and them: a row that had just gone out of view moved the screen by its
+whole growth (86px, measured). So a measure that heard a change asks which record the reader was on
+when it ran (`passedAnchor`): from `P`'s record on, the first whose box ended below the band before
+the change. A box read after the measure is put back by what the sums, and the debt in the top pad,
+changed by. That record is held, where it stood. The boxes are asked and not the sums, which count a
+record's margins: on the offline page a reader in the gap under a record was still on it by the
+sums, and moved with its growth. It costs the box of `P`'s record and of each one passed since, only
+where something was measured. It is asked for a reader who has moved down since `P`, by no command,
+on a page not laid out anew. One who moved up keeps `P`'s record, which is still in view: what grows
+above it grows out of sight. The sums tell how far a record moved, not a row inside one: where `P`
+holds an earlier row of the very record the reader is in, a growth between the two still moves them,
+for as long as the task is late.
 What `P` holds, and where, is one answer (`held`, #s977), read by the placement and by the check
 alike. The anchor's row is held only while it is laid out; a closed fold leaves its nested rows in
 the classic page's DOM with a rect of zeros, and the item holds the reader then. An item held by its
