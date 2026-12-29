@@ -502,6 +502,14 @@
   // block id. An id is a count, so a rewritten tail can hand it to another block: `carryKept` moves
   // what is kept to where each block went (#s1376).
   var userFolds = {};
+  // …and which of them were set since the filter was (#s1368): an arrival opens the folds of the
+  // filter's hits again, but never one the reader has shut meanwhile. Empty while no filter is set.
+  var filterFolds = {};
+  function keepFold(id, open) {
+    if (!id) return;
+    userFolds[id] = open ? 1 : 0;
+    if (filter) filterFolds[id] = 1;
+  }
   // …and the HEAD STEP the reader left the fold at (#189). The head's click cycle (#129) has two
   // open states — the output, and the output with the whole command — and only the open/closed
   // half of it used to survive a rebuild. `renderBlock` emits the expanded target for any block
@@ -2024,14 +2032,15 @@
     return shared.chainWalk(b, function (rec) { return filterMatchesDirect(rec, want); }, null);
   }
   // Rebuild the per-record hit map for the active filter, and open every hit's fold
-  // chain (record-level, so it holds for blocks materialized later too).
+  // chain (record-level, so it holds for blocks materialized later too). A fold the reader has
+  // set under this filter stays as they left it (#s1368): this runs at every arrival.
   function computeFilterHits() {
     var want = parseFilterSel(filter);
     for (var i = 0; i < records.length; i++) {
       var b = records[i];
       recHit[i] = !isTurnKind(b) && recMatch(b, want);
       if (recHit[i]) openFilterChain(b, want);
-      if (isTurnKind(b) && isFoldRec(b)) b.open = 0; // collapse command turns
+      if (isTurnKind(b) && isFoldRec(b) && !filterFolds[b.id]) b.open = 0; // collapse command turns
     }
     // A SPARSE-hit filter renders its visible set FULLY (#94): with every height
     // real, P() is exact and a precision jump (the one-hit case that used to land in
@@ -2067,7 +2076,7 @@
   // is the shared walk (#118, shared/filter.js chainWalk). What MATCHES is this page's own.
   function openFilterChain(b, want) {
     return shared.chainWalk(b, function (rec) { return filterMatchesDirect(rec, want); }, function (rec) {
-      if (isFoldRec(rec)) rec.open = 1;
+      if (isFoldRec(rec) && !filterFolds[rec.id]) rec.open = 1;
     });
   }
   // Accent the hit headers of a materialized element: its own header if the record
@@ -2155,6 +2164,7 @@
       savedUserFolds = Object.assign({}, userFolds);
     }
     filter = sel;
+    filterFolds = {}; // another filter opens its hits anew
     if (!sel) {
       stepLanded = null; // the filter's hold on its hit's turn goes with it (#s1038, `holdLandedTurn`)
       setFilterCur(null);
@@ -2919,7 +2929,7 @@
   // paths call setFold directly and skip anchoring.
   function toggleFold(f, open, full) {
     if (!f) return;
-    if (f.id) userFolds[f.id] = open ? 1 : 0; // an explicit user gesture (#61)
+    keepFold(f.id, open); // an explicit user gesture (#61)
     // …and an explicit gesture that RESHAPES the page drops the tail pin (#185): the growth is
     // the reader's own, not the tail moving away from them, and converging on it would scroll
     // away the block they just opened. This page grows the fold in place rather than through a
@@ -2961,7 +2971,7 @@
     // and pins each as a user override so live re-emission can't undo it (#61).
     eachFoldRec(function (b) {
       b.open = open ? 1 : 0;
-      if (b.id) userFolds[b.id] = b.open;
+      keepFold(b.id, open);
     });
     vw.readerReshaped(); // #185 — reached only from the expand/collapse-all buttons
     refreshWindow();
@@ -3199,7 +3209,12 @@
     // Any move but a turn step's own ends the step's hold on the current turn (#s487, at stepTurn).
     if (pin !== "acquire") stepLanded = null;
     for (var p = target; p; p = p.parentElement) {
-      if (p.classList && p.classList.contains("fold")) setFold(p, true);
+      if (!p.classList || !p.classList.contains("fold")) continue;
+      // What a step opens is kept as the reader's own, as `goToId` keeps its chain (#s1075, #s1368):
+      // on the record alone it lasted until the turn was emitted again, and a hit the reader had
+      // shut before was shut over the match.
+      if (p.dataset.open !== "1") keepFold(p.id, true);
+      setFold(p, true);
     }
     // Folds opened above may have moved it, so the visibility test comes after them.
     var moved = !(keepIfVisible && inComfortableView(target, band));
@@ -3225,7 +3240,7 @@
     // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
     // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
     band = band || visibleBand();
-    withChain(records[ti], id, function (n) { if (isFoldRec(n)) { n.open = 1; if (n.id) userFolds[n.id] = 1; } });
+    withChain(records[ti], id, function (n) { if (isFoldRec(n)) { n.open = 1; keepFold(n.id, true); } });
     // The chain it opens is kept as the reader's own (`userFolds`, #61), as the app shell keeps what
     // a jump opens in its view's folds (`revealNavigationContext`) (#s1075). On the record alone it
     // lasted only until a live update re-emitted the turn with its authored state: a link to a Read

@@ -1821,6 +1821,21 @@ fn flicks_from_the_end_to_the_top(
     surface: Surface,
     leg: &str,
 ) -> Vec<String> {
+    let (mut wrong, ahead) = flicks_to_the_top(tab, surface, leg);
+    if ahead == 0 {
+        wrong.push(format!(
+            "{leg}: no row near the top was measured ahead of a flick"
+        ));
+    }
+    wrong
+}
+
+/// The same, and how often rows near the top were measured ahead: never where the reader has been.
+fn flicks_to_the_top(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    leg: &str,
+) -> (Vec<String>, usize) {
     let mut wrong = Vec::new();
     jump_to_end(tab, surface);
     await_tail(tab, surface, "the session's end");
@@ -1912,12 +1927,7 @@ fn flicks_from_the_end_to_the_top(
             "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
         ));
     }
-    if ahead == 0 {
-        wrong.push(format!(
-            "{leg}: no row near the top was measured ahead of a flick:\n{said}"
-        ));
-    }
-    wrong
+    (wrong, ahead)
 }
 
 #[test]
@@ -5596,6 +5606,384 @@ fn app_shell_a_scroll_up_at_the_live_end_stays_up() {
     let fx = fixture("scenario-scroll-up-app", 20);
     let page = open(Surface::AppShell, &fx, 2906);
     scenario_a_scroll_up_at_the_live_end_stays_up(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: a fold the reader set under a filter stays so when a turn arrives (#s1368) ─────────
+
+/// A `Read` in every one of `turns` turns, over the page's `filterFull` ceiling so that the window is
+/// the sparse one; the first turn holds `first` of them, one activity (a Read shows its first lines
+/// alone, so one long file makes no tall row). The second turn is a command with its output.
+fn fixture_a_read_in_every_turn(name: &str, turns: u32, first: u32) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let ago = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+    let mut t = String::new();
+    for turn in 0..turns {
+        let s = 9000 - turn * 60;
+        t += &harness::user_at(&format!("question {turn}"), &ago(s));
+        for read in 0..if turn == 0 { first } else { 1 } {
+            t += &a_read(&format!("read-{turn}-{read}"), 20, s - 5);
+        }
+        t += &harness::assistant_at(&format!("A short answer to {turn}."), &ago(s - 20));
+        if turn == 0 {
+            let out = (0..12).map(|n| format!("row {n}")).collect::<Vec<_>>();
+            t += &harness::command_at("/usage", "", &out.join("\\n"), &ago(s - 30));
+        }
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture { base, path, turns }
+}
+
+fn a_read(id: &str, lines: usize, ago: u32) -> String {
+    let at = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+    harness::read_tool_at(id, &format!("/r/{id}.toml"), &at(ago))
+        + &harness::tool_result_lines(id, lines, &at(ago - 2))
+}
+
+/// #s1368: every arrival opened the folds of all the filter's hits again, and shut every command's
+/// output, whatever the reader had set since. The reader shuts the first hit, 2,000px and more of it, and
+/// opens a command's output, then goes to the end, and a turn with a hit of its own arrives. Flicked back
+/// up, no row leaps (the page still knew the hit's height as shut), and both stand as they were left.
+/// The arriving hit is open, as the filter opens it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fold_set_under_a_filter_stays_so_when_a_turn_arrives() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let fx = fixture_a_read_in_every_turn("scenario-fold-under-filter-classic", 60, 8);
+    let page = open_phone(surface, &fx, 0, "trace=viewport");
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    let select = "(function(){ var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Read\"]'); if (!it) return 'no item'; it.click(); return 'selected'; })()";
+    assert_eq!(eval(tab, select), "selected", "the Read filter is selected");
+    settle();
+    settle();
+    harness::wheel_scroll(tab, surface.scroller(), "s.scrollTop = 0");
+    std::thread::sleep(Duration::from_millis(900));
+    // The first hit's row, the activity its Read sits in, and the command's output: open or shut, how tall.
+    let both = "(function(){ var top = function (e) { while (e.parentElement && e.parentElement.closest('.fold')) e = e.parentElement.closest('.fold'); return e; }; var say = function (e) { return e ? { id: e.id, open: e.dataset.open === '1', tall: Math.round(e.getBoundingClientRect().height) } : null; }; var read = document.querySelector('#stream .fold[data-tool=\"Read\"]'); return { hit: say(read && top(read)), command: say(document.querySelector('#stream .fold.uturn')) }; })()";
+    let begun = probe(tab, both);
+    assert!(
+        begun["hit"]["open"] == true && begun["hit"]["tall"].as_i64().unwrap_or(0) > 1000,
+        "the filter opens its first hit, which is tall: {begun}"
+    );
+    assert_eq!(
+        begun["command"]["open"], false,
+        "…and shuts a command's output: {begun}"
+    );
+    for (which, open) in [("command", true), ("hit", false)] {
+        let id = begun[which]["id"].as_str().unwrap_or("").to_string();
+        // A head goes through its steps, so one press may not be enough.
+        for _ in 0..3 {
+            if probe(tab, both)[which]["open"] == open {
+                break;
+            }
+            eval(
+                tab,
+                &format!(
+                    "document.getElementById('{id}').querySelector(':scope > .fold-h').click(); 1"
+                ),
+            );
+            settle();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    let left = probe(tab, both);
+    assert!(
+        left["hit"]["open"] == false && left["command"]["open"] == true,
+        "the reader shut the hit and opened the command's output: {left}"
+    );
+
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the session's end, filtered");
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        vec![
+            user_at("one more question", &now_minus(20)),
+            a_read("late-read", 3, 15),
+            assistant_at("the late answer", &now_minus(5)),
+        ],
+        Duration::from_millis(500),
+    );
+    assert_eq!(growth.finish(Duration::from_secs(20)), 3, "it arrived");
+    let late = "(function(){ var all = document.querySelectorAll('#stream .fold[data-tool=\"Read\"]'), last = all[all.length - 1]; return !!last && /late-read/.test(last.textContent) && last.dataset.open === '1' && last.getBoundingClientRect().height > 0; })()";
+    until(
+        tab,
+        late,
+        "the arriving hit, open",
+        Duration::from_secs(20),
+        "document.getElementById('stream').textContent.slice(-300)",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    eval(tab, "window.__viewportTrace.length = 0; 1");
+    let (mut wrong, _) = flicks_to_the_top(tab, surface, "after an arrival");
+    let back = probe(tab, both);
+    for which in ["hit", "command"] {
+        if back[which]["id"] != left[which]["id"] || back[which]["open"] != left[which]["open"] {
+            wrong.push(format!(
+                "the {which} isn't as the reader left it: {left}, and after the arrival {back}"
+            ));
+        }
+    }
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The offline page's "Read" in the filter's menu: pressed once it filters, pressed again it clears.
+const PRESS_READ_FILTER: &str = "(function(){ var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Read\"]'); if (!it) return 'no item'; it.click(); return 'pressed'; })()";
+
+/// The fold of the Read whose file is `name`: whether it is open, and whether every fold around it is.
+fn read_fold(name: &str) -> String {
+    format!("(function(){{ var f = Array.from(document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')).filter(function (e) {{ return e.textContent.indexOf('{name}.toml') >= 0; }})[0]; if (!f) return {{ id: null, open: null, around: null }}; var around = true; for (var p = f.parentElement; p; p = p.parentElement) if (p.classList && p.classList.contains('fold') && p.dataset.open !== '1') around = false; return {{ id: f.id, open: f.dataset.open === '1', around: around }}; }})()")
+}
+
+/// Presses the head of the fold `id` until it stands as asked: a head goes through its steps.
+fn set_read_fold(tab: &headless_chrome::Tab, name: &str, open: bool) {
+    for _ in 0..4 {
+        let now = probe(tab, &read_fold(name));
+        if now["open"] == open && now["around"] == true {
+            return;
+        }
+        // The folds around it first, from the outside in.
+        eval(
+            tab,
+            &format!("(function(){{ var f = Array.from(document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')).filter(function (e) {{ return e.textContent.indexOf('{name}.toml') >= 0; }})[0], shut = []; for (var p = f.parentElement; p; p = p.parentElement) if (p.classList && p.classList.contains('fold') && p.dataset.open !== '1') shut.unshift(p); (shut[0] || f).querySelector(':scope > .fold-h').click(); return 1; }})()"),
+        );
+        settle();
+    }
+}
+
+/// #s1368, a search's part of it. The reader shuts a Read in the session's last turn, then searches a word
+/// that only its result holds: the step opens it. Another Read arrives in that turn, so the turn is
+/// drawn anew, and the hit stays open. The step used to write the record alone, and the reader's older
+/// press shut the fold over the match again: under a filter since #s1368, and without one always.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let mut wrong = Vec::new();
+    for (leg, filtered) in [("filtered", true), ("unfiltered", false)] {
+        let fx = fixture_a_read_in_every_turn(&format!("scenario-step-opens-{leg}"), 24, 2);
+        let mut last = user_at("the last question", &now_minus(60));
+        last += &a_read("plain-one", 3, 50);
+        last += &harness::read_tool_at("the-hit", "/r/the-hit.toml", &now_minus(40));
+        last += &harness::tool_result_text("the-hit", "a line with zanzibar in it", &now_minus(38));
+        let whole = std::fs::read_to_string(&fx.path).expect("the session") + &last;
+        std::fs::write(&fx.path, whole).expect("the last turn is written");
+        let page = open_with(surface, &fx, 0, "trace=viewport");
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        if filtered {
+            assert_eq!(
+                eval(tab, PRESS_READ_FILTER),
+                "pressed",
+                "{leg}: the Read filter"
+            );
+            settle();
+            settle();
+        }
+        set_read_fold(tab, "the-hit", true);
+        set_read_fold(tab, "the-hit", false);
+        let shut = probe(tab, &read_fold("the-hit"));
+        assert!(
+            shut["open"] == false && shut["around"] == true,
+            "{leg}: the reader shut the Read itself: {shut}"
+        );
+        eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.value = 'zanzibar'; q.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()");
+        std::thread::sleep(Duration::from_millis(900));
+        eval(tab, "document.getElementById('qnext').click(); 1");
+        std::thread::sleep(Duration::from_millis(600));
+        let stepped = probe(tab, &read_fold("the-hit"));
+        assert!(
+            stepped["open"] == true && stepped["around"] == true,
+            "{leg}: the search step opens its hit: {stepped}"
+        );
+        let growth = LiveGrowth::start(
+            fx.path.clone(),
+            vec![a_read("late-read", 3, 15)],
+            Duration::from_millis(500),
+        );
+        assert_eq!(growth.finish(Duration::from_secs(20)), 1, "it arrived");
+        until(
+            tab,
+            "document.getElementById('stream').textContent.indexOf('late-read.toml') >= 0",
+            "the arriving Read",
+            Duration::from_secs(20),
+            "document.getElementById('stream').textContent.slice(-300)",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        let grown = probe(tab, &read_fold("the-hit"));
+        if grown != stepped {
+            wrong.push(format!(
+                "{leg}: the hit isn't as the step left it: {stepped}, and once its turn grew {grown}"
+            ));
+        }
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("{leg}: an invariant was broken: {broken:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1368: what the reader set under a filter goes with it. Set anew, the filter opens its hits anew.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_anew_opens_its_hits_anew() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let fx = fixture_a_read_in_every_turn("scenario-filter-anew", 24, 2);
+    let page = open_with(surface, &fx, 0, "trace=viewport");
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    let hit = read_fold("read-23-0");
+    let before = probe(tab, &hit);
+    assert!(
+        before["id"].is_string() && !(before["open"] == true && before["around"] == true),
+        "without a filter the hit isn't open, or this shows nothing: {before}"
+    );
+    assert_eq!(eval(tab, PRESS_READ_FILTER), "pressed");
+    settle();
+    settle();
+    let begun = probe(tab, &hit);
+    assert!(
+        begun["open"] == true && begun["around"] == true,
+        "the filter opens its hit: {begun}"
+    );
+    set_read_fold(tab, "read-23-0", false);
+    assert_eq!(probe(tab, &hit)["open"], false, "the reader shuts it");
+    for _ in 0..2 {
+        assert_eq!(eval(tab, PRESS_READ_FILTER), "pressed");
+        settle();
+        settle();
+    }
+    let anew = probe(tab, &hit);
+    assert!(
+        anew["open"] == true && anew["around"] == true,
+        "cleared and set anew, the filter opens its hit anew: {anew}"
+    );
+}
+
+/// The app's half of #s1368. A filter shows a section with a hit whole, past its first seven events.
+/// The reader presses "Show fewer" there and a turn arrives: the section stays short. The arriving
+/// hit's own section, longer than seven too, is shown whole, and a section the reader has said nothing
+/// about stays whole.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_section_made_short_under_a_filter_stays_so_when_a_turn_arrives() {
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let base = base("scenario-short-under-filter-app");
+    let stores = Stores::new(&base);
+    // Fetches, which stand alone: commands, reads and thoughts in a row make a single row, and a change
+    // never counts towards the seven. The hit is past the seventh.
+    let turn = |name: &str, ago: u32| -> Vec<String> {
+        let at = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+        let mut out = vec![harness::user_at(&format!("question {name}"), &at(ago))];
+        for call in 0..10 {
+            out.push(harness::named_tool_at(
+                &format!("{name}-{call}"),
+                "WebFetch",
+                &format!("https://example.test/{name}{call}"),
+                &at(ago - 1),
+            ));
+        }
+        out.push(a_read(&format!("{name}-read"), 3, ago - 3));
+        out.push(harness::assistant_at(
+            &format!("the answer to {name}"),
+            &at(ago - 8),
+        ));
+        out
+    };
+    // Plain turns before them, for a page tall enough to open (`open` waits for three screens).
+    let plain = (0..30).map(|n| {
+        let at = |s: u32| harness::rfc3339_secs_ago(u64::from(s));
+        harness::user_at(&format!("plain question {n}"), &at(9000 - n * 60))
+            + &harness::assistant_at(&format!("A short answer to {n}."), &at(8980 - n * 60))
+    });
+    let path = stores.claude_session(
+        SID,
+        &(plain.collect::<String>() + &turn("one", 900).concat() + &turn("two", 600).concat()),
+    );
+    let fx = Fixture {
+        base,
+        path,
+        turns: 32,
+    };
+    let page = open(surface, &fx, 4141);
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Each section by its hit: whether it is whole, and what its button says.
+    let sections = "(function(){ var o = {}; document.querySelectorAll('.process-surface').forEach(function (p) { var name = (/(one|two|late)-read/.exec(p.textContent) || [])[1]; if (!name) return; var more = p.querySelector('[data-process-more]'); o[name] = { whole: !p.querySelector('.process-event.progressive-hidden'), says: more ? more.textContent.trim() : '' }; }); return o; })()";
+    let begun = probe(tab, sections);
+    for name in ["one", "two"] {
+        assert_eq!(
+            begun[name]["whole"], false,
+            "a long section is short before the filter: {begun}"
+        );
+    }
+    assert_eq!(
+        eval(tab, "(function(){ var it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); if (!it) { document.getElementById('filterTranscriptBtn').click(); it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); } if (!it) return 'no item'; it.click(); return 'selected'; })()"),
+        "selected",
+        "the Read filter is selected"
+    );
+    settle();
+    settle();
+    let shown = probe(tab, sections);
+    for name in ["one", "two"] {
+        assert_eq!(
+            shown[name]["whole"], true,
+            "the filter shows a section with a hit whole: {shown}"
+        );
+    }
+    eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.process-surface')].find(function (p) { return /two-read/.test(p.textContent); }); p.querySelector('[data-process-more]').click(); return 1; })()",
+    );
+    settle();
+    let left = probe(tab, sections);
+    assert_eq!(
+        left["two"]["whole"], false,
+        "the reader made it short: {left}"
+    );
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        vec![turn("late", 60).concat()],
+        Duration::from_millis(500),
+    );
+    assert_eq!(growth.finish(Duration::from_secs(20)), 1, "it arrived");
+    until(
+        tab,
+        "document.getElementById('transcriptSearchCount').textContent.trim() === '3 matches'",
+        "the arriving Read to join the count",
+        Duration::from_secs(25),
+        "document.getElementById('transcriptSearchCount').textContent.trim()",
+    );
+    settle();
+    settle();
+    let back = probe(tab, sections);
+    assert_eq!(
+        (
+            &back["one"]["whole"],
+            &back["two"]["whole"],
+            &back["late"]["whole"]
+        ),
+        (
+            &serde_json::json!(true),
+            &serde_json::json!(false),
+            &serde_json::json!(true)
+        ),
+        "after the arrival the first is whole, the one the reader made short is short, and the new one is whole: {back}"
+    );
 }
 
 // ── scenario: stepping and paging from the top ──────────────────────────────────────────────

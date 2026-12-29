@@ -396,7 +396,16 @@ the next turn's re-emission shut the activity over the landed row. It now keeps 
 filter's landing goes through `goToId` too, so setting the filter snapshots `userFolds` with the
 folds and clearing it puts both back, as the app shell's clear puts back its whole folds map: what
 the filter opened is shut again, after a reload as well (a reload while filtered saves the
-overrides the filter found). An app shell that opens at a link while following places the tail and
+overrides the filter found). While it is set, every arrival opens the hits' folds
+again, but not one set since (`filterFolds`, written with `userFolds` by `keepFold`, #s1368): it once
+opened, out of sight, a hit the reader had shut, and the rows leapt when a flick reached it, since the
+engine knew its height as shut. The app shell opens a record's fold once for each filter
+(`filterSeen.ids`), and shows a section whole once (`filterSeen.blocks`).
+`classic_page_a_fold_set_under_a_filter_stays_so_when_a_turn_arrives` and
+`app_shell_a_section_made_short_under_a_filter_stays_so_when_a_turn_arrives` hold it. A search step
+keeps what it opens as well (`goTo`): on the record alone, a hit the reader had shut before was shut
+over the match once its turn grew
+(`classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows`). An app shell that opens at a link while following places the tail and
 lands the link in the same task, before the browser reports that write, and the link's jump and its
 reveal find the view already there and write nothing (#s1081). The jump's intent stamp forgot the
 tail's write, so that write's late scroll event, at the true end inside the stamp's window, was read
