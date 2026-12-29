@@ -543,8 +543,8 @@ class VirtualWindow {
     // and at the start of one the engine is about to make when the offset has moved since. Null
     // while following (the tail is the position) and while a thumb is held (#98).
     this.position = null;
-    // Where the content began (`contentTop`) when `P` was last read, which every transaction ends with:
-    // what it has moved by since, every record has (`passedAnchor`).
+    // Where the content began (`contentTop`) when `P` was last read: what it has moved by since, every
+    // record has (`passedAnchor`). Noted wherever `P` is read.
     this.positionFrom = null;
     this.dragging = false;
     this.rememberTimer = 0;
@@ -1404,6 +1404,7 @@ class VirtualWindow {
       // at 390px, named the record five units above the reader's and held THAT one, 2,000px above
       // the tail. `P` is taken as stored, and `transact` adds the move only where it was theirs.
       if (this.position && this.relaidSince(this.position, options)) return this.position;
+      this.positionFrom = this.contentTop();
       this.position = this.captureDomAnchor() || this.modelAnchor();
     }
     return this.position;
@@ -1702,11 +1703,12 @@ class VirtualWindow {
    *  they left, the reader was moved by whatever grew between it and them: the row that had just gone
    *  out of view, by its whole growth. A box stands where the content begins plus the sums before it, so
    *  what those two changed by since `P` was read is how far it has moved: `sums` is the sums from before
-   *  the measure, and `contentTop` has both what grew above the transcript and the top pad's debt. The
-   *  boxes say who is passed, not the sums, which count a record's margins: a reader in the gap under a
-   *  record was still on it. */
+   *  the measure, and `contentTop` has both what grew above the transcript and the top pad's debt. A
+   *  measure can change that debt: where the records above the window come out smaller than it, its own
+   *  `updatePads` cuts it down to them. The boxes say who is passed, not the sums, which count a record's
+   *  margins: a reader in the gap under a record was still on it. */
   passedAnchor(position, top, sums) {
-    if (!position || position !== this.position || position.source !== "anchor" || position.commanded) return null;
+    if (!position || position !== this.position || position.source !== "anchor" || position.commanded || this.positionFrom == null) return null;
     if (this.dragging || this.inFlight() || this.frame.scrollTop() !== top || !(top > position.at) || this.relaidSince(position)) return null;
     const view = this.frame.viewportTop(), down = this.contentTop() - this.positionFrom;
     const moved = index => this.prefix[index] - sums[index] + down;

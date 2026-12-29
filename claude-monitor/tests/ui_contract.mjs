@@ -3092,7 +3092,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(src, /restore:deferred|this\.owed|scheduleSettle|settleTimer|bottomTimer|estimatesTimer/, "#196 stage 2: no correction is owed, deferred or dropped any more — a placement lands at once, whatever the reader is doing (framework I7); the tail and the estimates wait for rest on the one timer");
   assert.match(src, /defer\(what\) \{\n    if \(what === "tail"\) this\.pendingTail = true;\n    else this\.estimatesPending = true;\n    this\.armRest\(\);/, "…and that timer is the only thing that waits (framework §4.2)");
   assert.match(src, /this\.updatePads\(\);\n    \/\/ A fresh placeholder[^\n]*\n    this\.fitPlaceholders\(fresh\);\n(?:    \/\/.*\n)*    if \(this\.laidOut\(\)\) this\.afterMount\(again\);\n    else this\.mountedHidden = \[\.\.\.this\.mountedHidden\.filter\(element => element\.isConnected && !again\.includes\(element\)\), \.\.\.again\];\n    this\.measureMounted\(\);\n    this\.updatePads\(\);/, "PAD, then measure (#179): `fitPlaceholders` (#s277: it reads the margins of a placeholder it sizes), `afterMount` (the classic page's clamp pass) and `measureMounted` all force layout, and until the pads are written the page is short by whatever the new window dropped off its top — a browser clamps `scrollTop` to it and a reader on the tail is pulled up by the whole difference (262px on the shell, 228 on the classic page)");
-  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) \{\n(?:\s*\/\/.*\n)*\s*if \(this\.position && this\.relaidSince\(this\.position, options\)\) return this\.position;\n\s*this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), a command's hold stands, which only the reader's signal releases (#s767), or the page was laid out anew since, where the record at the old offset is another (#s886)");
+  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) \{\n(?:\s*\/\/.*\n)*\s*if \(this\.position && this\.relaidSince\(this\.position, options\)\) return this\.position;\n\s*this\.positionFrom = this\.contentTop\(\);\n\s*this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), a command's hold stands, which only the reader's signal releases (#s767), or the page was laid out anew since, where the record at the old offset is another (#s886)");
   // #s886, held by what the engine does: when the page counts as laid out anew since `P` was read, and
   // whose a move across that is. A remeasure says so for any stored position, a command's hold too;
   // a column of another width says so for a position that recorded one. A move is the reader's only
@@ -4614,6 +4614,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(passed(155, { above: 30 }), ["k2", 2, -5, 50, 155, null], "what grew above the transcript meanwhile moved every record alike, and is no move of the reader's");
     assert.deepEqual(passed(155, { debt: 30 }), ["k2", 2, -5, 50, 155, null], "nor is what the top pad took on");
     assert.deepEqual(passed(155, { debt: 20, above: 30 }), ["k2", 2, -5, 50, 155, null], "…each counted once, together too");
+    assert.equal(passed(155, { engine: { positionFrom: null } }), null, "with nowhere noted that the content began, there is no telling how far a record moved");
     assert.equal(passed(155, { position: { commanded: true } }), null, "a landing a command set is never let go of here");
     assert.equal(passed(155, { position: { source: "model" } }), null);
     assert.equal(passed(155, { engine: { dragging: true } }), null);
@@ -4983,13 +4984,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const kept = { source: "anchor", key: "b298", index: 595, top: 130, at: 178289, commanded: true };
     const vw = Object.assign(Object.create(VirtualWindow.prototype), {
       following: false, count: 600, dragging: false, wasHidden: false, wrote: 178289, position: kept,
-      laidOut: () => true, readTop: () => at, anchorResolves: p => p.key === "b298",
+      laidOut: () => true, readTop: () => at, contentTop: () => 40, anchorResolves: p => p.key === "b298",
       captureDomAnchor: () => { read++; return { source: "anchor", key: "t298", index: 594, top: -40, at }; },
     });
     assert.equal(vw.positionFor({}), kept, "a held position stands where the offset moved without the reader (#s767)");
     assert.equal(read, 0, "…and is not read again from what is on screen");
     vw.anchorResolves = () => false;
     assert.notEqual(vw.positionFor({}), kept, "a held anchor that no longer resolves is read again, as before");
+    assert.equal(vw.positionFrom, 40, "…with where the content began then (#s1369)");
     vw.position = kept; vw.anchorResolves = p => p.key === "b298"; at = 178249;
     assert.equal(vw.positionFor({}).key, "t298", "…and so is one whose offset moved further than the engine's own echo, a move no event told of yet");
     vw.position = kept; at = 178288; vw.releaseHold();
