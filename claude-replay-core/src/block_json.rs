@@ -1290,6 +1290,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1315,6 +1316,19 @@ mod tests {
         let mut with_own = Map::new();
         block_fields(&own, &mut with_own);
         assert_eq!(Value::Object(with_own), v, "the stream carries no own_file");
+        // #s1397: the warning a refused call's permission prompt showed is drawn on the pages and in
+        // the TUI only: the stream writes the call as it writes one without it.
+        let mut warned = b.clone();
+        if let Block::ToolUse { prompt_warning, .. } = &mut warned {
+            *prompt_warning = Some("This counts every nest.".into());
+        }
+        let mut with_warning = Map::new();
+        block_fields(&warned, &mut with_warning);
+        assert_eq!(
+            Value::Object(with_warning),
+            v,
+            "the stream carries no prompt_warning"
+        );
         // #s600: the word for a call a hook or a permission rule stopped before it ran.
         let mut blocked = b.clone();
         if let Block::ToolUse {
@@ -1372,6 +1386,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1406,6 +1421,7 @@ mod tests {
             saved_output: Some("/w/tool-results/b1.txt".into()),
             background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
             saved_copy: Some("/private/tmp/claude-502/-w/s1/scratchpad/c1/page.html".into()),
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

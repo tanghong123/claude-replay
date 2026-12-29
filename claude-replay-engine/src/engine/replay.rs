@@ -375,15 +375,17 @@ pub fn withdrawable(b: &Block) -> bool {
 }
 
 /// #s594: mark a call the client refused before it ran ([`Message::ToolDeclined`]): Declined in
-/// place of the Failed its error made it, its output the person's own reason or none. A question
-/// (`asked`) is left to its own reading (#281). Whether it changed the block. Shared with the full
-/// parse, so the two paths cannot disagree on what a refused call shows.
+/// place of the Failed its error made it, its output the person's own reason or none, and the
+/// `warning` its permission prompt showed (#s1397) in a field of its own. A question (`asked`) is
+/// left to its own reading (#281). Whether it changed the block. Shared with the full parse, so the
+/// two paths cannot disagree on what a refused call shows.
 #[doc(hidden)]
-pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
+pub fn decline(block: &mut Block, words: Option<&str>, warning: Option<&str>) -> bool {
     let Block::ToolUse {
         output,
         execution,
         asked,
+        prompt_warning,
         ..
     } = block
     else {
@@ -404,6 +406,7 @@ pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
         })
         .status = Some(crate::model::ToolStatus::Declined);
     *output = words.map(str::to_string);
+    *prompt_warning = warning.map(str::to_string);
     true
 }
 
@@ -867,9 +870,13 @@ impl<'a> Replayer<'a> {
                     }
                 }
                 // #s594: a call refused before it ran reads Declined, not Failed.
-                Message::ToolDeclined { tool_use_id, words } => {
+                Message::ToolDeclined {
+                    tool_use_id,
+                    words,
+                    warning,
+                } => {
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
-                        if decline(&mut self.out[rel], words.as_deref()) {
+                        if decline(&mut self.out[rel], words.as_deref(), warning.as_deref()) {
                             note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         }
                     }

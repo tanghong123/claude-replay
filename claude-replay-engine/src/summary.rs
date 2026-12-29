@@ -336,6 +336,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }

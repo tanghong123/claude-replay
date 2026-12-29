@@ -182,6 +182,51 @@ fn a_call_refused_before_it_ran_is_declined_across_every_resume_point() {
     );
 }
 
+/// #s1397: the warning the permission prompt showed on a refused call is there from a cold fold and
+/// from every resume point, a resume that restored the call from the cache's bytes included.
+#[test]
+fn a_refused_calls_prompt_warning_survives_every_resume_point() {
+    const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    let keys = |warning: &str| {
+        json!({"toolDenialKind": "user-rejected", "toolDenialBeforeRun": true,
+            "toolDenialNote": {"rejection": REFUSAL, "text": format!(
+                "Note: The permission prompt had this warning, which the user may refer to:\n{warning}")}})
+    };
+    let [a1, a2] = refused("b1", 2, REFUSAL, "User rejected tool use", keys("one"));
+    let [b1, b2] = refused("b2", 5, REFUSAL, "User rejected tool use", keys("two"));
+    let lines = vec![
+        prompt("deploy it", 1),
+        a1,
+        a2,
+        reply(3),
+        prompt("try again", 4),
+        b1,
+        b2,
+        reply(6),
+    ];
+    let (expected, resumed) = fold_across_resumes(&lines);
+    let warnings: Vec<Option<String>> = expected
+        .iter()
+        .flat_map(|b| match b {
+            Block::Thinking { tools, .. } => tools.as_slice(),
+            other => std::slice::from_ref(other),
+        })
+        .filter_map(|b| match b {
+            Block::ToolUse { prompt_warning, .. } => Some(prompt_warning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [Some("one".to_string()), Some("two".to_string())],
+        "{expected:#?}"
+    );
+    assert!(
+        resumed_after_first(&expected, &resumed, ToolStatus::Declined),
+        "the test must resume after the first refusal committed: {resumed:?}"
+    );
+}
+
 /// #s949: a call the person stopped while it ran (`toolCallEnded` "stopped_during_run", Claude
 /// Code 2.1.340) reads Cancelled from a cold fold and from every resume point.
 #[test]

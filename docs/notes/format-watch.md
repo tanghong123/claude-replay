@@ -403,6 +403,19 @@ question for the owner), a non-empty `markers`, a call made elsewhere, a tool ot
 decline with no result after it, or one in a sub-agent's or a headless transcript, none of which
 has been seen.
 
+**A refused call may carry the warning its permission prompt showed** (#s1397). The record with the
+call's error result can have `toolDenialNote: {rejection, text}`: `rejection` repeats the client's
+refusal sentence, and `text` is one opening line of the client's and then the warning. The first six
+records were met on 2.1.358; clients 2.1.356 and 2.1.357 already name the key. The call keeps the
+warning in a field of its own (`ToolUse::prompt_warning`, read by `prompt_warning`; FOLD_VERSION 160,
+RECORD_SCHEMA 47). Both pages and the TUI draw it under "The permission prompt showed this warning:",
+before the person's own words and never as them, and right under the "rejected" note of an edit or a
+write. `--json` does not carry it. The key is known only where the warning is read: another shape, or
+a call not read as refused before it ran, reports (`a_refused_call_carries_the_warning_its_prompt_showed`).
+A refused question keeps its own reading and draws no warning. `toolDenialByPerson` (#s1399), beside
+it, is known and unread, only as `true` on one failed result the person rejected; a record without it
+does not say that somebody else refused.
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read

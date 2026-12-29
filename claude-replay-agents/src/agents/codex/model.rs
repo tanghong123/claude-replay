@@ -1349,6 +1349,7 @@ fn codex_build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block
         saved_output: None,
         background_output: None,
         saved_copy: None,
+        prompt_warning: None,
         resumes: None,
         own_file: None,
     }
@@ -2256,6 +2257,7 @@ fn parse_lines<S: AsRef<str>>(
                             saved_output: None,
                             background_output: None,
                             saved_copy: None,
+                            prompt_warning: None,
                             resumes: None,
                             own_file: None,
                         });
@@ -2752,6 +2754,7 @@ fn apply_output(block: &mut Block, output: String) {
                     saved_output: None,
                     background_output: None,
                     saved_copy: None,
+                    prompt_warning: None,
                     resumes: None,
                     own_file: None,
                 };

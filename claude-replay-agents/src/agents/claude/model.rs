@@ -2406,6 +2406,25 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // RENDER question; found by a look, not by the sweep; (3) the key in a sub-agent
             // transcript, which reads as known.
             TOOL_DENIAL_BY_PERSON,
+            // #s1397 (met on client 2.1.358): an object on the user record carrying a refused call's
+            // result: exactly two strings, `rejection` then `text`. Measured by the daily review on
+            // denali, 2026-12-29, keys, value types and the fixed opening words only: 6 records in 6
+            // main sessions, all on 2.1.358, each beside `toolDenialKind` "user-rejected",
+            // `toolDenialBeforeRun` true, `toolDenialByPerson` true and one `is_error` result, with no
+            // `userFeedback`. `rejection` is the client's refusal sentence, the same words as the
+            // result's text; `text` opens on 6 of 6 with [`PROMPT_WARNING_OPENING`], a line break and
+            // the warning, which the result's text does not hold. A seventh such refusal has no note:
+            // presumably its prompt had no warning (inferred). The installed 2.1.356, 2.1.357 and
+            // 2.1.358 clients all name the key and hold that opening, so it is not new in 2.1.358;
+            // when it is written was not read, as the shipped file keeps its texts apart from its
+            // code. READ (`prompt_warning`): the call's card shows the warning as the prompt's words,
+            // never the person's. Known only where it is read, on a record of one result that
+            // `refused_before_run` reads as refused, so any other shape reports. REVISIT: (1) another
+            // shape; (2) the note on a refused question (`AskUserQuestion`), which keeps its own
+            // reading (#281) and draws no warning, though the key is known there: the census sees
+            // the record, not the tool; (3) a second note behind the warning that is not
+            // [`CLIENT_NOTE`], which would be drawn as part of it.
+            TOOL_DENIAL_NOTE,
             // #s949 (client 2.1.340): a string on the user record carrying a tool result, just
             // before `sourceToolAssistantUUID`, saying how a call the person stopped ended.
             // Measured on denali, 2026-12-09, keys and value types only: 2 records in its whole
@@ -3518,6 +3537,12 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         TOOL_DENIAL_BY_PERSON => denied_by_person_as_measured(x, record),
+        // #s1397: only where the card draws it.
+        TOOL_DENIAL_NOTE => {
+            let content = record.pointer("/message/content").and_then(Value::as_array);
+            content.is_some_and(|c| refused_before_run(record, tool_results(c)))
+                && prompt_warning(record).is_some()
+        }
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
         CLIENT_PLATFORM => client_platform_as_measured(x, record),
         TURN_ATTRIBUTION_KEY => turn_attribution_as_measured(x, record),
@@ -8153,10 +8178,11 @@ fn decode_record(
                                 });
                             }
                             // #s594: a call the client refused before it ran reads Declined.
-                            if let Some(words) = declined {
+                            if let Some(Refused { words, warning }) = declined {
                                 msgs.push(Message::ToolDeclined {
                                     tool_use_id: tid.to_string(),
                                     words,
+                                    warning,
                                 });
                             }
                             // #s600: one a hook, a rule or auto mode stopped before it ran reads
@@ -8784,6 +8810,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -9113,15 +9140,10 @@ fn refused(txt: &str, tur: &Value) -> bool {
 /// after it, and from 2.1.340 `toolCallEnded` "stopped_during_run" ([`stopped_during_run`]),
 /// which this never reads as refused. Only a record holding one result says it of that one
 /// (`results`, the record's count).
-///
-/// `Some(words)` when refused: the person's own reason, from the record's `userFeedback` (when not
-/// empty), else from the text after the client's "the user said:" (its two wordings); `None` inside
-/// when they gave none, so the client's sentence to the model is not shown. An edit or a write card
-/// draws only its "rejected" note today, so there the reason is kept on the block but not shown.
-fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<String>> {
+fn refused_before_run(v: &Value, results: usize) -> bool {
     let flag = |key: &str| v.get(key).and_then(Value::as_bool) == Some(true);
     let ended = v.get(TOOL_CALL_ENDED).and_then(Value::as_str);
-    let refused = results == 1
+    results == 1
         && v.get("toolDenialKind").and_then(Value::as_str) == Some("user-rejected")
         && (flag("toolDenialBeforeRun")
             || ended == Some(STOPPED_BEFORE_RUN)
@@ -9130,8 +9152,24 @@ fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<St
                 == Some("user_reject"))
         && ended != Some(STOPPED_DURING_RUN)
         && !flag("toolDenialAfterRun")
-        && !flag("toolDenialFromHost");
-    if !refused {
+        && !flag("toolDenialFromHost")
+}
+
+/// What a record says of a call refused before it ran ([`declined_before_run`]).
+struct Refused {
+    /// The person's own reason, from the record's `userFeedback` (when not empty), else from the
+    /// text after the client's "the user said:" (its two wordings). `None` when they gave none, so
+    /// the client's sentence to the model is not shown. An edit or a write card draws only its
+    /// "rejected" note today, so there the reason is kept on the block but not shown.
+    words: Option<String>,
+    /// The warning the permission prompt showed them (#s1397, [`prompt_warning`]).
+    warning: Option<String>,
+}
+
+/// #s594: what the record says of its call when the client refused it before it ran
+/// ([`refused_before_run`]); `None` when it did not.
+fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Refused> {
+    if !refused_before_run(v, results) {
         return None;
     }
     let said = || {
@@ -9140,14 +9178,48 @@ fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<St
                 .map(|(_, rest)| without_client_note(rest))
         })
     };
-    Some(
-        v.get("userFeedback")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|w| !w.is_empty())
-            .or_else(|| said().map(str::trim).filter(|w| !w.is_empty()))
-            .map(str::to_string),
-    )
+    let words = v
+        .get("userFeedback")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .or_else(|| said().map(str::trim).filter(|w| !w.is_empty()))
+        .map(str::to_string);
+    Some(Refused {
+        words,
+        warning: prompt_warning(v).map(str::to_string),
+    })
+}
+
+/// The key on a refused call's record that holds the warning its permission prompt showed
+/// (#s1397), and the client's own line before the warning there.
+const TOOL_DENIAL_NOTE: &str = "toolDenialNote";
+const PROMPT_WARNING_OPENING: &str =
+    "Note: The permission prompt had this warning, which the user may refer to:";
+
+/// #s1397: the warning a refused call's permission prompt showed, from the record's
+/// `toolDenialNote`, in the one shape measured: exactly two strings, `rejection`, found in the text
+/// of the record's result, and `text`, [`PROMPT_WARNING_OPENING`] and a line break before the
+/// warning. The client's note to the model ([`CLIENT_NOTE`]) is cut off where one trails it.
+/// `None` for any other shape, which is not drawn and reports (`record_value_known`).
+fn prompt_warning(record: &Value) -> Option<&str> {
+    let note = record.get(TOOL_DENIAL_NOTE)?.as_object()?;
+    if note.len() != 2 {
+        return None;
+    }
+    let string = |key: &str| note.get(key).and_then(Value::as_str);
+    let (rejection, text) = (string("rejection")?, string("text")?);
+    let content = record.pointer("/message/content")?.as_array()?;
+    let result = content
+        .iter()
+        .find(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))?;
+    if rejection.trim().is_empty() || !result_text(result.get("content")?).contains(rejection) {
+        return None;
+    }
+    let warning = text
+        .strip_prefix(PROMPT_WARNING_OPENING)?
+        .strip_prefix('\n')?;
+    Some(without_client_note(warning).trim()).filter(|w| !w.is_empty())
 }
 
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
@@ -9860,6 +9932,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 saved_output: None,
                                 background_output: None,
                                 saved_copy: None,
+                                prompt_warning: None,
                                 resumes: None,
                                 own_file: None,
                             });
@@ -9971,6 +10044,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     saved_output: None,
                                     background_output: None,
                                     saved_copy: None,
+                                    prompt_warning: None,
                                     resumes: None,
                                     own_file: None,
                                 });
@@ -10375,10 +10449,14 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                         started.remove(tid),
                                     );
                                     // #s594 mirror: a call refused before it ran.
-                                    if let Some(words) =
+                                    if let Some(Refused { words, warning }) =
                                         declined_before_run(&v, &txt, tool_results(arr))
                                     {
-                                        decline(&mut out[idx], words.as_deref());
+                                        decline(
+                                            &mut out[idx],
+                                            words.as_deref(),
+                                            warning.as_deref(),
+                                        );
                                     }
                                     // #s600 mirror: a call a hook, a rule or auto mode stopped.
                                     if let Some(reason) =
@@ -23749,6 +23827,206 @@ mod tests {
             (Some(Some(ToolStatus::Declined)), None),
             "an older client's refused edit reads Declined by its text: {seen:?}"
         );
+    }
+
+    /// #s1397: a call the person refused at a permission prompt that showed a warning
+    /// (`toolDenialNote`) carries that warning in a field of its own, without the client's opening
+    /// line and its second note, beside their own words when they gave some and never as them.
+    /// Without the key a refusal reads as before. A note in another shape, or on a call this does
+    /// not read as refused, carries nothing. Both parse paths, a main session and a sub-agent's
+    /// transcript alike; and the census knows the key exactly where the warning is read.
+    #[test]
+    fn a_refused_call_carries_the_warning_its_prompt_showed() {
+        const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+        const OPENING: &str =
+            "Note: The permission prompt had this warning, which the user may refer to:";
+        const WARNING: &str = "This counts every nest.\n  - the closed ones too";
+        let note =
+            |rejection: &str, text: &str| serde_json::json!({"rejection": rejection, "text": text});
+        let good = || note(REFUSAL, &format!("{OPENING}\n{WARNING}"));
+        let read = Some(WARNING);
+        // The call's name, the keys its record adds or replaces, then the output and the warning
+        // the call carries, and what the case is.
+        type Case<'a> = (&'a str, Value, Option<&'a str>, Option<&'a str>, &'a str);
+        let cases: Vec<Case> = vec![
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": good()}),
+                None,
+                read,
+                "the note alone",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": good(), "userFeedback": "count the north plots only"}),
+                Some("count the north plots only"),
+                read,
+                "beside the person's words",
+            ),
+            (
+                "Edit",
+                serde_json::json!({"toolDenialNote": good()}),
+                None,
+                read,
+                "an edit",
+            ),
+            (
+                "Write",
+                serde_json::json!({"toolDenialNote": good()}),
+                None,
+                read,
+                "a write",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, &format!(
+                    "{OPENING}\n{WARNING}{CLIENT_NOTE} It is the client's."))}),
+                None,
+                read,
+                "the client's second note cut off",
+            ),
+            ("Bash", serde_json::json!({}), None, None, "no note"),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": {"rejection": REFUSAL,
+                    "text": format!("{OPENING}\n{WARNING}"), "host": "x"}}),
+                None,
+                None,
+                "a third key",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": {"text": format!("{OPENING}\n{WARNING}")}}),
+                None,
+                None,
+                "no rejection",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, WARNING)}),
+                None,
+                None,
+                "a text without the opening",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, &format!("{OPENING} {WARNING}"))}),
+                None,
+                None,
+                "no line break after the opening",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, &format!("{OPENING}\n  \n"))}),
+                None,
+                None,
+                "an empty warning",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note("Refused.", &format!("{OPENING}\n{WARNING}"))}),
+                None,
+                None,
+                "a rejection the result does not hold",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note("", &format!("{OPENING}\n{WARNING}"))}),
+                None,
+                None,
+                "an empty rejection",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": WARNING}),
+                None,
+                None,
+                "a string for the object",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": good(), "toolDenialAfterRun": true}),
+                Some(REFUSAL),
+                None,
+                "a call not refused before it ran",
+            ),
+        ];
+        let result = |id: &str, keys: &Value| {
+            let mut record = serde_json::json!({"type": "user", "toolDenialKind": "user-rejected",
+                "toolDenialBeforeRun": true, "toolUseResult": "User rejected tool use",
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+                    "is_error": true, "content": REFUSAL}]}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record
+        };
+        for sidechain in [false, true] {
+            let mut lines = Vec::new();
+            for (i, (name, keys, ..)) in cases.iter().enumerate() {
+                let id = format!("t{i}");
+                let input = match *name {
+                    "Bash" => serde_json::json!({"command": "count-nests --all"}),
+                    "Edit" => {
+                        serde_json::json!({"file_path": "/w/terns.rs", "old_string": "a", "new_string": "b"})
+                    }
+                    _ => serde_json::json!({"file_path": "/w/petrels.rs", "content": "a"}),
+                };
+                let mut call = serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+                    "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}});
+                let mut answer = result(&id, keys);
+                if sidechain {
+                    for r in [&mut call, &mut answer] {
+                        r["isSidechain"] = true.into();
+                        r["agentId"] = "a1397".into();
+                    }
+                }
+                lines.push(call.to_string());
+                lines.push(answer.to_string());
+            }
+            let jsonl = lines.join("\n");
+            let streamed = parse(&jsonl);
+            let reference = parse_main(jsonl.lines(), &mut Vec::new());
+            assert_eq!(streamed, reference, "the two parse paths agree");
+            let seen: Vec<(Option<String>, Option<String>)> = streamed
+                .into_iter()
+                .flat_map(|b| match b {
+                    Block::Thinking { tools, .. } => tools,
+                    other => vec![other],
+                })
+                .filter_map(|b| match b {
+                    Block::ToolUse {
+                        output,
+                        prompt_warning,
+                        ..
+                    } => Some((output, prompt_warning)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(seen.len(), cases.len(), "every call is drawn: {seen:?}");
+            for ((_, _, words, warning, why), (output, carried)) in cases.iter().zip(&seen) {
+                assert_eq!(
+                    (output.as_deref(), carried.as_deref()),
+                    (*words, *warning),
+                    "{why} (sidechain {sidechain})"
+                );
+            }
+        }
+        // Known where it is read, reporting everywhere else it stands.
+        for (_, keys, _, warning, why) in &cases {
+            let unknown =
+                unknown_record_keys(&result("t1", keys), "user", &[]).contains(&"toolDenialNote");
+            let there = keys.get("toolDenialNote").is_some();
+            assert_eq!(unknown, there && warning.is_none(), "{why}");
+        }
+        // Two results in one record: its keys name neither.
+        let mut two = result("t1", &serde_json::json!({"toolDenialNote": good()}));
+        let first = two["message"]["content"][0].clone();
+        two["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(first);
+        assert_eq!(unknown_record_keys(&two, "user", &[]), ["toolDenialNote"]);
     }
 
     /// #s949 (Claude Code 2.1.340): a call the person stopped WHILE it ran (`toolCallEnded`

@@ -220,6 +220,17 @@ pub fn removed_files_note(files: &[String]) -> String {
     }
 }
 
+/// What stands over the warning a refused call's permission prompt showed (#s1397,
+/// `ToolUse::prompt_warning`), on every surface that draws one: whose words they are, so they never
+/// read as the person's or as the call's output.
+pub const PROMPT_WARNING_LABEL: &str = "The permission prompt showed this warning:";
+
+/// The warning a refused call's permission prompt showed, whole, under [`PROMPT_WARNING_LABEL`]
+/// (#s1397): one text of several lines, for the terminal and the pages alike.
+pub fn prompt_warning_note(warning: &str) -> String {
+    format!("{PROMPT_WARNING_LABEL}\n{warning}")
+}
+
 /// #s182: what an Artifact edit's card says when its result applied FEWER edits than the call
 /// sent — `Applied 1 of 3 edits` — for the terminal and the pages alike. `None` when they agree,
 /// when nothing was sent, or when the result gave no count: the card then says nothing extra, and
@@ -658,6 +669,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

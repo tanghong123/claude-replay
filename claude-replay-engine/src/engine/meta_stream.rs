@@ -747,7 +747,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// are attachments marked as given, and that list leaves the prompt's words. A `file` record whose
 /// text is its `content` itself, as the Qoder client writes one, is an attachment where it was
 /// nothing, and a file a compaction restored is never given. A v158 fold holds the old of each.
-pub const FOLD_VERSION: u16 = 159;
+///
+/// v160: #s1397 — a Claude call the person refused at a permission prompt that showed a warning
+/// (`toolDenialNote`) carries that warning (`ToolUse::prompt_warning`). A v159 fold holds the call
+/// Declined and nothing of what the prompt said.
+pub const FOLD_VERSION: u16 = 160;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

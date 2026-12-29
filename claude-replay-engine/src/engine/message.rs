@@ -270,11 +270,13 @@ pub enum Message {
     /// `toolDenialBeforeRun`, or the person's no at its permission prompt), its result already
     /// joined. The fold marks the call Declined in place of the Failed its error made it, its output
     /// the person's own reason (`words`) when they gave one, else none: the client's sentence to the
-    /// model goes, as a refused edit's does. A question is left to its own reading (#281), which
-    /// already says the reader refused it.
+    /// model goes, as a refused edit's does. `warning` is what the permission prompt showed before
+    /// they refused (#s1397), when the record says, kept apart from their words. A question is left
+    /// to its own reading (#281), which already says the reader refused it.
     ToolDeclined {
         tool_use_id: String,
         words: Option<String>,
+        warning: Option<String>,
     },
     /// The client says a hook, a permission rule or auto mode stopped a call before it ran
     /// (#s600; Claude Code's `toolDenialKind` "permission-rule" or an auto mode kind), its result

@@ -807,8 +807,14 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
             published,
             sent,
             sent_to,
+            prompt_warning,
             ..
         } => {
+            // #s1397: the warning the permission prompt showed on a call the person refused, whole
+            // and before their own words, on whichever card the call draws.
+            let warning = prompt_warning
+                .as_deref()
+                .map(crate::present::prompt_warning_note);
             // #s83: a message to another agent is the words it sent, then the client's delivery
             // receipt, dim — the receipt alone used to be all the call showed. #s355: its head says
             // who it went to, ahead of the summary.
@@ -821,6 +827,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                     execution.as_ref(),
                     None,
                 ));
+                if let Some(warning) = &warning {
+                    push_result_lines(warning, &mut out);
+                }
                 for (i, l) in text.lines().enumerate() {
                     let p = if i == 0 { "  ⎿ \u{a0}" } else { "     " };
                     out.push(Line::styled(format!("{p}{l}"), theme::result()));
@@ -848,6 +857,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                     execution.as_ref(),
                     None,
                 ));
+                if let Some(warning) = &warning {
+                    push_result_lines(warning, &mut out);
+                }
                 out.push(Line::styled(
                     format!("  ⎿ \u{a0}{}", p.url),
                     theme::result(),
@@ -912,6 +924,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                 ));
                 if let Some(said) = refused.as_ref().and_then(NotApplied::above_the_change) {
                     push_result_lines(said, &mut out);
+                    if let Some(warning) = &warning {
+                        push_result_lines(warning, &mut out);
+                    }
                     write_numbered(write_content(diffs), token, None, hl, &mut out);
                     return out;
                 }
@@ -942,6 +957,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                     // What the reader said no to (or what a call stopped while it ran was
                     // changing, #s954), under the words saying so.
                     push_result_lines(said, &mut out);
+                    if let Some(warning) = &warning {
+                        push_result_lines(warning, &mut out);
+                    }
                     render_diff(diffs, patch.as_deref(), token, hl, &mut out);
                     return out;
                 }
@@ -974,6 +992,10 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                     );
                 }
                 out.extend(headers);
+                if let Some(warning) = &warning {
+                    let base = Style::default().fg(theme::shell_fg()).bg(bg);
+                    push_tier_lines(warning.lines(), base, &mut out);
+                }
                 if let Some(o) = output {
                     push_capped_output(o, bg, theme::shell_fg(), &mut out);
                 }
@@ -1214,17 +1236,26 @@ fn tool_header_lines(name: &str, target: &str, bg: Option<Color>) -> Vec<Line<'s
     out
 }
 
+/// Push `lines` under a call's header in `base`, the first behind the `⎿`.
+fn push_tier_lines<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    base: Style,
+    out: &mut Vec<Line<'static>>,
+) {
+    // Span-level style (not `Line::styled`) so the bg survives `wrap::wrap_line`
+    // and `view::fill_bg` extends it across the row — matching the header's block.
+    for (i, l) in lines.enumerate() {
+        let prefix = if i == 0 { "  ⎿ " } else { "    " };
+        out.push(Line::from(Span::styled(format!("{prefix}{l}"), base)));
+    }
+}
+
 /// Push a tool's output, capped at `OUTPUT_CAP` lines (then "… N lines
 /// remaining"), each line on the `bg`/`fg` tier.
 fn push_capped_output(text: &str, bg: Color, fg: Color, out: &mut Vec<Line<'static>>) {
     let lines: Vec<&str> = text.lines().collect();
     let base = Style::default().fg(fg).bg(bg);
-    // Span-level style (not `Line::styled`) so the bg survives `wrap::wrap_line`
-    // and `view::fill_bg` extends it across the row — matching the header's block.
-    for (i, l) in lines.iter().take(OUTPUT_CAP).enumerate() {
-        let prefix = if i == 0 { "  ⎿ " } else { "    " };
-        out.push(Line::from(Span::styled(format!("{prefix}{l}"), base)));
-    }
+    push_tier_lines(lines.iter().take(OUTPUT_CAP).copied(), base, out);
     if lines.len() > OUTPUT_CAP {
         out.push(Line::from(Span::styled(
             format!("    … {} lines remaining", lines.len() - OUTPUT_CAP),
@@ -1309,6 +1340,7 @@ fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
             patch,
             output,
             execution,
+            prompt_warning,
             ..
         } if (name == "Write" || name == "NotebookEdit")
             && patch.as_deref().is_none_or(|h| h.is_empty()) =>
@@ -1329,7 +1361,11 @@ fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
                     return v;
                 }
                 Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
-                    push_result_lines(&said, &mut v)
+                    push_result_lines(&said, &mut v);
+                    // #s1397: what the prompt warned of, under the note, as the open card has it.
+                    if let Some(w) = prompt_warning.as_deref() {
+                        push_result_lines(&crate::present::prompt_warning_note(w), &mut v);
+                    }
                 }
                 None => v.push(Line::styled(
                     format!("  ⎿ \u{a0}Wrote {n} lines to {target}"),
@@ -1499,6 +1535,19 @@ const UNWRAPPED: usize = 10_000;
 /// `Line` allocation) so a collapsed block's `⋯ N folded` count is exact without
 /// building the body. Must agree with `render_one`'s output length.
 fn body_len(b: &Block) -> usize {
+    // #s1397: a refused call's prompt warning is drawn whole on whichever card the call has.
+    let warning = match b {
+        Block::ToolUse {
+            prompt_warning: Some(w),
+            ..
+        } => crate::present::prompt_warning_note(w).lines().count(),
+        _ => 0,
+    };
+    warning + own_len(b)
+}
+
+/// [`body_len`] without the warning of a refused call's prompt.
+fn own_len(b: &Block) -> usize {
     match b {
         Block::ToolResult(t)
         | Block::TaskNotice(t)
@@ -1878,6 +1927,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1942,6 +1992,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1975,6 +2026,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2076,6 +2128,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2133,6 +2186,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2178,6 +2232,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2277,6 +2332,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2323,6 +2379,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2387,6 +2444,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2446,6 +2504,133 @@ mod tests {
         );
     }
 
+    /// #s1397: the warning a refused call's permission prompt showed is drawn whole, however long,
+    /// under its own label on every card such a call has: before the person's words, apart from
+    /// them, and right under the note that an edit or a write was rejected. The folded count is
+    /// what the open card draws, and a closed write's preview says it too.
+    #[test]
+    fn a_refused_call_draws_the_warning_its_prompt_showed() {
+        use crate::model::{Hunk, Published, ToolExecution, ToolStatus};
+        let long: Vec<String> = (1..=OUTPUT_CAP + 3).map(|n| format!("plot {n}")).collect();
+        let warning = format!("This counts every nest:\n{}", long.join("\n"));
+        let call = |tool: &str, words: Option<&str>| {
+            let mut b = bash("count-nests --all", words);
+            let Block::ToolUse {
+                name,
+                execution,
+                prompt_warning,
+                diffs,
+                ..
+            } = &mut b
+            else {
+                unreachable!()
+            };
+            *name = tool.into();
+            if matches!(tool, "Edit" | "Write") {
+                *diffs = vec![(String::new(), "let nests = 41;".into())];
+            }
+            *prompt_warning = Some(warning.clone());
+            *execution = Some(ToolExecution {
+                status: Some(ToolStatus::Declined),
+                exit_code: None,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: None,
+                stop_timing_unknown: false,
+                wait: None,
+            });
+            b
+        };
+        let mut sends = call("SendMessage", Some("not yet"));
+        if let Block::ToolUse { sent, .. } = &mut sends {
+            *sent = Some("both are counted".into());
+        }
+        let mut publishes = call("Artifact", None);
+        if let Block::ToolUse { published, .. } = &mut publishes {
+            *published = Some(Box::new(Published {
+                name: "Deck".into(),
+                url: "https://tern.example/deck".into(),
+                description: String::new(),
+                icon: String::new(),
+                removed: Vec::new(),
+                edits_applied: None,
+            }));
+        }
+        let mut overwrites = call("Write", None);
+        if let Block::ToolUse { patch, .. } = &mut overwrites {
+            *patch = Some(vec![Hunk {
+                file: None,
+                old_start: 1,
+                new_start: 1,
+                lines: vec!["-let nests = 40;".into(), "+let nests = 41;".into()],
+            }]);
+        }
+        // Each card, the words right above the warning (none: it stands under the header), and the
+        // words that come somewhere after it (none: it is the last thing on the card).
+        for (b, above, after) in [
+            (call("Bash", None), None, None),
+            (
+                call("Bash", Some("the north plots only")),
+                None,
+                Some("the north plots only"),
+            ),
+            (call("Read", None), None, None),
+            (sends, None, Some("both are counted")),
+            (publishes, None, Some("https://tern.example/deck")),
+            (
+                call("Edit", None),
+                Some("User rejected update to"),
+                Some("let nests = 41;"),
+            ),
+            (
+                call("Write", None),
+                Some("User rejected write to"),
+                Some("let nests = 41;"),
+            ),
+            (
+                overwrites,
+                Some("User rejected update to"),
+                Some("let nests = 41;"),
+            ),
+        ] {
+            let t = texts(&render_one(&b, 120, Hl::Styled));
+            let at = t
+                .iter()
+                .position(|l| l.contains("⎿") && l.contains(crate::present::PROMPT_WARNING_LABEL))
+                .unwrap_or_else(|| panic!("no warning on the card: {t:#?}"));
+            let drawn: Vec<&str> = t[at + 1..]
+                .iter()
+                .take(warning.lines().count())
+                .map(|l| l.trim())
+                .collect();
+            assert_eq!(drawn, warning.lines().collect::<Vec<_>>(), "whole: {t:#?}");
+            match above {
+                Some(words) => assert!(t[at - 1].contains(words), "right under it: {t:#?}"),
+                None => assert_eq!(at, 1, "right under the header: {t:#?}"),
+            }
+            let rest = &t[at + 1 + warning.lines().count()..];
+            match after {
+                Some(words) => assert!(
+                    rest.iter().any(|l| l.contains(words))
+                        && !t[..at].iter().any(|l| l.contains(words)),
+                    "the warning comes before {words:?}: {t:#?}"
+                ),
+                None => assert!(rest.is_empty(), "nothing after it: {t:#?}"),
+            }
+            // A publish's own lines were never in the count.
+            if !matches!(&b, Block::ToolUse { published, .. } if published.is_some()) {
+                assert_eq!(body_len(&b), t.len() - 1, "the folded count: {t:#?}");
+            }
+        }
+        let closed = texts(&render_collapsed(&call("Write", None))).join("\n");
+        assert!(
+            closed.contains("User rejected write to")
+                && closed.contains(crate::present::PROMPT_WARNING_LABEL)
+                && closed.contains("plot 1"),
+            "the closed write's preview says it under the note:\n{closed}"
+        );
+    }
+
     /// Edit shows an `⏺ Update(...)` header + `⎿ Added/removed` summary + -/+ rows.
     #[test]
     fn edit_shows_update_header_and_diff() {
@@ -2466,6 +2651,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2526,6 +2712,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2584,6 +2771,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -2621,6 +2809,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2717,6 +2906,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -3425,6 +3615,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -3445,6 +3636,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -3495,6 +3687,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
