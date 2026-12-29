@@ -522,6 +522,15 @@ class VirtualWindow {
     // reader's behalf), never a press or a pointer's drag over the text: what `movedByReader` asks
     // (#s886), since a click on a control that relays the page is no move of theirs.
     this.lastMoveInput = -1e9;
+    // The last input that DID move the view, whatever it was (`readerLeft`, #s1336): a Tab moves it where
+    // the control it goes to is out of sight, and is no input of the kind above. Set as the scroll it made
+    // is heard (`onScroll`), to the input's time and not the scroll's: a glide goes on after its input.
+    // The button to the end sets it too (`follow`): the view it moves is no scroll of the reader's.
+    this.lastMovedInput = -1e9;
+    // When words of the text were last picked out (`readerLeft`, #s1336). Noted as it happens: the rows
+    // are drawn anew as records land, and the pick may be gone with them before anybody could ask for it.
+    // It is told too of a pick that only moved with its rows, so it counts together with an input.
+    this.lastPick = -1e9;
     // A move a transaction met before its scroll event while the reader was not moving the view
     // (`confirmFollow`, #s481): `{at}` until the event arrives, which says whose it was.
     this.unheard = null;
@@ -660,6 +669,13 @@ class VirtualWindow {
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
     for (const type of ["pointerup", "pointercancel", "mouseup"]) addEventListener(type, () => this.endDrag(), { passive: true, capture: true });
     addEventListener("blur", () => this.endDrag());
+    // The document's own event, heard on the window as the ones above are: what the engine binds there
+    // goes with the app's view when it is taken away (`Viewport.destroy`).
+    addEventListener("selectionchange", () => {
+      const picked = this.mount.ownerDocument.getSelection();
+      // Any part of the rows: a drag may begin in the margin beside them, and all of the page may be picked.
+      if (picked && !picked.isCollapsed && picked.containsNode(this.mount, true)) this.lastPick = performance.now();
+    }, { passive: true, capture: true });
     // #s947: the touch glide, for a page that asks for it (`touchGlide`). Both pages ask (the app
     // shell since #s984, in place of its own copy in its `Viewport`, #372, #s943); every method below
     // that reads the glide still reads it only where `glides` is set. `touchGlide` may be a test of a
@@ -1492,6 +1508,16 @@ class VirtualWindow {
     // reader's, though their last touch came before `P` was read.
     if (this.gliding()) return true;
     return this.lastMoveInput >= position.seen || performance.now() - this.lastMoveInput < this.userIntentMs;
+  }
+
+  /** Has the reader gone on to something else since `since`, when they asked for a place that was not
+   *  here yet (#s1336)? They have once they moved the view, by an input that can, by one that did (a
+   *  Tab), or by a control that takes them elsewhere (a jump or `follow`, told `intent`); or once they
+   *  picked out words of the text, which a move would take from under them. A press that does none of
+   *  it (a tap on the text, a fold opened) hasn't: they are still taken where they asked to go. */
+  readerLeft(since) {
+    if (this.dragging || Math.max(this.lastMoveInput, this.lastMovedInput) > since) return true;
+    return this.lastPick > since && this.lastUserInput > since;
   }
 
   /** Is the reader moving the view right now? While a thumb is held, and for `userIntentMs` after
@@ -3239,6 +3265,7 @@ class VirtualWindow {
     this.releaseHold();
     const at = event && event.timeStamp ? event.timeStamp : performance.now();
     const user = this.dragging || at - this.lastInputStamp < this.userIntentMs;
+    if (user && (before == null || Math.abs(top - before) > 0.5)) this.lastMovedInput = this.lastUserInput;
     // #s978: a touch glide's first move. Where the offset stood before it is where the glide began,
     // so its first update knows which way it heads (`keepLeadingEdge`).
     if (!this.glideEdge && before != null && this.absorbCorrections()) this.glideEdge = { far: before, heading: 0 };
@@ -3487,7 +3514,10 @@ class VirtualWindow {
    *  the commanded converge — the one that does not wait for rest (#165) — the page told, the
    *  memory written. */
   follow(options = {}) {
-    if (options.intent) this.markIntent();
+    // Asked for by the reader, it takes them elsewhere (`readerLeft`, #s1336). It is no input that moves
+    // the view, as a jump's stamp is: the engine moves it, and where the browser then clamps the offset
+    // (a phone turned just after), that read as the reader leaving the end they had asked for (#s1370).
+    if (options.intent) this.lastMovedInput = performance.now();
     this.record("actions", { kind: "follow", intent: !!options.intent });
     // The pin is set even before there is anything to converge on (a live page opening ahead of
     // its first records, #196 stage 4: bailing on an empty page left every fresh classic open
