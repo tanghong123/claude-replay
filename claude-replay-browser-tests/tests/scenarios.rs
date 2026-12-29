@@ -26662,7 +26662,9 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// page has neither the marker nor the text, so the next step goes round to the first call (#s1378).
 /// `a hidden call`: an edit alone is a card, which the Activity filter hides, and it comes in front in the
 /// group. `another tool's call`: the Read filter, and the first run has a Bash call that matches too, which
-/// counts as a match and gets no mark.
+/// counts as a match and gets no mark. `a thought` (#s1386): the second run is a thought alone, which joins
+/// the first one's group. `a thought in front`: the first run has a thought too, and a group's thoughts
+/// stand after its calls, so the second run's call comes in front of it.
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26670,6 +26672,8 @@ fn scenario_the_current_match_stays_when_ids_move(
 ) -> Vec<String> {
     let says = |n: u64| assistant_at(&format!("a word on finch-{n}"), &now_minus(270 - n));
     let read = |id: &str, ago| probe_call(false, id, ago);
+    let thought =
+        |n: u64, ago| harness::thinking_at(&format!("a thought on finch-{n}"), &now_minus(ago));
     let asks = if shape == "in the marker" {
         "then the finch in the queue"
     } else {
@@ -26693,11 +26697,16 @@ fn scenario_the_current_match_stays_when_ids_move(
                         + &harness::tool_result_text("finch-1", "one line", &now_minus(281))
                         + &read("finch-4", 280)
                 }
+                "a thought in front" => read("finch-1", 280) + &thought(4, 278),
                 _ => read("finch-1", 280),
             };
             first
                 + &queued
-                + &read("finch-2", 270)
+                + &if shape == "a thought" {
+                    thought(2, 270)
+                } else {
+                    read("finch-2", 270)
+                }
                 + &assistant_at("a word on finch-3", &now_minus(260))
         }
     };
@@ -26710,10 +26719,19 @@ fn scenario_the_current_match_stays_when_ids_move(
     let (on, next) = match shape {
         "in the marker" => (3, 5),
         "under a filter" | "a hidden call" => (2, 1),
-        "another tool's call" => (2, 4),
+        "another tool's call" | "a thought in front" => (2, 4),
         _ => (2, 3),
     };
-    let joins = filter.is_some() || matches!(shape, "one group" | "a picture");
+    // The app steps from record to record and marks the first match in one, here the first run's call.
+    let stays = match (surface, shape) {
+        (Surface::AppShell, "a thought") => 1,
+        _ => on,
+    };
+    let joins = filter.is_some()
+        || matches!(
+            shape,
+            "one group" | "a picture" | "a thought" | "a thought in front"
+        );
     let base = base(&format!(
         "scenario-s1381-{}-{surface:?}",
         shape.replace([' ', '\''], "-")
@@ -26734,12 +26752,18 @@ fn scenario_the_current_match_stays_when_ids_move(
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    let (mark, marker, stream) = match surface {
-        Surface::Classic => ("#stream mark.hl.cur", "#stream .qmarker", "#stream"),
+    let (mark, marker, stream, record) = match surface {
+        Surface::Classic => (
+            "#stream mark.hl.cur",
+            "#stream .qmarker",
+            "#stream",
+            "#stream [data-idx]",
+        ),
         Surface::AppShell => (
             ".virtual-window mark.search-mark.current",
             ".renderer[data-renderer-kind=\"queue\"]",
             ".virtual-window",
+            ".virtual-window .renderer[data-record-id]",
         ),
     };
     if let Some(label) = filter {
@@ -26756,7 +26780,7 @@ fn scenario_the_current_match_stays_when_ids_move(
             &format!(
                 r#"(function () {{ var at = 0; for (var e = document.querySelector('{mark}'); e && !at; e = e.parentElement) {{ var n = /finch-(\d)/.exec(e.textContent); if (n) at = +n[1]; }}
                 return {{ at: at, markers: document.querySelectorAll('{marker}').length, asked: document.querySelector('{stream}').textContent.includes('{asks}'),
-                  joined: [...document.querySelectorAll('{stream} [data-idx]')].some(function (e) {{ return /finch-2/.test(e.textContent) && /finch-[14]/.test(e.textContent); }}) }}; }})()"#
+                  joined: [...document.querySelectorAll('{record}')].some(function (e) {{ return /finch-2/.test(e.textContent) && /finch-[14]/.test(e.textContent); }}) }}; }})()"#
             ),
         )
     };
@@ -26803,10 +26827,10 @@ fn scenario_the_current_match_stays_when_ids_move(
             && after["joined"] == joins,
         "{surface:?}, {shape}: premise, the reader is on the second match of {hits}, and the queued prompt was picked up: {set}, then {after}"
     );
-    if (after["at"].as_i64(), stepped["at"].as_i64()) == (Some(on), Some(next)) {
+    if (after["at"].as_i64(), stepped["at"].as_i64()) == (Some(stays), Some(next)) {
         return Vec::new();
     }
-    vec![format!("{surface:?}, {shape}: the match the reader is on isn't the current one once the ids moved (#s1381), or a step doesn't go on from it: want {on} then {next}, got {after}, then {stepped}")]
+    vec![format!("{surface:?}, {shape}: the match the reader is on isn't the current one once the ids moved (#s1381), or a step doesn't go on from it: want {stays} then {next}, got {after}, then {stepped}")]
 }
 
 #[test]
@@ -26821,6 +26845,8 @@ fn classic_page_the_current_match_stays_when_ids_move() {
         "under a filter",
         "a hidden call",
         "another tool's call",
+        "a thought",
+        "a thought in front",
     ]
     .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
     .concat();
@@ -26831,7 +26857,7 @@ fn classic_page_the_current_match_stays_when_ids_move() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_the_current_match_stays_when_ids_move() {
     let _serial = serial();
-    let wrong = ["side by side", "in the marker"]
+    let wrong = ["side by side", "in the marker", "a thought"]
         .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::AppShell, shape, 4152))
         .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

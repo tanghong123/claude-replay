@@ -2408,6 +2408,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const pictured = blockMoves([group("b1", call("b2", "z")), picture("b3"), waits("b4", "next"), group("b5", call("b6", "a"))], [group("b1", call("b2", "z"), call("b3", "a")), picture("b4"), prompt("t2", "next")]);
   assert.deepEqual([Object.fromEntries(pictured.to), [...pictured.records]], [{ b3: "b4", b4: null, b5: "b1", b6: "b3" }, [[2, null], [3, 0]]],
     "a picture stands after its run, so the second run's calls go in front of it: it is where it was in the list, and they are still found");
+  // #s1386: a run that is only a thought has no call to lead by, so it goes with its words.
+  const thought = (id, ...texts) => ({ id, kind: "think", head: { summary: "Thought" }, body: [{ p: "think", h: texts.map(text => `<p>${text}</p>`).join("") }] });
+  const mused = (id, texts, ...items) => ({ ...group(id, ...items), body: [{ p: "blocks", items }, ...thought(id, ...texts).body] });
+  const withThought = (before, after) => { const moves = blockMoves(before, after); return [Object.fromEntries(moves.to), [...moves.records]]; };
+  assert.deepEqual(withThought([group("b1", call("b2", "a")), waits("b3", "next"), thought("b4", "hm"), says("b5", "x")], [mused("b1", ["hm"], call("b2", "a")), says("b3", "x"), prompt("t2", "next")]),
+    [{ b3: null, b4: "b1", b5: "b3" }, [[1, null], [2, 0], [3, 1]]], "a lone thought that joins the run before it is where that run is");
+  assert.deepEqual(withThought([thought("b1", "one"), waits("b2", "next"), thought("b3", "two"), says("b4", "x")], [thought("b1", "one", "two"), says("b2", "x"), prompt("t2", "next"), thought("b3", "three")]),
+    [{ b2: null, b3: "b1", b4: "b2" }, [[1, null], [2, 0], [3, 1]]], "two thoughts are one, and a new thought at the end is neither");
   assert.deepEqual(where([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]),
     { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
   assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
@@ -2423,7 +2431,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Turns made up at random, their few names asked again and again: each call and each text is found
   // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
   // makes them: a run of calls and thoughts is one, a run of edits alone stays cards, and a picture that
-  // came in a run stands after it. So is each record's place in the list.
+  // came in a run stands after it. So is each record's place in the list, and a thought, which has no id of
+  // its own, is where the run it is in went (#s1386): no two thoughts say the same, as no two do in a session.
   {
     let seed = 1376;
     const draw = n => { seed = ((Math.imul(seed, 1103515245) + 12345) >>> 0) % 2147483648; return Math.floor(seed / 65536) % n; };
@@ -2434,7 +2443,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         else if (run.length) {
           const thought = run.filter(item => item.sort === "thought").map(item => item.name).join(" "), whole = id();
           const items = run.filter(item => item.sort !== "thought").map(item => ({ ...(item.sort === "edit" ? edit : call)(id(), item.name), of: item }));
-          out.push({ id: whole, kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
+          out.push({ id: whole, musings: run.filter(item => item.sort === "thought"), kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
         }
         for (const item of held) out.push({ ...picture(id()), of: item });
         run = []; held = [];
@@ -2448,11 +2457,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       flush();
       return out;
     };
-    const places = records => { const at = new Map(), walk = block => { if (block.of) at.set(block.of, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
+    const places = records => { const at = new Map(), walk = block => { for (const item of [block.of, ...(block.musings || [])]) if (item) at.set(item, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
     // Where each call, text, picture and marker is in the list; `heads`, the ones that say which record it is.
-    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : (record.body || []).flatMap(part => part.items || []); for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
+    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : [...(record.body || []).flatMap(part => part.items || []), ...(record.musings || []).map(of => ({ of }))]; for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
     let asked = 0, followed = 0, listed = 0; const lost = [];
-    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
+    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : sort === "thought" ? `t${++asked}` : "abc"[draw(3)] }); } };
     for (let round = 0; round < 3000; round++) {
       let raw = [], moves = null; more(raw, 2 + draw(9));
       const start = places(shaped(raw)), stood = rows(shaped(raw), true);

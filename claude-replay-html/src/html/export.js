@@ -3748,18 +3748,26 @@
   }
   var wholeAt = shared.wholeAt;
   var countOcc = shared.countOcc;
-  // The marks record `i` has once it is drawn, by `markHits`' rule: where the box or the filter names
-  // tools, only a match inside one of their calls is marked, and `countRec` counts the others too.
+  // The marks record `i` has once it is drawn, by `markHits`' rule (where the box or the filter names
+  // tools, only a match inside one of their calls is marked), in the order they stand in: a run's own
+  // line, its calls, its thoughts. Runs that join keep that order, and a card joins as a call (#s1386).
   function marksOf(i) {
-    var whole = !!(searchScope && searchScope.w), tools = searchTools || filterTools();
-    if (!tools) return countRec(i, searchScope, searchNeedle, whole);
     ensureRecText(i);
-    var wanted = scopeMask(searchScope);
-    return recSearchParts[i].reduce(function (n, part) {
-      if ((wanted && !(part.mask & wanted)) || !shared.toolMatches(part.tool, tools)) return n;
-      return n + countOcc(recText[i].slice(part.start, part.end), searchNeedle, whole);
-    }, 0);
+    var b = records[i], run = b.kind === "think" || b.kind === "act", n = { line: 0, calls: 0, thoughts: 0 };
+    var whole = !!(searchScope && searchScope.w), tools = searchTools || filterTools(), wanted = scopeMask(searchScope);
+    recSearchParts[i].forEach(function (part, k) {
+      if ((wanted && !(part.mask & wanted)) || (tools && !shared.toolMatches(part.tool, tools))) return;
+      var own = countOcc(recText[i].slice(part.start, part.end), searchNeedle, whole);
+      if (run && !k) {
+        (b.body || []).forEach(function (p) { if (p.p === "think") n.thoughts += countOcc(stripHtml(p.h).toLowerCase(), searchNeedle, whole); });
+        n.line += own - n.thoughts;
+      } else if (run || b.tool) n.calls += own;
+      else n.line += own;
+    });
+    return n;
   }
+  // Where the marks of `part` begin in a record with the marks `n`.
+  function marksBefore(n, part) { return part === "line" ? 0 : part === "calls" ? n.line : n.line + n.calls; }
   function kindInScope(k, set) {
     var wanted = scopeMask(set);
     return !wanted || !!(directMask(k) & wanted);
@@ -3903,7 +3911,7 @@
     // the record's next render marks it (`postMat`).
     if (held) {
       navPos = hitRecs.length - 1;
-      navMark = Math.min(held.mark, n - 1);
+      navMark = Math.min(marksBefore(marksOf(i), held.part) + held.n, n - 1);
       curHit = held.marked ? { rec: i, mark: navMark } : null;
     }
     updateScopeCounts();
@@ -3917,9 +3925,11 @@
       // The record may come back in another place, or in one group with records before it, whose hits
       // then come first (#s1381). Counted by the marks they will have, as `navMark` counts: a record the
       // filter hides is in no hit list, and its calls are on the page once they join a group that shows.
-      var to = recMoves ? shared.movedTo(recMoves, at.rec) : at.rec, ahead = 0;
-      if (recMoves && to != null) for (var r = from; r < at.rec; r++) if (shared.movedTo(recMoves, r) === to) ahead += marksOf(r);
-      if (to != null) held = { rec: to, mark: ahead + navMark, marked: !!curHit };
+      // A group's calls all stand before its thoughts, so a mark keeps its place among those of its part.
+      var to = recMoves ? shared.movedTo(recMoves, at.rec) : at.rec, own = marksOf(at.rec);
+      var part = navMark < own.line ? "line" : navMark < own.line + own.calls ? "calls" : "thoughts", n = navMark - marksBefore(own, part);
+      if (recMoves && to != null && part !== "line") for (var r = from; r < at.rec; r++) if (shared.movedTo(recMoves, r) === to) n += marksOf(r)[part];
+      if (to != null) held = { rec: to, part: part, n: n, marked: !!curHit };
       recMoves = null; // once: what comes back is counted by its new place
     }
     while (hitRecs.length && hitRecs[hitRecs.length - 1].rec >= from) hitRecs.pop();
@@ -4032,7 +4042,7 @@
   // its current hit by record index (`recordState.landed`). The rule is by index, as the shell's
   // is, the one the record has now (#s1381): a truncate that never emits that index again leaves it
   // held, and a later record there that holds a hit is current. A step or a new search supersedes it.
-  var heldHit = null; // {rec, mark, marked}
+  var heldHit = null; // {rec, part, n, marked}
   // A phone's keyboard can hide a hit no landing can show (#s996, #s1001). Mid-page the landing
   // brings the hit into the visible band above the keyboard (#s1000), but in two places it cannot.
   // In the session's last lines the page is already at its end, and iOS keeps `innerHeight` at the
