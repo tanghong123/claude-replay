@@ -378,7 +378,7 @@ both surfaces unless named otherwise):
   `scenario_growth_above_the_reader_in_the_same_turn_holds`, `scenario_learning_heights_only_grows_the_page` (#184).
 - I10 — `scenario_a_long_jump_lands_on_content` (#191), `scenario_deep_jump_then_page_and_step`, `scenario_step_and_page`.
 - I12 — `scenario_reading_inside_a_long_open_turn_holds_through_rewrites`, `scenario_queued_prompt_shows_its_text` (#165),
-  `scenario_a_pickup_leaves_the_line_the_reader_is_on`, `scenario_a_pickup_leaves_the_text_the_reader_is_in` (#s1388).
+  `scenario_a_pickup_leaves_the_line_the_reader_is_on`, which `…_a_pickup_leaves_the_text_the_reader_is_in` runs too (#s1388).
 - I13 — `scenario_follows_the_tail_when_pinned`, `scenario_a_nudge_keeps_the_tail` (#127), `scenario_a_fold_opened_at_the_tail_does_not_snap_back`
   (#185), `scenario_folding_near_the_tail_keeps_the_scroll` (#190), `scenario_resize_while_pinned`.
 - I14 — `scenario_a_press_in_the_gutter_is_not_a_thumb` (#140 step 4), and `app_shell_lets_the_thumb_own_the_position_while_dragged` (app shell only — the case that proved the code path with a synthetic pointer, #98).
