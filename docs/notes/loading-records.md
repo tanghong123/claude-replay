@@ -27,14 +27,40 @@ their sight. A store added
 to either page is named in its list: `ui_contract.mjs` reads the stores out of both pages' source and
 fails for one that isn't. A marker with an
 id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
-covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
-the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone.
+`…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+**The reader's place goes with its record** (#s1388). A reader below a queued prompt's marker, inside an
+answer and not following, was thrown a whole record down the page at its pickup (1,360px in the case):
+every record after the marker is one place up, so the record after theirs had the id and the index the
+place was kept by. So `recordsChanged` takes `{from, went}` too: the page says where each item and each
+record inside one went, how the page names a record and where its own text is drawn, and the engine's
+`goAlong` finds what to hold, before the new records are drawn, and `onItsRow` puts it where it was once
+they are. What is held is the row (or the item) the place was kept by, under the name it has now, but:
+- the text across the bar where there is some, since a group's thoughts and its calls are drawn apart and
+  a group that joins brings some of each. The later group's text is the end of the joined one's;
+- the first call in view of a group that joined the one in front, whose head is the other's now, or that
+  group's foot where none is (it is folded);
+- the next record still here, where the one held is gone, as the marker is, or only the padding under a
+  group's last row is in view.
+
+A landing on a row (a link, a search's step) holds the row, whatever other text is across the bar; its own
+text is asked only where the row's group joined another. One held by its item, as the offline page holds a
+hit in a group's thoughts, and either page one opened again inside a group or a unit, is read like any other
+place: the text across the bar, else the row there. A hidden view has no
+lines to measure: the place only takes its new name. For this every row of the app's names its record
+(`data-record-id`), a progress text too. Left as it was: a head landing that was held back and is joined
+with a pickup goes by the number of records alone, and a thought that comes in the very pull that joins two
+groups moves the later group's thoughts by its height.
+`…_a_pickup_leaves_the_line_the_reader_is_on`, `…_a_pickup_leaves_the_text_the_reader_is_in` and
+`…_a_pickup_leaves_a_landing_in_thoughts`, on both pages.
 A search's and a filter's matches are places in the list of records, which move too, so each goes with
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
 a group keeps the marks before it in the count, those of a record the filter hid until then too
-(`marksOf`); the thoughts of such a group are drawn after its calls,
-and with a thought that matches too the mark can still be a neighbour's. By place alone the current
+(`marksOf`). That page draws a group's line first, then its calls, then all its thoughts (the app draws
+the thoughts first, and steps from record to record), so a mark keeps its place among the marks of its
+own part (#s1386). A run that is only a thought has no call to be known by:
+it is where its words are, between the records on either side of it (`thoughtMoves`). By place alone the current
 match was the neighbour, or none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
 `…_the_current_match_stays_when_ids_move`, on both pages, and
 `app_shell_the_count_of_failed_calls_goes_on_when_ids_move`.

@@ -26,12 +26,15 @@ function blockMark(block) {
   return [blockSort(block), asked, block.label || "", text].join("\t");
 }
 
+/** The words of a run's thoughts, between single spaces, so that a thought is looked for whole. */
+const thoughts = item => item.words ??= ` ${(item.block.body || []).filter(part => part.p === "think").map(part => String(part.h ?? "").replace(/<[^>]*>/g, " ")).join(" ")} `.replace(/\s+/g, " ");
+
 /** Every block of `records` in document order, each with the place of the one it sits in (-1: none). */
 function blockList(records) {
   const list = [];
   const walk = (block, up, record) => {
     if (!block || !block.id) return;
-    const at = list.push({ id: block.id, mark: blockMark(block), sort: blockSort(block), up, record }) - 1;
+    const at = list.push({ id: block.id, mark: blockMark(block), sort: blockSort(block), up, record, block }) - 1;
     for (const part of block.body || []) if (part.p === "blocks") for (const item of part.items || []) walk(item, at, record);
   };
   records.forEach((record, index) => walk(record, -1, index));
@@ -65,6 +68,25 @@ function matchBlocks(old, now, pair) {
   }
 }
 
+/** Where a run that is only a thought went, written to `to`: to the run that has its words now, which may
+ *  be one it joined, between the records on either side of it that lead somewhere. */
+function thoughtMoves(old, now, to, first) {
+  const place = i => { const at = first.has(i) ? first.get(i) : to[i]; return at >= 0 ? now[at].record : -1; };
+  const top = [...old.keys()].filter(i => old[i].up < 0 && old[i].sort !== "queue" && old[i].sort !== "attachment");
+  const lone = i => old[i].sort === "run" && !first.has(i) && thoughts(old[i]) !== " ";
+  let low = 0;
+  top.forEach((i, n) => {
+    if (lone(i)) {
+      const words = thoughts(old[i]), next = top.slice(n + 1).find(k => !lone(k) && place(k) >= low);
+      const high = next === undefined ? Infinity : place(next);
+      const has = block => block && block.up < 0 && block.sort === "run" && block.record >= low && block.record <= high && thoughts(block).includes(words);
+      const at = has(now[to[i]]) ? to[i] : now.findIndex(has);
+      if (at >= 0) to[i] = at;
+    }
+    low = Math.max(low, place(i));
+  });
+}
+
 /** Where the blocks of `before` are in `after`, the tail that takes its place, or null when none moved.
  *  `to` is a Map from each id that no longer names its block to the one that does, or to null for a
  *  block that is gone. A group goes where its first call went: two groups joined into one both lead
@@ -77,7 +99,7 @@ function matchBlocks(old, now, pair) {
  *  between them. So each of the three is matched among its own. In one list, a pickup and a call that
  *  came together hid that the cards before them were the same. A picture a call brought is the fourth:
  *  it stands after its run (`coalesce_spans`), so where two runs become one, the calls of the second
- *  go in front of it. */
+ *  go in front of it. A run without a call has none to lead by: it is where its thought is (#s1386). */
 function blockMoves(before, after, base = 0) {
   const old = blockList(before), now = blockList(after), to = old.map(() => -1);
   const part = block => block.sort === "run" ? 1 : block.sort === "queue" ? 2 : block.sort === "attachment" ? 3 : 0;
@@ -87,6 +109,7 @@ function blockMoves(before, after, base = 0) {
   }
   const first = new Map();
   old.forEach((block, i) => { if (block.up >= 0 && to[i] >= 0 && !first.has(block.up)) first.set(block.up, to[i]); });
+  thoughtMoves(old, now, to, first);
   const moved = new Map(), formed = [], records = new Map();
   old.forEach((block, i) => {
     const here = first.has(i) ? first.get(i) : to[i], place = here >= 0 ? now[here].record : null;

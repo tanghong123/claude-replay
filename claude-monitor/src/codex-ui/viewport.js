@@ -332,7 +332,7 @@ export class Viewport extends VirtualWindow {
    *  heights are this shell's, so it says). A remembered position, once its unit has streamed in,
    *  is the command it already was: the swap first — `jumpTo` checks the index against the count
    *  — and no mount before it, so the estimator learns nothing a restore never taught it. */
-  setUnits(units, changedUnit = 0, shift = 0, renamed = null, resized = []) {
+  setUnits(units, changedUnit = 0, shift = 0, renamed = null, resized = [], went = null) {
     if (!this.empty.hidden) this.empty.hidden = true;
     if (this.pendingView) { applyViewChoices(this.state, this.pendingView); this.pendingView = null; }
     const swap = () => {
@@ -354,7 +354,9 @@ export class Viewport extends VirtualWindow {
       for (const child of this.window.children) this.stampNeighbours(child, Number(child.dataset.unitIndex));
       // #314: a tail-first open's head landed — `shift` more units stand where its pending card
       // stood, and the engine moves the reader's position with the index space, not the reader.
-      return shift ? { from: changedUnit, shift, renamed } : changedUnit;
+      if (shift) return { from: changedUnit, shift, renamed };
+      // #s1388: records that moved in the rewrite take the reader's place along.
+      return went ? { from: changedUnit, went } : changedUnit;
     };
     if (!units.length) {
       this.recordsChanged(swap);

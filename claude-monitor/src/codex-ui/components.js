@@ -369,7 +369,7 @@ function renderProcess(unit, state) {
     if (group.images) return frame(imageRunHtml(group.images));
     const { index, view } = group.item;
     const content = view.t === "assistant"
-      ? `<div class="turn assistant process-commentary" data-kind="assistant" data-record-kind="assistant" data-phase="commentary" data-block-index="${index}"><span class="process-commentary-mark"></span><span class="process-commentary-label">Progress</span><div class="process-commentary-copy markdown">${view.html}</div></div>`
+      ? `<div class="turn assistant process-commentary" data-kind="assistant" data-record-kind="assistant" data-phase="commentary" data-block-index="${index}" data-record-id="${escapeText(view.id || "")}"><span class="process-commentary-mark"></span><span class="process-commentary-label">Progress</span><div class="process-commentary-copy markdown">${view.html}</div></div>`
       : renderRenderer(view, index, state, state.processBulk?.get(key));
     return frame(content);
   }).join("");
