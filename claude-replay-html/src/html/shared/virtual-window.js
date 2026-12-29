@@ -2455,7 +2455,7 @@ class VirtualWindow {
    *  What `P` holds, its row or its item, is held again at the same line, under the name it has now.
    *  Where that says nothing of what the reader sees, something else is held:
    *  - the text across the bar, whatever comes and goes beside it (a group draws its calls and its
-   *    thoughts apart). Where two groups join, the later one's text ends the text there is now;
+   *    thoughts apart), or the first under it where every record in the item has gone by. Where two groups join, the later one's text ends the text there is now;
    *  - for a group that joined another, whose head is the other's now, the first record in it that ends
    *    below the bar, else its foot, which ends the group they are;
    *  - for one that is gone, as the marker is, or of which only the padding under its last record is in
@@ -2477,9 +2477,12 @@ class VirtualWindow {
     const nameOf = el => (el.matches(names) ? now(rows, el.getAttribute(attr)) : (home(el.dataset.unitKey) || { key: null }).key);
     const tall = el => el.getBoundingClientRect().height, laid = this.laidOut(), bar = this.band() + 1;
     const drawn = el => !laid || tall(el) > 0, row = p.block == null ? null : first.querySelector(`[data-block-index="${p.block}"]`), held = row && drawn(row) ? row : null;
-    const x = held ? (held.matches(names) ? held : held.querySelector(names)) || first : first;
     const line = el => (held ? p.blockTop : own) + el.getBoundingClientRect().top - (held || first).getBoundingClientRect().top;
-    const below = el => tall(el) > 0 && line(el) + tall(el) > bar;
+    const below = el => tall(el) > 0 && line(el) + tall(el) > bar, across = el => below(el) && line(el) < bar;
+    const there = inside(first).filter(drawn), passed = laid && !held && there.length > 0 && !there.some(below);
+    // Held by an item whose head is out of sight (a page opened again inside a unit): by the row across the bar in it, or the first under it.
+    const seen = !held && own < bar ? there.filter(across).pop() || there.find(below) : null;
+    const x = held ? (held.matches(names) ? held : held.querySelector(names)) || first : seen || first;
     const leads = new Map();
     for (const el of items.flatMap(item => [item, ...inside(item)])) { const name = nameOf(el); if (name != null && !leads.has(name)) leads.set(name, el); }
     const spot = (el, box = el, joined = leads.get(nameOf(el)) !== el) => ({ name: nameOf(el), text: box !== el, foot: joined, line: line(box) + (joined ? tall(box) : 0) });
@@ -2490,8 +2493,7 @@ class VirtualWindow {
     };
     // A landing on a row holds the row, not other text across the bar; its own, where its head is another's now.
     const told = !p.commanded || !held ? first : leads.get(nameOf(x)) === x ? null : held;
-    const text = told && inside(told, words).find(box => below(box) && line(box) < bar), teller = text && text.closest(names);
-    const there = inside(first).filter(drawn), passed = laid && !held && there.length > 0 && !there.some(below);
+    const text = told && inside(told, words).find(passed ? below : across), teller = text && text.closest(names);
     const rest = x === first ? [] : there.filter(el => (x.compareDocumentPosition(el) & 4) && !x.contains(el)).slice(0, 8);
     const list = [...(teller && nameOf(teller) != null ? [spot(teller, text)] : []), ...(passed ? [] : [x, ...rest]).flatMap(lead)];
     if (mine && list.length) return at(mine, own, list);

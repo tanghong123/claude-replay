@@ -4916,6 +4916,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const bare = (...t) => [item("b1", 30, null, [["b2", 60], ["b3", 60]]), item("b4", 40), item("b5", 30, null, [["b6", 60, t[0]], ["b7", 60]]), item("b8", 900)];
     stays(bare("read"), inside(bare("read"), -75), [item("b1", 30, null, [["b2", 60], ["b3", 60], ["b4", 60, "read"], ["b5", 60]]), item("b6", 900)], inOne, "…the first group's last padding, the second one next, which is no item any more: its first call stays");
     offline([0, 0, 0, "read"], 100, "…and it stays wherever it is read");
+    // A little room stands between a group's last call and its thoughts. With only that across the bar, they are read.
+    const apart = (calls, ...thoughts) => node({ "data-unit-key": "b1", id: "b1", class: "blk" }, 30, [...calls.map((id, n) => node({ id, class: "blk", "data-block-index": n }, 60)), node({}, 2), node({ class: "think-body" }, 0, thoughts.map(([high, its]) => node({}, high, [], 0, its)))], 10);
+    stays([apart(["b2"], [300, "read"]), item("b3", 40), item("b4", 30, null, [["b5", 60]], [[200]]), item("b6", 900)], 59, [apart(["b2", "b3"], [300, "read"], [200]), item("b4", 900)], { ...OFFLINE, keys: M(["b3", null], ["b4", "b1"], ["b6", "b4"]), rows: M(["b3", null], ["b4", "b1"], ["b5", "b3"], ["b6", "b4"]) }, "…the room between a group's calls and its thoughts across the bar: the thoughts stay");
     // Folded, a record is its head: what is inside is there, and has no box.
     const closed = list => { for (const el of list) { for (const kid of el.all()) kid.hidden = true; el.height = el.above; } return list; };
     stays(closed(groups("read")), 50, closed(group("read")), inOne, "both folded, the group's head stands where the second one's did");
@@ -4945,6 +4948,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const by = (row, key = "b1") => list => { const el = list[0]; return { source: "anchor", key, index: 0, commanded: true, top: el.top, itemTop: null, height: el.height, block: row, blockTop: row == null ? 0 : el.top, blockHeight: 0, at: 0, fallback: { source: "model", index: 0, offset: -el.top } }; };
     const thoughts = groups(0, 0, 0, 0, "read"), all4 = group(0, 0, 0, 0, "read");
     stays(thoughts, inside(thoughts, 100), all4, inOne, "…a group's thoughts, its call out of sight, the next group's calls coming over them", { landing: by(null) });
+    // …and by the row they are at, where the unit's head is out of sight: a page opened again in the app.
+    const again = [[unit("process:b1", call(0, "b1", 40), node({}, 6), call(1, "b2", 50), text(2, "b3", 1500, "read")), answer(3, 900)], [unit("process:b1", call(0, "b1", 40), node({}, 6), text(1, "b2", 1500, "read")), answer(2, 900)]];
+    stays(again[0], 400, again[1], up(), "a page opened again in a text under the marker", { landing: by(null, "process:b1") });
+    stays(again[0], 120, again[1], up(), "…with the marker across the bar", { landing: by(null, "process:b1") });
+    stays(again[0], 62, again[1], up(), "…with the room above it there", { landing: by(null, "process:b1") });
+    const calls = (grown, tall = 300) => [unit("process:b1", run(0, "b1", [["b2", 60 + grown], ["b3", tall, "read"]]), ...(grown ? [] : [call(1, "b4", 40)])), answer(grown ? 4 : 5, 900)];
+    for (const tall of [300, 30]) stays(calls(0, tall), inside(calls(0, tall), 10), calls(100, tall), { ...APP, keys: M(["assistant:b6", "assistant:b5"]), rows: M(["b4", null], ["b5", "b4"], ["b6", "b5"]) }, `…in a run's second call, ${tall > 30 ? "opened" : "folded"}, the first one's result coming`, { landing: by(null, "process:b1") });
+    const heads = marked => { const list = [unit("process:b1", ...(marked ? [call(0, "b1", 50)] : []), text(marked ? 1 : 0, marked ? "b2" : "b1", 300)), answer(marked ? 2 : 1, 900)]; list[0].tag = "read"; return list; };
+    stays(heads(true), -52, heads(false), { ...APP, keys: M(["assistant:b3", "assistant:b2"]), rows: M(["b1", null], ["b2", "b1"], ["b3", "b2"]) }, "…and by the unit where its head is in view", { landing: by(null, "process:b1") });
     // In the app a hit in thoughts is held by the run's row, whose head is another's once the run has joined it.
     const [ours, theirs] = [runs(0, 0, 0, 0, 0, "read"), joined(0, 0, 0, 0, 0, "read")], onRun = list => { const row = list[0].kids[2]; return { ...hit(null, 2)(list), block: "2", top: row.top, blockTop: row.top }; };
     stays(ours, inside(ours, 100), theirs, join, "…the second run's thoughts, by the text and not by the first one's head", { landing: onRun });

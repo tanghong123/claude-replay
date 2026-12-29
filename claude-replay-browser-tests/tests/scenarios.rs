@@ -26914,7 +26914,8 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// hidden while the prompt is picked up (the app's: the offline page is never hidden apart from its tab). `a hit
 /// in the first group` and `a hit in the second group`: a search's step landed in the thoughts of that one.
 /// `reopened in thoughts`: the page was loaded again there. The offline page holds these three by the group, and
-/// threw the reader 1,200px off the first.
+/// threw the reader 1,200px off the first. `reopened in progress`: loaded again in a progress text after the
+/// marker, which the app holds by the unit.
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26935,7 +26936,7 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         "the marker" => ("finch-2", -5),
         "past the row" => ("heron line 1 of it.", 6),
         "the group's foot" => ("heron line 1 of it.", 5),
-        "progress" => ("heron line 12 of it.", 10),
+        "progress" | "reopened in progress" => ("heron line 12 of it.", 10),
         "progress above" | "progress before an answer" => ("heron line 9 of it.", 10),
         "first thoughts" | "a hit in the first group" | "reopened in thoughts" => {
             ("tern line 25 of it.", 10)
@@ -26946,7 +26947,8 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     };
     let link = shape == "a landing" || shape == "a hidden view";
     let hit = shape.starts_with("a hit in");
-    let landing = link || hit || shape == "reopened in thoughts";
+    let reopened = shape.starts_with("reopened in");
+    let landing = link || hit || reopened;
     let words = |bird: &str, lines: usize| {
         let lines: Vec<String> = (1..=lines)
             .map(|n| format!("{bird} line {n} of it."))
@@ -26986,7 +26988,9 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         + &user_at("a question for the birds", &now_minus(300))
         + &answer("robin", 299)
         + &match shape {
-            "progress" => probe_call(false, "finch-1", 280) + &queued(275) + &text(80, 270),
+            "progress" | "reopened in progress" => {
+                probe_call(false, "finch-1", 280) + &queued(275) + &text(80, 270)
+            }
             "progress above" | "a hidden view" => {
                 probe_call(false, "finch-1", 280)
                     + &text(12, 277)
@@ -27105,7 +27109,7 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         );
         settle();
     }
-    if shape == "reopened in thoughts" {
+    if reopened {
         eval(tab, "window.__before = 1; location.reload(); 'ok'");
         harness::until(
             tab,
@@ -27207,10 +27211,11 @@ const PICKUP_TEXTS: [&str; 6] = [
 ];
 
 /// A landing in a group's thoughts: held by the group on the offline page, by the run's row in the app (#s1388).
-const PICKUP_LANDINGS: [&str; 3] = [
+const PICKUP_LANDINGS: [&str; 4] = [
     "a hit in the first group",
     "a hit in the second group",
     "reopened in thoughts",
+    "reopened in progress",
 ];
 
 #[test]

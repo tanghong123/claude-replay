@@ -45,7 +45,8 @@ they are. What is held is the row (or the item) the place was kept by, under the
 
 A landing on a row (a link, a search's step) holds the row, whatever other text is across the bar; its own
 text is asked only where the row's group joined another. One held by its item, as the offline page holds a
-hit in a group's thoughts and a page opened again there, is read like any other place. A hidden view has no
+hit in a group's thoughts, and either page one opened again inside a group or a unit, is read like any other
+place: the text across the bar, else the row there. A hidden view has no
 lines to measure: the place only takes its new name. For this every row of the app's names its record
 (`data-record-id`), a progress text too. Left as it was: a head landing that was held back and is joined
 with a pickup goes by the number of records alone, and a thought that comes in the very pull that joins two
