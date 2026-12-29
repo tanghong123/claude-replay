@@ -209,8 +209,10 @@ the task that reads it again is late. Held by that record, with the drift added,
 whatever grew between it and them: a row that had just gone out of view moved the screen by its
 whole growth (86px, measured). So a measure that heard a change asks which record the reader was on
 when it ran (`passedAnchor`): from `P`'s record on, the first whose box ended below the band before
-the change. A box read after the measure is put back by what the sums, and the debt in the top pad,
-changed by. That record is held, where it stood. The boxes are asked and not the sums, which count a
+the change. A box read after the measure is put back by what the sums before it changed by, and by how
+far the place where the content begins (`contentTop`) has moved since `P` was read: a banner above the
+transcript that grows in the same frame moves every box alike, and the debt in the top pad is in that
+place already. That record is held, where it stood. The boxes are asked and not the sums, which count a
 record's margins: on the offline page a reader in the gap under a record was still on it by the
 sums, and moved with its growth. It costs the box of `P`'s record and of each one passed since, only
 where something was measured. It is asked for a reader who has moved down since `P`, by no command,

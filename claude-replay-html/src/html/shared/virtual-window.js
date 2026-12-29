@@ -543,6 +543,9 @@ class VirtualWindow {
     // and at the start of one the engine is about to make when the offset has moved since. Null
     // while following (the tail is the position) and while a thumb is held (#98).
     this.position = null;
+    // Where the content began (`contentTop`) when `P` was last read, which every transaction ends with:
+    // what it has moved by since, every record has (`passedAnchor`).
+    this.positionFrom = null;
     this.dragging = false;
     this.rememberTimer = 0;
     // The one timer (framework §4.2): the reader is resting once `userIntentMs` has passed since
@@ -1424,6 +1427,7 @@ class VirtualWindow {
     // Hidden, there is nowhere to read `P` from, and it stands (`laidOut`).
     if (!this.laidOut()) return;
     if (this.following || this.dragging || !this.count) { this.position = null; return; }
+    this.positionFrom = this.contentTop();
     const held = this.position && this.position.commanded ? this.position : null;
     // A held landing is read as any `P` is: at its width and time, for `movedByReader` once released (#s886), and its item's height (#s979).
     if (held && this.anchorResolves(held)) { this.readLanding(held); held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }
@@ -1696,14 +1700,16 @@ class VirtualWindow {
    *  just run; null where `P`'s own still holds them. `P` is read again in a task after a scroll event,
    *  so a size report can come before that, by a frame, and by many on a busy page. Held by the record
    *  they left, the reader was moved by whatever grew between it and them: the row that had just gone
-   *  out of view, by its whole growth. `was` is the sums, and the debt in the top pad, from before the
-   *  measure: what they changed by is how far each box has moved since. The boxes say who is passed,
-   *  not the sums, which count a record's margins: a reader in the gap under a record was still on it. */
-  passedAnchor(position, top, was) {
+   *  out of view, by its whole growth. A box stands where the content begins plus the sums before it, so
+   *  what those two changed by since `P` was read is how far it has moved: `sums` is the sums from before
+   *  the measure, and `contentTop` has both what grew above the transcript and the top pad's debt. The
+   *  boxes say who is passed, not the sums, which count a record's margins: a reader in the gap under a
+   *  record was still on it. */
+  passedAnchor(position, top, sums) {
     if (!position || position !== this.position || position.source !== "anchor" || position.commanded) return null;
     if (this.dragging || this.inFlight() || this.frame.scrollTop() !== top || !(top > position.at) || this.relaidSince(position)) return null;
-    const view = this.frame.viewportTop(), debt = this.padDebt - was.debt;
-    const moved = index => this.prefix[index] - was.sums[index] - debt;
+    const view = this.frame.viewportTop(), down = this.contentTop() - this.positionFrom;
+    const moved = index => this.prefix[index] - sums[index] + down;
     for (const child of this.mount.children) {
       const index = Number(child.dataset.unitIndex);
       if (!(index >= position.index) || this.skipAt(index)) continue;
@@ -2743,9 +2749,9 @@ class VirtualWindow {
         // who has nudged up inside the hold slack (#127): the converge follows a CHANGE, as it did
         // when it ran on `changed` alone.
         // #s1369: a reader who has scrolled on past the record `P` names is held by the one they are on.
-        const was = { sums: this.prefix, debt: this.padDebt };
+        const sums = this.prefix;
         quiet = !this.measureMounted();
-        const now = quiet || returning ? null : this.passedAnchor(p0, startTop, was);
+        const now = quiet || returning ? null : this.passedAnchor(p0, startTop, sums);
         if (now) { this.trace("anchor:passed", { from: p0.key, to: now.key }); p0 = now; drift = 0; }
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they

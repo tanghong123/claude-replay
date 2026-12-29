@@ -37744,14 +37744,21 @@ fn app_shell_a_glide_onto_the_end_never_enters_the_held_room() {
 /// reader sees is drawn where the glide puts it, in the frame of the growth and in every one after.
 /// Three times in a glide: the row above the view grows in the very frame its foot passes the edge, and
 /// once more four frames on, when the engine has the record it was held by, or a later one, as its own.
+/// Something above the transcript may grow in the frame of the growth too, by `above`: it moves every
+/// record alike, and so says nothing about which of them the reader has passed.
 fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
     tab: &headless_chrome::Tab,
     surface: Surface,
     late: u32,
+    above: u32,
 ) {
-    let (units, edge) = match surface {
-        Surface::Classic => ("#stream [data-unit-key]", CLASSIC_EDGE),
-        Surface::AppShell => (".virtual-window > [data-unit-key]", APP_EDGE),
+    let (units, pad, edge) = match surface {
+        Surface::Classic => ("#stream [data-unit-key]", ".vpad", CLASSIC_EDGE),
+        Surface::AppShell => (
+            ".virtual-window > [data-unit-key]",
+            ".virtual-pad",
+            APP_EDGE,
+        ),
     };
     reload_for_a_glide(tab, surface);
     land_midway(tab, surface);
@@ -37781,6 +37788,9 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
                 window.__step = 'the growth';
                 step = {{ left: above.dataset.unitKey, key: row.dataset.unitKey, before: row.getBoundingClientRect().top + moved, at: [], seq: trace[trace.length - 1].seq }};
                 grow(above, 86); grown = above;
+                // The first pad stands at the head of the transcript: its margin is room above it.
+                var head = document.querySelector('{pad}');
+                head.style.marginTop = parseFloat(getComputedStyle(head).marginTop) + {above} + 'px';
                 out.steps.push(step); since = n;
             }} else if (grown && n - since === 4) {{ out.again.push(grown.isConnected); grow(grown, 35); grown = null;
             }} else if (out.steps.length === 3 && !lifted && n - since >= 24) {{ window.__step = 'the lift'; window.__s978.lift(); lifted = n; }}
@@ -37812,7 +37822,8 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
         "JSON.stringify(window.__s1369)",
     );
     let seen = probe(tab, "window.__s1369");
-    eprintln!("{surface:?}, {late}ms late: {seen}");
+    let run = format!("{surface:?}, {late}ms late, {above}px above");
+    eprintln!("{run}: {seen}");
     let steps: Vec<(f64, Vec<f64>)> = seen["steps"]
         .as_array()
         .into_iter()
@@ -37831,7 +37842,7 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
         steps.len() == 3
             && steps.iter().all(|(_, at)| at.len() >= 12)
             && seen["again"] == serde_json::json!([true, true, true]),
-        "{surface:?}, {late}ms late: premise, three rows that had just left the view grew in the glide, each of them twice: {seen}"
+        "{run}: premise, three rows that had just left the view grew in the glide, each of them twice: {seen}"
     );
     let off: Vec<&Vec<f64>> = steps
         .iter()
@@ -37840,7 +37851,7 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
         .collect();
     assert!(
         off.is_empty(),
-        "{surface:?}, {late}ms late: a row that had just left the view grew, and moved what the reader sees (#s1369): {off:?}\n{seen}"
+        "{run}: a row that had just left the view grew, and moved what the reader sees (#s1369): {off:?}\n{seen}"
     );
     assert_eq!(
         (
@@ -37848,13 +37859,13 @@ fn scenario_a_row_that_just_left_the_view_grows_in_a_glide(
             seen["debt"].as_f64()
         ),
         (Some(0), Some(0.0)),
-        "{surface:?}, {late}ms late: no loop notice, and the pad's debt settled: {seen}"
+        "{run}: no loop notice, and the pad's debt settled: {seen}"
     );
     let violations = eval(tab, "JSON.stringify(window.__viewportViolations || [])");
     assert_eq!(
         violations.as_str(),
         Some("[]"),
-        "{surface:?}, {late}ms late: the engine's invariants held"
+        "{run}: the engine's invariants held"
     );
 }
 
@@ -37864,8 +37875,13 @@ fn classic_page_a_row_that_just_left_the_view_grows_in_a_glide() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1369-classic", 60, 4);
     let page = open_with(Surface::Classic, &fx, 4148, "trace=viewport");
-    for late in [0, 250] {
-        scenario_a_row_that_just_left_the_view_grows_in_a_glide(&page.tab, Surface::Classic, late);
+    for (late, above) in [(0, 0), (250, 0), (0, 30), (250, 30)] {
+        scenario_a_row_that_just_left_the_view_grows_in_a_glide(
+            &page.tab,
+            Surface::Classic,
+            late,
+            above,
+        );
     }
 }
 
@@ -37875,8 +37891,13 @@ fn app_shell_a_row_that_just_left_the_view_grows_in_a_glide() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1369-app_she", 60, 4);
     let page = open_with(Surface::AppShell, &fx, 4145, "trace=viewport");
-    for late in [0, 250] {
-        scenario_a_row_that_just_left_the_view_grows_in_a_glide(&page.tab, Surface::AppShell, late);
+    for (late, above) in [(0, 0), (250, 0), (0, 30), (250, 30)] {
+        scenario_a_row_that_just_left_the_view_grows_in_a_glide(
+            &page.tab,
+            Surface::AppShell,
+            late,
+            above,
+        );
     }
 }
 

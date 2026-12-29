@@ -3164,7 +3164,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // change it"), and with the call inside the window it fired on the runaway replay: one I13,
   // `{from: true, to: false}`, on a `records` transaction, in two runs of three.
   assert.match(src, /if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;/, "…as the deferred half of the scroll handler, outside what I13 measures (#213)");
-  assert.match(src, /syncPosition\(placed = null\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;\n    if \(this\.following \|\| this\.dragging \|\| !this\.count\) \{ this\.position = null; return; \}\n(?:.*\n){0,6}?    const read = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…and every transaction re-reads it where it left the reader (a landing the reader asked for excepted, #196 stage 4)");
+  assert.match(src, /syncPosition\(placed = null\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;\n    if \(this\.following \|\| this\.dragging \|\| !this\.count\) \{ this\.position = null; return; \}\n    this\.positionFrom = this\.contentTop\(\);\n(?:.*\n){0,6}?    const read = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…and every transaction re-reads it where it left the reader (a landing the reader asked for excepted, #196 stage 4)");
   // #s291: the remainder a whole-pixel placement leaves is the engine's, not the reader's — read back
   // as the new `P`, a run of fills walked a reader 1.3px.
   assert.match(src, /const left = exact == null \? 0 : this\.readTop\(\) - exact;\n\s*if \(left && Math\.abs\(left\) <= 1\) \{/, "…less the remainder of the anchor it placed, never a clamp's (#s291)");
@@ -4595,15 +4595,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // second has grown by 30: the boxes and the sums have it, `was` doesn't.
     const spans = [100, 50, 60, 200, 80], grown = [100, 80, 60, 200, 80];
     const sums = heights => heights.reduce((all, height) => [...all, all[all.length - 1] + height], [0]);
-    const passed = (top, { position = {}, engine = {}, debt = 0 } = {}) => {
-      const now = engine.prefix || sums(grown), box = i => ({ top: now[i] - top - debt, bottom: now[i + 1] - 10 - top - debt });
+    const passed = (top, { position = {}, engine = {}, debt = 0, above = 0 } = {}) => {
+      const now = engine.prefix || sums(grown), box = i => ({ top: now[i] - top - debt + above, bottom: now[i + 1] - 10 - top - debt + above });
       const vw = Object.assign(Object.create(VirtualWindow.prototype), {
-        prefix: now, count: 5, lo: 0, hi: 5, padDebt: debt, dragging: false, frame: { scrollTop: () => top, viewportTop: () => 0 },
+        prefix: now, count: 5, lo: 0, hi: 5, padDebt: debt, positionFrom: 0, topPad: { getBoundingClientRect: () => ({ top: above - top }) }, dragging: false, frame: { scrollTop: () => top, viewportTop: () => 0 },
         inFlight: () => false, relaidSince: () => false, band: () => 0, skipAt: () => false, placeholderAt: () => false,
         mount: { children: [0, 1, 2, 3, 4].map(i => ({ dataset: { unitIndex: String(i), unitKey: `k${i}` }, getBoundingClientRect: () => box(i) })) },
         position: { source: "anchor", key: "k1", index: 1, at: 100, width: 700, seen: 5, ...position },
       }, engine);
-      const anchor = vw.passedAnchor(vw.position, top, { sums: engine.was || sums(spans), debt: 0 });
+      const anchor = vw.passedAnchor(vw.position, top, engine.was || sums(spans));
       return anchor && [anchor.key, anchor.index, anchor.top, anchor.height, anchor.at, anchor.block];
     };
     assert.deepEqual(passed(155), ["k2", 2, -5, 50, 155, null], "the record whose foot was below the edge, where it stood before the growth");
@@ -4611,7 +4611,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(passed(139), ["k2", 2, 11, 50, 139, null], "one that ended within a pixel of the edge is passed, as the anchor's own pick has it");
     assert.equal(passed(120), null, "still on the record `P` names, which holds them, by its row");
     assert.equal(passed(20), null, "moved up: `P`'s record is still in view, and holds them");
-    assert.deepEqual(passed(155, { debt: 30 }), ["k2", 2, -5, 50, 155, null], "what the top pad took on meanwhile is no move of the reader's");
+    assert.deepEqual(passed(155, { above: 30 }), ["k2", 2, -5, 50, 155, null], "what grew above the transcript meanwhile moved every record alike, and is no move of the reader's");
+    assert.deepEqual(passed(155, { debt: 30 }), ["k2", 2, -5, 50, 155, null], "nor is what the top pad took on");
+    assert.deepEqual(passed(155, { debt: 20, above: 30 }), ["k2", 2, -5, 50, 155, null], "…each counted once, together too");
     assert.equal(passed(155, { position: { commanded: true } }), null, "a landing a command set is never let go of here");
     assert.equal(passed(155, { position: { source: "model" } }), null);
     assert.equal(passed(155, { engine: { dragging: true } }), null);
