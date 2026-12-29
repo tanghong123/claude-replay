@@ -277,8 +277,8 @@ stood Chinese one character to a line in a cell with room for four, which Chrome
 `app_shell_a_table_s_words_stay_whole` holds all of it but that drawing, for which it reads the cells' style:
 look at a Chinese table in a final answer on the Simulator, or in headless WebKit.
 
-**A prompt's file cards are as wide as their names need** (#s1403), at every width: one that doesn't fit
-beside the last goes under it, a row's cards share what it has left up to 316px, half the widest prompt,
+**A prompt's file cards are as wide as their words need** (#s1403), the name or the small line under it, at
+every width: one that doesn't fit beside the last goes under it, a row's cards share what it has left up to 316px, half the widest prompt,
 and on a phone, upright or sideways, each fills its row. Two equal tracks gave a card half of the prompt
 however narrow that was: beside the open pane "talk.md" was cut, and a lone "map.md" read "m…" with
 nothing next to it. The buttons of the pane's refusal pages ("This file is gone") wrap for the same

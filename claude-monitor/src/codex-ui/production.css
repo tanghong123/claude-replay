@@ -377,8 +377,8 @@ body[data-shared-codex] #sessionView :is(.compose-attach,.compose-images){displa
 .turn.user.user-images-alone .prompt-attachments{justify-content:flex-end;margin-top:0}
 .turn.user.user-images-alone .prompt-attachments>*{flex:0 1 auto;max-width:min(100%,316px)}
 @media(max-width:620px){.turn.user .user-prompt{max-width:90%}.turn.proposed-plan>.body{padding:13px 12px 15px}}
-/* #s1403: a worded prompt's cards are as wide as their names need, and one that doesn't fit beside the
-   last goes under it. Two equal tracks gave each half of the prompt whatever its width: beside an open
+/* #s1403: a worded prompt's cards are as wide as their words need, the name or the small line under it,
+   and one that doesn't fit beside the last goes under it. Two equal tracks gave each half of the prompt whatever its width: beside an open
    pane "talk.md" was cut, and a lone "map.md" read "m…" with nothing next to it. A row's cards share
    what it has left, up to half the widest prompt; on a phone each fills its row. */
 .prompt-attachments>*{flex:1 1 auto;max-width:316px}

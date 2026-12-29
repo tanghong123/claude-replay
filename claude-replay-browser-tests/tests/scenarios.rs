@@ -26,6 +26,7 @@ use harness::{
     tool_result_lines, tool_result_text, turn_at_top, until, until_reader_owns_the_view, user_at,
     view_anchor_index, write_tool_at, Kind, LiveGrowth, Monitor, Shape, Stores, Surface,
 };
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1750,7 +1751,8 @@ fn tall_at_the_top(turns: u32, paragraphs: usize) -> String {
 /// and when it came, the number of frames, and the longest pause between two; its `rested()`, called
 /// once the view has come to rest, writes `still`, the furthest a row then stands from the last frame. `blind` counts
 /// the frames with no row to compare, and `timers` the longest the page's own timers stood still: a pause
-/// they ran on through is one in which Chrome drew no frame.
+/// they ran on through is one in which Chrome drew no frame. `before` is `off` and `blind` as they stood
+/// when the first pause of 150ms or more began.
 const FLICK_UP: &str = r#"(function(by, ms){
     var classic = CLASSIC, s = SCROLLER, ev = classic ? window : s;
     var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
@@ -1761,19 +1763,21 @@ const FLICK_UP: &str = r#"(function(by, ms){
     var send = function (type, t) { var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [t], bubbles: true })); };
     var rows = function (seen) { var o = {}; document.querySelectorAll('[data-unit-index]').forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height > 0 && (!seen || (r.bottom > 0 && r.top < window.innerHeight))) o[e.dataset.unitIndex] = r.top; }); return o; };
     var frame = function () { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); };
-    var g = window.__s1361 = { done: false, frames: 0, pause: 0, timers: 0, off: 0, blind: 0, at: null, still: null, from: Math.round(s.scrollTop), to: null };
+    var g = window.__s1361 = { done: false, frames: 0, pause: 0, timers: 0, off: 0, blind: 0, before: null, at: null, still: null, from: Math.round(s.scrollTop), to: null };
     var tick = performance.now();
     (function beat() { var now = performance.now(); g.timers = Math.max(g.timers, Math.round(now - tick)); tick = now; if (!g.done) setTimeout(beat, 10); })();
     send('touchstart', touch(y)); send('touchmove', touch(y + 30)); send('touchend', touch(y + 30));
     (async function () {
-        var from = s.scrollTop, to = Math.max(0, from - by), t0 = performance.now(), last = t0, was = rows(true), top = from;
+        var from = s.scrollTop, to = Math.max(0, from - by), t0 = performance.now(), last = t0, was = rows(true), top = from, said = [0, 0];
         for (;;) {
             var now = performance.now(), f = Math.min(1, (now - t0) / ms);
             g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
+            if (g.pause >= 150 && !g.before) g.before = said;
             s.scrollTop = from + (to - from) * (1 - (1 - f) * (1 - f));
             ev.dispatchEvent(new Event('scroll'));
             await frame();
             var is = rows(false), at = s.scrollTop, met = 0;
+            said = [g.off, g.blind];
             for (var k in was) if (k in is) {
                 met++;
                 var off = is[k] - was[k] + (at - top);
@@ -1796,8 +1800,9 @@ struct PausedFlick(String);
 /// Runs a case of flicks, and again from a fresh page when Chrome paused a flick of it (#s1402). A
 /// pause of 150ms ends the glide, so what follows says nothing of a glide. The try is given up there and
 /// not the flick alone: the rows it leapt over have been measured by then, and a flick over them again
-/// would no longer meet them for the first time. Any other failure is the case's at once, and three
-/// paused tries are one too, since nothing was judged.
+/// would no longer meet them for the first time. Any other failure is the case's at once, what was
+/// already wrong when the pause came too, and three paused tries are one, since nothing was judged. The
+/// log names each try given up, in a green run as well.
 ///
 /// On a loaded box headless Chrome now and then draws one frame a second: `requestAnimationFrame`
 /// answered after 1,013ms, twice in a row, while the page's timers ran on, never 16ms late, and no task
@@ -1810,7 +1815,9 @@ fn on_whole_flicks(case: impl Fn()) {
             Ok(()) => return,
             Err(why) => match why.downcast::<PausedFlick>() {
                 Ok(p) => {
-                    eprintln!("a paused flick, so the case starts over: {}", p.0);
+                    // Past libtest's capture, which keeps back what a passing case prints.
+                    let line = format!("a paused flick, so the case starts over: {}\n", p.0);
+                    let _ = std::io::stderr().write_all(line.as_bytes());
                     paused.push(p.0);
                 }
                 Err(why) => std::panic::resume_unwind(why),
@@ -1842,7 +1849,7 @@ fn scenario_flicks_up_to_the_top_leap_nowhere(tab: &headless_chrome::Tab, surfac
         harness::phone(tab, w, h);
         settle();
         std::thread::sleep(Duration::from_millis(400));
-        wrong.extend(flicks_from_the_end_to_the_top(tab, surface, leg));
+        flicks_from_the_end_to_the_top(tab, surface, leg, &mut wrong);
     }
     let broken = violations(tab);
     if !broken.is_empty() {
@@ -1851,28 +1858,31 @@ fn scenario_flicks_up_to_the_top_leap_nowhere(tab: &headless_chrome::Tab, surfac
     assert!(wrong.is_empty(), "{surface:?}: {}", wrong.join("\n"));
 }
 
-/// Its flicks, in the session on screen at the size it has; what was wrong with them.
+/// Its flicks, in the session on screen at the size it has. What was wrong with them joins `wrong`,
+/// which holds what the case found before them.
 fn flicks_from_the_end_to_the_top(
     tab: &headless_chrome::Tab,
     surface: Surface,
     leg: &str,
-) -> Vec<String> {
-    let (mut wrong, ahead) = flicks_to_the_top(tab, surface, leg);
-    if ahead == 0 {
+    wrong: &mut Vec<String>,
+) {
+    if flicks_to_the_top(tab, surface, leg, wrong) == 0 {
         wrong.push(format!(
             "{leg}: no row near the top was measured ahead of a flick"
         ));
     }
-    wrong
 }
 
-/// The same, and how often rows near the top were measured ahead: never where the reader has been.
+/// The same, and how often rows near the top were measured ahead: never where the reader has been. A
+/// paused flick ends the try (`on_whole_flicks`), or the case when anything was wrong by then: in this
+/// flick up to the pause, in the ones before it, in `wrong`, or among the engine's invariants.
 fn flicks_to_the_top(
     tab: &headless_chrome::Tab,
     surface: Surface,
     leg: &str,
-) -> (Vec<String>, usize) {
-    let mut wrong = Vec::new();
+    wrong: &mut Vec<String>,
+) -> usize {
+    let mut paused = None;
     jump_to_end(tab, surface);
     await_tail(tab, surface, "the session's end");
     std::thread::sleep(Duration::from_millis(600));
@@ -1936,9 +1946,13 @@ fn flicks_to_the_top(
                 v["timers"].as_i64().unwrap_or(i64::MAX) < 150,
                 "{surface:?}, {leg}: flick {flick} was paused, and the page's own timers with it: {v}"
             );
-            std::panic::resume_unwind(Box::new(PausedFlick(format!(
+            worst = worst.max(v["before"][0].as_f64().unwrap_or(f64::MAX).abs());
+            blind += v["before"][1].as_i64().unwrap_or(1);
+            said.push(format!("flick {flick}, paused: {v}\n   trace {trace}"));
+            paused = Some(format!(
                 "{surface:?}, {leg}: a pause in flick {flick} ended its glide: {v}"
-            ))));
+            ));
+            break;
         }
         ahead += trace.matches("\"top\"").count();
         worst = worst
@@ -1953,11 +1967,6 @@ fn flicks_to_the_top(
     }
     let said = said.join("\n");
     eprintln!("{surface:?}, {leg}, #s1361: worst {worst}, measured ahead {ahead} times\n{said}");
-    if top != 0 {
-        wrong.push(format!(
-            "{leg}: the flicks end {top}px from the session's top:\n{said}"
-        ));
-    }
     if worst > 2.0 {
         wrong.push(format!(
             "{leg}: a row moved {worst}px that the scroll didn't:\n{said}"
@@ -1968,7 +1977,24 @@ fn flicks_to_the_top(
             "{leg}: {blind} frames had no row to compare with the one before:\n{said}"
         ));
     }
-    (wrong, ahead)
+    if let Some(why) = paused {
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("an invariant was broken: {broken:?}"));
+        }
+        assert!(
+            wrong.is_empty(),
+            "{surface:?}: wrong before a flick was paused: {}",
+            wrong.join("\n")
+        );
+        std::panic::resume_unwind(Box::new(PausedFlick(why)));
+    }
+    if top != 0 {
+        wrong.push(format!(
+            "{leg}: the flicks end {top}px from the session's top:\n{said}"
+        ));
+    }
+    ahead
 }
 
 #[test]
@@ -2032,7 +2058,8 @@ fn scenario_flicks_up_after_all_is_expanded_leap_nowhere(
     eval(tab, open);
     std::thread::sleep(Duration::from_millis(600));
     eval(tab, "window.__viewportTrace.length = 0; 1");
-    let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "all opened");
+    let mut wrong = Vec::new();
+    flicks_from_the_end_to_the_top(tab, surface, "all opened", &mut wrong);
     let after = eval(tab, &format!("{}.scrollHeight", surface.scroller()));
     assert!(
         after.as_f64().unwrap_or(0.0) > before.as_f64().unwrap_or(f64::MAX) + 200.0,
@@ -2151,7 +2178,8 @@ fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
         );
         };
         switch(SID2);
-        let mut wrong = flicks_from_the_end_to_the_top(tab, surface, "after a short session");
+        let mut wrong = Vec::new();
+        flicks_from_the_end_to_the_top(tab, surface, "after a short session", &mut wrong);
         // Turned at the session's end, every height is a guess again, those near the top too. A finger then
         // rests within reach of the top, and holds the wait to measure them.
         let finger = |kind: &str| {
@@ -2201,11 +2229,7 @@ fn app_shell_flicks_up_to_the_top_of_the_next_session_leap_nowhere() {
         switch(SID3);
         finger("touchend");
         std::thread::sleep(Duration::from_millis(600));
-        wrong.extend(flicks_from_the_end_to_the_top(
-            tab,
-            surface,
-            "after one left under a finger",
-        ));
+        flicks_from_the_end_to_the_top(tab, surface, "after one left under a finger", &mut wrong);
         let broken = violations(tab);
         if !broken.is_empty() {
             wrong.push(format!("an invariant was broken: {broken:?}"));
@@ -5770,7 +5794,8 @@ fn classic_page_a_fold_set_under_a_filter_stays_so_when_a_turn_arrives() {
         );
         std::thread::sleep(Duration::from_millis(600));
         eval(tab, "window.__viewportTrace.length = 0; 1");
-        let (mut wrong, _) = flicks_to_the_top(tab, surface, "after an arrival");
+        let mut wrong = Vec::new();
+        flicks_to_the_top(tab, surface, "after an arrival", &mut wrong);
         let back = probe(tab, both);
         for which in ["hit", "command"] {
             if back[which]["id"] != left[which]["id"] || back[which]["open"] != left[which]["open"]
