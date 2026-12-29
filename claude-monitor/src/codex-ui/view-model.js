@@ -1,6 +1,7 @@
 // Row caps are the shared module's (html/shared/parts.js, #108): the split, the label, the row
 // markup and the expansion memory — one implementation with the classic page.
 import { capSplit, capLabel, preLines, toLineOf, numRowsHtml, diffRowsHtml, capOpenHas, contextReportHtml } from "./shared/parts.js";
+import { blockIds } from "./shared/block-moves.js";
 import { recordText, stripTags } from "./shared/search.js";
 // A head's state is the shared module's reading of its chips (#117, shared/tool-head.js): the
 // display name, failed / running / completed from the words the server writes, and the exit
@@ -611,6 +612,24 @@ export class Projection {
     this.units = units.slice(0, a).concat(rebuilt, units.slice(b + 1));
     return { from: a, to: b + 1 };
   }
+}
+
+/** Where the units of `before` are among `after` (#s1376): a Map from each key that no longer names its
+ *  unit to the one that does, null for one that is gone. A unit goes where the first of its records
+ *  that is still here went (`moves`, `blockMoves`), since the record it was keyed by may be the one
+ *  that left: a group that began with a queued prompt's marker. */
+export function unitMoves(before, after, records, moves) {
+  if (!moves) return null;
+  const home = new Map(), out = new Map();
+  for (const unit of after) for (let i = unit.from; i <= unit.to; i++) if (records[i]) for (const id of blockIds(records[i])) home.set(id, unit.key);
+  for (const unit of before) {
+    const ids = (unit.views || [unit]).map(item => item.view?.id).filter(Boolean);
+    if (!ids.some(id => moves.has(id))) continue;
+    const id = ids.map(own => moves.has(own) ? moves.get(own) : own).find(own => own != null && home.has(own));
+    const key = id == null ? null : home.get(id);
+    if (key !== unit.key) out.set(unit.key, key);
+  }
+  return out.size ? out : null;
 }
 
 /** #s277 (design/slow-links.md §6.2): is this unit drawn as a placeholder? One that still owes

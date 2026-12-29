@@ -26,13 +26,15 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
 import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
+import { blockMoves, joinMoves, moveKept } from "../../claude-replay-html/src/html/shared/block-moves.js";
+import { createRecordState, moveChoices } from "../../claude-monitor/src/codex-ui/view-state.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
 import { applyViewChoices, parseViewMemory, serializeViewMemory, viewChoices, viewMemoryKey } from "../../claude-monitor/src/codex-ui/view-memory.js";
 
@@ -2376,6 +2378,66 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(storeSrc, /reducePull\(this\.cursor, this\.records\.length, reply\)/, "the app shell's store applies the shared plan");
   assert.doesNotMatch(storeSrc, /c\.committed \+ reply\.provisional_from|c\.committed\+\+/, "…and keeps no cursor arithmetic of its own");
   console.log("seam (e) cases passed");
+}
+
+// #s1376: ids are a count, so a rewritten tail hands a block's id to another. What a page keeps by id
+// goes with the block, on both pages.
+{
+  const call = (id, target, more = {}) => ({ id, kind: "read", tool: "Read", head: { name: "Read", target }, body: [{ p: "num", rows: [] }], ...more });
+  const group = (id, ...items) => ({ id, kind: "act", head: { summary: `Read ${items.length} files` }, body: [{ p: "blocks", items }] });
+  const says = (id, text) => ({ id, kind: "assistant", body: [{ p: "md", h: `<p>${text}</p>` }] });
+  const waits = (id, text) => ({ id, kind: "queue", body: [{ p: "md", h: `<p>${text}</p>` }] });
+  const prompt = (id, label) => ({ id, kind: "user", label, body: [{ p: "md", h: label }] });
+  const where = (before, after) => Object.fromEntries(blockMoves(before, after) || []);
+
+  const open = [says("b1", "before"), group("b2", call("b3", "a"), call("b4", "b"))];
+  assert.equal(blockMoves(open, [...open, says("b5", "more")]), null, "a tail that only grew moves nothing");
+  assert.equal(blockMoves(open, [says("b1", "before"), group("b2", call("b3", "a", { kind: "edit", head: { name: "Read", target: "a", chips: [{ x: "ok" }] } }), call("b4", "b"), call("b5", "c"))]), null, "nor does a call whose result came, or a group that took one more");
+  assert.equal(blockMoves([says("b1", "half")], [says("b1", "all of it")]), null, "nor a block whose own text changed where it is");
+  assert.equal(blockMoves([{ id: "b1", kind: "think", body: [{ p: "think", h: "hm" }] }], [{ id: "b1", kind: "act", body: [{ p: "think", h: "hm" }, { p: "blocks", items: [call("b2", "a")] }] }]), null, "nor a thought that took in a call");
+
+  assert.deepEqual(where([waits("b1", "next"), group("b2", call("b3", "a")), says("b4", "x"), group("b5", call("b6", "a"))], [group("b1", call("b2", "a")), says("b3", "x"), group("b4", call("b5", "a")), prompt("t2", "next")]),
+    { b1: null, b2: "b1", b3: "b2", b4: "b3", b5: "b4", b6: "b5" }, "a queued prompt picked up: its marker is gone and each block after it is one lower, the same call asked twice too");
+  assert.deepEqual(where([group("b1", call("b2", "z")), waits("b3", "next"), group("b4", call("b5", "a"), call("b6", "b"))], [group("b1", call("b2", "z"), call("b3", "a"), call("b4", "b")), prompt("t2", "next")]),
+    { b3: null, b4: "b1", b5: "b3", b6: "b4" }, "the two runs around the marker become one group, and both groups lead to it");
+  assert.deepEqual(where([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]),
+    { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
+  assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
+  assert.deepEqual(where([waits("b1", "one")], [prompt("t2", "one")]), { b1: null }, "a marker that was the last thing there");
+
+  const folds = new Map([["b3", true], ["b5", false], ["b9", true]]);
+  moveKept(folds, new Map([["b3", null], ["b5", "b3"]]));
+  assert.deepEqual([...folds], [["b9", true], ["b3", false]], "what a gone block had is dropped, and its id is free for the one that has it now");
+  const caps = new Set(["b5:0", "b5:*", "b7:1"]);
+  moveKept(caps, new Map([["b5", "b4"]]));
+  assert.deepEqual([...caps].sort(), ["b4:*", "b4:0", "b7:1"], "a key that goes on after the id keeps the rest");
+  const plain = { b1: 0, b4: 1 };
+  moveKept(plain, new Map([["b4", "b1"]]), (one, other) => Math.max(one, other));
+  assert.deepEqual(plain, { b1: 1 }, "where two meet the page says what stays");
+  assert.deepEqual([...joinMoves(new Map([["b2", "b1"], ["b3", null]]), new Map([["b1", "b0"], ["b7", "b6"]]))], [["b2", "b0"], ["b3", null], ["b1", "b0"], ["b7", "b6"]], "two rewrites that waited are one: a block the first left where it was goes with the second");
+
+  // Every map and set of the app's record state is moved, or is one of these: made again from the
+  // records at each apply, or the engine's own (it drops the heights whose key went).
+  const state = createRecordState(), remade = new Set(["heights", "taskTargets", "agentTargets"]);
+  state.filterSnapshot = { folds: new Map(), processFolds: new Map(), processExpanded: new Set() };
+  state.filterSeen = { ids: new Set() };
+  const stores = [...Object.entries(state), ...Object.entries(state.filterSnapshot).map(([k, v]) => [`filterSnapshot.${k}`, v]), ["filterSeen.ids", state.filterSeen.ids]].filter(([, v]) => v instanceof Map || v instanceof Set);
+  for (const [, store] of stores) for (const key of ["b4", "process:b4"]) store instanceof Map ? store.set(key, true) : store.add(key);
+  moveChoices(state, new Map([["b4", "b3"]]), new Map([["process:b4", "process:b3"]]));
+  for (const [name, store] of stores) assert.equal(store.has("b3") || store.has("process:b3"), !remade.has(name), `recordState.${name} follows its block`);
+
+  const exportSrc3 = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
+  const kept = /function keptByBlock\(\) \{\s*return \[([^\]]*)\]/.exec(exportSrc3)?.[1] || "";
+  for (const store of ["userFolds", "savedUserFolds", "savedFolds", "userFulls", "rawOne", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
+
+  // A group that began with the marker keeps its key and stays the reader's; one whose records joined
+  // another's leads there.
+  const units = records => { const p = new Projection(); p.rebuild(records); return p.units; };
+  const before = [prompt("t1", "go"), waits("b1", "next"), group("b2", call("b3", "a")), says("b4", "x"), group("b5", call("b6", "b"))];
+  before[3].phase = "final_answer";
+  const after = [prompt("t1", "go"), group("b1", call("b2", "a")), { ...before[3], id: "b3" }, group("b4", call("b5", "b")), prompt("t2", "next")];
+  assert.deepEqual([...unitMoves(units(before), units(after), after, blockMoves(before, after))], [["assistant:b4", "assistant:b3"], ["process:b5", "process:b4"]]);
+  console.log("block move cases passed (#s1376)");
 }
 
 // #52: the pane follows the transcript. The rule for "the current turn" is one DOM-free

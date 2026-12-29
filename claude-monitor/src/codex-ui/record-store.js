@@ -1,6 +1,7 @@
 // The `/pull` + `/records` protocol's client half is the shared module's (#49): this store
 // keeps its timer, its array and its handlers, and applies the plan the reducer returns.
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "./shared/record-stream.js";
+import { blockMoves } from "./shared/block-moves.js";
 import { backend } from "./backend.js";
 
 /** How long a first pull may take before the page says what it is doing (#221). Long enough that
@@ -592,6 +593,8 @@ export class RecordStore {
     const owed = this.head;
     const cut = !!owed && !headCount && plan.changedFrom < owed.count;
     if ((plan.resync && !headCount) || cut) { this.head = null; this.index = null; this.fills = []; }
+    // The tail this pull rewrites: ids are a count, so its blocks may have others after it (#s1376).
+    const tail = plan.resync || cut || headCount || plan.changedFrom >= this.records.length ? null : this.records.slice(plan.changedFrom);
     for (const step of plan.steps) {
       if (step.op === "truncate") {
         // A truncate only shortens the store, except into a tail-first open's head, whose slots
@@ -620,12 +623,13 @@ export class RecordStore {
       }
     }
     if (reply.meta) this.meta = reply.meta;
+    const moves = tail && blockMoves(tail, this.records.slice(plan.changedFrom));
     // The update gate is what the store must REPAINT (changedFrom), not the classic page's
     // idle rule (both zones empty): a shorter provisional zone with nothing to append is idle
     // by that rule yet truncates the store, and the viewport must hear it.
     // The placeholders a cut replaced are the head landing, to the page (#314): it is reported as
     // one, so the reader keeps the turn they were on and the change waits for a still view (#340).
-    if (plan.changedFrom !== Infinity || reply.meta) this.handlers.update?.({ records: this.records, meta: this.meta, changedFrom: plan.changedFrom === Infinity ? this.records.length : plan.changedFrom, ...(cut ? { prepended: owed.count } : {}) });
+    if (plan.changedFrom !== Infinity || reply.meta) this.handlers.update?.({ records: this.records, meta: this.meta, changedFrom: plan.changedFrom === Infinity ? this.records.length : plan.changedFrom, ...(cut ? { prepended: owed.count } : {}), ...(moves ? { moves } : {}) });
     return true;
   }
 }

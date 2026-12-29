@@ -25664,6 +25664,162 @@ fn app_shell_folds_survive_a_queue_pickup() {
     scenario_folds_survive_a_queue_pickup(&page.tab, Surface::AppShell, &fx);
 }
 
+/// A call on a file of its own, `probe-…`, with its result.
+fn probe_call(edit: bool, id: &str, ago: u64) -> String {
+    let path = format!("/r/{id}.toml");
+    let at = now_minus(ago);
+    let call = if edit {
+        harness::edit_tool_at(id, &path, &at)
+    } else {
+        harness::read_tool_at(id, &path, &at)
+    };
+    call + &harness::tool_result_text(id, "one line\\nanother line\\na third", &now_minus(ago - 1))
+}
+
+/// Each `probe-…` call on the page, `{name: is it open}`, the ones whose head is drawn, and how many
+/// queue markers are left.
+fn probe_calls(tab: &headless_chrome::Tab, surface: Surface) -> serde_json::Value {
+    let (call, head, marker) = match surface {
+        Surface::Classic => ("#stream .fold", ":scope > .fold-h", "#stream .qmarker"),
+        Surface::AppShell => (
+            ".renderer[data-record-id]",
+            ".renderer-head",
+            ".renderer[data-renderer-kind=\"queue\"]",
+        ),
+    };
+    probe(
+        tab,
+        &format!(
+            r#"(function () {{ var open = {{}}, shown = {{}};
+            document.querySelectorAll('{call}').forEach(function (e) {{ var h = e.querySelector('{head}'), name = h && /probe-[a-z]/.exec(h.textContent); if (!name) return; open[name[0]] = e.dataset.open ? e.dataset.open === '1' : !e.classList.contains('closed'); shown[name[0]] = h.getBoundingClientRect().height > 0; }});
+            return {{ open: open, shown: shown, markers: document.querySelectorAll('{marker}').length }}; }})()"#
+        ),
+    )
+}
+
+/// #s1376. The reader opens the second of three calls in the open turn, and the turn's next records
+/// move the ids of the blocks they have: a queued prompt's marker goes at its pickup (`apart`: the
+/// calls in groups of their own; `run`: in one group; `split`: the marker stood between two runs of
+/// calls, which become one group), or, with no prompt queued, three edits drawn as cards become rows
+/// of one group when a read joins them (`edits`). The second call is still open and the others still
+/// shut. Kept by id alone, the setting reached the first or the third call, or none.
+fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16) -> Vec<String> {
+    let edit = shape == "edits";
+    let call = |id: &str, ago| probe_call(edit, id, ago);
+    let (a, b, c) = (
+        call("probe-a", 270),
+        call("probe-b", 260),
+        call("probe-c", 250),
+    );
+    let queued = queued_at("second thing to do", &now_minus(275));
+    let says = |n: u64| assistant_at(&format!("between {n}"), &now_minus(n));
+    let picked = vec![
+        user_at("second thing to do", &now_minus(5)),
+        assistant_at("Picking that up now.", &now_minus(4)),
+        probe_call(false, "probe-d", 3),
+    ];
+    let (tail, script) = match shape {
+        "apart" => (
+            queued + &a + &says(262) + &b + &says(252) + &c + &says(242),
+            picked,
+        ),
+        "run" => (queued + &a + &b + &c, picked),
+        "split" => (call("probe-z", 280) + &queued + &a + &b + &c, picked),
+        _ => (a + &b + &c, vec![probe_call(false, "probe-d", 5)]),
+    };
+    let base = base(&format!("scenario-s1376-{shape}-{surface:?}"));
+    let stores = Stores::new(&base);
+    let asked = user_at("a question for the probes", &now_minus(300));
+    let jsonl = long_session(10, Shape::default())
+        + &asked
+        + &assistant_at("On it.", &now_minus(299))
+        + &tail;
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(surface, &fx, port);
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let press = match surface {
+        Surface::Classic => {
+            "[...document.querySelectorAll('#stream .fold > .fold-h')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()"
+        }
+        Surface::AppShell => {
+            "[...document.querySelectorAll('.renderer[data-record-id] .renderer-head')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()"
+        }
+    };
+    until(
+        tab,
+        &format!("!!{press}"),
+        "the second call to be drawn",
+        Duration::from_secs(10),
+        "''",
+    );
+    eval(tab, &format!("({press}).click()"));
+    settle();
+    let set = probe_calls(tab, surface);
+    let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
+    assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
+    let arrived = match surface {
+        Surface::Classic => "document.getElementById('stream').textContent.includes('probe-d')",
+        Surface::AppShell => {
+            "[...document.querySelectorAll('.renderer-head')].some(function (h) { return h.textContent.includes('probe-d'); })"
+        }
+    };
+    until(
+        tab,
+        arrived,
+        "the turn's next records",
+        Duration::from_secs(15),
+        "''",
+    );
+    settle();
+    let after = probe_calls(tab, surface);
+    let calls = |seen: &serde_json::Value| {
+        ["probe-a", "probe-b", "probe-c"].map(|n| seen["open"][n].as_bool())
+    };
+    let want = [Some(false), Some(true), Some(false)];
+    assert_eq!(
+        (calls(&set), set["markers"].as_i64(), after["markers"].as_i64()),
+        (want, Some(i64::from(!edit)), Some(0)),
+        "{surface:?}, {shape}: premise, the reader opened the second call alone, and the queued prompt was picked up: {set}, then {after}"
+    );
+    let mut wrong = Vec::new();
+    if calls(&after) != want {
+        wrong.push(format!("{surface:?}, {shape}: a call isn't as the reader left it once the ids moved (#s1376): {set}, then {after}"));
+    }
+    let drawn = |seen: &serde_json::Value| seen["shown"]["probe-b"].as_bool();
+    if (drawn(&set), drawn(&after)) != (Some(true), Some(true)) {
+        wrong.push(format!("{surface:?}, {shape}: the call the reader opened is out of sight (#s1376): {set}, then {after}"));
+    }
+    wrong
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
+    let _serial = serial();
+    let wrong = ["apart", "run", "split", "edits"]
+        .map(|shape| scenario_a_fold_stays_with_its_call(Surface::Classic, shape, 0))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
+    let _serial = serial();
+    let wrong = ["apart", "run", "split", "edits"]
+        .map(|shape| scenario_a_fold_stays_with_its_call(Surface::AppShell, shape, 4149))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #233: "expand all" on an open turn means the turn, not the records that happen to be on
 /// screen when it is pressed.
 ///

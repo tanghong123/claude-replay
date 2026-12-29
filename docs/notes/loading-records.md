@@ -10,6 +10,19 @@ becomes `[…, queue"third", user"second"]`. Record ids are `b{n}` from a positi
 after that rewrite the SAME id names a DIFFERENT record — an anchor held across it resolves, to
 the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
 viewport anchor, a height cache, an incremental index) has to survive this.
+**What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
+block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood
+between become one group once it goes, and edits drawn as cards become rows of a group when another
+call joins them, with no prompt queued. So where a pull rewrites the tail, `blockMoves`
+(`html/shared/block-moves.js`) matches the blocks it replaces with the new ones, by what no later
+record changes (a call's tool and what it was asked, how a text starts), and `moveKept` moves what
+each page keeps: `keptByBlock` in `export.js`, `moveChoices` in `view-state.js`, where a unit's key
+goes with the first of its records still here. What a gone block had is dropped, so the next block to
+get its id starts fresh; where two groups become one, an open one stays open. A store added to either
+page is named in its list, and `ui_contract.mjs` fails for one of the app's that isn't. A marker with an
+id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
+covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
+the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
 The classic page's turn hold (`stepLanded`, #s487, #s1038, #s1039) is one such anchor: it keeps a
 record id, that record's top and the turn it names, and stays only while the record with that id is
 still at that top. A pickup can pass the id to a record across a turn record and still at that top:

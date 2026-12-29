@@ -3,7 +3,8 @@
 // a session is open (a unit key plus its offset from the viewport top), or the fact that the
 // reader was following the tail; following IS the position, so a followed session comes back
 // following rather than at a stale offset. Unit keys are the record ids the server assigns,
-// stable across reloads, which is what makes remembering by key work at all.
+// stable across reloads unless the open turn's records are counted anew meanwhile (#s1376, which moves
+// what an open page keeps), and that is what makes remembering by key work at all.
 // A server's sessions are told apart from another's by the base of the handle the view reads it
 // through (#s597): over several machines one id may name a session on each, and a remount onto
 // another machine must not bring the first one's position. The page's own server (base "") keeps

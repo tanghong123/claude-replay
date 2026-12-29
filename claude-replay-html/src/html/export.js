@@ -499,7 +499,8 @@
   // open turn's records with the server's AUTHORED open state, which used to snap a
   // block the user expanded back shut (visible exactly when following the tail).
   // Every record entering the stream re-applies the user's overrides, keyed by
-  // block id (stable across re-emission; stale ids simply never match again).
+  // block id. An id is a count, so a rewritten tail can hand it to another block: `carryKept` moves
+  // what is kept to where each block went (#s1376).
   var userFolds = {};
   // …and the HEAD STEP the reader left the fold at (#189). The head's click cycle (#129) has two
   // open states — the output, and the output with the whole command — and only the open/closed
@@ -1840,6 +1841,25 @@
   function putBlock(b) {
     pushRecord(b);
   }
+  // Everything this page keeps by block id. A pull that rewrites the tail can move ids (#s1376), and
+  // what is not named here stays with the id, on whichever block has it next.
+  function keptByBlock() {
+    return [userFolds, savedUserFolds, savedFolds, userFulls, rawOne, codeOne, capOpen];
+  }
+  // Before a pull's plan goes in: what the reader set follows its block into the new tail. Where two
+  // groups became one, a fold that was open stays open.
+  function carryKept(plan) {
+    if (plan.resync || plan.changedFrom >= records.length) return;
+    var tail = records.slice(plan.changedFrom);
+    plan.steps.forEach(function (step) {
+      if (step.op === "truncate") tail.length = Math.min(tail.length, step.to - plan.changedFrom);
+      else tail = tail.concat(step.records);
+    });
+    var moves = shared.blockMoves(records.slice(plan.changedFrom), tail);
+    if (moves) keptByBlock().forEach(function (store) {
+      shared.moveKept(store, moves, function (one, other) { return one > other ? one : other; });
+    });
+  }
   function consumePull(r) {
     var plan = shared.reducePull(pc, records.length, r);
     if (Number.isSafeInteger(r.meta_gen) && r.meta_gen >= 0) pullMetaGen = r.meta_gen;
@@ -1849,6 +1869,7 @@
     // The plan, in order: a resync truncates to 0; a commit truncates at committed_from and
     // appends the permanent blocks; the provisional zone truncates to the committed prefix +
     // provisional_from and appends the suffix. `resetFrom` is a no-op past the end.
+    carryKept(plan);
     vw.recordsChanged(function () {
       for (var i = 0; i < plan.steps.length; i++) {
         var step = plan.steps[i];

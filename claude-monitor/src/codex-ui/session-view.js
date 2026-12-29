@@ -23,14 +23,15 @@ import { taskCardHtml, taskRowMeta, TASK_NO_TITLE } from "./shared/task-card.js"
 import { ControlStore } from "./control-store.js";
 import { Preview } from "./preview.js";
 import { RecordStore } from "./record-store.js";
-import { createRecordState, createViewState, persistView } from "./view-state.js";
+import { createRecordState, createViewState, moveChoices, persistView } from "./view-state.js";
+import { joinMoves } from "./shared/block-moves.js";
 import { displayState } from "./shared/state-labels.js";
 import { DEFAULT_READING, SIZE_STEP, clampSize, readingVars } from "./shared/reading.js";
 import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext, unitMoves } from "./view-model.js";
 import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -1242,7 +1243,7 @@ let heldRecords = null;
 let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0, touchCap = 0, touchOver = false;
 const TOUCH_HOLD_MAX = 2000;
 // Two snapshots of the store as one: the NEWER one's records and meta, the lowest rewritten index.
-const merged = (older, newer) => older ? { records: newer.records, meta: newer.meta, changedFrom: Math.min(older.changedFrom, newer.changedFrom), prepended: older.prepended || newer.prepended } : newer;
+const merged = (older, newer) => older ? { records: newer.records, meta: newer.meta, changedFrom: Math.min(older.changedFrom, newer.changedFrom), prepended: older.prepended || newer.prepended, moves: joinMoves(older.moves, newer.moves) } : newer;
 // The cap is its timer alone (`touchOver`): asking the clock again could read a timer that fired a
 // hair early, against a coarse clock (Safari's is 1 ms), as still within it and hold what it let go.
 const touchHolds = () => navHeld && !touchOver;
@@ -1296,7 +1297,7 @@ function releaseTouchRecords() {
   if (held) updateRecords(held);
   else if (fills) takeFills();
 }
-function applyRecords({ records, meta, changedFrom, prepended }) {
+function applyRecords({ records, meta, changedFrom, prepended, moves }) {
   const before = lastRecordCount; const wasFollowing = recordState.following;
   const metaArrived = meta && meta !== recordState.meta;
   recordState.records = records; recordState.meta = meta;
@@ -1316,9 +1317,12 @@ function applyRecords({ records, meta, changedFrom, prepended }) {
   // which the engine is told so the reader's anchor resolves.
   const after = prepended ? projection.units.find(unit => unit.type !== "pending") : null;
   const was = after ? projection.units.indexOf(after) : -1;
+  const oldUnits = projection.units;
   const changedUnit = projection.rebuild(records, changedFrom);
   recordState.units = projection.units;
   unitsSession = recordState.session || "";
+  // #s1376: what the reader set follows its block, before the units are drawn from it.
+  if (moves) moveChoices(recordState, moves, unitMoves(oldUnits.slice(changedUnit), projection.units.slice(changedUnit), records, moves));
   const now = after ? unitAt(after.from) : -1;
   const shift = now >= 0 ? Math.max(0, now - was) : 0;
   const renamed = now >= 0 && recordState.units[now].key !== after.key ? { [after.key]: recordState.units[now].key } : null;

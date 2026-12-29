@@ -1,4 +1,5 @@
 import { DEFAULT_READING, READING_KEY, parseReading } from "./shared/reading.js";
+import { moveKept } from "./shared/block-moves.js";
 
 const json = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || "") || fallback; }
@@ -10,6 +11,19 @@ const json = (key, fallback) => {
 // were state.js's `recordState` and `uiState` until stage 7; state.js keeps what is the app's (the
 // session index, the list's choices, the session search's results, write mode). The compose box's
 // own state is control-store.js's.
+
+/** Move everything `state` keeps by block id or by unit key along `moves` and `units` (#s1376). A field
+ *  of `createRecordState` keyed by either is named here, or it stays with the id: the contract test
+ *  holds the list against the fields. Where two groups became one, an open one stays open. */
+export function moveChoices(state, moves, units) {
+  const open = (one, other) => one && other; // both maps hold "closed"
+  const snapshot = state.filterSnapshot;
+  for (const folds of [state.folds, snapshot?.folds]) moveKept(folds, moves, open);
+  for (const kept of [state.fullTargets, state.headSteps, state.capOpen, state.codeOverrides, state.filterSeen?.ids]) moveKept(kept, moves);
+  for (const folds of [state.processFolds, snapshot?.processFolds]) moveKept(folds, units, open);
+  for (const kept of [state.processExpanded, snapshot?.processExpanded, state.processChosen, state.promptExpanded, state.rawTurns]) moveKept(kept, units);
+  moveKept(state.processBulk, units, (one, other) => one || other);
+}
 
 /** The open session's records and how they are drawn. */
 export const createRecordState = () => ({
