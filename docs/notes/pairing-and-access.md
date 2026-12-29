@@ -41,7 +41,8 @@ target read as tailscale reads it, with a known scheme or as `http://` plus the 
 after the last colon for a dial, and one whose port is not a number counting as a relay; the one
 miss left is a target the owner writes that reads as another valid port both ways), or a name
 `AGENT_MONITOR_TRUSTED_HOSTS` lists (the browser harness removes it from every monitor but the ones
-that set it). Until a read has succeeded it says a relay may be there, and a read that timed out
+that set it). The port is the one served (`ServedPort`, #s1409): under `--port 0` the reads wait for the
+bind, where they once looked for a relay to port 0. Until a read has succeeded it says a relay may be there, and a read that timed out
 keeps what the last one found; a `tailscale` that exits at once with a failure (Tailscale stopped)
 is no relay and keeps the trusted names (#s170). An unpaired monitor reads the tailnet again on a
 clock of its own (every 30 s, every 5 s until a read has said), so a relay set up while nobody

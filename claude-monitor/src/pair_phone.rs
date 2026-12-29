@@ -289,9 +289,10 @@ pub fn trusted_hosts(port: u16) -> claude_replay_html::HostCheck {
 /// the first read has finished (bounded by the same first wait) it answers that one does: a
 /// monitor just started refuses an unverified peer for those moments rather than admit one a
 /// relay may have brought. With `pairing`, the latch of a monitor started unpaired, the relay
-/// answer is kept fresh on a clock of its own until the running monitor is paired (#s619).
+/// answer is kept fresh on a clock of its own until the running monitor is paired (#s619). The reads
+/// ask about the port served, so with a [`ServedPort`] not bound yet they wait for it.
 pub fn tailnet_checks(
-    port: u16,
+    port: impl Into<ServedPort>,
     pairing: Option<&claude_replay_html::PairLatch>,
 ) -> (
     claude_replay_html::HostCheck,
@@ -302,13 +303,46 @@ pub fn tailnet_checks(
         .unwrap_or_default();
     trusted_hosts_from(
         listed,
-        std::sync::Arc::new(move || tailnet_read(port)),
+        reads_of(port.into(), tailnet_read),
         REFRESH_AFTER,
         FIRST_WAIT,
         pairing
             .filter(|latch| !latch.is_paired())
             .map(|latch| (RETRY_UNKNOWN, latch.clone())),
     )
+}
+
+/// The port a monitor serves: the one it asks for, or the one the system picks when it asks for 0,
+/// known only once its listener is bound (#s1409).
+#[derive(Clone, Default)]
+pub struct ServedPort(std::sync::Arc<std::sync::OnceLock<u16>>);
+
+impl ServedPort {
+    /// The listener is bound to `port`. The first port said stands, and 0 is none.
+    pub fn bound(&self, port: u16) {
+        if port != 0 {
+            let _ = self.0.set(port);
+        }
+    }
+}
+
+impl From<u16> for ServedPort {
+    fn from(asked: u16) -> Self {
+        let served = Self::default();
+        served.bound(asked);
+        served
+    }
+}
+
+/// `read` over the port served. A read that starts before the port is known waits for it, on the
+/// reads' own thread, and until then the relay check answers as before any read: that one is there.
+/// The checks are made before the listener binds, and given the port asked for they looked for a
+/// relay to port 0 under `--port 0`, and never saw the one to the port served (#s1409).
+fn reads_of(
+    served: ServedPort,
+    read: impl Fn(u16) -> Option<TailnetRead> + Send + Sync + 'static,
+) -> Lookup {
+    std::sync::Arc::new(move || read(*served.0.wait()))
 }
 
 /// How old the tailnet's names may be before a miss reads them again.
@@ -1111,6 +1145,39 @@ mod tests {
             reads.load(Ordering::SeqCst) >= 3
         });
         assert!(relayed(), "the relay set up meanwhile is seen");
+    }
+
+    /// #s1409: a monitor that asked for port 0 reads what relays to the port it was given, and until
+    /// that is known it takes a relay to be there.
+    #[test]
+    fn the_tailnet_reads_ask_about_the_port_that_is_served() {
+        let served = ServedPort::from(0);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        let (hosts, relayed) = trusted_hosts_from(
+            Vec::new(),
+            reads_of(served.clone(), move |port| {
+                heard.lock().unwrap().push(port);
+                names(if port == 4242 {
+                    &["box.tail0.ts.net"]
+                } else {
+                    &[]
+                })
+            }),
+            Duration::from_secs(30),
+            Duration::from_millis(50),
+            None,
+        );
+        assert!(relayed(), "no port yet, so a relay may be there");
+        assert!(!hosts("box.tail0.ts.net"));
+        assert!(asked.lock().unwrap().is_empty(), "nothing was read yet");
+        served.bound(4242);
+        served.bound(1);
+        eventually("the name relayed to the port served is trusted", || {
+            hosts("box.tail0.ts.net")
+        });
+        assert!(relayed(), "the relay to the port served is seen");
+        assert_eq!(*asked.lock().unwrap(), [4242], "one read, of that port");
     }
 
     /// #s619: the clock an unpaired monitor reads the tailnet on stops once the running monitor is
