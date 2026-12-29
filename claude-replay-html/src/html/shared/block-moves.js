@@ -27,7 +27,7 @@ function blockMark(block) {
 }
 
 /** The words of a run's thoughts, between single spaces, so that a thought is looked for whole. */
-const thoughts = block => ` ${(block.body || []).filter(part => part.p === "think").map(part => String(part.h ?? "").replace(/<[^>]*>/g, " ")).join(" ")} `.replace(/\s+/g, " ");
+const thoughts = item => item.words ??= ` ${(item.block.body || []).filter(part => part.p === "think").map(part => String(part.h ?? "").replace(/<[^>]*>/g, " ")).join(" ")} `.replace(/\s+/g, " ");
 
 /** Every block of `records` in document order, each with the place of the one it sits in (-1: none). */
 function blockList(records) {
@@ -73,13 +73,13 @@ function matchBlocks(old, now, pair) {
 function thoughtMoves(old, now, to, first) {
   const place = i => { const at = first.has(i) ? first.get(i) : to[i]; return at >= 0 ? now[at].record : -1; };
   const top = [...old.keys()].filter(i => old[i].up < 0 && old[i].sort !== "queue" && old[i].sort !== "attachment");
-  const lone = i => old[i].sort === "run" && !first.has(i) && thoughts(old[i].block) !== " ";
+  const lone = i => old[i].sort === "run" && !first.has(i) && thoughts(old[i]) !== " ";
   let low = 0;
   top.forEach((i, n) => {
     if (lone(i)) {
-      const words = thoughts(old[i].block), next = top.slice(n + 1).find(k => !lone(k) && place(k) >= low);
+      const words = thoughts(old[i]), next = top.slice(n + 1).find(k => !lone(k) && place(k) >= low);
       const high = next === undefined ? Infinity : place(next);
-      const has = block => block && block.up < 0 && block.sort === "run" && block.record >= low && block.record <= high && thoughts(block.block).includes(words);
+      const has = block => block && block.up < 0 && block.sort === "run" && block.record >= low && block.record <= high && thoughts(block).includes(words);
       const at = has(now[to[i]]) ? to[i] : now.findIndex(has);
       if (at >= 0) to[i] = at;
     }

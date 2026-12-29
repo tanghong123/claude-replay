@@ -26663,8 +26663,9 @@ fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
 /// `a hidden call`: an edit alone is a card, which the Activity filter hides, and it comes in front in the
 /// group. `another tool's call`: the Read filter, and the first run has a Bash call that matches too, which
 /// counts as a match and gets no mark. `a thought` (#s1386): the second run is a thought alone, which joins
-/// the first one's group. `a thought in front`: the first run has a thought too, and a group's thoughts
-/// stand after its calls, so the second run's call comes in front of it.
+/// the first one's group, behind the thought there. `a thought in front`: the first run has a thought too, and a group's thoughts
+/// stand after its calls, so the second run's call comes in front of it. `a notice`: a background command
+/// ended between the two runs, and its row, which stood by itself, is one of the group's now.
 fn scenario_the_current_match_stays_when_ids_move(
     surface: Surface,
     shape: &str,
@@ -26674,6 +26675,13 @@ fn scenario_the_current_match_stays_when_ids_move(
     let read = |id: &str, ago| probe_call(false, id, ago);
     let thought =
         |n: u64, ago| harness::thinking_at(&format!("a thought on finch-{n}"), &now_minus(ago));
+    let ended = serde_json::json!({"type": "attachment", "version": "2.1.356", "timestamp": now_minus(272),
+        "attachment": {"type": "queued_command", "commandMode": "task-notification",
+            "prompt": "<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command \"Count finch-4\" completed (exit code 0)</summary>\n</task-notification>",
+            "taskDelivery": {"taskId": "b7", "status": "completed", "statusMessage": "Exited with code 0.",
+                "createdAt": now_minus(290), "lastUpdatedAt": now_minus(272), "roundLayout": 2}}})
+    .to_string()
+        + "\n";
     let asks = if shape == "in the marker" {
         "then the finch in the queue"
     } else {
@@ -26697,11 +26705,18 @@ fn scenario_the_current_match_stays_when_ids_move(
                         + &harness::tool_result_text("finch-1", "one line", &now_minus(281))
                         + &read("finch-4", 280)
                 }
-                "a thought in front" => read("finch-1", 280) + &thought(4, 278),
+                "a thought" | "a thought in front" | "a notice" => {
+                    read("finch-1", 280) + &thought(4, 278)
+                }
                 _ => read("finch-1", 280),
             };
             first
                 + &queued
+                + &if shape == "a notice" {
+                    ended.clone()
+                } else {
+                    String::new()
+                }
                 + &if shape == "a thought" {
                     thought(2, 270)
                 } else {
@@ -26722,9 +26737,10 @@ fn scenario_the_current_match_stays_when_ids_move(
         "another tool's call" | "a thought in front" => (2, 4),
         _ => (2, 3),
     };
-    // The app steps from record to record and marks the first match in one, here the first run's call.
+    // The app steps from record to record and marks the first match in one: a group's thoughts are drawn
+    // before its calls there, so it is the first run's thought.
     let stays = match (surface, shape) {
-        (Surface::AppShell, "a thought") => 1,
+        (Surface::AppShell, "a thought") => 4,
         _ => on,
     };
     let joins = filter.is_some()
@@ -26847,6 +26863,7 @@ fn classic_page_the_current_match_stays_when_ids_move() {
         "another tool's call",
         "a thought",
         "a thought in front",
+        "a notice",
     ]
     .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
     .concat();

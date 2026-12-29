@@ -3750,7 +3750,8 @@
   var countOcc = shared.countOcc;
   // The marks record `i` has once it is drawn, by `markHits`' rule (where the box or the filter names
   // tools, only a match inside one of their calls is marked), in the order they stand in: a run's own
-  // line, its calls, its thoughts. Runs that join keep that order, and a card joins as a call (#s1386).
+  // line, its calls, its thoughts. Runs that join keep that order, and what stood by itself, a card or a
+  // task's notice, joins among the calls (#s1386).
   function marksOf(i) {
     ensureRecText(i);
     var b = records[i], run = b.kind === "think" || b.kind === "act", n = { line: 0, calls: 0, thoughts: 0 };
@@ -3761,8 +3762,7 @@
       if (run && !k) {
         (b.body || []).forEach(function (p) { if (p.p === "think") n.thoughts += countOcc(stripHtml(p.h).toLowerCase(), searchNeedle, whole); });
         n.line += own - n.thoughts;
-      } else if (run || b.tool) n.calls += own;
-      else n.line += own;
+      } else n.calls += own;
     });
     return n;
   }

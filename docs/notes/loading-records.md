@@ -33,8 +33,9 @@ A search's and a filter's matches are places in the list of records, which move 
 its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
 the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
 a group keeps the marks before it in the count, those of a record the filter hid until then too
-(`marksOf`). A group's line comes first, then its calls, then all its thoughts, so a mark keeps its
-place among the marks of its own part (#s1386). A run that is only a thought has no call to be known by:
+(`marksOf`). That page draws a group's line first, then its calls, then all its thoughts (the app draws
+the thoughts first, and steps from record to record), so a mark keeps its place among the marks of its
+own part (#s1386). A run that is only a thought has no call to be known by:
 it is where its words are, between the records on either side of it (`thoughtMoves`). By place alone the current
 match was the neighbour, or none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
 `…_the_current_match_stays_when_ids_move`, on both pages, and

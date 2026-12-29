@@ -2412,7 +2412,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const thought = (id, ...texts) => ({ id, kind: "think", head: { summary: "Thought" }, body: [{ p: "think", h: texts.map(text => `<p>${text}</p>`).join("") }] });
   const mused = (id, texts, ...items) => ({ ...group(id, ...items), body: [{ p: "blocks", items }, ...thought(id, ...texts).body] });
   const withThought = (before, after) => { const moves = blockMoves(before, after); return [Object.fromEntries(moves.to), [...moves.records]]; };
-  assert.deepEqual(withThought([group("b1", call("b2", "a")), waits("b3", "next"), thought("b4", "hm"), says("b5", "x")], [mused("b1", ["hm"], call("b2", "a")), says("b3", "x"), prompt("t2", "next")]),
+  assert.deepEqual(withThought([mused("b1", ["so"], call("b2", "a")), waits("b3", "next"), thought("b4", "hm"), says("b5", "x")], [mused("b1", ["so", "hm"], call("b2", "a")), says("b3", "x"), prompt("t2", "next")]),
     [{ b3: null, b4: "b1", b5: "b3" }, [[1, null], [2, 0], [3, 1]]], "a lone thought that joins the run before it is where that run is");
   assert.deepEqual(withThought([thought("b1", "one"), waits("b2", "next"), thought("b3", "two"), says("b4", "x")], [thought("b1", "one", "two"), says("b2", "x"), prompt("t2", "next"), thought("b3", "three")]),
     [{ b2: null, b3: "b1", b4: "b2" }, [[1, null], [2, 0], [3, 1]]], "two thoughts are one, and a new thought at the end is neither");
@@ -2432,7 +2432,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
   // makes them: a run of calls and thoughts is one, a run of edits alone stays cards, and a picture that
   // came in a run stands after it. So is each record's place in the list, and a thought, which has no id of
-  // its own, is where the run it is in went (#s1386): no two thoughts say the same, as no two do in a session.
+  // its own, is where the run it is in went (#s1386). No two
+  // thoughts say the same here: of two that do, one may be led to the other's run, where the words are the same.
   {
     let seed = 1376;
     const draw = n => { seed = ((Math.imul(seed, 1103515245) + 12345) >>> 0) % 2147483648; return Math.floor(seed / 65536) % n; };
