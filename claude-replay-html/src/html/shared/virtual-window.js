@@ -1225,7 +1225,12 @@ class VirtualWindow {
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
       const delta = correction(current, want, PLACE_EPSILON);
       if (!delta) return true;
-      const shift = -delta; // how far the content moved down under the reader
+      // How far the content moved down under the reader. In a size report the two pads must come out as
+      // high together as they were (`holdHeight`), and the browser cuts each to its own smallest unit
+      // (1/64px in Chrome and Safari, 1/60 in Firefox): a shift of any other fraction, as a record's
+      // share at a new width gives (`rescaled`), left the content a unit off the height just read, and
+      // the notice came all the same (#s1367). A quarter of a pixel is on both grids.
+      const shift = this.reporting ? Math.round(-delta * 4) / 4 : -delta;
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
         this.padDebt += shift;

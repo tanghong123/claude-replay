@@ -37038,7 +37038,7 @@ fn reload_for_a_glide(tab: &headless_chrome::Tab, surface: Surface) {
         ),
     };
     tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
-        source: "window.__firstObserver = new ResizeObserver(function () {}); window.__loopNotices = []; window.__late = 0; addEventListener('error', function (e) { if (!e.error && /^ResizeObserver loop/.test(String(e.message))) window.__loopNotices.push(window.__step || null); }); (function () { var plain = window.setTimeout; window.setTimeout = function (run, ms) { var rest = [].slice.call(arguments, 2); return plain.apply(window, [run, ms ? ms : window.__late].concat(rest)); }; })();".to_string(),
+        source: "window.__firstSaw = []; window.__firstObserver = new ResizeObserver(function (es) { window.__firstSaw.push(es[es.length - 1].borderBoxSize[0].blockSize); }); window.__loopNotices = []; window.__late = 0; addEventListener('error', function (e) { if (!e.error && /^ResizeObserver loop/.test(String(e.message))) window.__loopNotices.push(window.__step || null); }); (function () { var plain = window.setTimeout; window.setTimeout = function (run, ms) { var rest = [].slice.call(arguments, 2); return plain.apply(window, [run, ms ? ms : window.__late].concat(rest)); }; })();".to_string(),
         world_name: None,
         include_command_line_api: None,
         run_immediately: None,
@@ -37061,20 +37061,24 @@ fn reload_for_a_glide(tab: &headless_chrome::Tab, surface: Surface) {
 /// #s1367. The column changes its width while a finger's glide runs, narrower and back. Every record
 /// above the view takes another height, and the pads take the correction, since no scroll write sticks
 /// in a glide. No loop notice comes, the bottom pad holds nothing past the next task, and the first
-/// whole row in view is where the glide puts it in every frame drawn, up to the next change and past
-/// the lift. The width changes when that row begins within a line of the view's top edge: lower, the
-/// record above it shows lines of its own, which wrap anew between the place the engine holds and it.
+/// whole row in view is drawn in one place from the change's own frame on, up to the next change and
+/// past the lift: within a line of where it stood, as the record above it, whose foot is in view, wraps
+/// anew (`rescaled`). Its share of that record puts the correction at any fraction of a pixel, and the
+/// two pads, each cut to the browser's own unit, still come out as high as they were: several widths,
+/// since a fraction goes wrong about one time in three.
 fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
     tab: &headless_chrome::Tab,
     surface: Surface,
 ) {
-    let (units, column) = match surface {
+    let (units, content, column) = match surface {
         Surface::Classic => (
             "#stream [data-unit-key]",
+            "document.body",
             "document.getElementById('stream')",
         ),
         Surface::AppShell => (
             ".virtual-window > [data-unit-key]",
+            "document.getElementById('transcriptInner')",
             "document.getElementById('sessionView')",
         ),
     };
@@ -37094,23 +37098,36 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
         var foot = document.querySelectorAll('.vpad, .virtual-pad')[1], edge = classic ? 0 : s.getBoundingClientRect().top;
         var all = function () {{ return [].slice.call(document.querySelectorAll('{units}')); }};
         var out = window.__s1367 = {{ steps: [], room: [], done: false }}, n = 0, since = 0, moved = 0, step = null, lifted = 0;
+        var widths = [160, 0, 120, 0, 72, 0], content = {content}, now = null;
+        var find = function (key) {{ return all().filter(function (e) {{ return e.dataset.unitKey === key; }})[0]; }};
+        // The scaling draws every mounted record again, in a frame's callback after this one on the app:
+        // the row is watched as the element that is drawn, not as the one it took the place of.
+        new MutationObserver(function () {{ var row = now && find(now.key); if (row) now.io.observe(row); }}).observe(foot.previousElementSibling, {{ childList: true }});
+        // Made after the engine's own observers, so it runs behind them in the same round: the height
+        // they leave, beside the one an observer ahead of them read (`saw`).
+        new ResizeObserver(function () {{ if (step && step.left === undefined) step.left = content.getBoundingClientRect().height; }}).observe(foot.previousElementSibling);
         window.__loopNotices.length = 0;
         (function frame() {{ requestAnimationFrame(function () {{
             if (!lifted) {{ var was = s.scrollTop; window.__s978.write(was + 3); moved += s.scrollTop - was; }}
             var row = all().filter(function (e) {{ return e.getBoundingClientRect().top > edge; }})[0], top = row.getBoundingClientRect().top;
-            if (out.steps.length < 2 && n - since >= 12 && top > edge + 5 && top < edge + 22) {{
-                window.__step = out.steps.length ? 'back' : 'narrower';
-                step = {{ step: window.__step, key: row.dataset.unitKey, before: top + moved, at: [] }};
+            if (out.steps.length < widths.length && n - since >= 12 && top > edge + 5 && top < edge + 22) {{
+                var less = widths[out.steps.length];
+                window.__step = less ? less + 'px narrower' : 'back';
+                step = {{ step: window.__step, key: row.dataset.unitKey, before: top + moved, at: [], saw: window.__firstSaw.length }};
                 out.steps.push(step); since = n;
-                column.style.width = step.step === 'narrower' ? 'calc(100% - 160px)' : '';
-            }} else if (out.steps.length === 2 && !lifted && n - since >= 18) {{ window.__step = 'the lift'; window.__s978.lift(); lifted = n; }}
+                column.style.width = less ? 'calc(100% - ' + less + 'px)' : '';
+            }} else if (out.steps.length === widths.length && !lifted && n - since >= 18) {{ window.__step = 'the lift'; window.__s978.lift(); lifted = n; }}
             var k = n++, mine = step, by = moved, io = new IntersectionObserver(function (es) {{
-                io.disconnect();
-                if (mine) mine.at.push(es[0].boundingClientRect.top + by);
+                io.disconnect(); if (now && now.io === io) now = null;
+                if (mine) {{
+                    var drawn = es.filter(function (e) {{ return e.boundingClientRect.height > 0; }}).pop();
+                    mine.at.push(drawn ? drawn.boundingClientRect.top + by : null);
+                }}
                 setTimeout(function () {{ out.room[k] = parseFloat(foot.style.height) - states[states.length - 1].pads[1]; }}, 0);
             }});
-            io.observe(mine ? all().filter(function (e) {{ return e.dataset.unitKey === mine.key; }})[0] : row);
-            if (n < 900 && !(lifted && n > lifted + 60)) {{ frame(); return; }}
+            now = {{ io: io, key: (mine || {{ key: row.dataset.unitKey }}).key }};
+            io.observe(find(now.key));
+            if (n < 2400 && !(lifted && n > lifted + 60)) {{ frame(); return; }}
             setTimeout(function () {{
                 var since = states.filter(function (e) {{ return e.t >= from; }});
                 out.scaled = since.filter(function (e) {{ return e.cause === 'remeasure'; }}).map(function (e) {{ return [e.did, !!e.glide, e.debt || 0]; }});
@@ -37118,6 +37135,7 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
                 out.debt = states[states.length - 1].debt || 0;
                 out.notices = window.__loopNotices.slice();
                 out.frames = n;
+                out.steps.forEach(function (e) {{ e.saw = window.__firstSaw[e.saw]; }});
                 out.done = true;
             }}, 100);
         }}); }})();
@@ -37131,17 +37149,17 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
         tab,
         "window.__s1367.done",
         "the glide's frames to run",
-        Duration::from_secs(60),
+        Duration::from_secs(120),
         "JSON.stringify(window.__s1367)",
     );
     let seen = probe(tab, "window.__s1367");
     eprintln!("{surface:?}: {seen}");
     assert!(
-        seen["scaled"].as_array().is_some_and(|all| all.len() == 2
+        seen["scaled"].as_array().is_some_and(|all| all.len() == 6
             && all
                 .iter()
                 .all(|one| one[0] == "scale" && one[1].as_bool() == Some(true))),
-        "{surface:?}: premise, the heights were scaled twice, each time in the glide: {seen}"
+        "{surface:?}: premise, the heights were scaled at each change, in the glide: {seen}"
     );
     let mut wrong = Vec::new();
     if seen["notices"].as_array().is_none_or(|all| !all.is_empty()) {
@@ -37165,7 +37183,11 @@ fn scenario_a_width_change_in_a_glide_raises_no_loop_notice(
             .flatten()
             .map(|top| top.as_f64().unwrap_or(f64::NAN) - before)
             .collect();
-        if at.len() < 12 || !at.iter().all(|by| by.abs() < 1.5) {
+        if at.len() < 12
+            || !at
+                .iter()
+                .all(|by| (by - at[0]).abs() < 1.5 && by.abs() < 30.0)
+        {
             wrong.push(format!(
                 "{}: the first whole row left the glide's place: {at:?}",
                 step["step"]
@@ -37315,7 +37337,7 @@ fn scenario_a_glide_onto_the_end_never_enters_the_held_room(
             if (at === null && gap() < 130) {{
                 var above = all().filter(function (e) {{ return e.getBoundingClientRect().bottom <= edge - 320; }}).pop();
                 at = n; out.above = !!above; window.__step = 'the growth';
-                if (above) above.style.paddingBottom = parseFloat(getComputedStyle(above).paddingBottom) + 86 + 'px';
+                if (above) {{ above.style.transition = 'none'; above.style.paddingBottom = parseFloat(getComputedStyle(above).paddingBottom) + 86 + 'px'; }}
             }} else if (at === null || n < at + 26) window.__s978.write(s.scrollTop + 12);
             if (at !== null && n === at + 26) {{ window.__step = 'the lift'; window.__s978.lift(); }}
             var k = n++, io = new IntersectionObserver(function (es) {{ io.disconnect(); out.foot[k] = es[0].boundingClientRect.bottom; }});
@@ -37379,7 +37401,7 @@ fn scenario_a_glide_onto_the_end_never_enters_the_held_room(
 fn classic_page_a_glide_whose_heights_change_gives_the_held_room_back() {
     let _serial = serial();
     let fx = fixture_process_tail("scenario-s1367-classic", 60, 4);
-    let page = open_with(Surface::Classic, &fx, 4139, "trace=viewport");
+    let page = open_with(Surface::Classic, &fx, 4143, "trace=viewport");
     scenario_a_width_change_in_a_glide_raises_no_loop_notice(&page.tab, Surface::Classic);
     scenario_a_window_that_grows_under_a_followers_finger_writes_no_pad(
         &page.tab,

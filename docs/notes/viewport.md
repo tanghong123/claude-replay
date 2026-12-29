@@ -153,7 +153,9 @@ watches it too, for its width (`deskObserver`), and so may a host, and each stil
 bottom pad takes what the top one gives (`padHeld`, `holdHeight`), and the content's height does not
 change. The next task gives it back (`applyAfterReport`), or the next scroll event where that comes
 first (`giveBackHeight`, #s1367). The reader sees neither, since the bottom pad is below everything
-drawn. It costs two writes a growth in a glide, and nothing in ordinary reading,
+drawn. The amount is a whole number of quarter pixels: the browser cuts each pad to its smallest unit
+(1/64px, or 1/60 in Firefox) by itself, and a correction of any other fraction, as after a width
+change, left the two together a unit off, and the notice came all the same (#s1367). It costs two writes a growth in a glide, and nothing in ordinary reading,
 where a correction is a scroll write and no pad's. One case is left: a row that shrinks takes from the
 bottom pad, and near the session's end that may be too short, so the error still comes there.
 `…_a_row_that_grows_above_a_glide_raises_no_loop_notice` (both pages) holds it. It reads the row under
