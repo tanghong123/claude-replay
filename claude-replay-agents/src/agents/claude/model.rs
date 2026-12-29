@@ -1709,10 +1709,11 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
 /// attachment arm claims a record only when its content is exactly this marker, the slow-command
-/// note (`SLOW_COMMAND_REMINDER`), the note on corrections (`CORRECTIONS_REMINDER`) or the time-gap
-/// sentence (`is_time_gap_reminder`) below, and any other content under the type still reaches the
-/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these four, or
-/// the record in a main transcript with something a reader would want named.
+/// note (`SLOW_COMMAND_REMINDER`), the note on corrections in either wording
+/// (`CORRECTIONS_REMINDER`, `CORRECTIONS_REMINDER_2`) or the time-gap sentence
+/// (`is_time_gap_reminder`) below, and any other content under the type still reaches the unknown
+/// sweep. REVISIT (a RENDER question for the owner): a content other than these, or the record in a
+/// main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 
 /// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
@@ -1784,6 +1785,21 @@ fn hook_answered_prompt(a: &Value) -> bool {
 const CORRECTIONS_REMINDER: &str = "\
     Before your next step, check it against what the user corrected or asked for earlier in this \
     session, and keep to it.";
+
+/// #s1405 (client 2.1.358): `CORRECTIONS_REMINDER` in other words. It says "about the work" of what
+/// the person corrected or asked for, and adds a second sentence, a fixed caution to the MODEL that
+/// this changes nothing in how it judges the person's safety. The record is the same envelope, with
+/// no `slowTurn`. Measured on hong-devserver, 2026-12-29: 4 records in 4 sessions, one in each, all
+/// in main transcripts, the text the same in every one, each on the line after a prompt a person
+/// typed. At least three of the sessions hold the first wording too, earlier in the file, so that
+/// one stays known. Whether 2.1.358 still writes it was not measured. Like the first wording it names no
+/// correction and nothing else of the session, so nothing is drawn.
+///
+/// Known by the WHOLE text: its first sentence alone is neither wording, and reports. REVISIT as for
+/// the first wording, and where a note says something of the person.
+const CORRECTIONS_REMINDER_2: &str = "\
+    Before your next step, check it against what the user corrected or asked for about the work \
+    earlier in this session, and keep to it. This doesn't change how you judge the user's safety.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -8377,12 +8393,13 @@ fn decode_record(
                         c == CRITICAL_REMINDER_MARKER
                             || c == SLOW_COMMAND_REMINDER
                             || c == CORRECTIONS_REMINDER
+                            || c == CORRECTIONS_REMINDER_2
                             || is_time_gap_reminder(c)
                     })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
                 // a tool call's results came minutes after the call; #s1164: its note that a
-                // command was slow; #s1208: its note to keep to what the person corrected.
+                // command was slow; #s1208, #s1405: its note to keep to what the person corrected.
                 // Nothing drawn, nothing reported; another content under the type falls
                 // through to the sweep below.
             } else if a.is_some_and(hook_answered_prompt) {

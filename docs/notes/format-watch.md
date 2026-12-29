@@ -194,10 +194,10 @@ beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
 **An attachment type that is a generic envelope is known by its content** (#s452, #s991, #s1127,
-#s1164, #s1208). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm
+#s1164, #s1208, #s1405). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm
 claims a record only when its content is the marker #s452 measured, the client's slow-command note
-(`SLOW_COMMAND_REMINDER`), its note on corrections (`CORRECTIONS_REMINDER`) or its time-gap note
-(`is_time_gap_reminder`); any other content reports
+(`SLOW_COMMAND_REMINDER`), its note on corrections in either wording (`CORRECTIONS_REMINDER`,
+`CORRECTIONS_REMINDER_2`) or its time-gap note (`is_time_gap_reminder`); any other content reports
 under the type's name, so a row for that name can mean new content under a type already known.
 
 The slow-command note (#s1164, Claude Code 2.1.354) is one fixed text telling the model to make slow
@@ -209,13 +209,20 @@ with `slowTurn` false, or `slowTurn` on another known type, passes in silence. W
 that names a command, a duration or anything of the session is the owner's question, once one is met.
 The case, over the real binary: `the_slow_turn_note_is_known_by_its_whole_text`.
 
-The note on corrections (#s1208, 2.1.354 and 2.1.355) is one fixed sentence telling the model to
-check its next step against what the person corrected or asked for earlier. Measured on
-hong-devserver, 2026-12-22: 17 records in 14 sessions, one text; the 8 whose place was read each came
-after a prompt a person typed. It
-doesn't say what was corrected, so it draws nothing. Its words are not in the 2.1.355 program, where
-the other notes' are, so they can change with no new version: known by the whole text, a reworded
-one reports. The case: `the_corrections_note_is_known_by_its_whole_text`.
+The note on corrections has two wordings, each one fixed text telling the model to check its next
+step against what the person corrected or asked for earlier. Neither says what was corrected, so
+neither draws anything.
+- #s1208's, one sentence (2.1.354, 2.1.355, 2.1.357). Measured on hong-devserver, 2026-12-22: 17
+  records in 14 sessions; the 8 whose place was read each came after a prompt a person typed. Its
+  words are not in the 2.1.355 program, where the other notes' are, so they can change with no new
+  version.
+- #s1405's (2.1.358) says "about the work" and adds a sentence, that this doesn't change how the
+  model judges the person's safety. Measured there, 2026-12-29: 4 records in 4 sessions, each after
+  a prompt a person typed.
+
+Each is known by its whole text, so the next rewording reports, and so does either sentence of the
+second alone. The cases: `the_corrections_note_is_known_by_its_whole_text` and
+`the_corrections_notes_second_wording_is_known_by_its_whole_text`.
 
 The time-gap note has two wordings: #s991's
 "N minutes passed between your tool call and these results. The current time is N minutes later
