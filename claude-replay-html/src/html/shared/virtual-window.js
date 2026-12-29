@@ -497,6 +497,7 @@ class VirtualWindow {
     // The model's origin moves up with it (`contentTop`), so every offset ↔ record conversion stays
     // exact while the DOM keeps the reader's content where it was.
     this.padDebt = 0;
+    this.debtAhead = 0;
     // #s1351: what the bottom pad holds for the top one until the next task (`holdHeight`).
     this.padHeld = 0;
     // #s961: the heading of a touch glide, for the edge its window keeps (`keepLeadingEdge`).
@@ -1257,7 +1258,14 @@ class VirtualWindow {
       // little estimated above it to give. A write would still not stick, so none is made: the
       // reader is where the glide put them (`transact` mounts around that offset and `P` is re-read
       // there). For a model position there was nothing of theirs on screen to keep still; for an
-      // anchor it is one visible jump, never the fight.
+      // anchor it is one visible jump, never the fight. A pad kept tall for this placement (`debtAhead`,
+      // #s1379) goes down to the sums first, or the rows would jump by that height too.
+      if (this.debtAhead < 0) {
+        this.padDebt -= this.debtAhead;
+        this.debtAhead = 0;
+        this.updatePads();
+        this.lastContentTop = this.contentTop();
+      }
       this.yielded = true;
       this.trace("yield", { source: position.source, anchor: position.key || null, shift: Math.round(shift), pad: Math.round(pad) });
       return true;
@@ -2663,13 +2671,15 @@ class VirtualWindow {
       // What the mount rebuilds from: given, or a function of what the mutation returned (§4.11).
       const dirtyFrom = typeof options.dirtyFrom === "function" ? options.dirtyFrom(changed) : options.dirtyFrom;
       this.rebuildPrefix();
-      // #s1379: in a glide the top pad keeps its height as the column's new width scales the heights:
-      // what the sums above the window gave or took is debt, as `place` makes it a moment later. With
-      // the pad written to the sums first, the page was shorter for one layout than where a reader near
-      // its end was, and the browser pulled the offset back. The placement kept the rows still, but
-      // iOS's glide went on from the offset it had, and the rows were thousands of pixels off and back.
+      // #s1379: in a glide the top pad keeps its height as a remeasure scales or clears the heights: what
+      // the sums above the window gave or took is debt, as `place` makes it a moment later where the pad
+      // can hold it, and `place` gives it back where it can't. With the pad written to the sums first,
+      // the page was shorter for one layout than where a reader near its end was, and the browser pulled
+      // the offset back. The placement kept the rows still, but iOS's glide went on from the offset it
+      // had, and the rows were thousands of pixels off and back.
+      this.debtAhead = 0;
       if (options.relaid && shown && !returning && !smooth && p0 && p0.source !== "tail" && !p0.commanded && this.absorbCorrections()) {
-        const by = (this.prefix[this.lo] || 0) - above;
+        const by = this.debtAhead = (this.prefix[this.lo] || 0) - above;
         this.padDebt += by;
         if (this.lastContentTop !== null) this.lastContentTop -= by;
       }

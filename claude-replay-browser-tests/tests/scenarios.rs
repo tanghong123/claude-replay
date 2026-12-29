@@ -38431,6 +38431,93 @@ fn app_shell_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
     );
 }
 
+/// Forty turns, each reply with a code block of 18 to 34 lines, so that a text-size step makes every
+/// reply taller.
+fn code_answers_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = String::new();
+    for i in 0..40u32 {
+        transcript += &harness::user(&format!("question {i}: and then?"), i * 2);
+        let code = (0..18 + i % 5 * 4)
+            .map(|line| format!("row_{i}_{line} = {line}"))
+            .collect::<Vec<_>>()
+            .join("\\n");
+        transcript += &harness::assistant(&format!("```python\\n{code}\\n```"), i * 2 + 1);
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 40,
+    }
+}
+
+/// #s1379, its other side: a text-size step in a glide some rows below the session's top. It clears the
+/// heights, so the sums above the window fall to their floors, and the window now reaches up to the first
+/// row, whose units grew. The pad can't hold that, so the placement leaves the reader where the glide put
+/// them, one small jump. With the pad still as tall as before the step, the jump was that height too, ten
+/// rows and more. Only the app has such a step: the offline page scales, for a width alone.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_text_size_step_in_a_glide_near_the_top_moves_the_rows_no_further_than_they_grew() {
+    let _serial = serial();
+    let fx = code_answers_fixture("scenario-s1379-size-app");
+    let page = open(Surface::AppShell, &fx, 4155);
+    let (tab, surface) = (&page.tab, Surface::AppShell);
+    let s = surface.scroller();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    // The first row, then down to the twelfth with every row on the way measured.
+    eval(
+        tab,
+        &format!("(function(){{ {s}.scrollTop = 0; return 1; }})()"),
+    );
+    settle();
+    let unit = r#"(function () { var s = document.querySelector('#sessionView .transcript'), line = s.getBoundingClientRect().top + 60; var on = [...s.querySelectorAll('.virtual-window > [data-unit-key]')].find(function (e) { return e.getBoundingClientRect().bottom > line; }); return on ? { unit: +on.dataset.unitIndex, top: Math.round(on.getBoundingClientRect().top - line) } : { unit: -1, top: 0 }; })()"#;
+    for _ in 0..60 {
+        if probe(tab, unit)["unit"].as_i64().unwrap_or(-1) >= 12 {
+            break;
+        }
+        scroll_by(tab, surface, 300);
+        settle();
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    install_glide_steps(tab, surface);
+    assert_eq!(
+        eval(tab, "window.__s978.down()").as_bool(),
+        Some(true),
+        "the finger landed on the transcript"
+    );
+    for _ in 0..4 {
+        eval(tab, "window.__s978.back()");
+    }
+    let before = probe(tab, unit);
+    let step = probe(
+        tab,
+        "(function () { var from = performance.now(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })); return window.__viewportHistory.states.filter(function (e) { return e.t >= from && e.cause === 'remeasure'; }).map(function (e) { return { did: e.did, glide: !!e.glide, placed: e.placed }; }); })()",
+    );
+    let after = probe(tab, unit);
+    eval(tab, "window.__s978.lift()");
+    settle();
+    std::thread::sleep(Duration::from_millis(1200));
+    let rested = probe(tab, unit);
+    eprintln!("{before} {step} {after} {rested}");
+    assert!(
+        before["unit"].as_i64().is_some_and(|at| at >= 10)
+            && step
+                == serde_json::json!([{ "did": "clear", "glide": true, "placed": "yielded" }]),
+        "premise: one step cleared the heights in the glide, and the pad could not hold the placement: {before}, {step}"
+    );
+    let at = |seen: &serde_json::Value| seen["unit"].as_i64().unwrap_or(-1);
+    assert!(
+        (at(&after) - at(&before)).abs() <= 1 && (at(&rested) - at(&before)).abs() <= 1,
+        "the rows jumped by more than they grew (#s1379): from {before} to {after}, and {rested} at rest"
+    );
+    let broken = violations(tab);
+    assert!(broken.is_empty(), "an invariant was broken: {broken:?}");
+}
+
 /// #s1364. The transcript's column changes its width while the window keeps its size: the page's own
 /// scrollbar comes or goes, wide mode is switched, a host moves its box. The page heard it inside an
 /// observer's report and scaled every remembered height there, so the content was no longer as high

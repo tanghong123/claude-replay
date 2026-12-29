@@ -141,14 +141,16 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
-**In a glide a column's new width leaves the top pad as tall as it was** (#s1379). The heights are scaled
-to the width, so the sums above the window change by thousands of pixels. The pad used to be written to
+**In a glide a remeasure leaves the top pad as tall as it was** (#s1379). The heights are scaled to a
+column's new width, or cleared, so the sums above the window change by thousands of pixels. The pad used to be written to
 them first, and the placement took the difference back a moment later. Near the end that made the page
 shorter than where the reader was for one layout, and the browser pulled the offset back. The placement
 still kept the rows still, but iOS's glide goes on from its own offset: in Safari the rows were thousands
 of pixels away and back in three frames. The difference is debt before the pad is written now, as the
-placement would have made it. `…_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset`, on both
-pages.
+placement would have made it. Near the session's top a step that clears the heights (a text size, a tool
+filter) can ask for more than the pad holds: there the placement yields, and gives this debt back first,
+or the rows would jump by it. `…_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset`, on both
+pages, and `app_shell_a_text_size_step_in_a_glide_near_the_top_moves_the_rows_no_further_than_they_grew`.
 **A correction absorbed inside a size report leaves the content as high as it was read** (#s1351). In
 a glide a row above the view that grows is put right in the top pad, and that can't wait: a task later
 the reader would have seen one frame moved (#132). But the browser had already read the content's
