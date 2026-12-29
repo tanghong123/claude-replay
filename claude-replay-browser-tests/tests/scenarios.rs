@@ -36151,7 +36151,7 @@ fn classic_page_notes_a_call_a_hook_allowed() {
 fn app_shell_notes_a_call_a_hook_allowed() {
     let _serial = serial();
     let fx = hook_fixture("scenario-hook-app");
-    let page = open(Surface::AppShell, &fx, 9520);
+    let page = open(Surface::AppShell, &fx, 9551);
     scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell);
 }
 
