@@ -4796,7 +4796,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         top += height;
         return item;
       });
-      return Object.assign(Object.create(VirtualWindow.prototype), { count: list.length, identityAt: i => list[i]?.[0], laidOut: () => true, band: () => 0, mount: { children } }, engine);
+      return Object.assign(Object.create(VirtualWindow.prototype), { count: list.length, identityAt: i => list[i]?.[0], laidOut: () => true, band: () => 0, frame: { clientHeight: () => 300 }, mount: { children } }, engine);
     };
     const P = (key, index, top, more = {}) => ({ source: "anchor", key, index, top, height: 100, block: null, blockTop: 0, blockHeight: 0, fallback: { source: "model", index, offset: -top }, ...more });
     /** Where `p`, read on `was` at `at`, stands once `now` is drawn. */
@@ -4833,6 +4833,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const whole = [["u0", 100], ["process:b1", 180, [["b1", 20, 150, "1"], ["b2", 60, 50], ["b3", 110, 50]]]];
     const joined = { keys: new Map(), rows: new Map([["b3", null], ["b4", "b1"], ["b5", "b3"]]) };
     assert.deepEqual(along(unit, 260, P("process:b1", 1, -160, { block: "3", blockTop: 0, blockHeight: 100 }), joined, whole), { key: "process:b1", index: 1, top: -70, fallback: 1, ...at }, "its call at 40 before is at 40 now, not under the first run's");
+    // Past its last row only the unit's foot is in view, and what they read is the unit after it.
+    const long = [...unit, ["b6", 400]], short = [...whole, ["b4", 400]], after = { ...joined, keys: new Map([["b6", "b4"]]) };
+    assert.deepEqual(along(long, 380, P("process:b1", 1, -280), after, short), { key: "b4", index: 2, top: 20, fallback: 2, ...at }, "the next unit keeps its line where every row of the reader's own is above the view");
+    assert.deepEqual(along(long, 380, P("process:b1", 1, -280), after, short, { frame: { clientHeight: () => 10 } }), { key: "process:b1", index: 1, top: -280, fallback: 1, ...at }, "…where it is in view");
+    const left = { ...after, rows: new Map([["b3", null], ["b4", null], ["b5", null]]) };
+    assert.deepEqual(along(long, 330, P("process:b1", 1, -230, { block: "3", blockTop: -70, blockHeight: 100 }), left, short), { key: "b4", index: 2, top: 70, fallback: 2, ...at }, "…or gone, as a marker that is a row of a unit is");
   }
   assert.match(src, /if \(p0 && p0\.carry\) this\.position = p0 = this\.onItsRow\(p0\);/, "…found once the new records are drawn, and it is `P` from there");
   // #s1369: a size report that finds the reader scrolled down past the record `P` names holds the one

@@ -26888,7 +26888,8 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker is the first
 /// thing in view, alone in its group, whose head is right below the bar, and joins the group in front; `a row
 /// under the bar`: the same with the call's own head partly under it. `the marker`: that is the first thing in
-/// view, and what follows it keeps its place. `above`: in front of the marker, where nothing moves.
+/// view, and what follows it keeps its place. `past the row`: only the foot of the call's group is in view
+/// above the answer. `above`: in front of the marker, where nothing moves.
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26907,6 +26908,7 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         "a row" => ("finch-2", 1),
         "a row under the bar" => ("finch-2", -8),
         "the marker" => ("finch-2", -5),
+        "past the row" => ("heron line 1 of it.", 6),
         _ => ("robin line 12 of it.", 150),
     };
     let asks = "second thing to do";
@@ -27033,12 +27035,13 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     wrong
 }
 
-const PICKUP_SHAPES: [&str; 6] = [
+const PICKUP_SHAPES: [&str; 7] = [
     "in an answer",
     "an answer on screen",
     "a row",
     "a row under the bar",
     "the marker",
+    "past the row",
     "above",
 ];
 

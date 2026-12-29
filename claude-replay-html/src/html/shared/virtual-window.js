@@ -2449,8 +2449,9 @@ class VirtualWindow {
    *  index theirs had, so `P` resolved, to the wrong record, and the line they read went a whole record
    *  up. `went` is what the page knows of the rewrite: `keys`, a Map from an item's identity to the one
    *  it has now (null: gone), `rows`, the same for the rows inside, and `attr`, the attribute that names
-   *  a row. `P` names its own item again. Where that is gone, as the marker is, the next one that is
-   *  still here keeps its line; where none is mounted, the number stands, as before (I12).
+   *  a row. `P` names its own item again. Where that is gone, as the marker is, or the reader is past the
+   *  last of its rows, so that only its foot is in view, the next item that is still here keeps its line;
+   *  where none is mounted, the number stands, as before (I12).
    *
    *  The item may have joined another, in front of it or in the middle (two runs of calls become one
    *  group), and a row's `data-block-index` moves too. So the rows the reader could see go along, each
@@ -2462,28 +2463,30 @@ class VirtualWindow {
     if (!p || p.source !== "anchor" || p.index == null || p.index < from) return p;
     const now = (map, name) => (map.has(name) ? map.get(name) : name);
     const home = name => { const key = now(keys, name), index = key == null ? -1 : this.indexOfIdentity(key); return index < 0 ? null : { key, index }; };
+    const own = p.itemTop != null ? p.itemTop : p.top, band = this.band(), along = home(p.key);
+    if (along) {
+      Object.assign(along, { ...p, ...along, block: null, blockTop: 0, blockHeight: 0 });
+      if (p.fallback && p.fallback.index >= from) along.fallback = { ...p.fallback, index: Math.max(0, p.fallback.index + along.index - p.index) };
+    }
     const items = this.laidOut() ? [...this.mount.children].filter(child => Number(child.dataset.unitIndex) >= p.index) : [];
     const first = items.find(child => Number(child.dataset.unitIndex) === p.index);
-    let item = first, own = p.itemTop != null ? p.itemTop : p.top, along = home(p.key);
-    if (along) {
-      along = { ...p, ...along, block: null, blockTop: 0, blockHeight: 0 };
-      if (p.fallback && p.fallback.index >= from) along.fallback = { ...p.fallback, index: Math.max(0, p.fallback.index + along.index - p.index) };
-    } else {
-      item = first && items.find(child => home(child.dataset.unitKey));
-      if (!item) return p;
-      const rect = item.getBoundingClientRect(), top = own += rect.top - first.getBoundingClientRect().top;
-      along = { source: "anchor", ...home(item.dataset.unitKey), top, height: rect.height, block: null, blockTop: 0, blockHeight: 0, at: p.at, width: p.width, seen: p.seen };
-      along.fallback = { source: "model", index: along.index, offset: -top, at: p.at };
-    }
-    if (!item) return along;
-    const itemTop = item.getBoundingClientRect().top, band = this.band();
-    const drawn = [...item.querySelectorAll(`[${attr}]`)].filter(row => row.getBoundingClientRect().height > 0);
-    const inner = drawn.filter((row, i) => !drawn[i + 1] || !row.contains(drawn[i + 1]));
-    const held = item === first ? this.heldRow(item, p) : null;
-    const seen = inner.filter(row => row === held || own + row.getBoundingClientRect().top - itemTop >= band - 1);
-    along.carry = { attr, rows: [...seen, held, item].filter(row => row && row.hasAttribute(attr))
-      .map(row => ({ name: now(rows, row.getAttribute(attr)), within: row.getBoundingClientRect().top - itemTop })).filter(row => row.name != null) };
-    return along;
+    if (!first) return along || p;
+    const firstTop = first.getBoundingClientRect().top, held = this.heldRow(first, p);
+    const drawn = item => [...item.querySelectorAll(`[${attr}]`)].filter(row => row.getBoundingClientRect().height > 0);
+    const carry = (item, seen) => ({ attr, rows: [...seen, item].filter(row => row && row.hasAttribute(attr))
+      .map(row => ({ name: now(rows, row.getAttribute(attr)), within: row.getBoundingClientRect().top - item.getBoundingClientRect().top })).filter(row => row.name != null) });
+    const inView = (item, all) => {
+      const line = row => own + row.getBoundingClientRect().top - firstTop;
+      return [...all.filter((row, i) => (!all[i + 1] || !row.contains(all[i + 1])) && (row === held || line(row) >= band - 1)), item === first ? held : null];
+    };
+    const mine = drawn(first), seen = inView(first, mine), next = items.find(child => child !== first && home(child.dataset.unitKey));
+    const nextTop = next ? own + next.getBoundingClientRect().top - firstTop : Infinity;
+    // Past the last of its rows that is still here, what is left of the item in view is its foot.
+    const passed = own < band - 1 && mine.length > 0 && !carry(first, seen).rows.some(row => row.name !== now(rows, first.getAttribute(attr))) && nextTop < this.frame.clientHeight();
+    if (along && !passed) return Object.assign(along, { carry: carry(first, seen) });
+    if (!next) return p;
+    const there = { source: "anchor", ...home(next.dataset.unitKey), top: nextTop, height: next.getBoundingClientRect().height, block: null, blockTop: 0, blockHeight: 0, at: p.at, width: p.width, seen: p.seen };
+    return { ...there, fallback: { source: "model", index: there.index, offset: -nextTop, at: p.at }, carry: carry(next, inView(next, drawn(next))) };
   }
 
   /** `P0` as `goAlong` carried it, on the first of its rows that is drawn in its item now: that row
