@@ -2386,6 +2386,26 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `interruptedByShutdown`. A tenth, `toolResultRemedy`, was met on 2.1.333 and is
             // listed below (#s799).
             "toolDenialBeforeRun",
+            // #s1399 (met on client 2.1.358): a boolean on the user record carrying a refused call's
+            // result, right after `sourceToolAssistantUUID`. Measured by the daily review on denali,
+            // 2026-12-29, keys and value types only: 7 records in 7 main sessions, all on 2.1.358,
+            // `true` on all 7, each beside `toolDenialKind` "user-rejected", `toolDenialBeforeRun`
+            // true, `toolUseResult` "User rejected tool use" and one `is_error` result. The installed
+            // 2.1.356, 2.1.357 and 2.1.358 clients all name the key, so it is not new in 2.1.358;
+            // what sets it was not read, as the shipped file keeps its names and texts apart from its
+            // code. NOT READ: the call already reads Declined (`declined_before_run`), which is all
+            // the flag says. Its absence does not say who refused: on denali 11 refusals in sub-agent
+            // transcripts have `toolDenialKind` "user-rejected" with `permissionDecision` (decision
+            // reject, source user_reject) and no such key, and on diablo, over 1,338 transcripts, no
+            // record has it, while 7 records of 2.1.358 have "user-rejected" with
+            // `toolDenialBeforeRun` true and lack it, six of them in sub-agent transcripts. Known only
+            // as measured (`denied_by_person_as_measured`). REVISIT: (1) false, or the key beside
+            // another `toolDenialKind`: both report; (2) `toolDenialBeforeRun` true WITHOUT this key
+            // on 2.1.358 or later, which may be a stop the person did not make (the remote cancel
+            // named above): the page would then say declined for a refusal that was not theirs, a
+            // RENDER question; found by a look, not by the sweep; (3) the key in a sub-agent
+            // transcript, which reads as known.
+            TOOL_DENIAL_BY_PERSON,
             // #s949 (client 2.1.340): a string on the user record carrying a tool result, just
             // before `sourceToolAssistantUUID`, saying how a call the person stopped ended.
             // Measured on denali, 2026-12-09, keys and value types only: 2 records in its whole
@@ -3497,6 +3517,7 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record) || yield_text_as_measured(x, record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
+        TOOL_DENIAL_BY_PERSON => denied_by_person_as_measured(x, record),
         INTERRUPTED_BY_SYSTEM => system_interrupt_as_measured(x, record),
         CLIENT_PLATFORM => client_platform_as_measured(x, record),
         TURN_ATTRIBUTION_KEY => turn_attribution_as_measured(x, record),
@@ -3702,6 +3723,26 @@ fn refusal_as_measured(x: &Value, record: &Value) -> bool {
     }
     refusal.get("only_names_call").and_then(Value::as_bool) == Some(true)
         && record.get("toolDenialKind").and_then(Value::as_str) == Some("permission-rule")
+}
+
+/// The flag on a refused call's record that says the person refused it (#s1399).
+const TOOL_DENIAL_BY_PERSON: &str = "toolDenialByPerson";
+
+/// Whether a `toolDenialByPerson` value is as measured (#s1399, Claude Code 2.1.358): `true`, beside
+/// `toolDenialKind` "user-rejected", on a record holding exactly one result, which failed. Anything
+/// else reports: false, or the flag on a refusal of another kind, could mean the call was not the
+/// person's to refuse, which the page would then word wrongly.
+fn denied_by_person_as_measured(x: &Value, record: &Value) -> bool {
+    let content = record.pointer("/message/content").and_then(Value::as_array);
+    x.as_bool() == Some(true)
+        && record.get("toolDenialKind").and_then(Value::as_str) == Some("user-rejected")
+        && content.is_some_and(|c| {
+            tool_results(c) == 1
+                && c.iter().any(|b| {
+                    b.get("type").and_then(Value::as_str) == Some("tool_result")
+                        && b.get("is_error").and_then(Value::as_bool) == Some(true)
+                })
+        })
 }
 
 /// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
@@ -26192,6 +26233,69 @@ mod tests {
             assert_eq!(
                 unknown_record_keys(&record, "user", &[]),
                 ["toolRefusal"],
+                "{why}"
+            );
+        }
+    }
+
+    /// #s1399: `toolDenialByPerson` is known as it was met, true on the one failed result of a call
+    /// the person refused, and reports in any other shape.
+    #[test]
+    fn a_denial_by_the_person_is_known_only_as_measured() {
+        let result = |id: &str, error: bool| {
+            serde_json::json!({"type": "tool_result", "tool_use_id": id, "is_error": error,
+                "content": "The user doesn't want to proceed with this tool use."})
+        };
+        let record = |by: Value, kind: Option<&str>, content: Vec<Value>| {
+            let mut r = serde_json::json!({"type": "user", "toolDenialBeforeRun": true,
+                "toolDenialByPerson": by, "toolUseResult": "User rejected tool use",
+                "message": {"role": "user", "content": content}});
+            if let Some(kind) = kind {
+                r["toolDenialKind"] = Value::from(kind);
+            }
+            r
+        };
+        let yes = || Value::Bool(true);
+        let person = Some("user-rejected");
+        assert_eq!(
+            unknown_record_keys(
+                &record(yes(), person, vec![result("t1", true)]),
+                "user",
+                &[]
+            ),
+            Vec::<&str>::new(),
+            "as measured"
+        );
+        for (record, why) in [
+            (
+                record(Value::Bool(false), person, vec![result("t1", true)]),
+                "the value false",
+            ),
+            (
+                record(Value::from("true"), person, vec![result("t1", true)]),
+                "a word for a value",
+            ),
+            (
+                record(yes(), Some("permission-rule"), vec![result("t1", true)]),
+                "another kind of refusal",
+            ),
+            (
+                record(yes(), None, vec![result("t1", true)]),
+                "no kind of refusal",
+            ),
+            (
+                record(yes(), person, vec![result("t1", true), result("t2", true)]),
+                "two results",
+            ),
+            (record(yes(), person, vec![]), "no result"),
+            (
+                record(yes(), person, vec![result("t1", false)]),
+                "a result that is no error",
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record, "user", &[]),
+                ["toolDenialByPerson"],
                 "{why}"
             );
         }
