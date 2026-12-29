@@ -424,6 +424,10 @@ let droppedAttention = "";
   // sidebar's child, which go on through the list's element at the same weight.
   assert.deepEqual(derived.report.listChild, [".app.sidebar-off .sidebar>:where(.session-list)>.tree", ".sidebar>:where(.session-list)>.tree"], "the demo's two sidebar>tree rules go on through #sessionList, and only they");
   assert.doesNotMatch(productionCss, /\.sidebar>\.(?:tree|arrange-strip)(?![\w-])/, "production.css names no part of the list as the sidebar's child");
+  // #s1358: and `.app` there is the app's own element. mdrev's root in the pane is a `.app` too, inside
+  // `#app`, and the demo's dark ground for the window outranked mdrev's own on it.
+  assert.ok((derived.app.match(/\.app:where\(#app\)/g) || []).length > 20 && !/\.app(?![\w-])(?!:where\(#app\))/.test(derived.app), "the app's file names `.app` as #app alone");
+  assert.ok(styles.deriveStylesheets({ reference: '.app{color:red}:root[data-theme="dark"] .app>.sidebar{color:red}', production: "@media(max-width:760px),(pointer:coarse) and (max-height:500px){.app{color:blue}}" }).app.split("\n").filter(l => /\.app/.test(l)).every(l => /\.app:where\(#app\)/.test(l)), "…as it is written, under a page state and where the order decides");
   // #s911: the view's file takes one rewrite, a window unit's first or last child read as the
   // session's first or last unit; the demo's `.turn:first-child` is the one rule it meets today.
   assert.deepEqual(derived.report.unitEdges, [":where(#sessionView) .turn:first-child:where(:not([data-prev-type]))"], "the demo's .turn:first-child reads the session's first unit, and it is the only edge rule on a unit");
@@ -3307,6 +3311,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // and read again brings its ids back, and they are not new.
   assert.match(viewSrc, /const seen = before && recordState\.filterSeen\?\.tools === tools \? recordState\.filterSeen\.ids : new Set\(before \|\| \[\]\);/, "a fresh filter starts what it has opened afresh, and other tools from the hits before them");
   assert.match(viewSrc, /for \(const id of hits\) if \(!seen\.has\(id\)\) \{ seen\.add\(id\); recordState\.folds\.set\(id, false\); opened = true; \}/, "every record newly on a chain opens");
+  assert.match(viewSrc, /if \(unit\.type !== "process" \|\| shown\.has\(unit\.key\)\) continue;/, "…and a process block is shown whole once, so one the reader made short stays short (#s1368)");
   assert.match(viewSrc, /if \(recordState\.filterOpened\) viewport\.rerender\(\);/, "…and a fold opened for an ARRIVING record reaches the DOM, which only a render does");
   assert.match(viewSrc, /function refreshFilterHits\(\) \{/, "…and records arriving under a filter join it");
   assert.match(viewSrc, /renderNavigator\(\); refreshFilterHits\(\); updateSearch\(false\);/, "…on the arrival path");
@@ -5869,7 +5874,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /setTimeout\(function \(\) \{ pendingLink = \{ id: hid, at: performance\.now\(\) \}; landOnLink\(\); \}, 150\);/, "…it is looked for once the page has run…");
   assert.match(classic, /spy\(\);\n\s*landOnLink\(\);\n\s*\}\n\s*var newCount = 0;/, "…and again at each apply, so a record that comes later is landed on (#s1305)…");
   assert.match(classic, /consume\(t\); spy\(\); landOnLink\(\);/, "…an exported bundle\x27s own read of its records included");
-  assert.match(classic, /withChain\(records\[ti\], id, function \(n\) \{ if \(isFoldRec\(n\)\) \{ n\.open = 1; if \(n\.id\) userFolds\[n\.id\] = 1; \} \}\);/, "the chain goToId opens is kept as the reader's own, so a live update's re-emission of the turn does not shut it over the landing (#s1075, as the app shell's revealNavigationContext keeps it in its folds)");
+  assert.match(classic, /withChain\(records\[ti\], id, function \(n\) \{ if \(isFoldRec\(n\)\) \{ n\.open = 1; keepFold\(n\.id, true\); \} \}\);/, "the chain goToId opens is kept as the reader's own, so a live update's re-emission of the turn does not shut it over the landing (#s1075, as the app shell's revealNavigationContext keeps it in its folds)");
+  assert.match(classic, /function keepFold\(id, open\) \{\n\s*if \(!id\) return;\n\s*userFolds\[id\] = open \? 1 : 0;\n\s*if \(filter\) filterFolds\[id\] = 1;\n\s*\}/, "a fold set while a filter is on is remembered as the reader's under it (#s1368)");
+  assert.match(classic, /if \(isFoldRec\(rec\) && !filterFolds\[rec\.id\]\) rec\.open = 1;/, "…so an arrival, which opens the hits' folds again, leaves it");
   assert.match(classic, /eachFoldRec\(function \(b\) \{ if \(b\.id\) savedFolds\[b\.id\] = b\.open \? "1" : "0"; \}\);\n\s*savedUserFolds = Object\.assign\(\{\}, userFolds\);/, "…so setting the filter snapshots those overrides with the folds, since its own landing writes there (#s1075 review)");
   assert.match(classic, /if \(savedUserFolds\) \{ userFolds = savedUserFolds; savedUserFolds = null; \}/, "…clearing it puts them back, so a fold the filter opened stays shut after a reload, as the app shell's clear puts back its whole folds map (#s1075 review)");
   assert.match(classic, /folds: savedUserFolds \|\| userFolds,/, "…and a reload while it is set saves the overrides it found, since a reload ends the filter (#s1075 review)");

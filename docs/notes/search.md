@@ -183,8 +183,10 @@ frames since it opened (`READER_SCROLL_FRAMES`; two, since the frame that hears 
 as the first), which at any usual rate is long before the 400ms are gone
 (`a_phone_search_takes_a_wheel_on_a_held_page_for_the_reader_s_place`,
 `a_phone_search_takes_a_glide_held_in_its_middle_for_the_reader_s_place`). A case that waits for the
-window to close waits for both (`input_grows_old`). The lift counts because
-on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
+window to close waits for both (`input_grows_old`). That the window closes again is held by two
+cases of their own (#s1359): a scroll of nobody's, long after a touch that moved nothing, sets no
+place (`a_phone_search_takes_no_scroll_long_after_a_touch_for_the_reader_s_place`). The lift counts
+because on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
 line's end began 33ms after the lift, past the window the last move had opened: the place stayed
 at the finger's stop and was written back at each turn, the hit cut upright in 11 of 12 runs
 (`a_phone_search_takes_the_glide_after_a_still_finger_lifts_for_the_reader_s_own`). The landing
