@@ -35992,13 +35992,17 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
             .collect()
     };
     let check = |v: &serde_json::Value, at: &str| {
-        let plain = v["heads"][HOOKED[2]]["target"].as_f64().unwrap_or(-1.0);
+        // The three commands are of one length, so what the third shows with no note beside it is
+        // what the others would. Shown whole, a head's box may still be wider than its words.
+        let plain = &v["heads"][HOOKED[2]];
+        let wide = |h: &serde_json::Value| h["target"].as_f64().unwrap_or(-1.0);
         for needle in HOOKED {
             let h = &v["heads"][needle];
-            let target = h["target"].as_f64().unwrap_or(-2.0);
+            assert!(wide(h) > 0.0, "{surface:?} {at} {needle}: a command: {v}");
             assert!(
-                (target - plain).abs() <= 0.5,
-                "{surface:?} {at} {needle}: the command as wide as the one with no note ({target} against {plain}): {v}"
+                h["whole"] == plain["whole"]
+                    && (h["whole"] == true || (wide(h) - wide(plain)).abs() <= 0.5),
+                "{surface:?} {at} {needle}: as much of the command as with no note: {v}"
             );
             for n in h["notes"].as_array().unwrap() {
                 assert_eq!(
