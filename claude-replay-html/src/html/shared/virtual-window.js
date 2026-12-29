@@ -2454,7 +2454,7 @@ class VirtualWindow {
    *
    *  The item may have joined another, in front of it or in the middle (two runs of calls become one
    *  group), and a row's `data-block-index` moves too. So the rows the reader could see go along, each
-   *  with its place inside the item (relative geometry: it needs no offset), the one `P` held first. A
+   *  with its place inside the item (relative geometry: it needs no offset), the one `P` held among them. A
    *  row with others drawn in it comes after them: a run that joined another leads to that one's top. The
    *  item is the last to ask, since a card may be a row of a group now. The DOM still shows the old
    *  records here; `onItsRow` finds the first of them that is drawn once the new ones are mounted. */

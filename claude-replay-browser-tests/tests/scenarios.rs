@@ -26885,10 +26885,10 @@ fn app_shell_the_current_match_stays_when_ids_move() {
 /// marker goes and every record after it is one place up. The place was kept by the record's id and its
 /// number, which the next record has now, so the line they read went a whole record up (1,360px here) and the
 /// next answer's words stood where theirs had. `in an answer`: inside the first of three long ones.
-/// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker stands alone,
-/// its group's head at the bar's edge, and joins the group in front; `a row under the bar`: the same with that
-/// head out of sight. `the marker`: that is the first thing in view, and what follows it keeps its place.
-/// `above`: in front of the marker, where nothing moves.
+/// `an answer on screen`: the second one's head is in view. `a row`: the call after the marker is the first
+/// thing in view, alone in its group, whose head is right below the bar, and joins the group in front; `a row
+/// under the bar`: the same with the call's own head partly under it. `the marker`: that is the first thing in
+/// view, and what follows it keeps its place. `above`: in front of the marker, where nothing moves.
 fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     surface: Surface,
     shape: &str,
@@ -26904,8 +26904,8 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     let (line, stands) = match shape {
         "in an answer" => ("heron line 12 of it.", 150),
         "an answer on screen" => ("stork line 1 of it.", 150),
-        "a row" => ("finch-2", 40),
-        "a row under the bar" => ("finch-2", 4),
+        "a row" => ("finch-2", 1),
+        "a row under the bar" => ("finch-2", -8),
         "the marker" => ("finch-2", -5),
         _ => ("robin line 12 of it.", 150),
     };
@@ -26962,10 +26962,10 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
         settle();
     }
     assert_eq!(eval(tab, &format!("!!{element}")), true, "{line} is drawn");
-    let at = if shape == "the marker" {
-        marker
-    } else {
-        &element
+    let at = match shape {
+        "a row" => format!("{element}.closest('[data-unit-key]')"),
+        "the marker" => marker.to_string(),
+        _ => element.clone(),
     };
     // Twice: the bar shows or hides as the view comes to the turn's head.
     for _ in 0..2 {
@@ -26981,7 +26981,8 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
             tab,
             &format!(
                 r#"(function () {{ var e = {element}, s = {scroller}, all = {stream}.textContent;
-                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, edge: Math.round({edge}), below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
+                var units = Array.from({stream}.querySelectorAll('[data-unit-key]')), held = units.find(function (u) {{ return u.getBoundingClientRect().bottom > {edge} + 1; }}), aim = {at};
+                return {{ top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, first: !!aim && !!held && aim.closest('[data-unit-key]') === held, edge: Math.round({edge}), below: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
                   picked: all.includes('Picking that up now.'), markers: document.querySelectorAll('#stream .qmarker, .renderer[data-renderer-kind="queue"]').length }}; }})()"#
             ),
         )
@@ -27005,13 +27006,14 @@ fn scenario_a_pickup_leaves_the_line_the_reader_is_on(
     settle();
     let end = see();
     assert!(
-        before["top"].as_f64() > before["edge"].as_f64()
+        before["top"].as_f64() > before["edge"].as_f64().map(|edge| edge - 9.5)
+            && (before["first"] == true || shape == "an answer on screen")
             && before["top"].as_f64() < Some(400.0)
             && before["below"].as_f64() > Some(1000.0)
             && after["below"] != before["below"]
             && after["markers"] == 0
             && end["picked"] == true,
-        "{surface:?}, {shape}: premise, the reader has {line} in view, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
+        "{surface:?}, {shape}: premise, the reader has {line} in view, its unit the first there, far from the end, and the prompt was picked up: {before}, then {after}, at the end {end}"
     );
     if after["top"]
         .as_f64()
