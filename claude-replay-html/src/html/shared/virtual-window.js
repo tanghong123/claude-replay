@@ -2379,6 +2379,10 @@ class VirtualWindow {
     // A page that rewrote a bounded run of items in place — records filled in where they stand
     // (design/slow-links.md §6.3), each keeping its index and key — returns `{ from, to }`: only
     // `[from, to)` is redrawn, and nothing moves in the index space.
+    //
+    // A page whose rewrite moved items or rows (a queued prompt's marker goes at its pickup, #165) adds
+    // `went` to `{ from }`: where each of them is now (#s1388, `goAlong`).
+    let went = null;
     let moved = null;
     let bounded = null;
     let rewrote = Infinity;
@@ -2396,12 +2400,13 @@ class VirtualWindow {
         rewrote = first;
         if (shaped && result.shift) moved = { from: first, shift: result.shift, renamed: result.renamed || null };
         if (shaped && result.to != null && !result.shift) bounded = { from: first, to: Math.max(first, result.to) };
+        if (shaped && result.went && !result.shift) went = result.went;
         this.pendingDelta = { count0, count1: this.count, from: Math.min(first, count0), tail0 };
         if (moved) this.pendingDelta.shift = moved.shift;
         if (bounded) this.pendingDelta.to = bounded.to;
         return first;
       },
-      translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : p0),
+      translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : went ? this.goAlong(p0, rewrote, went) : p0),
       dirtyFrom: from => bounded || from,
       // #s978: during a touch glide the edge it heads toward is kept here as in a scroll update
       // (`leadingEdge`): a records change mid-glide that trimmed it had the glide mount it again at
@@ -2440,6 +2445,88 @@ class VirtualWindow {
     const translated = { ...p, index: index + shift, key: rename(p.key) };
     if (p.fallback) translated.fallback = { ...p.fallback, index: p.fallback.index > from ? p.fallback.index + shift : p.fallback.index };
     return translated;
+  }
+
+  /** `P0` across a rewrite that moved what it names (#s1388). Identities are places in the list
+   *  (#165): once a queued prompt's marker is gone, the record after the reader's has the key AND the
+   *  index theirs had, so `P` resolved, to the wrong record, and the line they read went a whole record
+   *  up. `went` is what the page knows of the rewrite: `keys`, a Map from an item's identity to the one
+   *  it has now (null: gone); `rows`, the same for the records inside; `names`, the selector of the
+   *  elements that name a record, `attr`, the attribute they name it by, and `words`, the selector of
+   *  the box a record's own text is in, beside the records inside it.
+   *
+   *  What `P` holds, its row or its item, is held again at the same line, under the name it has now.
+   *  Where that says nothing of what the reader sees, something else is held:
+   *  - the text across the bar, whatever comes and goes beside it (a group draws its calls and its
+   *    thoughts apart), or the first under it where every record in the item has gone by. Where two groups join, the later one's text ends the text there is now;
+   *  - for a group that joined another, whose head is the other's now, the first record in it that ends
+   *    below the bar, else its foot, which ends the group they are;
+   *  - for one that is gone, as the marker is, or of which only the padding under its last record is in
+   *    view, the next one that is still here.
+   *  `carry.list` has these, the first to ask first, each with its line; the DOM still shows the old
+   *  records here, and `onItsRow` finds the first that is drawn once the new ones are mounted. A landing
+   *  on a row holds the row, whatever other text is across the bar. The lines are measured from what `P`
+   *  holds, in the page alone, so neither an offset still on its way nor an older height gets into them. */
+  goAlong(p, from, { keys, rows, names, attr, words }) {
+    if (!p || p.source !== "anchor" || p.index == null || p.index < from) return p;
+    const now = (map, name) => (map.has(name) ? map.get(name) : name);
+    const home = key => { const to = now(keys, key), index = to == null ? -1 : this.indexOfIdentity(to); return index < 0 ? null : { key: to, index }; };
+    const own = p.itemTop != null ? p.itemTop : p.top, mine = home(p.key);
+    const at = (there, top, list) => ({ ...p, ...there, top, itemTop: null, block: null, blockTop: 0, blockHeight: 0,
+      fallback: { source: "model", index: there.index, offset: -top, at: p.at }, carry: { names, attr, words, list } });
+    const items = [...this.mount.children], first = items.find(child => Number(child.dataset.unitIndex) === p.index);
+    if (!first) return mine ? at(mine, own, []) : p;
+    const inside = (el, ask = names) => [...el.querySelectorAll(ask)];
+    const nameOf = el => (el.matches(names) ? now(rows, el.getAttribute(attr)) : (home(el.dataset.unitKey) || { key: null }).key);
+    const tall = el => el.getBoundingClientRect().height, laid = this.laidOut(), bar = this.band() + 1;
+    const drawn = el => !laid || tall(el) > 0, row = p.block == null ? null : first.querySelector(`[data-block-index="${p.block}"]`), held = row && drawn(row) ? row : null;
+    const line = el => (held ? p.blockTop : own) + el.getBoundingClientRect().top - (held || first).getBoundingClientRect().top;
+    const below = el => tall(el) > 0 && line(el) + tall(el) > bar, across = el => below(el) && line(el) < bar;
+    const there = inside(first).filter(drawn), passed = laid && !held && there.length > 0 && !there.some(below);
+    // Held by an item whose head is out of sight (a page opened again inside a unit): by the row across the bar in it, or the first under it.
+    const seen = !held && own < bar ? there.filter(across).pop() || there.find(below) : null;
+    const x = held ? (held.matches(names) ? held : held.querySelector(names)) || first : seen || first;
+    const leads = new Map();
+    for (const el of items.flatMap(item => [item, ...inside(item)])) { const name = nameOf(el); if (name != null && !leads.has(name)) leads.set(name, el); }
+    const spot = (el, box = el, joined = leads.get(nameOf(el)) !== el) => ({ name: nameOf(el), text: box !== el, foot: joined, line: line(box) + (joined ? tall(box) : 0) });
+    const lead = el => {
+      if (nameOf(el) == null) return [];
+      const records = leads.get(nameOf(el)) === el ? [] : inside(el).filter(below);
+      return [...records.flatMap(lead), spot(el)];
+    };
+    // A landing on a row holds the row, not other text across the bar; its own, where its head is another's now.
+    const told = !p.commanded || !held ? first : leads.get(nameOf(x)) === x ? null : held;
+    const text = told && inside(told, words).find(passed ? below : across), teller = text && text.closest(names);
+    const rest = x === first ? [] : there.filter(el => (x.compareDocumentPosition(el) & 4) && !x.contains(el)).slice(0, 8);
+    const list = [...(teller && nameOf(teller) != null ? [spot(teller, text)] : []), ...(passed ? [] : [x, ...rest]).flatMap(lead)];
+    if (mine && list.length) return at(mine, own, list);
+    const next = items.slice(items.indexOf(first) + 1).find(item => home(item.dataset.unitKey));
+    if (next) return at(home(next.dataset.unitKey), line(next), lead(next));
+    return mine ? at(mine, own, []) : p;
+  }
+
+  /** `P0` as `goAlong` carried it, on the first of its names that is drawn in its item now, at the line
+   *  it had: by the row with a `data-block-index` it is or stands in, as a capture has it, so a landing in
+   *  force goes on holding its row. Where none is drawn, the item keeps its top. */
+  onItsRow({ carry: { names, attr, words, list }, ...p }) {
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === p.key);
+    if (!item) return p;
+    const laid = this.laidOut(), top = el => el.getBoundingClientRect().top, tall = el => el.getBoundingClientRect().height;
+    const here = new Map([[p.key, item], ...[item, ...item.querySelectorAll(names)].filter(el => el.matches(names)).map(el => [el.getAttribute(attr), el])]);
+    for (const { name, text, foot, line } of list) {
+      const row = here.get(name), box = row && text ? [...row.querySelectorAll(words)].find(one => one.closest(names) === row) : row;
+      if (!box || (laid && !(tall(box) > 0))) continue;
+      const block = row === item ? null : row.closest("[data-block-index]"), place = top(box) + (foot ? tall(box) : 0);
+      // Hidden, nothing has a place: the item's top is as it was, and the row is held once it is shown.
+      if (laid || row === item) { p.top = line - (place - top(item)); p.fallback = { ...p.fallback, offset: -p.top }; }
+      p.height = tall(item) || p.height;
+      if (!block || block === item || !item.contains(block)) return p;
+      const blockTop = line - (place - top(block));
+      // A landing's `top` is its row's line, and its item's own top stands beside it (`readLanding`).
+      if (p.commanded) Object.assign(p, { itemTop: p.top, top: blockTop });
+      return { ...p, block: block.dataset.blockIndex, blockTop, blockHeight: tall(block) };
+    }
+    return p;
   }
 
   /** An anchor on the mounted item that followed `from`, at the index it will have once `shift`
@@ -2774,6 +2861,9 @@ class VirtualWindow {
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
         mounted = this.mountRange(range.lo, range.hi, dirtyFrom, p0);
+        // Its row can be found once it is drawn (#s1388). It is `P` from here: while the browser echoes
+        // a write, `syncPosition` keeps `P` as it stands, and the old one names another record.
+        if (p0 && p0.carry) this.position = p0 = this.onItsRow(p0);
         // Back from hidden with the window as it was: what was mounted while hidden is measured now.
         if (returning && !mounted) this.measureMounted();
         // The pads a mount that kept its range did not write (each only where it changes).
