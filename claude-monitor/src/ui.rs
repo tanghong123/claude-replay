@@ -1272,6 +1272,10 @@ mod tests {
                 claude_replay_html::shared_source("record-stream").unwrap(),
             ),
             (
+                "shared/block-moves.js",
+                claude_replay_html::shared_source("block-moves").unwrap(),
+            ),
+            (
                 "shared/runtime.js",
                 claude_replay_html::shared_source("runtime").unwrap(),
             ),

@@ -10,6 +10,34 @@ becomes `[…, queue"third", user"second"]`. Record ids are `b{n}` from a positi
 after that rewrite the SAME id names a DIFFERENT record — an anchor held across it resolves, to
 the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
 viewport anchor, a height cache, an incremental index) has to survive this.
+**What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
+block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood
+between become one group once it goes, and edits drawn as cards become rows of a group when another
+call joins them, with no prompt queued. So where a pull rewrites the tail, `blockMoves`
+(`html/shared/block-moves.js`) matches the blocks it replaces with the new ones, by what no later
+record changes (a call's tool and what it was asked, how a text starts), and `moveKept` moves what
+each page keeps. Calls and texts neither go nor change places, only groups and queue markers come and go
+between them, so each of the three is matched among its own, and by order where the words changed: in
+one list, a call and the pickup in one pull put a setting on the neighbour. The contract follows every
+call through turns made up at random. What is kept: `keptByBlock` in `export.js`, `moveChoices` in `view-state.js`, where a unit's key
+goes with the first of its records still here. What a gone block had is dropped, so the next block to
+get its id starts fresh; where two groups become one, an open one stays open; a group that takes in a
+card the reader opened opens (`openFormed`) unless they shut it themselves, or the card would go out of
+their sight. A store added
+to either page is named in its list: `ui_contract.mjs` reads the stores out of both pages' source and
+fails for one that isn't. A marker with an
+id outside the count would not have been enough, since a group that comes or goes moves ids too. Not
+covered: choices remembered from an earlier visit (`am-view`, `cr:view`), whose old tail is gone, and
+the anchor, which keeps the rule above. `…_a_fold_stays_with_its_call_when_ids_move`, on both pages.
+A search's and a filter's matches are places in the list of records, which move too, so each goes with
+its record (`records` of `blockMoves`, #s1381): the current match stays the one the reader is on, and
+the next step goes on from it. On the classic page, which steps from mark to mark, a record that joined
+a group keeps the marks before it in the count, those of a record the filter hid until then too
+(`marksOf`); the thoughts of such a group are drawn after its calls,
+and with a thought that matches too the mark can still be a neighbour's. By place alone the current
+match was the neighbour, or none. The app's count of failed calls (`failCursor`) keeps its calls by id and moves with them.
+`…_the_current_match_stays_when_ids_move`, on both pages, and
+`app_shell_the_count_of_failed_calls_goes_on_when_ids_move`.
 The classic page's turn hold (`stepLanded`, #s487, #s1038, #s1039) is one such anchor: it keeps a
 record id, that record's top and the turn it names, and stays only while the record with that id is
 still at that top. A pickup can pass the id to a record across a turn record and still at that top:

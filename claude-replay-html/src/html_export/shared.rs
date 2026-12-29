@@ -42,6 +42,7 @@ pub const SHARED: &[(&str, &str)] = &[
         "record-stream",
         include_str!("../html/shared/record-stream.js"),
     ),
+    ("block-moves", include_str!("../html/shared/block-moves.js")),
     ("runtime", include_str!("../html/shared/runtime.js")),
     ("parts", include_str!("../html/shared/parts.js")),
     ("search", include_str!("../html/shared/search.js")),

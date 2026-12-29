@@ -26,13 +26,15 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, resizedKeys, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
 import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
+import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
+import { createRecordState, moveChoices } from "../../claude-monitor/src/codex-ui/view-state.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
 import { applyViewChoices, parseViewMemory, serializeViewMemory, viewChoices, viewMemoryKey } from "../../claude-monitor/src/codex-ui/view-memory.js";
 
@@ -2380,6 +2382,183 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(storeSrc, /reducePull\(this\.cursor, this\.records\.length, reply\)/, "the app shell's store applies the shared plan");
   assert.doesNotMatch(storeSrc, /c\.committed \+ reply\.provisional_from|c\.committed\+\+/, "…and keeps no cursor arithmetic of its own");
   console.log("seam (e) cases passed");
+}
+
+// #s1376: ids are a count, so a rewritten tail hands a block's id to another. What a page keeps by id
+// goes with the block, on both pages.
+{
+  const call = (id, target, more = {}) => ({ id, kind: "read", tool: "Read", head: { name: "Read", target }, body: [{ p: "num", rows: [] }], ...more });
+  const group = (id, ...items) => ({ id, kind: "act", head: { summary: `Read ${items.length} files` }, body: [{ p: "blocks", items }] });
+  const says = (id, text) => ({ id, kind: "assistant", body: [{ p: "md", h: `<p>${text}</p>` }] });
+  const waits = (id, text) => ({ id, kind: "queue", body: [{ p: "md", h: `<p>${text}</p>` }] });
+  const prompt = (id, label) => ({ id, kind: "user", label, body: [{ p: "md", h: label }] });
+  const where = (before, after) => Object.fromEntries(blockMoves(before, after)?.to || []);
+
+  const open = [says("b1", "before"), group("b2", call("b3", "a"), call("b4", "b"))];
+  assert.equal(blockMoves(open, [...open, says("b5", "more")]), null, "a tail that only grew moves nothing");
+  assert.equal(blockMoves(open, [says("b1", "before"), group("b2", call("b3", "a", { kind: "edit", head: { name: "Read", target: "a", chips: [{ x: "ok" }] } }), call("b4", "b"), call("b5", "c"))]), null, "nor does a call whose result came, or a group that took one more");
+  assert.equal(blockMoves([says("b1", "half")], [says("b1", "all of it")]), null, "nor a block whose own text changed where it is");
+  assert.equal(blockMoves([{ id: "b1", kind: "think", body: [{ p: "think", h: "hm" }] }], [{ id: "b1", kind: "act", body: [{ p: "think", h: "hm" }, { p: "blocks", items: [call("b2", "a")] }] }]), null, "nor a thought that took in a call");
+
+  assert.deepEqual(where([waits("b1", "next"), group("b2", call("b3", "a")), says("b4", "x"), group("b5", call("b6", "a"))], [group("b1", call("b2", "a")), says("b3", "x"), group("b4", call("b5", "a")), prompt("t2", "next")]),
+    { b1: null, b2: "b1", b3: "b2", b4: "b3", b5: "b4", b6: "b5" }, "a queued prompt picked up: its marker is gone and each block after it is one lower, the same call asked twice too");
+  assert.deepEqual(where([group("b1", call("b2", "z")), waits("b3", "next"), group("b4", call("b5", "a"), call("b6", "b"))], [group("b1", call("b2", "z"), call("b3", "a"), call("b4", "b")), prompt("t2", "next")]),
+    { b3: null, b4: "b1", b5: "b3", b6: "b4" }, "the two runs around the marker become one group, and both groups lead to it");
+  const picture = (id, name = "image.png") => ({ id, kind: "attachment", head: { att_kind: "image", att_name: name } });
+  const pictured = blockMoves([group("b1", call("b2", "z")), picture("b3"), waits("b4", "next"), group("b5", call("b6", "a"))], [group("b1", call("b2", "z"), call("b3", "a")), picture("b4"), prompt("t2", "next")]);
+  assert.deepEqual([Object.fromEntries(pictured.to), [...pictured.records]], [{ b3: "b4", b4: null, b5: "b1", b6: "b3" }, [[2, null], [3, 0]]],
+    "a picture stands after its run, so the second run's calls go in front of it: it is where it was in the list, and they are still found");
+  assert.deepEqual(where([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]),
+    { b1: "b2", b2: "b3" }, "cards that become rows of a group: the group is new, and has nothing of theirs");
+  assert.deepEqual(where([waits("b1", "one"), waits("b2", "two")], [waits("b1", "two"), prompt("t2", "one")]), { b1: null, b2: "b1" });
+  assert.deepEqual(where([waits("b1", "one")], [prompt("t2", "one")]), { b1: null }, "a marker that was the last thing there");
+  assert.deepEqual(where([waits("b1", "one")], [prompt("t2", "one"), waits("b1", "three")]), { b1: null }, "and another that came as it went has nothing of its");
+  const edit = (id, target) => call(id, target, { kind: "edit", tool: "Edit", head: { name: "Edit", target } });
+  assert.deepEqual(where([edit("b1", "a"), edit("b2", "b"), waits("b3", "next")], [group("b1", edit("b2", "a"), edit("b3", "b"), call("b4", "c")), prompt("t2", "next"), says("b5", "on it")]),
+    { b1: "b2", b2: "b3", b3: null }, "a call and the pickup in one update: nothing after the cards reads the same, and each still leads to itself");
+
+  assert.deepEqual(where([waits("b1", "next"), call("b2", "a run"), says("b3", "x")], [call("b1", "a run, named by its result"), says("b2", "x"), prompt("t2", "next")]),
+    { b1: null, b2: "b1", b3: "b2" }, "a call that reads otherwise in the update that moves it is still that call");
+
+  // Turns made up at random, their few names asked again and again: each call and each text is found
+  // where it went, over one update or over two that waited. The groups are made as `coalesce_spans`
+  // makes them: a run of calls and thoughts is one, a run of edits alone stays cards, and a picture that
+  // came in a run stands after it. So is each record's place in the list.
+  {
+    let seed = 1376;
+    const draw = n => { seed = ((Math.imul(seed, 1103515245) + 12345) >>> 0) % 2147483648; return Math.floor(seed / 65536) % n; };
+    const shaped = raw => {
+      const out = []; let run = [], held = [], count = 0;
+      const id = () => `b${++count}`, flush = () => {
+        if (run.length && run.every(item => item.sort === "edit")) for (const item of run) out.push({ ...edit(id(), item.name), of: item });
+        else if (run.length) {
+          const thought = run.filter(item => item.sort === "thought").map(item => item.name).join(" "), whole = id();
+          const items = run.filter(item => item.sort !== "thought").map(item => ({ ...(item.sort === "edit" ? edit : call)(id(), item.name), of: item }));
+          out.push({ id: whole, kind: items.length ? "act" : "think", body: [...(thought ? [{ p: "think", h: thought }] : []), ...(items.length ? [{ p: "blocks", items }] : [])] });
+        }
+        for (const item of held) out.push({ ...picture(id()), of: item });
+        run = []; held = [];
+      };
+      for (const item of raw) {
+        if (item.sort === "picture") { if (run.length) held.push(item); else out.push({ ...picture(id()), of: item }); continue; }
+        if (item.sort === "read" || item.sort === "edit" || item.sort === "thought") { run.push(item); continue; }
+        flush();
+        out.push(item.sort === "prompt" ? prompt(`t${item.name}`, `asked ${item.name}`) : { ...(item.sort === "waits" ? waits : says)(id(), item.name), of: item });
+      }
+      flush();
+      return out;
+    };
+    const places = records => { const at = new Map(), walk = block => { if (block.of) at.set(block.of, block.id); for (const part of block.body || []) for (const item of part.items || []) walk(item); }; records.forEach(walk); return at; };
+    // Where each call, text, picture and marker is in the list; `heads`, the ones that say which record it is.
+    const rows = (records, heads) => { const at = new Map(); records.forEach((record, row) => { const items = record.of ? [record] : (record.body || []).flatMap(part => part.items || []); for (const block of heads ? items.slice(0, 1) : items) at.set(block.of, row); }); return at; };
+    let asked = 0, followed = 0, listed = 0; const lost = [];
+    const more = (raw, n) => { for (; n > 0; n--) { const sort = ["read", "read", "edit", "edit", "edit", "thought", "text", "waits", "picture"][draw(9)]; raw.push({ sort, name: sort === "waits" ? `w${++asked}` : "abc"[draw(3)] }); } };
+    for (let round = 0; round < 3000; round++) {
+      let raw = [], moves = null; more(raw, 2 + draw(9));
+      const start = places(shaped(raw)), stood = rows(shaped(raw), true);
+      for (let pull = draw(2); pull >= 0; pull--) {
+        const before = shaped(raw), next = raw.slice(); more(next, draw(3));
+        const first = next.findIndex(item => item.sort === "waits");
+        if (first >= 0 && draw(3)) { const [gone] = next.splice(first, 1); next.push({ sort: "prompt", name: gone.name }); more(next, draw(3)); }
+        moves = joinMoves(moves, blockMoves(before, shaped(next))); raw = next;
+      }
+      const end = places(shaped(raw));
+      for (const [item, id] of start) {
+        const now = moves?.to.has(id) ? moves.to.get(id) : id; followed++;
+        if (now !== (end.get(item) || null)) lost.push(`round ${round}: ${item.sort} ${item.name} was ${id}, is ${end.get(item) || "gone"}, read as ${now}`);
+      }
+      const stands = rows(shaped(raw));
+      for (const [item, row] of stood) {
+        const now = moves ? movedTo(moves.records, row) : row; listed++;
+        if (now !== (stands.get(item) ?? null)) lost.push(`round ${round}: the record of ${item.sort} ${item.name} was at ${row}, is at ${stands.get(item) ?? "none"}, read as ${now}`);
+      }
+    }
+    assert.ok(followed > 15000 && listed > 9000, `${followed} blocks and ${listed} records followed`);
+    assert.equal(lost.length, 0, `${lost.length} of ${followed} blocks are not where they went, so a setting is lost or lands on another: ${lost.slice(0, 4).join("; ")}`);
+  }
+
+  const folds = new Map([["b3", true], ["b5", false], ["b9", true]]);
+  moveKept(folds, new Map([["b3", null], ["b5", "b3"]]));
+  assert.deepEqual([...folds], [["b9", true], ["b3", false]], "what a gone block had is dropped, and its id is free for the one that has it now");
+  const caps = new Set(["b5:0", "b5:*", "b7:1"]);
+  moveKept(caps, new Map([["b5", "b4"]]));
+  assert.deepEqual([...caps].sort(), ["b4:*", "b4:0", "b7:1"], "a key that goes on after the id keeps the rest");
+  const plain = { b1: 0, b4: 1 };
+  moveKept(plain, new Map([["b4", "b1"]]), (one, other) => Math.max(one, other));
+  assert.deepEqual(plain, { b1: 1 }, "where two meet the page says what stays");
+  const older = { to: new Map([["b2", "b1"], ["b3", null]]), formed: [["b5", "b1"], ["b5", "b8"]], records: new Map([[6, 5], [7, null], [8, 6]]) }, newer = { to: new Map([["b1", "b0"], ["b7", "b6"], ["b8", null]]), formed: [["b9", "b6"]], records: new Map([[5, 4], [6, 4], [3, 2]]) };
+  const both = joinMoves(older, newer);
+  assert.deepEqual([...both.to], [["b2", "b0"], ["b3", null], ["b1", "b0"], ["b7", "b6"], ["b8", null]], "two rewrites that waited are one: a block the first left where it was goes with the second");
+  assert.deepEqual(both.formed, [["b5", "b0"], ["b9", "b6"]], "and so do the groups that formed");
+  assert.deepEqual([...both.records], [[6, 4], [7, null], [8, 4], [5, 4], [3, 2]], "and the places in the list");
+  assert.equal(joinMoves(null, null), null); assert.equal(joinMoves(older, null), older); assert.equal(joinMoves(null, newer), newer);
+
+  // A group that forms round a card the reader opened starts open. One that formed round cards they
+  // left alone keeps its own default.
+  const cards = blockMoves([call("b1", "a"), call("b2", "b")], [group("b1", call("b2", "a"), call("b3", "b"), call("b4", "c"))]);
+  assert.deepEqual(cards.formed, [["b1", "b2"], ["b1", "b3"]]);
+  assert.deepEqual(blockMoves([waits("b1", "next"), group("b2", call("b3", "a"))], [group("b1", call("b2", "a")), prompt("t2", "next")]).formed, [], "a group that only moved isn't new");
+  const opened = new Map([["b2", false]]), left = { b1: 0 };
+  moveKept(opened, cards.to); openFormed(opened, cards, false);
+  assert.deepEqual([...opened], [["b3", false], ["b1", false]], "the second card was open: it still is, and so is the group round it");
+  moveKept(left, cards.to); openFormed(left, cards, 1);
+  assert.deepEqual(left, { b2: 0 }, "a card the reader shut opens nothing");
+  // So does one that was there and shut, when the card joins it; the reader's own shut stays.
+  const joined = blockMoves([group("b1", call("b2", "z")), waits("b3", "next"), edit("b4", "a"), edit("b5", "b")], [group("b1", call("b2", "z"), edit("b3", "a"), edit("b4", "b")), prompt("t2", "next")]);
+  for (const [was, is] of [[{ b5: 1 }, { b4: 1, b1: 1 }], [{ b5: 1, b1: 0 }, { b1: 0, b4: 1 }]]) { moveKept(was, joined.to); openFormed(was, joined, 1); assert.deepEqual(was, is); }
+
+  // #s1381: the places too. The marker is gone, the runs on either side of it are one record, and the
+  // text after them is two places up; the prompt at the end is new.
+  const runs = [says("b1", "x"), group("b2", call("b3", "a")), waits("b4", "next"), group("b5", call("b6", "b")), says("b7", "y"), says("b8", "z")];
+  const joinedRuns = blockMoves(runs, [says("b1", "x"), group("b2", call("b3", "a"), call("b4", "b")), says("b5", "y"), says("b6", "z"), prompt("t2", "next")], 10);
+  assert.deepEqual([...joinedRuns.records], [[12, null], [13, 11], [14, 12], [15, 13]]);
+  const search = (more) => ({ ...createRecordState(), ...more });
+  const searched = search({ search: "needle", matches: [11, 13, 14, 15], match: 2, landed: 14, filterMatches: [13] });
+  moveChoices(searched, joinedRuns, new Map());
+  assert.deepEqual([searched.matches, searched.match, searched.landed, searched.filterMatches], [[11, 12, 13], 1, 12, [11]], "the current match stays current, two in one record are one");
+  const marker = search({ search: "needle", matches: [12, 14, 15], match: 0 });
+  moveChoices(marker, joinedRuns, new Map());
+  assert.deepEqual([marker.matches, marker.match, marker.landed ?? null], [[12, 13], 0, null], "the marker was the match: the next one has its place");
+  const filtered = search({ filterMatches: [11, 13], match: 1, failCursor: { session: "s", ids: ["b3", "b6"], last: "b3" } });
+  moveChoices(filtered, joinedRuns, new Map());
+  assert.deepEqual([filtered.filterMatches, filtered.match, filtered.failCursor], [[11], 0, { session: "s", ids: ["b3", "b4"], last: "b3" }], "a filter's match and the failed calls go along");
+
+  // Every map and set of the app's record state is moved, or is one of these: made again from the
+  // records at each apply, or the engine's own (it drops the heights whose key went).
+  const state = createRecordState(), remade = new Set(["heights", "taskTargets", "agentTargets"]);
+  // What a filter keeps is made as it is set, so its fields are read where the view writes them.
+  const viewSrc3 = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8"), nested = [];
+  for (const [, holder, fields] of viewSrc3.matchAll(/recordState\.(filterSnapshot|filterSeen) = \{([^}]*)\}/g)) {
+    state[holder] = {};
+    for (const field of fields.split(",").map(part => part.trim().split(":")[0].trim())) {
+      if (field === "tools") continue; // the filter's own name
+      state[holder][field] = field.toLowerCase().endsWith("folds") ? new Map() : new Set();
+      nested.push([`${holder}.${field}`, state[holder][field]]);
+    }
+  }
+  assert.deepEqual(nested.map(([name]) => name).sort(), ["filterSeen.blocks", "filterSeen.ids", "filterSnapshot.folds", "filterSnapshot.processExpanded", "filterSnapshot.processFolds"]);
+  const stores = [...Object.entries(state), ...nested].filter(([, v]) => v instanceof Map || v instanceof Set);
+  for (const [, store] of stores) for (const key of ["b4", "process:b4"]) store instanceof Map ? store.set(key, true) : store.add(key);
+  moveChoices(state, { to: new Map([["b4", "b3"]]), formed: [], records: new Map() }, new Map([["process:b4", "process:b3"]]));
+  for (const [name, store] of stores) assert.equal(store.has("b3") || store.has("process:b3"), !remade.has(name), `recordState.${name} follows its block`);
+
+  const exportSrc3 = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
+  const kept = /function keptByBlock\(\) \{\s*return \[([^\]]*)\]/.exec(exportSrc3)?.[1] || "";
+  // Every store the offline page writes by a block's id, `idIndex` apart, which it makes again with the
+  // records, and the three it writes by a copy or by a key made from the id.
+  const byId = new Set([...exportSrc3.matchAll(/\b(\w+)\[(?:\w+\.)?id\]\s*=(?!=)/g)].map(match => match[1]));
+  assert.ok(byId.delete("idIndex") && byId.size >= 5, [...byId].join());
+  assert.match(exportSrc3, /var now = shared\.movedTo\(recMoves, cur\);\n\s*filterCurId = now == null \? null : tail\[now - plan\.changedFrom\]\.id;/, "and so does the filter's current hit, by the record it is in");
+  for (const store of [...byId, "savedUserFolds", "codeOne", "capOpen"]) assert.match(kept, new RegExp(`\\b${store}\\b`), `the offline page's ${store} follows its block`);
+
+  // A group that began with the marker keeps its key and stays the reader's; one whose records joined
+  // another's leads there.
+  const units = records => { const p = new Projection(); p.rebuild(records); return p.units; };
+  const before = [prompt("t1", "go"), waits("b1", "next"), group("b2", call("b3", "a")), says("b4", "x"), group("b5", call("b6", "b"))];
+  before[3].phase = "final_answer";
+  const after = [prompt("t1", "go"), group("b1", call("b2", "a")), { ...before[3], id: "b3" }, group("b4", call("b5", "b")), prompt("t2", "next")];
+  assert.deepEqual([...unitMoves(units(before), units(after), after, blockMoves(before, after).to)], [["assistant:b4", "assistant:b3"], ["process:b5", "process:b4"]]);
+  console.log("block move cases passed (#s1376)");
 }
 
 // #52: the pane follows the transcript. The rule for "the current turn" is one DOM-free

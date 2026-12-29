@@ -5761,18 +5761,29 @@ fn set_read_fold(tab: &headless_chrome::Tab, name: &str, open: bool) {
 /// that only its result holds: the step opens it. Another Read arrives in that turn, so the turn is
 /// drawn anew, and the hit stays open. The step used to write the record alone, and the reader's older
 /// press shut the fold over the match again: under a filter since #s1368, and without one always.
+/// "another-filter" (#s1378): the Read filter opened that Read, the reader has chosen Bash since, and a
+/// search that names Read in the box steps to it. It stood open, so nobody kept it, and the arrival shut
+/// it over the match.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
     let _serial = serial();
     let surface = Surface::Classic;
     let mut wrong = Vec::new();
-    for (leg, filtered) in [("filtered", true), ("unfiltered", false)] {
+    for (leg, filtered) in [
+        ("filtered", true),
+        ("unfiltered", false),
+        ("another-filter", true),
+    ] {
+        let another = leg == "another-filter";
         let fx = fixture_a_read_in_every_turn(&format!("scenario-step-opens-{leg}"), 24, 2);
         let mut last = user_at("the last question", &now_minus(60));
         last += &a_read("plain-one", 3, 50);
         last += &harness::read_tool_at("the-hit", "/r/the-hit.toml", &now_minus(40));
         last += &harness::tool_result_text("the-hit", "a line with zanzibar in it", &now_minus(38));
+        if another {
+            last += &harness::named_tool_at("a-command", "Bash", "ls", &now_minus(36));
+        }
         let whole = std::fs::read_to_string(&fx.path).expect("the session") + &last;
         std::fs::write(&fx.path, whole).expect("the last turn is written");
         let page = open_with(surface, &fx, 0, "trace=viewport");
@@ -5788,14 +5799,35 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
             settle();
             settle();
         }
-        set_read_fold(tab, "the-hit", true);
-        set_read_fold(tab, "the-hit", false);
-        let shut = probe(tab, &read_fold("the-hit"));
-        assert!(
-            shut["open"] == false && shut["around"] == true,
-            "{leg}: the reader shut the Read itself: {shut}"
-        );
-        eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.value = 'zanzibar'; q.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()");
+        if another {
+            assert_eq!(
+                eval(tab, &PRESS_READ_FILTER.replace("Read", "Bash")),
+                "pressed",
+                "{leg}: the Bash filter"
+            );
+            settle();
+            settle();
+            let left = probe(tab, &read_fold("the-hit"));
+            assert_eq!(
+                left["open"], true,
+                "{leg}: the Read filter's hit stands open under the next filter, or this shows nothing: {left}"
+            );
+        } else {
+            set_read_fold(tab, "the-hit", true);
+            set_read_fold(tab, "the-hit", false);
+            let shut = probe(tab, &read_fold("the-hit"));
+            assert!(
+                shut["open"] == false && shut["around"] == true,
+                "{leg}: the reader shut the Read itself: {shut}"
+            );
+        }
+        // With a filter set the search counts that tool's calls alone, unless the box names another.
+        let asked = if another {
+            "o(Read): zanzibar"
+        } else {
+            "zanzibar"
+        };
+        eval(tab, &format!("(function(){{ var q = document.getElementById('q'); q.focus(); q.value = '{asked}'; q.dispatchEvent(new Event('input', {{ bubbles: true }})); return 1; }})()"));
         std::thread::sleep(Duration::from_millis(900));
         eval(tab, "document.getElementById('qnext').click(); 1");
         std::thread::sleep(Duration::from_millis(600));
@@ -5803,6 +5835,12 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
         assert!(
             stepped["open"] == true && stepped["around"] == true,
             "{leg}: the search step opens its hit: {stepped}"
+        );
+        assert_eq!(
+            eval(tab, "(function(){ var m = document.querySelector('#stream mark.hl.cur'), f = m && m.closest('.fold[data-tool=\"Read\"]'); return !!f && f.querySelector(':scope > .fold-h').textContent.indexOf('the-hit.toml') >= 0; })()"),
+            true,
+            "{leg}: the step lands on its hit, or this shows nothing: {}",
+            eval(tab, "document.getElementById('qcount').textContent")
         );
         let growth = LiveGrowth::start(
             fx.path.clone(),
@@ -5823,6 +5861,98 @@ fn classic_page_a_hit_a_search_step_opened_stays_open_when_its_turn_grows() {
             wrong.push(format!(
                 "{leg}: the hit isn't as the step left it: {stepped}, and once its turn grew {grown}"
             ));
+        }
+        let broken = violations(tab);
+        if !broken.is_empty() {
+            wrong.push(format!("{leg}: an invariant was broken: {broken:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1378: under a filter, a search step lands on a word in a Read of the session's last turn, and another
+/// Read with that word in it arrives in that turn. The hit keeps its marker, and the count takes the
+/// new match in, as both do without a filter; a match in a turn with no Read is not on the filtered page
+/// and isn't counted. The arriving record was counted before the page knew that it answers the filter,
+/// so it was taken for hidden: the marker went, and the count said no hits.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_hit_keeps_its_marker_under_a_filter_when_its_turn_grows() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let marked = "(function(){ var c = Array.from(document.querySelectorAll('#stream mark.hl.cur')), f = c[0] && c[0].closest('.fold[data-tool=\"Read\"]'); return { current: c.length, text: c.map(function (m) { return m.textContent; }).join(), in: f ? f.querySelector(':scope > .fold-h').textContent.indexOf('the-hit.toml') >= 0 : null, marks: document.querySelectorAll('#stream mark.hl').length, count: document.getElementById('qcount').textContent }; })()";
+    let mut wrong = Vec::new();
+    for (leg, filtered) in [("filtered", true), ("unfiltered", false)] {
+        let fx = fixture_a_read_in_every_turn(&format!("scenario-marker-{leg}"), 24, 2);
+        let read = |name: &str, text: &str, ago: u64| {
+            harness::read_tool_at(name, &format!("/r/{name}.toml"), &now_minus(ago))
+                + &harness::tool_result_text(name, text, &now_minus(ago - 1))
+        };
+        let mut last = user_at("the last question", &now_minus(60));
+        last += &a_read("plain-one", 3, 50);
+        last += &read("the-hit", "a line with zanzibar in it", 40);
+        let whole = std::fs::read_to_string(&fx.path).expect("the session") + &last;
+        std::fs::write(&fx.path, whole).expect("the last turn is written");
+        let page = open_with(surface, &fx, 0, "trace=viewport");
+        let tab = &page.tab;
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "a fresh open to land at the tail");
+        if filtered {
+            assert_eq!(
+                eval(tab, PRESS_READ_FILTER),
+                "pressed",
+                "{leg}: the Read filter"
+            );
+            settle();
+            settle();
+        }
+        eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.value = 'zanzibar'; q.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()");
+        std::thread::sleep(Duration::from_millis(900));
+        eval(tab, "document.getElementById('qnext').click(); 1");
+        std::thread::sleep(Duration::from_millis(600));
+        let stepped = probe(tab, marked);
+        assert!(
+            stepped["current"] == 1 && stepped["in"] == true && stepped["count"] == "1/1",
+            "{leg}: the step lands on the one match: {stepped}"
+        );
+        let elsewhere = user_at("one more question", &now_minus(8))
+            + &harness::named_tool_at("late-bash", "Bash", "echo zanzibar", &now_minus(7));
+        for (name, seen, line, count) in [
+            (
+                "late-hit",
+                "late-hit.toml",
+                read("late-hit", "one more line with zanzibar in it", 15),
+                "1/2",
+            ),
+            (
+                "late-plain",
+                "late-plain.toml",
+                read("late-plain", "a line without the word", 12),
+                "1/2",
+            ),
+            (
+                "a turn with no Read",
+                "one more question",
+                elsewhere,
+                if filtered { "1/2" } else { "1/3" },
+            ),
+        ] {
+            let growth = LiveGrowth::start(fx.path.clone(), vec![line], Duration::from_millis(500));
+            assert_eq!(growth.finish(Duration::from_secs(20)), 1, "it arrived");
+            until(
+                tab,
+                &format!("document.getElementById('stream').textContent.indexOf('{seen}') >= 0"),
+                "the arriving Read",
+                Duration::from_secs(20),
+                "document.getElementById('stream').textContent.slice(-300)",
+            );
+            std::thread::sleep(Duration::from_millis(600));
+            let grown = probe(tab, marked);
+            if !(grown["current"] == 1 && grown["in"] == true && grown["count"] == count) {
+                wrong.push(format!(
+                    "{leg}: once {name} arrived, the hit isn't current any more, or the count isn't {count}: {stepped}, then {grown}"
+                ));
+            }
         }
         let broken = violations(tab);
         if !broken.is_empty() {
@@ -26321,6 +26451,527 @@ fn app_shell_folds_survive_a_queue_pickup() {
     let fx = queue_rewrite_fixture("queue-fold-app");
     let page = open(Surface::AppShell, &fx, 2993);
     scenario_folds_survive_a_queue_pickup(&page.tab, Surface::AppShell, &fx);
+}
+
+/// A call on a file of its own, `probe-…`, with its result.
+fn probe_call(edit: bool, id: &str, ago: u64) -> String {
+    let path = format!("/r/{id}.toml");
+    let at = now_minus(ago);
+    let call = if edit {
+        harness::edit_tool_at(id, &path, &at)
+    } else {
+        harness::read_tool_at(id, &path, &at)
+    };
+    call + &harness::tool_result_text(id, "one line\\nanother line\\na third", &now_minus(ago - 1))
+}
+
+/// Each `probe-…` call on the page, `{name: is it open}`, the ones whose head is drawn, and how many
+/// queue markers are left.
+fn probe_calls(tab: &headless_chrome::Tab, surface: Surface) -> serde_json::Value {
+    let (call, head, marker) = match surface {
+        Surface::Classic => ("#stream .fold", ":scope > .fold-h", "#stream .qmarker"),
+        Surface::AppShell => (
+            ".renderer[data-record-id]",
+            ".renderer-head",
+            ".renderer[data-renderer-kind=\"queue\"]",
+        ),
+    };
+    probe(
+        tab,
+        &format!(
+            r#"(function () {{ var open = {{}}, shown = {{}};
+            document.querySelectorAll('{call}').forEach(function (e) {{ var h = e.querySelector('{head}'), name = h && /probe-[a-z]/.exec(h.textContent); if (!name) return; open[name[0]] = e.dataset.open ? e.dataset.open === '1' : !e.classList.contains('closed'); shown[name[0]] = h.getBoundingClientRect().height > 0; }});
+            return {{ open: open, shown: shown, markers: document.querySelectorAll('{marker}').length }}; }})()"#
+        ),
+    )
+}
+
+/// #s1376. The reader opens the second of three calls in the open turn, and the turn's next records
+/// move the ids of the blocks they have: a queued prompt's marker goes at its pickup (`apart`: the
+/// calls in groups of their own; `run`: in one group; `split`: the marker stood between two runs of
+/// calls, which become one group), or, with no prompt queued, three edits drawn as cards become rows
+/// of one group when a read joins them (`edits`). The second call is still open and in sight, and the
+/// others are still shut. Kept by id alone, the setting reached the first or the third call, or none;
+/// and the group round the edits started shut, over the one the reader had opened. `filtered` is
+/// `apart` under the Read filter, which opens all three: the reader shuts the second, and it stays so.
+/// `at once`: two edits, and one write holds a read, the pickup and a text, so nothing after the edits
+/// reads as it did (the third call is left out: with it the tail is found again). `joined`: the edits
+/// join the shut group that was there before the marker, which opens for the one the reader opened.
+fn scenario_a_fold_stays_with_its_call(surface: Surface, shape: &str, port: u16) -> Vec<String> {
+    let filtered = shape == "filtered";
+    let edit = ["edits", "at once", "joined"].contains(&shape);
+    let call = |id: &str, ago| probe_call(edit, id, ago);
+    let (a, b, c) = (
+        call("probe-a", 270),
+        call("probe-b", 260),
+        call("probe-c", 250),
+    );
+    let queued = queued_at("second thing to do", &now_minus(275));
+    let says = |n: u64| assistant_at(&format!("between {n}"), &now_minus(n));
+    let picked = vec![
+        user_at("second thing to do", &now_minus(5)),
+        assistant_at("Picking that up now.", &now_minus(4)),
+        probe_call(false, "probe-d", 3),
+    ];
+    let (tail, script) = match shape {
+        "apart" | "filtered" => (
+            queued + &a + &says(262) + &b + &says(252) + &c + &says(242),
+            picked,
+        ),
+        "run" => (queued + &a + &b + &c, picked),
+        "split" | "joined" => (
+            probe_call(false, "probe-z", 280) + &queued + &a + &b + &c,
+            picked,
+        ),
+        "at once" => (
+            a + &b + &queued,
+            vec![probe_call(false, "probe-d", 6) + &picked[..2].concat()],
+        ),
+        _ => (a + &b + &c, vec![probe_call(false, "probe-d", 5)]),
+    };
+    let base = base(&format!("scenario-s1376-{shape}-{surface:?}"));
+    let stores = Stores::new(&base);
+    let asked = user_at("a question for the probes", &now_minus(300));
+    let jsonl = long_session(10, Shape::default())
+        + &asked
+        + &assistant_at("On it.", &now_minus(299))
+        + &tail;
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(surface, &fx, port);
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let markers = probe_calls(tab, surface)["markers"].as_i64();
+    let (press, around) = match surface {
+        Surface::Classic => (
+            "[...document.querySelectorAll('#stream .fold > .fold-h')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()",
+            "for (var e = h.parentElement.parentElement; e; e = e.parentElement) if (e.classList.contains('fold') && e.dataset.open !== '1') shut = e.querySelector(':scope > .fold-h')",
+        ),
+        Surface::AppShell => (
+            "[...document.querySelectorAll('.renderer[data-record-id] .renderer-head')].filter(function (h) { return /probe-b/.test(h.textContent); }).pop()",
+            "for (var e = h.closest('.renderer').parentElement; e; e = e.parentElement) if (e.classList.contains('renderer') && e.classList.contains('closed')) shut = e.querySelector('.renderer-head')",
+        ),
+    };
+    if filtered {
+        let filter = match surface {
+            Surface::Classic => PRESS_READ_FILTER,
+            Surface::AppShell => "(function(){ var it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); if (!it) { document.getElementById('filterTranscriptBtn').click(); it = document.querySelector('.tool-type-option[data-tool-filter=\"Read\"]'); } if (!it) return 'no item'; it.click(); return 'pressed'; })()",
+        };
+        assert_eq!(eval(tab, filter), "pressed", "the Read filter");
+        settle();
+        settle();
+    }
+    until(
+        tab,
+        &format!("!!{press}"),
+        "the second call to be drawn",
+        Duration::from_secs(10),
+        "''",
+    );
+    // As a reader would: what shuts the call away first, from the outside in, then the call itself,
+    // whose head may have a step more than open and shut.
+    for _ in 0..4 {
+        eval(tab, &format!("(function () {{ var h = {press}, shut = null; {around}; if (shut) shut.click(); return !!shut; }})()"));
+        settle();
+    }
+    for _ in 0..3 {
+        if probe_calls(tab, surface)["open"]["probe-b"] == !filtered {
+            break;
+        }
+        eval(tab, &format!("({press}).click()"));
+        settle();
+    }
+    let set = probe_calls(tab, surface);
+    let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
+    assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
+    let arrived = match surface {
+        Surface::Classic => "document.getElementById('stream').textContent.includes('probe-d')",
+        Surface::AppShell => {
+            "[...document.querySelectorAll('.renderer-head')].some(function (h) { return h.textContent.includes('probe-d'); })"
+        }
+    };
+    until(
+        tab,
+        arrived,
+        "the turn's next records",
+        Duration::from_secs(15),
+        "''",
+    );
+    settle();
+    let after = probe_calls(tab, surface);
+    let calls = |seen: &serde_json::Value| {
+        ["probe-a", "probe-b", "probe-c"].map(|n| seen["open"][n].as_bool())
+    };
+    let third = (shape != "at once").then_some(filtered);
+    let want = [Some(filtered), Some(!filtered), third];
+    assert_eq!(
+        (calls(&set), markers, after["markers"].as_i64()),
+        (want, Some(i64::from(shape != "edits")), Some(0)),
+        "{surface:?}, {shape}: premise, the reader set the second call alone, and the queued prompt was picked up: {set}, then {after}"
+    );
+    let mut wrong = Vec::new();
+    if calls(&after) != want {
+        wrong.push(format!("{surface:?}, {shape}: a call isn't as the reader left it once the ids moved (#s1376): {set}, then {after}"));
+    }
+    let drawn = |seen: &serde_json::Value| seen["shown"]["probe-b"].as_bool();
+    if (drawn(&set), drawn(&after)) != (Some(true), Some(true)) {
+        wrong.push(format!("{surface:?}, {shape}: the call the reader set is out of sight (#s1376): {set}, then {after}"));
+    }
+    wrong
+}
+
+const FOLD_SHAPES: [&str; 7] = [
+    "apart", "run", "split", "edits", "filtered", "at once", "joined",
+];
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fold_stays_with_its_call_when_ids_move() {
+    let _serial = serial();
+    let wrong = FOLD_SHAPES
+        .map(|shape| scenario_a_fold_stays_with_its_call(Surface::Classic, shape, 0))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fold_stays_with_its_call_when_ids_move() {
+    let _serial = serial();
+    let wrong = FOLD_SHAPES
+        .map(|shape| scenario_a_fold_stays_with_its_call(Surface::AppShell, shape, 4149))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1381. The reader steps to the second of the search's matches in the open turn, and a queued
+/// prompt's pickup takes its marker away, so every record after it is one place up. The match they are
+/// on stays the current one, and the next step goes to the one after it. Kept by its place in the list
+/// alone, the current match was then the third (`side by side`: four texts in a row, so the next one had
+/// its place), or the one after or none (`in the marker`: the marker's own text matched, so there was
+/// one match less in front). `one group`, on the offline page, which steps from mark to mark: the
+/// marker stood between two runs of calls, and the match is in the second, now part of the first.
+/// `a picture`: the same, and the first run's call brought a picture, which stands after its run, so the
+/// second run's call is in front of it now. `under a filter`: `one group` with the Read filter set, whose
+/// page has neither the marker nor the text, so the next step goes round to the first call (#s1378).
+/// `a hidden call`: an edit alone is a card, which the Activity filter hides, and it comes in front in the
+/// group. `another tool's call`: the Read filter, and the first run has a Bash call that matches too, which
+/// counts as a match and gets no mark.
+fn scenario_the_current_match_stays_when_ids_move(
+    surface: Surface,
+    shape: &str,
+    port: u16,
+) -> Vec<String> {
+    let says = |n: u64| assistant_at(&format!("a word on finch-{n}"), &now_minus(270 - n));
+    let read = |id: &str, ago| probe_call(false, id, ago);
+    let asks = if shape == "in the marker" {
+        "then the finch in the queue"
+    } else {
+        "second thing to do"
+    };
+    let queued = queued_at(asks, &now_minus(275));
+    let tail = match shape {
+        "side by side" => queued + &says(1) + &says(2) + &says(3) + &says(4),
+        "in the marker" => {
+            queued + &says(1) + &read("probe-a", 268) + &says(3) + &read("probe-b", 266) + &says(5)
+        }
+        _ => {
+            let first = match shape {
+                "a picture" => {
+                    harness::read_tool_at("finch-1", "/r/finch-1.png", &now_minus(280))
+                        + &harness::image_result_at("finch-1", &now_minus(279))
+                }
+                "a hidden call" => probe_call(true, "finch-1", 280),
+                "another tool's call" => {
+                    harness::bash_call_at("cat /r/finch-1.toml", "finch-1", &now_minus(282))
+                        + &harness::tool_result_text("finch-1", "one line", &now_minus(281))
+                        + &read("finch-4", 280)
+                }
+                _ => read("finch-1", 280),
+            };
+            first
+                + &queued
+                + &read("finch-2", 270)
+                + &assistant_at("a word on finch-3", &now_minus(260))
+        }
+    };
+    // The one the reader steps to, and the one after it.
+    let filter = match shape {
+        "under a filter" | "another tool's call" => Some("\"Read\""),
+        "a hidden call" => Some("\"Activity\""),
+        _ => None,
+    };
+    let (on, next) = match shape {
+        "in the marker" => (3, 5),
+        "under a filter" | "a hidden call" => (2, 1),
+        "another tool's call" => (2, 4),
+        _ => (2, 3),
+    };
+    let joins = filter.is_some() || matches!(shape, "one group" | "a picture");
+    let base = base(&format!(
+        "scenario-s1381-{}-{surface:?}",
+        shape.replace([' ', '\''], "-")
+    ));
+    let stores = Stores::new(&base);
+    let jsonl = long_session(10, Shape::default())
+        + &user_at("a question for the birds", &now_minus(300))
+        + &assistant_at("On it.", &now_minus(299))
+        + &tail;
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(surface, &fx, port);
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (mark, marker, stream) = match surface {
+        Surface::Classic => ("#stream mark.hl.cur", "#stream .qmarker", "#stream"),
+        Surface::AppShell => (
+            ".virtual-window mark.search-mark.current",
+            ".renderer[data-renderer-kind=\"queue\"]",
+            ".virtual-window",
+        ),
+    };
+    if let Some(label) = filter {
+        let press = PRESS_READ_FILTER.replace("\"Read\"", label);
+        assert_eq!(eval(tab, &press), "pressed", "the {label} filter");
+        settle();
+        settle();
+    }
+    // The bird the current match names (0: none is current), the markers left, whether the page has the
+    // queued prompt's words, and whether one record has the second bird's call and one before it.
+    let seen = || {
+        probe(
+            tab,
+            &format!(
+                r#"(function () {{ var at = 0; for (var e = document.querySelector('{mark}'); e && !at; e = e.parentElement) {{ var n = /finch-(\d)/.exec(e.textContent); if (n) at = +n[1]; }}
+                return {{ at: at, markers: document.querySelectorAll('{marker}').length, asked: document.querySelector('{stream}').textContent.includes('{asks}'),
+                  joined: [...document.querySelectorAll('{stream} [data-idx]')].some(function (e) {{ return /finch-2/.test(e.textContent) && /finch-[14]/.test(e.textContent); }}) }}; }})()"#
+            ),
+        )
+    };
+    let hits = harness::search(tab, surface, "finch");
+    for _ in 0..8 {
+        harness::search_next(tab, surface);
+        if seen()["at"].as_i64() == Some(on) {
+            break;
+        }
+    }
+    settle();
+    let set = seen();
+    let script = vec![
+        user_at(asks, &now_minus(5)),
+        assistant_at("Picking that up now.", &now_minus(4)),
+        probe_call(false, "probe-d", 3),
+    ];
+    let growth = LiveGrowth::start(fx.path.clone(), script.clone(), Duration::from_millis(900));
+    assert_eq!(growth.finish(Duration::from_secs(40)), script.len());
+    until(
+        tab,
+        &format!("document.querySelector('{stream}').textContent.includes('probe-d')"),
+        "the turn's next records",
+        Duration::from_secs(15),
+        "''",
+    );
+    settle();
+    let after = seen();
+    harness::search_next(tab, surface);
+    settle();
+    let stepped = seen();
+    // Under the filter the marker is off the page, and the prompt's card is on it once it is picked up.
+    let waited = if filter.is_some() {
+        set["asked"] == false
+    } else {
+        set["markers"] == 1
+    };
+    assert!(
+        set["at"] == on
+            && waited
+            && set["joined"] == false
+            && after["markers"] == 0
+            && after["asked"] == true
+            && after["joined"] == joins,
+        "{surface:?}, {shape}: premise, the reader is on the second match of {hits}, and the queued prompt was picked up: {set}, then {after}"
+    );
+    if (after["at"].as_i64(), stepped["at"].as_i64()) == (Some(on), Some(next)) {
+        return Vec::new();
+    }
+    vec![format!("{surface:?}, {shape}: the match the reader is on isn't the current one once the ids moved (#s1381), or a step doesn't go on from it: want {on} then {next}, got {after}, then {stepped}")]
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_current_match_stays_when_ids_move() {
+    let _serial = serial();
+    let wrong = [
+        "side by side",
+        "in the marker",
+        "one group",
+        "a picture",
+        "under a filter",
+        "a hidden call",
+        "another tool's call",
+    ]
+    .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::Classic, shape, 0))
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_current_match_stays_when_ids_move() {
+    let _serial = serial();
+    let wrong = ["side by side", "in the marker"]
+        .map(|shape| scenario_the_current_match_stays_when_ids_move(Surface::AppShell, shape, 4152))
+        .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #s1381, the offline page's filter. The reader stands on one of three edits drawn as cards, and a
+/// read makes rows of one group of them. The page marks the head of the filter's current record, so the
+/// mark is on that group's head now: kept by the card's id, it was on none.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_filters_current_card_is_marked_when_it_joins_a_group() {
+    let _serial = serial();
+    let base = base("scenario-s1381-filter-classic");
+    let stores = Stores::new(&base);
+    let jsonl = long_session(10, Shape::default())
+        + &user_at("a question for the probes", &now_minus(300))
+        + &assistant_at("On it.", &now_minus(299))
+        + &probe_call(true, "probe-a", 270)
+        + &probe_call(true, "probe-b", 260)
+        + &probe_call(true, "probe-c", 250);
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(Surface::Classic, &fx, 0);
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::Classic);
+    await_tail(tab, Surface::Classic, "a fresh open to land at the tail");
+    settle();
+    // The menu has an Edit under the name the page draws it by.
+    let press = PRESS_READ_FILTER.replace("\"Read\"", "\"Update\"");
+    assert_eq!(eval(tab, &press), "pressed", "the Edit filter");
+    settle();
+    // The record whose head carries the mark, by the probes in it.
+    let marked = || {
+        probe(
+            tab,
+            "[...document.querySelectorAll('#stream .fold-h.filter-cur')].map(function (h) { return [...new Set(h.parentElement.textContent.match(/probe-[a-z]/g) || [])].join(' '); })",
+        )
+    };
+    for _ in 0..40 {
+        if marked() == serde_json::json!(["probe-b"]) {
+            break;
+        }
+        eval(tab, "document.querySelector('.tf-next').click(); 1");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let set = marked();
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        vec![probe_call(false, "probe-d", 5)],
+        Duration::from_millis(900),
+    );
+    assert_eq!(growth.finish(Duration::from_secs(40)), 1);
+    until(
+        tab,
+        "document.getElementById('stream').textContent.includes('probe-d')",
+        "the read that makes a group of the cards",
+        Duration::from_secs(15),
+        "''",
+    );
+    settle();
+    assert_eq!(
+        (set, marked()),
+        (
+            serde_json::json!(["probe-b"]),
+            serde_json::json!(["probe-a probe-b probe-c probe-d"])
+        ),
+        "the filter's current hit is marked before and after its card joins a group (#s1381)"
+    );
+}
+
+/// #s1381. A press on a section's count of failed calls lands the first, and the next press the one
+/// after it, a queued prompt's pickup in between too. The count kept the calls it had landed by id,
+/// the ids moved, and the second press landed the first call again.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_count_of_failed_calls_goes_on_when_ids_move() {
+    let _serial = serial();
+    let base = base("scenario-s1381-failures-app");
+    let stores = Stores::new(&base);
+    let fails = |id: &str, ago: u64| {
+        harness::bash_call_at(&format!("cat {id}.txt"), id, &now_minus(ago))
+            + &harness::error_result_at(id, "Exit code 1\\nNo such file", &now_minus(ago - 1))
+    };
+    let jsonl = long_session(10, Shape::default())
+        + &user_at("a question for the files", &now_minus(300))
+        + &queued_at("second thing to do", &now_minus(290))
+        + &fails("lost-one", 280)
+        + &fails("lost-two", 260)
+        + &assistant_at("Both files are missing.", &now_minus(250));
+    let path = stores.claude_session(SID, &jsonl);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 11,
+    };
+    let page = open(Surface::AppShell, &fx, 4153);
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let landed = |name: &str, what: &str| {
+        press_as_the_reader(
+            tab,
+            false,
+            ".process-fail",
+            "the count of failed calls",
+            false,
+        );
+        until(
+            tab,
+            // The call's own row: the run it sits in is flashed too.
+            &format!("[...document.querySelectorAll('.renderer-turn.source-flash')].some(function (e) {{ return !e.querySelector('.source-flash') && e.textContent.includes('{name}'); }})"),
+            what,
+            Duration::from_secs(10),
+            "[...document.querySelectorAll('.renderer-turn.source-flash')].map(function (e) { return e.textContent.slice(0, 80); }).join(' | ') || 'none landed'",
+        );
+    };
+    landed("lost-one", "the first press to land the first failed call");
+    let script = vec![
+        user_at("second thing to do", &now_minus(5)),
+        assistant_at("Picking that up now.", &now_minus(4)),
+    ];
+    let growth = LiveGrowth::start(fx.path.clone(), script, Duration::from_millis(900));
+    assert_eq!(growth.finish(Duration::from_secs(40)), 2);
+    until(
+        tab,
+        "!document.querySelector('.renderer[data-renderer-kind=\"queue\"]') && document.querySelector('.virtual-window').textContent.includes('Picking that up')",
+        "the queued prompt to be picked up",
+        Duration::from_secs(15),
+        "''",
+    );
+    settle();
+    landed(
+        "lost-two",
+        "the next press to land the second failed call (#s1381)",
+    );
 }
 
 /// #233: "expand all" on an open turn means the turn, not the records that happen to be on
