@@ -42283,8 +42283,13 @@ fn sideways_world_line(
         Duration::from_secs(30),
         "document.body.innerText.slice(0, 200)",
     );
+    harness::eval(&tab, SCROLLS_HEARD);
     (m, browser, tab, path)
 }
+
+/// Keeps, of each element in the transcript, the offset it had when the page last heard a scroll of
+/// it (#s1425), for `until_moves_land`. A scroll that a case makes up is no move, so it isn't kept.
+const SCROLLS_HEARD: &str = "(function(){ var heard = window.__heard = new WeakMap(); document.querySelector('.transcript').addEventListener('scroll', function(e){ if (e.isTrusted || e.sentLate) heard.set(e.target, Math.round(e.target.scrollLeft)); }, { capture: true, passive: true }); return 1; })()";
 
 /// Every detail of the last turn open, as a reader who expands them sees it; nothing else moves.
 fn open_every_fold(tab: &headless_chrome::Tab) {
@@ -43122,10 +43127,7 @@ fn a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll() 
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     let searched = output();
     let place = 400;
     assert!(
@@ -43227,10 +43229,7 @@ fn a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew()
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     assert_eq!(
         output(),
         0,
@@ -43247,7 +43246,7 @@ fn a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew()
         Duration::from_secs(10),
         &format!("JSON.stringify({{ left: {OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
     );
-    harness::pause("the step's move to land", Duration::from_millis(400));
+    until_moves_land(&tab, "the step's move to land");
     let stepped = output();
     let seen = current();
     assert!(
@@ -43323,17 +43322,67 @@ fn sideways_log(tab: &headless_chrome::Tab) -> serde_json::Value {
     .unwrap_or_default()
 }
 
+/// Whether the page has marked each process group as it stands now, the transcript at rest since the
+/// last look: a group across the transcript's top carries `data-prod-sticky` and no other does, by
+/// the rule of the page's own `updateStickyHeaders`.
+const GROUPS_MARKED: &str = "(function(){ var s = document.querySelector('.transcript'), w = document.querySelector('.virtual-window'), h = w.querySelector('.process-surface-headbar'), top = s.getBoundingClientRect().top + (h ? parseFloat(getComputedStyle(h).top) || 0 : 0), rest = window.__restedAt === s.scrollTop; window.__restedAt = s.scrollTop; return rest && [...w.querySelectorAll('[data-process-surface]')].every(function(g){ var r = g.getBoundingClientRect(); return g.hasAttribute('data-prod-sticky') === (r.top < top && r.bottom > top + 40); }); })()";
+
+/// Waits until each process group's mark agrees with where the group stands (#s1425). The page marks
+/// the groups as it hears a scroll event, and a turn draws a marked group anew and keeps any other, so
+/// a case that turns the phone before the page has heard its last move takes the other path. A loaded
+/// box can deliver that event long after the move: 647ms, in the run that found this.
+fn until_groups_marked(tab: &headless_chrome::Tab) {
+    harness::eval(tab, harness::TWO_FRAMES);
+    harness::eval(tab, "window.__restedAt = null; 1");
+    harness::until(
+        tab,
+        GROUPS_MARKED,
+        "each process group's mark to agree with its place, the transcript at rest",
+        Duration::from_secs(10),
+        "(function(){ var s = document.querySelector('.transcript'), t = s.getBoundingClientRect().top; return JSON.stringify({ at: s.scrollTop, groups: [...document.querySelectorAll('.virtual-window [data-process-surface]')].map(function(g){ var r = g.getBoundingClientRect(); return [Math.round(r.top - t), Math.round(r.bottom - t), g.hasAttribute('data-prod-sticky')]; }) }); })()",
+    );
+}
+
+/// Waits until what a typing or a step set moving has landed (#s1425): the page has heard the last
+/// scroll of the output holding `quokka`, and each group's mark agrees with its place. The scroll
+/// event of a move can come 0.7s after it on a loaded box, and a case that went on before it took that
+/// event for one of its next phase.
+fn until_moves_land(tab: &headless_chrome::Tab, what: &str) {
+    harness::eval(tab, harness::TWO_FRAMES);
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && Math.round(p.scrollLeft) === (window.__heard.get(p) || 0); }})()"),
+        what,
+        Duration::from_secs(10),
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return JSON.stringify({{ left: p && Math.round(p.scrollLeft), heard: p && window.__heard.get(p) }}); }})()"),
+    );
+    until_groups_marked(tab);
+}
+
 /// The transcript brought up or down (its own offset, never the output's) so the output's top sits
 /// `y` px below the transcript's top.
 fn put_output_at(tab: &headless_chrome::Tab, y: i64) {
+    bring_transcript(
+        tab,
+        &format!("{QUOKKA_OUTPUT}.getBoundingClientRect().top - {y}"),
+    );
+}
+
+/// The transcript brought up or down so that what stands at `to` (the page's own number, in the
+/// window) is at its top. Returns once the page has heard of the move and marked its groups by it.
+fn bring_transcript(tab: &headless_chrome::Tab, to: &str) {
     harness::eval(
         tab,
-        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, s = document.querySelector('.transcript'); s.scrollTop += p.getBoundingClientRect().top - s.getBoundingClientRect().top - {y}; return 1; }})()"),
+        &format!("(function(){{ var s = document.querySelector('.transcript'), was = s.scrollTop; window.__putHeard = false; s.addEventListener('scroll', function(){{ window.__putHeard = true; }}, {{ once: true }}); s.scrollTop += {to} - s.getBoundingClientRect().top; if (s.scrollTop === was) window.__putHeard = true; return 1; }})()"),
     );
-    harness::pause(
-        "the transcript to come to rest over the output",
-        Duration::from_millis(600),
+    harness::until(
+        tab,
+        "window.__putHeard === true",
+        "the page to hear that the transcript was brought up or down",
+        Duration::from_secs(10),
+        "document.querySelector('.transcript').scrollTop",
     );
+    until_groups_marked(tab);
 }
 
 /// #s1083: walk36's premise in Chrome, on either of the two paths a phone's turn can take. The
@@ -43374,10 +43423,7 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, path: TurnPath) {
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, if path == TurnPath::Anew { 120 } else { 300 });
     let first = sideways_snapshot(tab);
     assert!(
@@ -43423,6 +43469,7 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, path: TurnPath) {
         &format!("{QUOKKA_OUTPUT}.scrollLeft"),
     );
     harness::pause("the wheel to come to rest", Duration::from_millis(600));
+    until_moves_land(tab, "the wheel's last move to be heard");
     let before = sideways_snapshot(tab);
 
     harness::eval(tab, "window.__sw.phase = 'sideways'; 1");
@@ -43558,10 +43605,7 @@ fn sideways_turn_keeps_a_reader_place(tab: &headless_chrome::Tab, at_end: bool) 
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, 300);
     let first = sideways_snapshot(tab);
     assert!(
@@ -43724,10 +43768,7 @@ fn sideways_step_at_the_line_s_end_through_turns(tab: &headless_chrome::Tab, kep
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     harness::eval(tab, "window.__sw.phase = 'the reader and the step'; 1");
     reader_scrolls_output(tab, 0);
     harness::eval(
@@ -43741,7 +43782,7 @@ fn sideways_step_at_the_line_s_end_through_turns(tab: &headless_chrome::Tab, kep
         Duration::from_secs(10),
         &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
     );
-    harness::pause("the step's move to land", Duration::from_millis(400));
+    until_moves_land(tab, "the step's move to land");
     let stepped = sideways_snapshot(tab);
     harness::eval(tab, "window.__sw.phase = 'brought up or down'; 1");
     put_output_at(tab, if kept { 300 } else { 40 });
@@ -43822,6 +43863,38 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_turns_that_keep_i
     sideways_step_at_the_line_s_end_through_turns(&tab, true);
 }
 
+/// Scroll events `ms` late from here on, as a loaded box delivers them now and then: the transcript's
+/// own, or its outputs' (`whose` is a rule on `x`, the element that scrolled). Each is held back before
+/// the page hears it, and sent again then; any other comes as ever. `window.__lateOn` off ends it.
+fn scrolls_come_late(tab: &headless_chrome::Tab, whose: &str, ms: u32) {
+    harness::eval(
+        tab,
+        &format!("(function(){{ window.__late = 0; window.__lateOn = true; addEventListener('scroll', function(e){{ var x = e.target; if (!window.__lateOn || !e.isTrusted || !({whose})) return; e.stopImmediatePropagation(); setTimeout(function(){{ var again = new Event('scroll'); again.sentLate = true; window.__late++; x.dispatchEvent(again); }}, {ms}); }}, {{ capture: true }}); return 1; }})()"),
+    );
+}
+
+/// #s1425: the turn cases wait for what the turn reads, the groups' marks, and not for a fixed time.
+/// Here the page hears that the transcript was brought up or down 2.5s after it, longer than the pause
+/// the cases once made there (600ms) and all that they do from then to the turn. With that pause the group still had the mark of the step before, stuck at
+/// the top, and the turn drew anew the block it was to keep.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_turn_case_waits_for_the_groups_marks_when_the_scroll_events_come_late() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(9490, "sideways-late-scrolls", true, true, 8, STEP_TAIL);
+    // The last move before the turn alone: a late event of an earlier one finds the page as it stands
+    // by then, and marks the groups rightly.
+    scrolls_come_late(
+        &tab,
+        "x === document.querySelector('.transcript') && !!window.__sw && window.__sw.phase === 'brought up or down'",
+        2500,
+    );
+    sideways_step_at_the_line_s_end_through_turns(&tab, true);
+    let late = harness::eval(&tab, "window.__late").as_i64().unwrap_or(0);
+    assert!(late > 0, "the transcript's scroll events came late: {late}");
+}
+
 /// #s1083 review: a step that comes while the reader's own input on its block is still open is the
 /// step's move, not the reader's. Held sideways, the search for `koala` leaves the output at its
 /// start, where the third line's hit is in sight; the current hit is the first line's, far along it.
@@ -43863,10 +43936,7 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     // Every fold in the output's group open, as the step's jump opens them, so the jump draws the
     // unit into the markup it has.
     harness::eval(
@@ -43879,13 +43949,11 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_
         &format!("{QUOKKA_OUTPUT}.closest('[data-process-surface]').querySelectorAll('.renderer.closed').length"),
     );
     // The output's group brought a little below the transcript's top, so it is not stuck there.
-    harness::eval(
+    bring_transcript(
         &tab,
-        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, g = p.closest('[data-process-surface]'), s = document.querySelector('.transcript'); s.scrollTop += g.getBoundingClientRect().top - s.getBoundingClientRect().top - 12; return 1; }})()"),
-    );
-    harness::pause(
-        "the transcript to come to rest over the output",
-        Duration::from_millis(600),
+        &format!(
+            "{QUOKKA_OUTPUT}.closest('[data-process-surface]').getBoundingClientRect().top - 12"
+        ),
     );
     let searched = sideways_snapshot(&tab);
     let current = harness::eval(
@@ -43905,7 +43973,7 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_
         Duration::from_secs(10),
         &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, stepAt: window.__stepAt, count: document.getElementById('transcriptSearchCount').textContent }})"),
     );
-    harness::pause("the step's move to land", Duration::from_millis(400));
+    until_moves_land(&tab, "the step's move to land");
     let stepped = sideways_snapshot(&tab);
     let log = sideways_log(&tab);
     let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
@@ -43995,10 +44063,7 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     put_output_at(&tab, 300);
     let first = sideways_snapshot(&tab);
     assert!(
@@ -44118,10 +44183,7 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke, start_si
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, 300);
     let first = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
@@ -44295,10 +44357,7 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     let searched = sideways_snapshot(&tab);
     let current = harness::eval(
         &tab,
@@ -44494,10 +44553,7 @@ fn a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce(
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     let searched = sideways_snapshot(&tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
     let short = |s: &serde_json::Value| n(s, "end") - n(s, "left");
@@ -44562,10 +44618,7 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     let searched = sideways_snapshot(&tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
     let end = n(&searched, "end");
@@ -44584,10 +44637,7 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the clearing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the clearing set moving to arrive");
     reader_scrolls_output(&tab, end - 3);
     input_grows_old(&tab);
     harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
@@ -44599,10 +44649,7 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(&tab, "anything the typing set moving to arrive");
     let again = sideways_snapshot(&tab);
     assert!(
         again["whole"] == true && n(&again, "left") == end - 3,
@@ -44631,21 +44678,46 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
     let (_m, _b, tab, _) =
         sideways_world_tail(3502, "sideways-earlier-band", true, true, 8, STEP_TAIL);
     open_every_fold(&tab);
-    harness::eval(&tab, SIDEWAYS_RECORDER);
-    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
-    type_search(&tab, "quokka");
+    sideways_drag_after_an_earlier_band(&tab, false);
+}
+
+/// #s1425: the same, where the page hears the search's own move of the output 700ms after it, longer
+/// than the pause the case once made after the typing. That event then came in the middle of the band
+/// and was counted there as a third offset of it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_band_when_the_scroll_events_come_late(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(9491, "sideways-late-band", true, true, 8, STEP_TAIL);
+    open_every_fold(&tab);
+    sideways_drag_after_an_earlier_band(&tab, true);
+}
+
+fn sideways_drag_after_an_earlier_band(tab: &headless_chrome::Tab, late: bool) {
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    if late {
+        scrolls_come_late(tab, "x.tagName === 'PRE'", 700);
+    }
+    type_search(tab, "quokka");
     harness::until(
-        &tab,
+        tab,
         &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
         "the output moved to its hit",
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
-    let searched = sideways_snapshot(&tab);
+    until_moves_land(tab, "anything the typing set moving to arrive");
+    if late {
+        let held = harness::eval(tab, "window.__lateOn = false; window.__late");
+        assert!(
+            held.as_i64().unwrap_or(0) > 0,
+            "the typed move was heard late: {held}"
+        );
+    }
+    let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
     let end = n(&searched, "end");
     assert!(
@@ -44654,55 +44726,49 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
     );
     // The swipe into the band, offsets past the line's end as `STROKE_BOUNCE` gives them; the
     // shadow is taken away with no scroll for its return.
-    harness::eval(&tab, "window.__sw.phase = 'the band'; 1");
+    harness::eval(tab, "window.__sw.phase = 'the band'; 1");
     harness::eval(
-        &tab,
+        tab,
         &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, fake = p.scrollLeft; window.__band = []; var rec = function(){{ window.__band.push(Math.round(p.scrollLeft)); }}; p.addEventListener('scroll', rec); Object.defineProperty(p, 'scrollLeft', {{ configurable: true, get: function(){{ return fake; }} }}); var emit = function(v){{ fake = v; p.dispatchEvent(new Event('scroll')); }}; var t = new Touch({{ identifier: 14, target: p, clientX: x, clientY: y }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); emit(end + 6); setTimeout(function(){{ emit(end + 12); setTimeout(function(){{ delete p.scrollLeft; p.removeEventListener('scroll', rec); window.__band.push('out'); }}, 16); }}, 16); return 1; }})()"),
     );
     harness::until(
-        &tab,
+        tab,
         "!!window.__band && window.__band.indexOf('out') >= 0",
         "the band to go out",
         Duration::from_secs(5),
         "JSON.stringify(window.__band)",
     );
-    harness::eval(&tab, "window.__sw.phase = 'the query cleared'; 1");
-    type_search(&tab, "");
+    harness::eval(tab, "window.__sw.phase = 'the query cleared'; 1");
+    type_search(tab, "");
     harness::until(
-        &tab,
+        tab,
         &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !p.querySelector('mark.search-mark'); }})()"),
         "the output's marks gone",
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the clearing set moving to arrive",
-        Duration::from_millis(400),
-    );
-    let band = harness::eval(&tab, "JSON.stringify(window.__band)");
-    reader_scrolls_output(&tab, end - 14);
-    input_grows_old(&tab);
-    harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
-    type_search(&tab, "quokka");
+    until_moves_land(tab, "anything the clearing set moving to arrive");
+    let band = harness::eval(tab, "JSON.stringify(window.__band)");
+    reader_scrolls_output(tab, end - 14);
+    input_grows_old(tab);
+    harness::eval(tab, "window.__sw.phase = 'the query again'; 1");
+    type_search(tab, "quokka");
     harness::until(
-        &tab,
+        tab,
         &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !!p.querySelector('mark.search-mark'); }})()"),
         "the output's hit marked",
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
-    put_output_at(&tab, 300);
-    let again = sideways_snapshot(&tab);
-    harness::eval(&tab, "window.__sw.phase = 'the drag to the end'; 1");
-    reader_scrolls_output(&tab, end);
-    input_grows_old(&tab);
-    let dragged = sideways_snapshot(&tab);
-    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
-    let log = sideways_log(&tab);
+    until_moves_land(tab, "anything the typing set moving to arrive");
+    put_output_at(tab, 300);
+    let again = sideways_snapshot(tab);
+    harness::eval(tab, "window.__sw.phase = 'the drag to the end'; 1");
+    reader_scrolls_output(tab, end);
+    input_grows_old(tab);
+    let dragged = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let log = sideways_log(tab);
     let record = format!(
         "searched {searched}\nband {band}\nagain {again}\ndragged {dragged}\nupright {up}\nevents {log}"
     );
@@ -44765,10 +44831,7 @@ fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool, hits:
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, if kept { 300 } else { 40 });
     let searched = sideways_snapshot(tab);
     let marked = harness::eval(
@@ -44934,10 +44997,7 @@ fn sideways_end_place_past_the_hit(tab: &headless_chrome::Tab, kept: bool) {
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, if kept { 300 } else { 40 });
     let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
@@ -45030,10 +45090,7 @@ fn sideways_place_set_on_a_held_page(tab: &headless_chrome::Tab, glide: bool) {
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, 40);
     let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
@@ -45161,10 +45218,7 @@ fn a_phone_search_takes_a_scroll_heard_in_the_third_frame_after_a_hold_for_the_r
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, 40);
     let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
@@ -45234,10 +45288,7 @@ fn sideways_scroll_long_after_a_touch(tab: &headless_chrome::Tab, twice: bool) {
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
-    harness::pause(
-        "anything the typing set moving to arrive",
-        Duration::from_millis(400),
-    );
+    until_moves_land(tab, "anything the typing set moving to arrive");
     put_output_at(tab, 40);
     let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
