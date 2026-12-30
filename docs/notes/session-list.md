@@ -296,16 +296,25 @@ TUI keeps its Done badge per client, so its badge and the CLI's answer can diffe
 **A hide that no row stands for is restored from the list's foot** (#s1414). The switch that takes
 an entry off the hide list stands on the row of its project or session, and a hide can outlive both:
 a repository inside another one is hidden, then loses its `.git`, and its sessions are filed under
-the outer one; or a hidden session's transcript is deleted. The entry stays, since undoing a hide is
-the person's, and other tools that read the list go on leaving that work out. So the index names the
-entries no group and no row carries (`hidden_unlisted` in `index.rs`, `hiddenUnlisted` in
-`/api/sessions`); the page leaves out any that a row it holds does carry (`unlistedHides` in
-`session-list.js`: the native Codex threads add rows the server's answer has not), counts the rest in
-Include hidden, which they open alone, and draws them while it is on under the head "Hidden, no
-sessions listed", in every arrangement, the first five and a Show more. The merged source passes each
-machine's on with its key and its name. Nothing drops an entry by itself: a folder that is missing
-today may be a disk that is not mounted. Held by `the_index_names_each_hide_that_no_row_stands_for`
-(`index.rs`), `the_app_shell_restores_a_hide_that_no_row_stands_for` and
+the outer one; a hidden session's transcript is deleted; or a hidden project keeps only headless
+workers, which the list draws no row for (#s53). The entry stays, since undoing a hide is the
+person's, and other tools that read the list go on leaving that work out. So the index names the
+entries that no row of the list carries, nor any project with such a row (`hidden_unlisted` in
+`index.rs`, `hiddenUnlisted` in `/api/sessions`). A worker is no row of the list, so `ignoredCount`
+leaves it out.
+
+The native Codex threads change the rows: a native group goes by its thread's own folder, where the
+server files the thread under its repository. So `nativeSessionGroups` marks a native group or thread
+hidden by an entry that has its key, and names a hidden project that kept no group. The page leaves
+out any entry that a hidden row it holds does carry (`unlistedHides` in `session-list.js`; a row not
+marked hidden offers Hide, and gives no way back). It counts the rest in Include hidden, which they
+open alone, and draws them while it is on under the head "Hidden, no sessions listed", in every
+arrangement, the first five and a Show more. The merged source passes each machine's on with its key
+and its name. Nothing drops an entry by itself: a folder that is missing today may be a disk that is
+not mounted. Held by `the_index_names_each_hide_that_no_row_stands_for` and
+`a_worker_is_banked_under_its_starter_and_kept_across_a_restart` (the workers) in `index.rs`, the
+#s1414 cases of `codex_monitor.test.mjs` and `ui_contract.mjs`, and
+`the_app_shell_restores_a_hide_that_no_row_stands_for` and
 `a_phone_restores_a_hide_that_no_row_stands_for` (`browser_follow.rs`, ports 9553–9554).
 
 **An agent read with no session is named at the list's foot** (#s1059): an agent with nothing

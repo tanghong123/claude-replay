@@ -119,9 +119,11 @@ a session route asked for an id the server has not seen scans as this route does
 
 Reply: `{groups: Group[], ignoredCount: number, hiddenUnlisted?: Hide[], emptyAgents?: string[]}`.
 
-`ignoredCount` is how many sessions are hidden. `hiddenUnlisted`, present only when there are any,
-names what was hidden and has neither a group nor a row in this answer (#s1414): a project whose
-sessions are filed under another folder now, a session whose transcript is gone. A `Hide` is
+`ignoredCount` is how many sessions of the list are hidden. A headless worker (a row with
+`startedBy`) is not one: the page draws it in its starter's Agents pane, never in the list, nor a
+project that holds only workers. `hiddenUnlisted`, present only when there are any, names what was
+hidden and has no row in the list (#s1414): a project whose sessions are filed under another folder
+now or that holds only workers, a session whose transcript is gone, a worker. A `Hide` is
 `{ignoreKey, kind, label, secondary}`: the key `/api/ignore?remove=` takes, `"project"`, `"agent"`,
 `"session"` or `"other"` (a key of no known kind), and the words a group would have. The page counts
 them with the hidden sessions and lists them at the list's foot while Include hidden is on, each

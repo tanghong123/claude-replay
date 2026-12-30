@@ -8472,7 +8472,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(listViewSource, /if \(machinePart\.hidden !== machineCount\(\) < 2\) machinePart\.hidden = machineCount\(\) < 2;/, "and is offered only over more than one machine");
   assert.match(listViewSource, /filterSheet\.innerHTML = [^\n]*sheetParts\.join\([^\n]*\);\n(?:\/\/[^\n]*\n)*paintMachinePart\(\);/, "hidden from the mount on, before the first answer draws the list");
   assert.match(listViewSource, /function toggleFilterSheet\(open\) \{\n(?:  [^\n]*\n){0,3}  if \(open\) paintMachinePart\(\);/, "and painted again as the sheet opens");
-  assert.match(listViewSource, /collapseBtn\.onclick = \(\) => \{\n  if \(indexState\.hiddenUnlisted\.length\) indexState\.collapsed\.add\(UNLISTED\);\n  if \(drawnGroupedFlat\) \{ for \(const entry of indexState\.machines\) indexState\.collapsed\.add\(`m:\$\{entry\.machine\}`\); persist\(\); renderTree\(\); return; \}/, "in the list by activity grouped by machine, Collapse all folds the machines' heads and, where one is drawn, that of the hides with no row (#s1414), alone");
+  assert.match(listViewSource, /collapseBtn\.onclick = \(\) => \{\n  if \(includeHidden\(\) && indexState\.hiddenUnlisted\.length\) indexState\.collapsed\.add\(UNLISTED\);\n  if \(drawnGroupedFlat\) \{ for \(const entry of indexState\.machines\) indexState\.collapsed\.add\(`m:\$\{entry\.machine\}`\); persist\(\); renderTree\(\); return; \}/, "in the list by activity grouped by machine, Collapse all folds the machines' heads and, where one is drawn, that of the hides with no row (#s1414), alone");
   assert.match(listViewSource, /const groupedByMachine = \(\) => shows\("filter"\) && indexState\.byMachine && machineCount\(\) > 1;/);
   assert.match(listViewSource, /const entry = drawingMachine \? null : machineState\(key\);/, "under its head, a machine is not named again");
   assert.match(listViewSource, /const was = drawingMachine;[\s\S]*?finally \{ drawingMachine = was; \}/, "and a draw inside a draw gives the mark back as it found it");
@@ -8829,8 +8829,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // server's answer did not.
 {
   const entry = ignoreKey => ({ ignoreKey, kind: "project", label: ignoreKey, secondary: "" });
-  const groups = [{ ignoreKey: "p:/w/a", rows: [{ id: "x", ignoreKey: "s:x" }] }, { ignoreKey: "p:/w/b" }];
-  assert.deepEqual(unlistedHides([entry("p:/w/old"), entry("p:/w/a"), entry("s:x"), entry("s:gone"), entry("p:/w/b")], groups).map(e => e.ignoreKey), ["p:/w/old", "s:gone"]);
+  const groups = [{ ignoreKey: "p:/w/a", hidden: true, rows: [{ id: "x", ignoreKey: "s:x", hidden: true }] }, { ignoreKey: "p:/w/b", hidden: true }];
+  assert.deepEqual(unlistedHides([entry("p:/w/old"), entry("p:/w/a"), entry("s:x"), entry("s:gone"), entry("p:/w/b")], groups).map(e => e.ignoreKey), ["p:/w/old", "s:gone", "p:/w/b"], "a group with no row in the list has no head there");
+  const worker = { id: "w", ignoreKey: "s:w", hidden: true, startedBy: "x" };
+  assert.deepEqual(unlistedHides([entry("p:/w/c"), entry("s:w")], [{ ignoreKey: "p:/w/c", hidden: true, rows: [worker] }]).map(e => e.ignoreKey), ["p:/w/c", "s:w"], "a headless worker is no row of the list, nor is a project of workers alone");
+  assert.deepEqual(unlistedHides([entry("p:/w/c"), entry("s:w")], [{ ignoreKey: "p:/w/c", hidden: true, rows: [worker, { id: "y", ignoreKey: "s:y", hidden: true }] }]).map(e => e.ignoreKey), ["s:w"], "a session beside it gives the project its head");
+  assert.deepEqual(unlistedHides([entry("p:/w/a"), entry("s:x")], [{ ignoreKey: "p:/w/a", hidden: false, rows: [{ id: "x", ignoreKey: "s:x" }] }]).length, 2, "a row that offers Hide gives no way back");
   assert.deepEqual(unlistedHides([entry("p:/w/old")]).length, 1, "a list with no group at all");
   assert.deepEqual(unlistedHides([null, {}, { ignoreKey: "" }, { ignoreKey: 7 }], groups), [], "an entry with no key could not be restored");
   for (const none of [undefined, null, 3, "p:/w/old", []]) assert.deepEqual(unlistedHides(none, groups), [], "a server that names none");

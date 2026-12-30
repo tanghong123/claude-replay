@@ -1515,7 +1515,7 @@ function paintMachinePart() {
   box.classList.toggle("on", indexState.byMachine); writeAttr(box, "aria-checked", String(indexState.byMachine));
 }
 collapseBtn.onclick = () => {
-  if (indexState.hiddenUnlisted.length) indexState.collapsed.add(UNLISTED);
+  if (includeHidden() && indexState.hiddenUnlisted.length) indexState.collapsed.add(UNLISTED);
   if (drawnGroupedFlat) { for (const entry of indexState.machines) indexState.collapsed.add(`m:${entry.machine}`); persist(); renderTree(); return; }
   for (const agent of groupedSessions()) {
     indexState.collapsed.add(`a:${agent.id}`);

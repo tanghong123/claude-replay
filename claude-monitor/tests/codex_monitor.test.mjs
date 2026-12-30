@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monitorSessionId, nativeSessionGroups, nativeSessionTree, tierOptions } from "../src/codex-workspace/monitor-model.js";
 import { groupSessions, hideAction, visibleTree } from "../src/codex-ui/shared/session-visibility.js";
+import { unlistedHides } from "../src/codex-ui/session-list.js";
 import { sessionBucket, needsPerson, denoteState, displayState } from "../src/codex-ui/shared/state-labels.js";
 import { modelOptions } from "../src/codex-workspace/model.js";
 
@@ -89,4 +90,29 @@ test("a hidden native project retains Monitor visibility and its original Restor
   assert.equal(agent.projects[0].hidden, true);
   assert.equal(agent.projects[0].sessions[0].hidden, true);
   assert.deepEqual(hideAction(agent.projects[0], "project"), { op: "remove", key: "p:/repo", title: "Restore this project", icon: "back" });
+});
+
+test("a hide no server row stands for is the native group's or thread's that has its key (#s1414)", () => {
+  const entry = ignoreKey => ({ ignoreKey, kind: "project", label: ignoreKey, secondary: "" });
+  const threads = [{ id: "a", path: "/home/ra.jsonl", cwd: "/repo/sub" }, { id: "b", cwd: "/other" }, { id: "c", cwd: "/other" }];
+  // The server files ra under the repository; the native group goes by the thread's own folder.
+  const legacy = { ignoredCount: 0, groups: [{ kind: "project", label: "repo", ignoreKey: "p:/repo", hidden: false, rows: [{ id: "ra", agent: "codex", ignoreKey: "s:ra", hidden: false }] }],
+    hiddenUnlisted: [entry("p:/repo/sub"), entry("s:native:b"), entry("p:/gone")] };
+  const native = nativeSessionGroups(legacy, threads, []);
+  assert.deepEqual(native.groups.map(group => [group.ignoreKey, group.hidden, group.rows.map(row => !!row.hidden)]), [["p:/repo/sub", true, [true]], ["p:/other", false, [true, false]]]);
+  assert.equal(native.ignoredCount, 2, "both count as hidden, so Include hidden can show them");
+  assert.deepEqual(unlistedHides(native.hiddenUnlisted, native.groups).map(e => e.ignoreKey), ["p:/gone"], "each has its Restore on its row, the third in the foot");
+  const tree = nativeSessionTree(native.groups, groupSessions);
+  assert.deepEqual(visibleTree(tree)[0].projects.map(project => [project.ignoreKey, project.rows.map(row => row.id)]), [["p:/other", ["native:c"]]]);
+  const [sub] = visibleTree(tree, { showHidden: true })[0].projects;
+  assert.deepEqual(hideAction(sub, "project"), { op: "remove", key: "p:/repo/sub", title: "Restore this project", icon: "back" });
+});
+
+test("a hidden project whose threads the native groups file under other folders is named (#s1414)", () => {
+  const legacy = { ignoredCount: 1, groups: [{ kind: "project", label: "repo", secondary: "~/repo", ignoreKey: "p:/repo", hidden: true, rows: [{ id: "ra", agent: "codex", ignoreKey: "s:ra", hidden: true }] }] };
+  const native = nativeSessionGroups(legacy, [{ id: "a", path: "/home/ra.jsonl", cwd: "/repo/sub" }], []);
+  assert.deepEqual(native.hiddenUnlisted, [{ ignoreKey: "p:/repo", kind: "project", label: "repo", secondary: "~/repo" }]);
+  assert.deepEqual(unlistedHides(native.hiddenUnlisted, native.groups).map(e => e.ignoreKey), ["p:/repo"]);
+  assert.equal(native.ignoredCount, 1);
+  assert.ok(!("hiddenUnlisted" in nativeSessionGroups({ ...legacy, groups: [{ ...legacy.groups[0], hidden: false }] }, [], [])), "nothing hidden, nothing named");
 });
