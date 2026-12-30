@@ -1767,17 +1767,19 @@ impl Index {
     ///
     /// The file is read again first (#s1423), and the toggle is made on what it holds. A file
     /// that cannot be read changes nothing, on disk or in memory, and the answer says why:
-    /// saving the set in memory would write over a list this monitor never saw.
+    /// saving the set in memory would write over a list this monitor never saw. A change that
+    /// cannot be saved is not made either, and says so: the next hide or restore reads the file
+    /// again, and would drop it after the page had said it was done.
     pub fn set_ignore(&self, key: &str, add: bool) -> String {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.hide_list();
+        let refused = |error: String| json!({ "ok": false, "error": error }).to_string();
         let Ok(read) = read_ignored(&path) else {
-            let error = format!(
-                "the list of what you have hidden can't be read, so nothing was changed: \
-                 mend or remove the file {}, then try again",
+            return refused(format!(
+                "the list of hidden sessions can't be read, so nothing was changed. Mend the \
+                 file {}, or remove it to start a new list, then try again.",
                 path.display()
-            );
-            return json!({ "ok": false, "error": error }).to_string();
+            ));
         };
         let differed = st.take_hide_list(read);
         let changed = if add {
@@ -1785,14 +1787,26 @@ impl Index {
         } else {
             st.ignored.remove(key)
         };
-        if changed {
-            save_ignored(&path, &st.ignored);
+        let saved = !changed || save_ignored(&path, &st.ignored).is_ok();
+        if !saved {
+            if add {
+                st.ignored.remove(key);
+            } else {
+                st.ignored.insert(key.to_string());
+            }
         }
         // Re-derive the snapshot from the unchanged rows under the new hide set (no
         // rescan needed — hiding is a view filter, not a discovery change). The
         // state pass does not re-run: hiding changes the view, not any state.
         if (changed || differed) && st.scanned_at.is_some() {
             self.reassemble(&mut st);
+        }
+        if !saved {
+            return refused(format!(
+                "the list of hidden sessions can't be saved, so nothing was changed. Check that \
+                 {} can be written, then try again.",
+                path.display()
+            ));
         }
         json!({ "ok": true, "ignored": st.ignored.len() }).to_string()
     }
@@ -3594,7 +3608,12 @@ pub fn migrate_hide_list(state_dir: &Path, candidates: &[PathBuf]) {
     for candidate in candidates {
         match read_ignored(candidate) {
             Ok(Some(set)) if !set.is_empty() => {
-                save_ignored(&state, &set);
+                if let Err(e) = save_ignored(&state, &set) {
+                    eprintln!(
+                        "warning: the previous hide list could not be saved to {} ({e})",
+                        state.display()
+                    );
+                }
                 return;
             }
             Ok(_) => {}
@@ -3606,22 +3625,19 @@ pub fn migrate_hide_list(state_dir: &Path, candidates: &[PathBuf]) {
     }
 }
 
-/// Persist the hide list (best-effort: a write failure is not told to anyone and does not crash
-/// the server; the set in memory shows the change until a hide or a restore reads the file
-/// again). Writes the STATE path; the old cache copy is LEFT in place (#197) so a downgrade
-/// does not lose the list — a later release removes it.
+/// Persist the hide list. Writes the STATE path; the old cache copy is LEFT in place (#197) so a
+/// downgrade does not lose the list — a later release removes it.
 ///
 /// The list is written to a new file beside the old one and moved into place (#s1423), so a stop
-/// in the middle leaves the old list whole, never half of the new one.
-fn save_ignored(path: &Path, set: &BTreeSet<String>) {
+/// in the middle, or a write that fails, leaves the old list whole, never half of the new one.
+/// A failure goes back to the caller, which says it.
+fn save_ignored(path: &Path, set: &BTreeSet<String>) -> std::io::Result<()> {
     let path = linked_file(path);
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
     let keys: Vec<&String> = set.iter().collect();
-    let Ok(json) = serde_json::to_string(&keys) else {
-        return;
-    };
+    let json = serde_json::to_string(&keys)?;
     // Named for this process: two monitors can share the state dir.
     let mut new = path.clone().into_os_string();
     new.push(format!(".{}.new", std::process::id()));
@@ -3639,6 +3655,7 @@ fn save_ignored(path: &Path, set: &BTreeSet<String>) {
     if written.is_err() {
         let _ = std::fs::remove_file(&new);
     }
+    written
 }
 
 /// The file a write to `path` lands in (#s1423): `path` itself or, where it is a link, what it
@@ -6473,7 +6490,7 @@ mod tests {
 
         // It is ONCE. A state file that exists wins over every candidate, so a later
         // migration cannot resurrect entries the user has since removed.
-        save_ignored(&state_dir.join("ignored.json"), &BTreeSet::new());
+        save_ignored(&state_dir.join("ignored.json"), &BTreeSet::new()).unwrap();
         migrate_hide_list(&state_dir, std::slice::from_ref(&legacy));
         assert_eq!(
             read_ignored(&state_dir.join("ignored.json")).unwrap(),
@@ -6628,6 +6645,47 @@ mod tests {
                 assert_eq!(listed_hides(&idx), ["p:/a"]);
             }
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1423: a hide or a restore that cannot be saved is not made, in the file or in memory, and
+    /// says so, naming the file.
+    #[test]
+    fn a_hide_that_cannot_be_saved_is_not_made() {
+        let (base, _env, idx) = hide_list_index("hide-unsaved", r#"["p:/a"]"#);
+        let list = base.join("state").join("ignored.json");
+        let file = || std::fs::read_to_string(&list).unwrap();
+        // A folder where the new file would go: the write fails, whoever runs the test.
+        let new_file = format!("ignored.json.{}.new", std::process::id());
+        let in_the_way = base.join("state").join(&new_file);
+        std::fs::create_dir(&in_the_way).unwrap();
+        idx.sessions_json(|_| {});
+        // An entry from outside is the file's, and the list shows it all the same.
+        let held = r#"["p:/a","p:/outside"]"#;
+        std::fs::write(&list, held).unwrap();
+        for (key, add) in [("p:/b", true), ("p:/a", false)] {
+            let said: Value = serde_json::from_str(&idx.set_ignore(key, add)).unwrap();
+            assert_eq!(said["ok"], false, "{said}");
+            let error = said["error"].as_str().unwrap_or_default();
+            assert!(error.contains("can't be saved"), "{said}");
+            assert!(error.contains(&list.display().to_string()), "{said}");
+            assert_eq!(file(), held);
+            assert_eq!(hide_set(&idx), ["p:/a", "p:/outside"]);
+            assert_eq!(listed_hides(&idx), ["p:/a", "p:/outside"]);
+        }
+
+        // The move of an older list into the state dir says it could not, and goes on.
+        let other = base.join("other-state");
+        std::fs::create_dir_all(other.join(&new_file)).unwrap();
+        let legacy = base.join("legacy.json");
+        std::fs::write(&legacy, r#"["p:/old"]"#).unwrap();
+        migrate_hide_list(&other, std::slice::from_ref(&legacy));
+        assert!(!other.join("ignored.json").exists());
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/b", true)).unwrap();
+        assert_eq!(said["ok"], true, "{said}");
+        assert_eq!(file(), r#"["p:/a","p:/b","p:/outside"]"#);
         let _ = std::fs::remove_dir_all(&base);
     }
 
