@@ -15233,6 +15233,106 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
+/// #s1419: in a view 620px wide or less no failed call says so in words (#s628), its red name does.
+/// A helper agent's record is of another kind than a tool call's, so one that never started kept its
+/// black name there, and nothing on the card said that it failed. It has a failed command's red now,
+/// narrow and wide: its name, its pill, its body's line. One that came back isn't marked.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_failed_agent_has_a_failed_calls_red_name() {
+    let _serial = serial();
+    let base = base("failed-agent-app");
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the terns.", &harness::at("59:01"));
+    t += &tool_open_at("k-bash", &harness::at("59:02"));
+    t += &harness::error_result_at("k-bash", "exit 1: no such file", &harness::at("59:03"));
+    let agent = |what: &str| {
+        format!(r#"{{"description":"{what}","prompt":"Count.","subagent_type":"tern-counter"}}"#)
+    };
+    t += &harness::pending_call_at(
+        "k-agent",
+        "Agent",
+        &agent("never started"),
+        &harness::at("59:04"),
+    );
+    t += &harness::error_result_at(
+        "k-agent",
+        "Agent type 'tern-counter' not found",
+        &harness::at("59:05"),
+    );
+    t += &harness::pending_call_at("k-ran", "Agent", &agent("came back"), &harness::at("59:06"));
+    t += &harness::tool_result_text("k-ran", "forty terns", &harness::at("59:07"));
+    t += &assistant_at("Counted what could be.", &harness::at("59:09"));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 13,
+    };
+    let page = open(Surface::AppShell, &fx, 9646);
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    for (width, narrow) in [(480, true), (1400, false)] {
+        harness::mouse_window(tab, width, 900);
+        settle();
+        settle();
+        // Each card of the last turn, whatever folds it: what it says, and the three marks as drawn.
+        let rows = probe(
+            tab,
+            "(function(){ for (var i = 0; i < 6; i++) { var more = document.querySelector('.process-surface.closed [data-process-toggle], [data-process-more][aria-expanded=\"false\"]'); if (!more) break; more.click(); } \
+               return [...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => { var part = c => r.querySelector(':scope > .renderer-head > .renderer-' + c), name = part('title'), pill = part('state'), body = r.querySelector(':scope > .renderer-body'), css = e => e ? getComputedStyle(e) : {}; \
+                 return { says: (part('target') || {}).textContent || '', kind: r.closest('.renderer-turn').dataset.kind, state: r.dataset.state, word: pill && css(pill).display !== 'none' ? pill.textContent : '', \
+                          marks: [css(name).color, css(pill).color, css(pill).backgroundColor, css(body).borderLeftColor] }; }); })()",
+        );
+        let row = |what: &str, is: &dyn Fn(&serde_json::Value) -> bool| {
+            let found: Vec<_> = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| is(r))
+                .collect();
+            assert_eq!(
+                found.len(),
+                1,
+                "{width}px: the premise: one card is {what}: {rows}"
+            );
+            found[0].clone()
+        };
+        let says =
+            |r: &serde_json::Value, what: &str| r["says"].as_str().unwrap_or("").contains(what);
+        let command = row("the failed command", &|r| {
+            r["kind"] == "tool" && r["state"] == "failed"
+        });
+        let failed = row("the agent that never started", &|r| {
+            says(r, "never started")
+        });
+        let ran = row("the agent that came back", &|r| says(r, "came back"));
+        assert!(
+            failed["kind"] == "agent" && failed["state"] == "failed" && ran["state"] != "failed",
+            "{width}px: the premise: one agent failed, one didn't: {failed} {ran}"
+        );
+        assert_eq!(
+            failed["marks"], command["marks"],
+            "{width}px: a failed agent's name, pill and body's line are a failed command's: {failed} {command}"
+        );
+        assert_ne!(
+            ran["marks"][0], command["marks"][0],
+            "{width}px: the name of one that came back isn't red: {ran}"
+        );
+        let word = failed["word"].as_str().unwrap_or("");
+        assert!(
+            if narrow {
+                word.is_empty()
+            } else {
+                word.contains("failed")
+            },
+            "{width}px: a narrow head has no word, and a wide one says it: {failed}"
+        );
+    }
+}
+
 // ── scenario: a refused call shows the warning its permission prompt gave (#s1397) ───────────
 
 /// What stands over the warning on both pages.
