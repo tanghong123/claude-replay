@@ -651,7 +651,7 @@ mod tests {
             std::fs::write(
                 lock::lock_path(d),
                 serde_json::to_string(&Holder::<Note> {
-                    pid: 999_999, // a pid that is not running
+                    pid: lock::NO_PROCESS,
                     dir: d.clone(),
                     note: None,
                 })

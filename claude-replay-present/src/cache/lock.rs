@@ -53,6 +53,11 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// A process number no process can have, for a test that wants a dead one from the real `kill -0`: Linux
+/// ends at 4,194,304 and macOS at 99,999 (#s1421). Positive as an `i32` too.
+#[cfg(test)]
+pub(crate) const NO_PROCESS: u32 = 2_000_000_000;
+
 /// Can this platform decide liveness at all? When it cannot, caching is disabled — assuming a
 /// lock is stale would let two writers share an entry.
 pub const fn liveness_decidable() -> bool {
