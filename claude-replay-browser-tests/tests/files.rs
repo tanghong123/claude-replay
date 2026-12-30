@@ -3677,7 +3677,7 @@ fn what_a_person_attached_in_the_qoder_app_opens_wherever_it_lives() {
     jsonl += &sent(
         serde_json::json!([
             {"type": "image", "source": {"type": "url", "url": "https://pictures.example.com/q.png?sign=made-up"}},
-            {"type": "text", "text": "and one with no copy here"}
+            {"type": "text", "text": "and one with no copy here, sent from the phone on the way down from the ridge, with nothing in the message that says what it shows"}
         ]),
         &at("00:06"),
     );
@@ -3731,6 +3731,55 @@ fn what_a_person_attached_in_the_qoder_app_opens_wherever_it_lives() {
         "the picture's web address is nowhere on the page"
     );
 
+    // #s1403: each card shows its file's name whole, wherever there is room for one card. In half of a
+    // narrow prompt "talk.md" was cut beside the open pane, and a lone card stood by an empty half.
+    let cards = "JSON.stringify([].map.call(document.querySelectorAll('#sessionView .prompt-attachments'), function (g) { \
+        var all = [].slice.call(g.querySelectorAll('.prompt-attachment')), tops = {}; \
+        all.forEach(function (c) { tops[Math.round(c.getBoundingClientRect().top)] = 1; }); \
+        return { names: all.map(function (c) { var n = c.querySelector('.prompt-file-title>strong'); return n.textContent + (n.scrollWidth > n.clientWidth + 1 ? ' (cut)' : ''); }), \
+          rows: Object.keys(tops).length, cards: [].map.call(g.children, function (e) { return Math.round(e.getBoundingClientRect().width); }), \
+          prompt: Math.round(g.getBoundingClientRect().width) }; }))";
+    // What `js` says once it says the same twice, a quarter of a second apart.
+    let at_rest = |js: &str| -> String {
+        let mut last = String::new();
+        for _ in 0..40 {
+            let now = eval(&tab, js).as_str().unwrap_or("[]").to_string();
+            if now == last {
+                break;
+            }
+            last = now;
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        last
+    };
+    // Every prompt's cards at rest, each name whole.
+    let whole = |place: &str| -> Vec<serde_json::Value> {
+        let said = at_rest(cards);
+        eprintln!("{place}: {said}");
+        let all: Vec<serde_json::Value> = serde_json::from_str(&said).unwrap();
+        let names: Vec<&serde_json::Value> = all.iter().map(|g| &g["names"]).collect();
+        assert_eq!(
+            serde_json::json!(names),
+            serde_json::json!([
+                ["talk.md", "draft.md"],
+                ["list.md", "gone.md"],
+                ["shot.png"],
+                ["remote-image"]
+            ]),
+            "every name whole, {place}: {said}"
+        );
+        all
+    };
+    let wide = whole("the pane shut");
+    assert_eq!(
+        wide[0]["rows"], 1,
+        "two cards stand side by side in a wide prompt: {wide:?}"
+    );
+    assert!(
+        wide[3]["prompt"].as_u64() > Some(400) && wide[3]["cards"][0].as_u64() <= Some(316),
+        "a lone card in a wide prompt stays a card's width: {wide:?}"
+    );
+
     // Each opens in the pane.
     for (path, shown) in [
         (&talk, "changed since it was sent"),
@@ -3780,5 +3829,54 @@ fn what_a_person_attached_in_the_qoder_app_opens_wherever_it_lives() {
     assert_eq!(
         passing, false,
         "a path in the person's words is no attachment"
+    );
+
+    // #s1403, on: beside the open pane, on a desktop and on a phone held sideways.
+    whole("the pane open");
+    harness::phone(&tab, 874, 402);
+    until(
+        &tab,
+        "(function () { var v = document.getElementById('sessionView'), t = document.querySelector('#sessionView .transcript').getBoundingClientRect(); return v.classList.contains('pl-phone') && !v.classList.contains('preview-off') && t.width > 0 && t.width < 500; })()",
+        "the phone held sideways, the pane open beside the session",
+        Duration::from_secs(20),
+        "document.getElementById('sessionView').className + ' ' + document.querySelector('#sessionView .transcript').getBoundingClientRect().width",
+    );
+    let side = whole("a phone held sideways, the pane open");
+    assert!(
+        side.iter()
+            .filter(|g| g["rows"].as_u64() == g["cards"].as_array().map(|c| c.len() as u64))
+            .all(|g| g["cards"]
+                .as_array()
+                .is_some_and(|c| c.iter().all(|w| *w == g["prompt"]))),
+        "on a phone a card with a row to itself fills it: {side:?}"
+    );
+
+    // And the words of the gone file's three buttons stay inside them on a phone held upright, where
+    // one row is too narrow for the three: they were drawn over the buttons' lower edge.
+    eval(&tab, &format!("{}.click(); 'ok'", card(&gone)));
+    until(
+        &tab,
+        "document.getElementById('previewBody').innerText.includes('This file is gone')",
+        "the gone file's page again",
+        Duration::from_secs(20),
+        PANE,
+    );
+    harness::phone(&tab, 402, 874);
+    until(
+        &tab,
+        "(function () { var b = document.getElementById('previewBody').getBoundingClientRect(); return innerWidth === 402 && b.width > 0 && b.width <= 402; })()",
+        "the pane on a phone held upright",
+        Duration::from_secs(20),
+        "innerWidth + ' ' + document.getElementById('previewBody').getBoundingClientRect().width",
+    );
+    let buttons = at_rest(
+        "JSON.stringify([].map.call(document.querySelectorAll('.preview-error-actions button'), function (b) { \
+           var r = document.createRange(); r.selectNodeContents(b); \
+           var w = r.getBoundingClientRect(), o = b.getBoundingClientRect(), pane = document.getElementById('previewBody').getBoundingClientRect(); \
+           return b.textContent + (w.top >= o.top && w.bottom <= o.bottom && w.left >= o.left && w.right <= o.right ? '' : ' (spilled)') + (o.right <= pane.right ? '' : ' (past the pane)'); }))",
+    );
+    assert_eq!(
+        buttons, r#"["Reveal in file manager","Copy original path","Close tab"]"#,
+        "each button holds its words, inside the pane"
     );
 }

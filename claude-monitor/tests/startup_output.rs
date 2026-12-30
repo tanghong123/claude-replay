@@ -57,12 +57,31 @@ fn monitor(base: &Path, log: &Path, port: u16, pair: bool) -> Command {
     cmd
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// The port a case starts its monitor on: 0, so the system picks one as the monitor binds it, and
+/// [`serving_port`] reads which. A port picked before the start can be another program's by the time
+/// the monitor asks for it (#s1404).
+const ANY_PORT: u16 = 0;
+
+/// The port of the monitor that writes `log`, once it says where it serves.
+fn serving_port(log: &Path) -> u16 {
+    let said = "agent-monitor serving http://127.0.0.1:";
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        // The line can be read half written: a number counts once the slash after it is there.
+        let port = text
+            .split_once(said)
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map(|(port, _)| port.parse().expect("a port in the serving line"));
+        if let Some(port) = port {
+            return port;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the monitor never said it was serving; its log: {text}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Kills the serving monitor however the test ends, so a failed assertion strands nothing.
@@ -77,9 +96,9 @@ impl Drop for Reap {
 #[test]
 fn a_paired_monitor_writes_no_token_to_a_log() {
     let base = scratch("paired");
-    let port = free_port();
     let log = base.join("agent-monitor.log");
-    let serving = Reap(monitor(&base, &log, port, true).spawn().unwrap());
+    let serving = Reap(monitor(&base, &log, ANY_PORT, true).spawn().unwrap());
+    let port = serving_port(&log);
 
     let deadline = Instant::now() + Duration::from_secs(60);
     let started = loop {
@@ -138,11 +157,15 @@ fn a_paired_monitor_writes_no_token_to_a_log() {
 #[test]
 fn a_second_start_on_another_port_says_which_monitor_it_opened() {
     let base = scratch("handoff-port");
-    let (port, asked) = (free_port(), free_port());
-    assert_ne!(port, asked);
     let log = base.join("agent-monitor.log");
-    let serving = Reap(monitor(&base, &log, port, true).spawn().unwrap());
-    wait_for(&log, "agent-monitor serving");
+    let serving = Reap(monitor(&base, &log, ANY_PORT, true).spawn().unwrap());
+    let port = serving_port(&log);
+    // Free as it is picked, so it is never the running monitor's.
+    let asked = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
 
     // stderr and stdout apart: the notes are stderr's, and stdout stays the one address line a
     // caller reads.
@@ -153,8 +176,9 @@ fn a_second_start_on_another_port_says_which_monitor_it_opened() {
     let status = second.status().unwrap();
     let handoff = std::fs::read_to_string(&handoff_log).unwrap();
     let out = std::fs::read_to_string(&handoff_out).unwrap();
-    // Nothing took the port asked for: the hand-off served nothing.
-    let free = std::net::TcpListener::bind(("127.0.0.1", asked)).is_ok();
+    // Nothing answers at the port asked for: the hand-off served nothing. Another program's own
+    // connection may hold the number by now, which a bind would take for a server (#s1404).
+    let served = std::net::TcpStream::connect(("127.0.0.1", asked)).is_ok();
     drop(serving);
     eprintln!("{handoff}");
     assert!(
@@ -177,7 +201,7 @@ fn a_second_start_on_another_port_says_which_monitor_it_opened() {
         );
     }
     assert!(
-        free,
+        !served,
         "something serves the port the hand-off was asked for, {asked}"
     );
     assert_eq!(
@@ -222,10 +246,9 @@ fn the_page_answers_before_the_kept_tails_are_checked() {
         .unwrap()
         .success());
 
-    let port = free_port();
     let log = base.join("agent-monitor.log");
-    let serving = Reap(monitor(&base, &log, port, false).spawn().unwrap());
-    wait_for(&log, "agent-monitor serving");
+    let serving = Reap(monitor(&base, &log, ANY_PORT, false).spawn().unwrap());
+    let port = serving_port(&log);
     let page = http(
         port,
         &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"),
@@ -283,14 +306,14 @@ fn wait_for(log: &Path, said: &str) -> String {
 
 /// An unpaired monitor the cases below pair while it runs (#s619): the token alone admits once it
 /// is paired, on Linux as on macOS (`AGENT_MONITOR_TOKEN_ONLY`), no dialog is raised, and nothing
-/// relays to its port.
-fn unpaired_monitor(base: &Path, log: &Path, port: u16) -> Reap {
-    let mut cmd = monitor(base, log, port, false);
+/// relays to its port, which comes with it.
+fn unpaired_monitor(base: &Path, log: &Path) -> (Reap, u16) {
+    let mut cmd = monitor(base, log, ANY_PORT, false);
     cmd.env("AGENT_MONITOR_TOKEN_ONLY", "1")
         .env("AGENT_MONITOR_PAIR_DIALOG", "0")
         .env_remove("AGENT_MONITOR_TRUSTED_HOSTS");
     let serving = Reap(cmd.spawn().unwrap());
-    wait_for(log, "agent-monitor serving");
+    let port = serving_port(log);
     // Admitted while unpaired, once its first read of the tailnet has said no relay reaches it.
     let deadline = Instant::now() + Duration::from_secs(30);
     let bare = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n");
@@ -303,7 +326,7 @@ fn unpaired_monitor(base: &Path, log: &Path, port: u16) -> Reap {
         assert!(Instant::now() < deadline, "never admitted unpaired: {page}");
         std::thread::sleep(Duration::from_millis(200));
     }
-    serving
+    (serving, port)
 }
 
 /// What the paired monitor answers: no token refused, the token admitted to a page that says it is
@@ -363,9 +386,8 @@ fn assert_paired_now(port: u16, token: &str) {
 #[test]
 fn a_pair_handed_to_an_unpaired_monitor_pairs_it_at_once() {
     let base = scratch("unpaired");
-    let port = free_port();
     let log = base.join("agent-monitor.log");
-    let serving = unpaired_monitor(&base, &log, port);
+    let (serving, port) = unpaired_monitor(&base, &log);
     assert!(
         !base.join("state/auth-token").exists(),
         "the unpaired monitor minted a token"
@@ -412,9 +434,8 @@ fn a_pair_handed_to_an_unpaired_monitor_pairs_it_at_once() {
 #[test]
 fn an_unpaired_monitor_is_paired_from_its_page_at_once() {
     let base = scratch("from-the-page");
-    let port = free_port();
     let log = base.join("agent-monitor.log");
-    let serving = unpaired_monitor(&base, &log, port);
+    let (serving, port) = unpaired_monitor(&base, &log);
     let here = format!("Host: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n");
     let page = http(
         port,

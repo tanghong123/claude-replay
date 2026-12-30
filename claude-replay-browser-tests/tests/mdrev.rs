@@ -210,6 +210,41 @@ fn start_a_note_in(tab: &headless_chrome::Tab, root: &str, pick: &str) {
     );
 }
 
+/// `visible`, and the note at rest there (#s1395). mdrev answers a word of the visual viewport at once and
+/// again in its next frame, and either step may bring the note into view, so a scroll of the case's
+/// between the two is undone by the second. With that frame 330ms late on a loaded box, a case that had
+/// scrolled to the document's end stood at the note instead, before its pinch and after it alike. Where the
+/// page itself is made shorter (the iPad app), mdrev brings the note into view once 100ms have passed since
+/// the window's last resize, and two frames more. A case that scrolls once the note is in view waits here
+/// first: until 200ms and two frames change neither the reader's place, nor the document's end, nor the
+/// scroller's foot.
+fn until_the_note_rests(tab: &headless_chrome::Tab, visible: &str, what: &str, geometry: &str) {
+    until(tab, visible, what, Duration::from_secs(5), geometry);
+    let stands = || {
+        eval(tab, "(function(){ var sc = document.querySelector('.ann-draft textarea').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; return sc ? JSON.stringify([Math.round(sc.scrollTop), sc.scrollHeight - sc.clientHeight, Math.round(sc.getBoundingClientRect().bottom)]) : 'no scroller'; })()")
+            .to_string()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut was = stands();
+    loop {
+        harness::pause(
+            "mdrev to answer the window's last resize, which it calls over after 100ms",
+            Duration::from_millis(200),
+        );
+        eval(tab, harness::TWO_FRAMES);
+        let now = stands();
+        if now == was {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what}: still moving, from {was} to {now} (the place, the document's end, the scroller's foot)"
+        );
+        was = now;
+    }
+    until(tab, visible, what, Duration::from_secs(5), geometry);
+}
+
 /// #s627: a note started on a line low in the open review sheet, then an on-screen keyboard over the
 /// window's foot (the visual viewport shortened, as iOS's keyboard does and as the phone keyboard
 /// cases shadow it): the sheet ends at the keyboard's top (neither under it nor short of it, which a
@@ -3352,11 +3387,10 @@ fn the_ipad_app_s_page_shrinks(world: &str, port: u16, steps: u32) {
     let visible = format!(
         "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner; return g.focused && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the note's field and its Save in view in the shortened page",
-        Duration::from_secs(5),
         NOTE_GEOMETRY,
     );
     // The reader scrolls the sheet up while typing, to read the line again: the page's next event at
@@ -3408,11 +3442,10 @@ fn the_ipad_app_s_page_shrinks(world: &str, port: u16, steps: u32) {
         true,
         "the pinch back out, to a scale of 1"
     );
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the note's field and its Save in view again, once, back at a scale of 1",
-        Duration::from_secs(5),
         NOTE_GEOMETRY,
     );
     // Once: the key is set again at the return, so the page's next event at the same height leaves a
@@ -3519,11 +3552,10 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
     let visible = format!(
         "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the sheet ending above the keyboard, the note's field and its Save in view",
-        Duration::from_secs(5),
         NOTE_GEOMETRY,
     );
     let scroller = "(function(){ var sc = document.querySelector('.review-sheet .ann-draft textarea').parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; return sc; })()";
@@ -3559,11 +3591,10 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
         "the sheet left where the reader scrolled it while the page is zoomed"
     );
     assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the note brought into view once, back at a scale of 1",
-        Duration::from_secs(5),
         NOTE_GEOMETRY,
     );
     // The reader at the document's end, the note in view: the taller sheet clamps their place; back
@@ -3692,11 +3723,10 @@ fn one_tap_saves_a_note_at_the_documents_end(world: &str, port: u16, press: &str
     let visible = format!(
         "(function(){{ var g = JSON.parse({NOTE_GEOMETRY}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the sheet ending above the keyboard, the note's Save in view",
-        Duration::from_secs(5),
         NOTE_GEOMETRY,
     );
     tab.type_str("ferry moved").unwrap();
@@ -3866,11 +3896,10 @@ fn a_pane_keeps_a_note_above_the_keyboard(
     let visible = format!(
         "(function(){{ var g = JSON.parse({geometry}); var top = g.scrollerTop, bottom = g.inner - g.kb; return g.focused && g.under && Math.abs(g.sheet[1] - bottom) <= 1 && g.field[0] >= top && g.field[1] <= bottom && g.fieldHit && g.save[0] >= top && g.save[1] <= bottom && g.saveHit; }})()"
     );
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the pane's document ending above the keyboard, the note's field and its Save in view, the pane behind the keyboard",
-        Duration::from_secs(5),
         &geometry,
     );
     // Away by the reader's own scroll: the keyboard's next event at the same height leaves them there.
@@ -3932,16 +3961,20 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         "the pane left where the reader scrolled it while the page is zoomed"
     );
     assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
-    until(
+    until_the_note_rests(
         &tab,
         &visible,
         "the note brought into view once, back at a scale of 1",
-        Duration::from_secs(5),
         &geometry,
     );
     // The reader at the document's end: the raise comes off while the page is zoomed, so the end moves up by
     // it and takes them along, by that and no more, and back at a scale of 1 the note is above the keyboard
-    // again.
+    // again. Each place is read once the pane stands as that reading needs it (#s1395).
+    let filled = format!("Math.round(document.querySelector('#previewBody').getBoundingClientRect().bottom) === {foot} && document.querySelector('#preview').style.paddingBottom === ''");
+    let stands = || {
+        eval(&tab, &format!("(function(){{ var sc = {scroller}, b = document.querySelector('#previewBody').getBoundingClientRect(); return JSON.stringify({{ place: Math.round(sc.scrollTop), end: sc.scrollHeight - sc.clientHeight, foot: Math.round(b.bottom), height: Math.round(b.height), raise: document.querySelector('#preview').style.paddingBottom, scale: visualViewport.scale }}); }})()"))
+            .to_string()
+    };
     eval(
         &tab,
         &format!(
@@ -3949,17 +3982,30 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         ),
     );
     eval(&tab, harness::TWO_FRAMES);
-    let at_end = place().0;
+    until(
+        &tab,
+        &format!("(function(){{ var sc = {scroller}, foot = document.querySelector('#previewBody').getBoundingClientRect().bottom; return Math.abs(sc.scrollHeight - sc.clientHeight - sc.scrollTop) <= 1 && Math.abs(foot - (innerHeight - window.__kb)) <= 1; }})()"),
+        "the reader at the document's end, the pane's document above the keyboard",
+        Duration::from_secs(5),
+        &geometry,
+    );
+    let (at_end, raised) = (place().0, stands());
     assert_eq!(
         eval(&tab, pinch_in),
         true,
         "a pinch in at the document's end"
     );
+    // Read after two frames and no later: a raise that comes off late is a fault.
     eval(&tab, harness::TWO_FRAMES);
-    let clamped = place().0;
+    let (clamped, zoomed) = (place().0, stands());
+    assert_eq!(
+        eval(&tab, &filled),
+        true,
+        "the raise off while the page is zoomed\nraised {raised}\nzoomed {zoomed}"
+    );
     assert!(
         (at_end - clamped - (kb - edge)).abs() <= 1,
-        "the reader moved by the raise alone, {}px: {at_end} to {clamped}",
+        "the reader moved by the raise alone, {}px: {at_end} to {clamped}\nraised {raised}\nzoomed {zoomed}",
         kb - edge
     );
     assert_eq!(eval(&tab, pinch_out), true, "the pinch back out");
@@ -3975,7 +4021,6 @@ fn a_pane_keeps_a_note_above_the_keyboard(
         &tab,
         "(function(){ delete visualViewport.height; delete visualViewport.offsetTop; window.__kb = 0; document.activeElement.blur(); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
     );
-    let filled = format!("Math.round(document.querySelector('#previewBody').getBoundingClientRect().bottom) === {foot} && document.querySelector('#preview').style.paddingBottom === ''");
     until(
         &tab,
         &filled,
