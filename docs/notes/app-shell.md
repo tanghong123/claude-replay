@@ -84,9 +84,8 @@ in their context (`VIEW_ROOT` there) and only the workspace `cargo test` runs th
 **⌘K follows the list while it is open** (#s1424, `app-mount.js`): each answer of the index draws
 it again (`redrawJump`), the choice kept by the row's key (the first row until an arrow moves it)
 and the scroll with it; a drawing that reads the same writes nothing, and none is written under a
-finger or a held button. Until a list has come it says it is reading, or that the reading failed;
-over several machines that is until one has answered or none is still waited for
-(`tests/jump_no_match.rs`).
+finger or a held button. Until the first answer of the index it says it is reading, or that the
+reading failed (`tests/jump_no_match.rs`).
 **The sidebar head is TWO LINES by construction** (#223): the brand takes the first, the controls
 take the second and wrap within it. They never share a row, at any width. Below `SIDEBAR_TIGHT`
 (272px) the shell wears `sidebar-tight`, which squeezes the head's padding, the gaps and the glyphs

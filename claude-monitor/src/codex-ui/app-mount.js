@@ -306,10 +306,9 @@ function placeListPart(part, node) {
 /** The index has new rows (the list draws them next): the app's half. Before #s430 the tree was drawn
  *  between a gone selection and the view told; nothing here reads the drawn tree. */
 function indexArrived() {
-  // Over several machines an answer in which no machine has answered yet and one still may is no
-  // list (#s1424).
-  const machines = indexState.machines;
-  listCame ||= machines.some(entry => entry.state === "live" || entry.state === "stale") || !machines.some(entry => entry.state === "waiting");
+  // ⌘K has a list to match from here on. Over several machines too: the merged source answers with
+  // each machine heard from or said to be late, never one merely waited for (#s1424).
+  listCame = true;
   redrawJump();
   if (indexState.selected && indexState.selectedWasRow && !selectedRow()) sessionGone();
   // The view follows the index: its top bar, its compose box, and the open session's workers.
