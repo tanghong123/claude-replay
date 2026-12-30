@@ -21829,8 +21829,11 @@ fn scenario_a_flicks_last_wheels_leave_a_step_alone(tab: &headless_chrome::Tab, 
             until_engine_quiet(tab);
             let (x, y) = over_the_transcript(tab, surface);
             let start = scroll_now(tab, surface);
+            // Anew: `jump_to_end` sends the classic page a wheel of its own, which is none of the run.
+            eval(tab, "window.__run = []; 1");
+            // The reader's own comes right after the key's, while most of the step is still to go.
             let run: &[f64] = if own {
-                &[-9.0, -8.0, -7.0, -6.0, -5.0, -120.0]
+                &[-9.0, -8.0, -7.0, -6.0, -120.0]
             } else {
                 &[-9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0]
             };
@@ -21852,7 +21855,7 @@ fn scenario_a_flicks_last_wheels_leave_a_step_alone(tab: &headless_chrome::Tab, 
             let to = rest + head - 160.0;
             let at = heard.last().and_then(|w| w[2].as_f64()).unwrap_or(f64::NAN);
             tries.push(format!("from {start}, wheels {heard:?}, the longest gap {gap}ms, at rest {rest}, the stepped head at {head}, the step's end {to}"));
-            (heard.len() > 5 && gap < 180.0 && (!own || at - to > 170.0)).then_some((head, at, rest))
+            (heard.len() > 4 && gap < 180.0 && (!own || at - to > 170.0)).then_some((head, at, rest))
         });
         eprintln!("{surface:?}, own {own}: {tries:?}");
         let (head, at, rest) = seen.unwrap_or_else(|| {
