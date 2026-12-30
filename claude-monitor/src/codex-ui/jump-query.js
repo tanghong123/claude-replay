@@ -5,10 +5,8 @@
 // the session box's filters can never change what this box finds.
 
 /** `raw` → `{agents, projects, text}`: the values of every `agent:`/`project:` token (lowercased,
- *  deduplicated, in the order typed) and the rest of the box, lowercased and trimmed. The dialog
- *  matches a `project:` value against a project's name and path, an `agent:` value against an
- *  agent's name and id, and the rest against what a row says: its name, and its agent, project and
- *  machine. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
+ *  deduplicated, in the order typed) and the rest of the box, lowercased and trimmed, for matching
+ *  names. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
  *  searching nothing; a token's own leading space goes with it. */
 function parseJumpQuery(raw) {
   const out = { agents: [], projects: [] };
@@ -24,10 +22,11 @@ function parseJumpQuery(raw) {
 
 /** Empty-state wording for the ⌘K jump-to dialog when no row matches: keeps neutral "No matches"
  *  for an empty input (e.g. a fresh install with no sessions), otherwise explains that ⌘K matches
- *  agent, project and session names only. It does not say that nothing has the name: `agent:` or
- *  `project:` may have left out the session that does. Until a list has come (`read` false) there
- *  is nothing to match, typed or not: it says the list is being read, or, when the last reading
- *  failed, what the list's own toast says (#s1424). */
+ *  names only: agents', projects' and sessions', and over several machines the machine's a row
+ *  names; under `project:` a project's path too, and under `agent:` an agent's id. It does not say
+ *  that nothing has the name: `agent:` or `project:` may have left out the session that does. Until
+ *  a list has come (`read` false) there is nothing to match, typed or not: it says the list is being
+ *  read, or, when the last reading failed, what the list's own toast says (#s1424). */
 function emptyJumpMessage(raw, read = true, failed = false) {
   if (!read) return failed ? "Session scan failed — retrying" : "Reading the session list…";
   return String(raw ?? "").trim()
