@@ -23092,6 +23092,91 @@ fn app_shell_command_output_is_readable_in_both_themes() {
     scenario_command_output_is_readable_in_both_themes(&page.tab, Surface::AppShell, &fx);
 }
 
+/// #s1422: the app has a command in its card's head, so the card's box holds the output alone. The demo
+/// drew the command there and a line under it, and that line and its room stood over nothing; the
+/// output's own `pre` added the browser's margins. The output fills the box from padding to padding, a
+/// short one and a long one, and once "more lines" is pressed the lines run on with no gap.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_commands_box_is_filled_by_its_output() {
+    let _serial = serial();
+    let base = base("command-box-app");
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the terns, twice.", &harness::at("59:01"));
+    t += &tool_open_at("k-short", &harness::at("59:02"));
+    t += &harness::tool_result_text("k-short", "forty\\nforty one", &harness::at("59:03"));
+    t += &tool_open_at("k-long", &harness::at("59:04"));
+    t += &tool_result_lines("k-long", 200, &harness::at("59:05"));
+    t += &assistant_at("Counted.", &harness::at("59:06"));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 13,
+    };
+    let page = open(Surface::AppShell, &fx, 9652);
+    let tab = &page.tab;
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    // The turn's two cards, each opened by its head, whatever folds it first.
+    for _ in 0..8 {
+        let step = eval(
+            tab,
+            "(function(){ for (var card of [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Bash\"] > .renderer')].slice(-2)) { \
+               var chain = []; for (var e = card; e; e = e.parentElement && e.parentElement.closest('.renderer')) chain.push(e); \
+               var shut = chain.reverse().find(x => x.classList.contains('closed')); if (shut) { shut.querySelector('button.renderer-head').click(); return 'pressed'; } } return 'open'; })()",
+        );
+        settle();
+        if step.as_str() == Some("open") {
+            break;
+        }
+    }
+    // Each box: the room over its first words and under its last part, past its own padding, the line
+    // over the output, and the gap where the lines shown at once meet the rest.
+    let boxes = |when: &str| {
+        let seen = probe(
+            tab,
+            "(function(){ return [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Bash\"] .renderer-terminal')].filter(b => b.getClientRects().length).slice(-2).map(box => { \
+               var css = getComputedStyle(box), at = box.getBoundingClientRect(), out = box.querySelector(':scope > .output'), parts = [...out.children].filter(e => e.getClientRects().length); \
+               var words = document.createRange(); words.selectNodeContents(parts[0].firstChild); var rest = out.querySelector(':scope > .cap-more.shown > pre'); \
+               return { above: words.getClientRects()[0].top - at.top - parseFloat(css.borderTopWidth) - parseFloat(css.paddingTop), \
+                        below: at.bottom - parseFloat(css.borderBottomWidth) - parseFloat(css.paddingBottom) - parts.at(-1).getBoundingClientRect().bottom, \
+                        line: getComputedStyle(out).borderTopWidth, last: parts.at(-1).className || parts.at(-1).tagName, \
+                        gap: rest ? rest.getBoundingClientRect().top - parts[0].getBoundingClientRect().bottom : null }; }); })()",
+        );
+        let boxes = seen.as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            boxes.len(),
+            2,
+            "{when}: the premise: two open boxes: {seen}"
+        );
+        for b in &boxes {
+            let near = |side: &str| (-0.5..8.0).contains(&b[side].as_f64().unwrap_or(f64::NAN));
+            assert!(
+                near("above") && near("below") && b["line"] == "0px",
+                "{when}: the output fills its box from padding to padding, with no line over it: {seen}"
+            );
+        }
+        boxes
+    };
+    let shut = boxes("as opened");
+    assert!(
+        shut[0]["last"] == "PRE" && shut[1]["last"] == "cap-more-btn",
+        "the premise: a short output whole, a long one with its button: {shut:?}"
+    );
+    eval(
+        tab,
+        "(function(){ [...document.querySelectorAll('.renderer-terminal .cap-more-btn')].pop().click(); return 1; })()",
+    );
+    settle();
+    let whole = boxes("with every line shown");
+    assert!(
+        whole[1]["gap"].as_f64().is_some_and(|gap| gap.abs() < 1.0),
+        "the lines run on where the rest begins: {whole:?}"
+    );
+}
+
 // ── the information-parity probe (#231): what each page SAYS about the same record ──────────
 
 /// A session whose records each carry a distinct, checkable fact: a path, a command, a name.
