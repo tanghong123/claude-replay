@@ -15,7 +15,7 @@ import { WIDE_PHONE_QUERY } from "./shared/capabilities.js";
 import { controlState, indexState, persist as persistIndex, searchState, selectedRow } from "./state.js";
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
-import { parseJumpQuery, emptyJumpMessage } from "./jump-query.js";
+import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
@@ -307,9 +307,8 @@ function placeListPart(part, node) {
 /** The index has new rows (the list draws them next): the app's half. Before #s430 the tree was drawn
  *  between a gone selection and the view told; nothing here reads the drawn tree. */
 function indexArrived() {
-  // ⌘K has a list to match from here on. Over several machines too: the merged source answers with
-  // each machine heard from or said to be late, never one merely waited for (#s1424).
-  listCame = true;
+  // Once ⌘K has a list to match, it keeps one (#s1424).
+  listCame ||= listHasCome(indexState.machines);
   redrawJump();
   if (indexState.selected && indexState.selectedWasRow && !selectedRow()) sessionGone();
   // The view follows the index: its top bar, its compose box, and the open session's workers.
@@ -494,7 +493,7 @@ function renderGlobalSearch() {
     // The machine's note in the list's amber, the sidebar's words beside it kept faint.
     const why = [row.trouble ? `<span class="result-machine-note">${escapeText(row.trouble.note)}</span>` : "", escapeText(row.why.join(" · "))].filter(Boolean).join(" · ");
     return `<button class="search-result ${index === searchState.globalIndex ? "active" : ""}${row.why.length ? " search-result-stale" : ""}${row.trouble ? " search-result-machine-stale" : ""}" data-global-index="${index}"${title ? ` title="${escapeText(title)}"` : ""}><span class="result-copy"><b>${escapeText(row.label)}</b><small>${escapeText(row.meta)}</small></span>${why ? `<span class="result-why">${why}</span>` : ""}<span class="result-kind">${escapeText(row.kind)}</span></button>`;
-  }).join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed)}</div>`;
+  }).join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`;
   // Written only when it reads differently: the list is read every few seconds, and a write replaces
   // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
   // since nothing is laid out between the old rows and the new.

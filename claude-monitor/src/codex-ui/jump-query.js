@@ -20,18 +20,28 @@ function parseJumpQuery(raw) {
   return out;
 }
 
+/** Whether an answer of the index holds a list to match against (#s1424). One monitor's always does
+ *  (`machines` is empty). Over several machines (how each answered) one of them must have answered,
+ *  now (`live`) or before (`stale`): the merged source stops waiting long before a machine's first
+ *  scan need end. */
+const listHasCome = machines => !machines.length || machines.some(m => m.state === "live" || m.state === "stale");
+
 /** Empty-state wording for the ⌘K jump-to dialog when no row matches: keeps neutral "No matches"
  *  for an empty input (e.g. a fresh install with no sessions), otherwise explains that ⌘K matches
  *  names only: agents', projects' and sessions', and over several machines the machine's a row
  *  names; under `project:` a project's path too, and under `agent:` an agent's id. It does not say
  *  that nothing has the name: `agent:` or `project:` may have left out the session that does. Until
  *  a list has come (`read` false) there is nothing to match, typed or not: it says the list is being
- *  read, or, when the last reading failed, what the list's own toast says (#s1424). */
-function emptyJumpMessage(raw, read = true, failed = false) {
-  if (!read) return failed ? "Session scan failed — retrying" : "Reading the session list…";
+ *  read; that no machine has answered, once each of `machines` has failed to; or, when the last
+ *  reading failed, what the list's own toast says (#s1424). */
+function emptyJumpMessage(raw, read = true, failed = false, machines = []) {
+  if (!read) {
+    if (failed) return "Session scan failed — retrying";
+    return machines.length && machines.every(m => m.state === "failed") ? "No machine has answered yet" : "Reading the session list…";
+  }
   return String(raw ?? "").trim()
     ? "No agent, project or session name matches."
     : "No matches";
 }
 
-export { parseJumpQuery, emptyJumpMessage };
+export { parseJumpQuery, listHasCome, emptyJumpMessage };

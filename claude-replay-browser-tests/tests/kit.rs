@@ -1638,6 +1638,90 @@ fn cmdk_over_two_machines_greys_the_rows_of_one_that_stopped_answering() {
     }
 }
 
+/// #s1424: over two machines ⌘K says it is reading until the merged source has stopped waiting for
+/// both, then that no machine has answered, and draws the rows once they do.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn cmdk_over_two_machines_says_none_has_answered_until_one_does() {
+    let _serial = serial();
+    let base = base("kit-cmdk-late");
+    let stores = Stores::new(&base);
+    stores.claude_session(
+        SID_CMDK_HERE,
+        &harness::user_at("where do the terns nest?", &harness::rfc3339_secs_ago(400)),
+    );
+    let monitor = Monitor::spawn(Kind::V1, 3339, &base, Some(&stores), true);
+    let there_base = base.join("machine-b");
+    let there_stores = Stores::new(&there_base);
+    there_stores.claude_session(
+        SID_CMDK_THERE,
+        &harness::user_at("count the skua burrows", &harness::rfc3339_secs_ago(200)),
+    );
+    let there = Monitor::spawn(Kind::V1, 3340, &there_base, Some(&there_stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let mut answers = kit_answers("");
+    answers.push(Answer {
+        pattern: "*/kit-machines*".into(),
+        path: "/kit-machines".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        // Both machines' session lists wait for the case's word.
+        body: APP_MACHINES_HOST
+            .replace(
+                "const pageFetch = window.fetch.bind(window);",
+                "const real = window.fetch.bind(window), late = new Promise(go => window.__answerNow = go);\nconst pageFetch = (input, init) => /\\/api\\/sessions(\\?|$)/.test(String(input && input.url || input)) ? late.then(() => real(input, init)) : real(input, init);",
+            )
+            .replace("{{MDREV}}", claude_monitor::kit::MDREV)
+            .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path()),
+    });
+    harness::answer_and_relay_in_browser(
+        &tab,
+        answers,
+        vec![
+            harness::Relay {
+                prefix: "/machine-b".into(),
+                port: there.port,
+                token: there.token(),
+            },
+            harness::Relay {
+                prefix: "/app-vendor".into(),
+                port: monitor.port,
+                token: monitor.token(),
+            },
+        ],
+    );
+    tab.navigate_to(&monitor.url("kit-machines")).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let now = "JSON.stringify({ host: window.__host, results: (document.getElementById('searchResults') || {}).innerText })";
+    until(
+        &tab,
+        "!!(window.__host && (window.__host.mounted || window.__host.error))",
+        "the page to mount the web app over two machines",
+        Duration::from_secs(20),
+        now,
+    );
+    assert_eq!(
+        eval(&tab, "document.getElementById('searchBtn').click(); document.getElementById('searchResults').textContent").as_str(),
+        Some("Reading the session list…"),
+        "while both are still waited for"
+    );
+    until(
+        &tab,
+        "document.getElementById('searchResults').textContent === 'No machine has answered yet'",
+        "the wait for both machines run out",
+        Duration::from_secs(20),
+        now,
+    );
+    eval(&tab, "window.__answerNow(); true");
+    until(
+        &tab,
+        "['tern-mini', 'skua-book'].every(m => document.getElementById('searchResults').textContent.includes(m))",
+        "the rows of both machines",
+        Duration::from_secs(30),
+        now,
+    );
+}
+
 /// A monitor's own answer to `GET /api/sessions` once it lists `wanted`, asked as a paired reader
 /// (its token in the legacy cookie, which the gate still reads), over a plain socket.
 fn sessions_of(monitor: &Monitor, wanted: &str) -> String {
