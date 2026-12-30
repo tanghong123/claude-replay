@@ -1216,8 +1216,10 @@ mod tests {
         s.reported(ago(80) - 2, "toolu_y1");
         s.yields(ago(80), "toolu_y2");
         assert_eq!(s.settled(), waits_since(ago(80)), "a record of its own");
-        // The output grows now, between two reads.
-        let before = epoch();
+        // The output grows now, between two reads. The file system dates a file by a clock that may
+        // stand a few milliseconds behind this one, so a write just after a second begins can be
+        // dated in the second before: the range begins there.
+        let before = epoch() - 1;
         std::fs::write(s.output(), "one tern\ntwo terns\n").unwrap();
         let (reason, moved) = s.settled();
         assert_eq!(reason, "background-work");

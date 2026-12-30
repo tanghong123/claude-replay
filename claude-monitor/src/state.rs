@@ -1024,6 +1024,12 @@ mod tests {
         d
     }
 
+    /// The process number of a made-up session. A tick asks the real `ps` whether that process has a
+    /// fresh child ("a tool is running"), so it is one no process can have: Linux ends at 4,194,304
+    /// and macOS at 99,999, whose numbers go round every few minutes on a busy Mac (#s1420). It is
+    /// positive as an `i32` too.
+    const NO_PROCESS: u32 = 2_000_000_000;
+
     fn facts(sid: &str, path: &Path, pid: Option<u32>, quiet: u64) -> RowFacts {
         RowFacts {
             sid: sid.into(),
@@ -1535,8 +1541,8 @@ mod tests {
         };
 
         let mut tr = StateTracker::default();
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 5)]);
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 6)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 6)]);
         assert_eq!(
             verdict(&root),
             ("idle".to_string(), "done".to_string()),
@@ -1558,8 +1564,8 @@ mod tests {
             ),
         )
         .unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 900)]);
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 901)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 900)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 901)]);
         assert_eq!(
             verdict(&root),
             ("busy".to_string(), "fleet".to_string()),
@@ -1584,8 +1590,8 @@ mod tests {
             ),
         )
         .unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 902)]);
-        tr.tick(&root, &[facts("s1", &t, Some(7371), 903)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 902)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 903)]);
         assert_eq!(
             verdict(&root).1,
             "done",
@@ -1767,7 +1773,7 @@ mod tests {
         .unwrap();
         let mut tr = StateTracker::default();
         // Five minutes quiet: past the permission threshold, inside the stall window.
-        let f = facts("s1", &t, Some(4242), 300);
+        let f = facts("s1", &t, Some(NO_PROCESS), 300);
         tr.tick(&root, std::slice::from_ref(&f));
         tr.tick(&root, std::slice::from_ref(&f));
         let cur: serde_json::Value = serde_json::from_str(
@@ -1819,8 +1825,8 @@ mod tests {
         let beside = write("beside", &[yielded, bash]);
         let mut tr = StateTracker::default();
         let rows = [
-            facts("alone", &alone, Some(4242), 1_882),
-            facts("beside", &beside, Some(4242), 25),
+            facts("alone", &alone, Some(NO_PROCESS), 1_882),
+            facts("beside", &beside, Some(NO_PROCESS), 25),
         ];
         tr.tick(&root, &rows);
         tr.tick(&root, &rows);
@@ -1861,7 +1867,7 @@ mod tests {
         );
         // Its result lost and its turn never ended: an hour's quiet with no child ends it, as a
         // stall.
-        let rows = [facts("alone", &alone, Some(4242), 3_600)];
+        let rows = [facts("alone", &alone, Some(NO_PROCESS), 3_600)];
         tr.tick(&root, &rows);
         tr.tick(&root, &rows);
         assert_eq!(
@@ -1888,7 +1894,7 @@ mod tests {
         }
         std::fs::write(&t, text).unwrap();
         let mut tr = StateTracker::default();
-        let f = facts("s1", &t, Some(4242), 300);
+        let f = facts("s1", &t, Some(NO_PROCESS), 300);
         tr.tick(&root, std::slice::from_ref(&f));
         tr.tick(&root, std::slice::from_ref(&f));
         let (v, _) = tr.current("s1").expect("published");
@@ -1966,7 +1972,7 @@ mod tests {
                 .count()
         };
         for _ in 0..2 {
-            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         }
         assert_eq!(read(&tr), (StateReason::Tool, "Bash".to_string()));
         assert_eq!(events(), 1);
@@ -1978,14 +1984,14 @@ mod tests {
             "\n",
         ));
         std::fs::write(&t, &text).unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         assert_eq!(
             read(&tr),
             (StateReason::Tool, "Bash".to_string()),
             "one tick is not steady yet"
         );
         for _ in 0..3 {
-            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         }
         assert_eq!(read(&tr), (StateReason::BackgroundWork, String::new()));
         assert_eq!(events(), 2, "one event for the change, none after it");
@@ -2009,7 +2015,7 @@ mod tests {
         ))
         .unwrap();
         let mut tr = StateTracker::default();
-        let f = facts("s1", &t, Some(4242), 300);
+        let f = facts("s1", &t, Some(NO_PROCESS), 300);
         tr.tick(&root, std::slice::from_ref(&f));
         tr.tick(&root, std::slice::from_ref(&f));
         let cur: serde_json::Value = serde_json::from_str(
@@ -2039,7 +2045,7 @@ mod tests {
         )).unwrap();
 
         let mut tr = StateTracker::default();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         let ev = std::fs::read_to_string(root.join("state/events.jsonl")).unwrap();
         assert_eq!(ev.lines().count(), 1, "one immediate wait event:\n{ev}");
         let e: StateEvent = serde_json::from_str(ev.lines().next().unwrap()).unwrap();
@@ -2049,7 +2055,7 @@ mod tests {
         );
         // The call's own question, not the words before it (#s1231).
         assert_eq!(e.detail, "Which color?");
-        assert_eq!(e.pid, Some(4242));
+        assert_eq!(e.pid, Some(NO_PROCESS));
 
         // It is answered and another asked before the next tick (#s1231): the row says the new one,
         // the wait's own start unmoved, and no second event is written.
@@ -2062,7 +2068,7 @@ mod tests {
         let mut f = std::fs::OpenOptions::new().append(true).open(&t).unwrap();
         writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q1","content":"blue","is_error":false}}]}},"timestamp":"2026-08-14T10:00:10Z"}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q2","name":"AskUserQuestion","input":{{"questions":[{{"question":"Which size?"}}]}}}}]}},"timestamp":"2026-08-14T10:00:12Z"}}"#).unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         assert_eq!(
             (&row()["reason"], &row()["detail"], &row()["since"]),
             (&"question".into(), &"Which size?".into(), &since)
@@ -2070,13 +2076,13 @@ mod tests {
         // So it does with one tick between that finds the agent at work, which publishes nothing by
         // itself.
         writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q2","content":"small","is_error":false}}]}},"timestamp":"2026-08-14T10:00:14Z"}}"#).unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         assert_eq!(
             tr.staged["s1"].candidate,
             Some((AgentState::Busy, StateReason::Thinking))
         );
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q3","name":"AskUserQuestion","input":{{"questions":[{{"question":"Which shape?"}}]}}}}]}},"timestamp":"2026-08-14T10:00:16Z"}}"#).unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         assert_eq!(
             (&row()["reason"], &row()["detail"], &row()["since"]),
             (&"question".into(), &"Which shape?".into(), &since)
@@ -2084,7 +2090,7 @@ mod tests {
         // One whose words can't be read says the agent's last ones, not the answered question's.
         writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q3","content":"round","is_error":false}}]}},"timestamp":"2026-08-14T10:00:18Z"}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":null,"content":[{{"type":"tool_use","id":"toolu_q4","name":"AskUserQuestion","input":{{}}}}]}},"timestamp":"2026-08-14T10:00:20Z"}}"#).unwrap();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
         assert_eq!(
             (&row()["reason"], &row()["detail"]),
             (&"question".into(), &"I read both.".into())
@@ -2096,7 +2102,7 @@ mod tests {
         writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_q4","content":"none","is_error":false}}]}},"timestamp":"2026-08-14T10:00:30Z"}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{{"type":"text","text":"Blue it is — want me to apply it?"}}]}},"timestamp":"2026-08-14T10:00:35Z"}}"#).unwrap();
         drop(f);
-        let fresh = facts("s1", &t, Some(4242), 5);
+        let fresh = facts("s1", &t, Some(NO_PROCESS), 5);
         tr.tick(&root, std::slice::from_ref(&fresh)); // candidate tick (non-immediate)
         tr.tick(&root, std::slice::from_ref(&fresh)); // stable → published
         let ev = std::fs::read_to_string(root.join("state/events.jsonl")).unwrap();
@@ -2189,7 +2195,7 @@ mod tests {
             std::fs::write(&t, lines.join("\n") + "\n").unwrap();
             let row = RowFacts {
                 growing,
-                ..facts("s1", &t, Some(4242), 5)
+                ..facts("s1", &t, Some(NO_PROCESS), 5)
             };
             tr.tick(&root, &[row]);
             let (verdict, _) = tr.current("s1").unwrap();
@@ -2239,7 +2245,7 @@ mod tests {
         for (wrote, lines) in [("no start", &lines[1..]), ("the start", &lines[..])] {
             std::fs::write(&t, lines.join("\n") + "\n").unwrap();
             let mut tr = StateTracker::default();
-            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
             let cur: serde_json::Value = serde_json::from_str(
                 &std::fs::read_to_string(root.join("state/current.json")).unwrap(),
             )
@@ -2261,7 +2267,7 @@ mod tests {
         let mut tr = StateTracker::default();
         let mut says = |lines: &[String]| {
             std::fs::write(&t, lines.join("\n") + "\n").unwrap();
-            tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+            tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
             let (verdict, _) = tr.current("s1").unwrap();
             (verdict.reason, verdict.detail.clone())
         };
@@ -2289,7 +2295,7 @@ mod tests {
         let held = std::fs::metadata(&t).unwrap().modified().unwrap();
 
         let mut tr = StateTracker::default();
-        tr.tick(&root, &[facts("s1", &t, Some(4242), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
 
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().append(true).open(&t).unwrap();
@@ -2298,7 +2304,7 @@ mod tests {
         // The append landed in the same tick as the first read.
         f.set_modified(held).unwrap();
         drop(f);
-        let fresh = facts("s1", &t, Some(4242), 5);
+        let fresh = facts("s1", &t, Some(NO_PROCESS), 5);
         assert_eq!(fresh.tree_mtime, Some(held), "the mtime is held");
         tr.tick(&root, std::slice::from_ref(&fresh));
         tr.tick(&root, std::slice::from_ref(&fresh));
@@ -2332,8 +2338,8 @@ mod tests {
             (field("state"), field("reason"), field("since"))
         };
         let mut tr = StateTracker::default();
-        tr.tick(&root, &[facts("s1", &t, Some(5151), 5)]);
-        tr.tick(&root, &[facts("s1", &t, Some(5151), 6)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 5)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 6)]);
         let idle = published(&root);
         assert_eq!((idle.0.as_str(), idle.1.as_str()), ("idle", "done"));
 
@@ -2345,8 +2351,8 @@ mod tests {
         writeln!(f, r#"{{"type":"attachment","attachment":{{"type":"invoked_skills","content":"{}"}},"timestamp":"2026-10-09T02:06:01Z"}}"#, "x".repeat(150 * 1024)).unwrap();
         writeln!(f, r#"{{"type":"system","subtype":"informational","level":"notice","content":"Compacted while idle, before the prompt cache expired","timestamp":"2026-10-09T02:06:02Z"}}"#).unwrap();
         drop(f);
-        tr.tick(&root, &[facts("s1", &t, Some(5151), 3060)]);
-        tr.tick(&root, &[facts("s1", &t, Some(5151), 3061)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 3060)]);
+        tr.tick(&root, &[facts("s1", &t, Some(NO_PROCESS), 3061)]);
         assert_eq!(
             published(&root),
             idle,
@@ -2740,7 +2746,7 @@ mod tests {
                 socket: Some("/s/herdr.sock".into()),
                 pane: at.into(),
             }),
-            ..facts(sid, t, Some(4242), 5)
+            ..facts(sid, t, Some(NO_PROCESS), 5)
         }
     }
 
