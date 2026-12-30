@@ -421,19 +421,19 @@ fn main() -> Result<()> {
     // #154: adopt a pre-#197 hide list ONCE, before the index reads the state path. Both
     // candidates matter — this instance's own root, and the machine's env-free default, which
     // is where the entries are when the monitor was started under an $AGENT_MONITOR_CACHE.
+    // #s1426: a move that fails here is handed to the index, which tries it again.
     let state = index::state_dir();
-    index::migrate_hide_list(
-        &state,
-        &[
-            root.join("ignored.json"),
-            index::xdg_cache_root()?.join("ignored.json"),
-        ],
-    );
+    let older = [
+        root.join("ignored.json"),
+        index::xdg_cache_root()?.join("ignored.json"),
+    ];
+    let moved = index::migrate_hide_list(&state, &older);
     // #s386: the decoded tail of each compressed Codex rollout this monitor reads is kept under its
     // root (the root's only writer, as above), so a start does not decode them all again to read
     // their ends. Named here, before anything reads one; checked once the page is up, below.
     claude_replay_core::source::keep_tails_in(Some(root.join("decoded-tails")));
-    let idx = Arc::new(index::Index::new(root.clone(), state, only));
+    let idx = index::Index::new(root.clone(), state, only).with_hide_list_move(moved, &older);
+    let idx = Arc::new(idx);
 
     // #196 §4.2: paired ⇒ the token gate (same-user OR the token); unpaired ⇒ D3b same-user. The
     // gate is made first: its latch is what the page, the relay clock and the gate itself read, so a
