@@ -14,7 +14,7 @@
 //! scroll kept, an unchanged one writes nothing, and none is drawn under a finger or a held button.
 //! `CR_SHOTS=<folder>` keeps pictures of the reading state.
 //!
-//! Ports 3225 to 3232, 3238 and 3239.
+//! Ports 3225 to 3232, 3256 and 3257.
 
 mod harness;
 
@@ -743,7 +743,7 @@ fn a_focused_row_keeps_the_focus_as_the_list_changes() {
     let job: Vec<_> = (1..=5)
         .map(|n| titled(&stores, n, &format!("job-{n:02}"), 100 + 10 * u64::from(n)))
         .collect();
-    let m = Monitor::spawn(Kind::V1, 3239, &dir, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 3257, &dir, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     desktop(&tab);
     m.pair(&tab);
@@ -1068,7 +1068,7 @@ fn a_held_mouse_button_keeps_its_row_until_its_click() {
         DispatchMouseEvent, DispatchMouseEventTypeOption as Mouse, MouseButton,
     };
     let _serial = serial();
-    let (_m, _b, tab, stores) = jobs_world(3238, "jump-follow-button", false);
+    let (_m, _b, tab, stores) = jobs_world(3256, "jump-follow-button", false);
     hold_a_newer_job(&tab, &stores, 41, "job-new", 40);
     let (x, y) = row_point(&tab, "job-02");
     let mouse = |kind| {
