@@ -754,11 +754,18 @@ struct State {
     procs_at: Option<Instant>,
     /// The user's hide list (#113): keys are `s:<sid>` (one session), `p:<cwd>` (a whole
     /// project group), or `a:<label>` (a whole desktop-agent group) — the SAME strings the
-    /// group map is keyed by, so a group's key IS its hide key. Loaded once from the monitor's
-    /// STATE dir (`<state_dir>/ignored.json`, #197 — user intent that cannot be recomputed
-    /// belongs in XDG state, not the deletable cache) and rewritten on every toggle. It never
-    /// touches an agent's data or a terminal, so it stays inside the read-only contract (R8).
+    /// group map is keyed by, so a group's key IS its hide key. Read from the monitor's STATE
+    /// dir (`<state_dir>/ignored.json`, #197 — user intent that cannot be recomputed belongs in
+    /// XDG state, not the deletable cache) at the start and again before each hide or restore
+    /// (#s1423), so a save keeps what another monitor or a person put there. It never touches an
+    /// agent's data or a terminal, so it stays inside the read-only contract (R8).
     ignored: BTreeSet<String>,
+    /// The hide list could not be read at the start (#s1423): each scan tries again until it can.
+    ignored_unread: bool,
+    /// Where the hide list was kept before, while the start's move from there is still owed
+    /// (#s1426). Empty once the move has gone through, and when none failed, so the older places
+    /// are not looked at again.
+    older_hide_lists: Vec<PathBuf>,
     /// The cost ledger (§14) — every session's equivalent-API cost, folded incrementally
     /// through `MetricsCursor`s persisted at the monitor's own root. Lazily built on the
     /// first scan because it needs `cache_root`.
@@ -821,6 +828,19 @@ impl State {
             .or_else(|| row.one_shot.then_some(row.launched_by.as_deref()).flatten())
             .or_else(|| row.one_shot.then_some(row.spawned_by.as_deref()).flatten())?;
         (parent != sid && self.rows.contains_key(parent)).then_some(parent)
+    }
+
+    /// Take what a good read of the hide list found (#s1423): the file's entries are the set from
+    /// now on, and with no file the set in memory stays. Whether the set changed.
+    fn take_hide_list(&mut self, read: Option<BTreeSet<String>>) -> bool {
+        self.ignored_unread = false;
+        match read {
+            Some(set) if set != self.ignored => {
+                self.ignored = set;
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1537,16 +1557,17 @@ impl Index {
         // Reads the state path and NOTHING else (#154). Adopting a pre-#197 list is a one-time
         // migration, so it belongs at startup — see [`migrate_hide_list`] — not in a constructor
         // that runs on every launch and would have to reach outside the paths it was given.
-        let ignored = read_ignored(&state_dir.join("ignored.json"))
-            .unwrap_or_else(|e| {
+        let (ignored, ignored_unread) = match read_ignored(&state_dir.join("ignored.json")) {
+            Ok(set) => (set.unwrap_or_default(), false),
+            Err(e) => {
                 eprintln!(
                     "warning: the hide list at {} is unreadable ({e}) — NOT treating it as \
                      \"nothing hidden\"; the list is left alone until it can be read",
                     state_dir.join("ignored.json").display()
                 );
-                None
-            })
-            .unwrap_or_default();
+                (BTreeSet::new(), true)
+            }
+        };
         let started_by_edges = read_started_by(&cache_root.join(STARTED_BY_FILE));
         Self {
             cache_root,
@@ -1560,10 +1581,28 @@ impl Index {
             heartbeat: Heartbeat::default(),
             state: std::sync::Arc::new(std::sync::Mutex::new(State {
                 ignored,
+                ignored_unread,
                 started_by_edges,
                 ..Default::default()
             })),
         }
+    }
+
+    /// Take what the start's move of the older hide list came to (#s1426, [`migrate_hide_list`]).
+    /// One that failed is still owed: the index keeps `candidates` and tries again at each scan and
+    /// before each hide or restore, and the list counts as not read until the move goes through.
+    /// After a start where nothing failed, the older places are never looked at.
+    pub fn with_hide_list_move(
+        self,
+        moved: Result<(), HideListTrouble>,
+        candidates: &[PathBuf],
+    ) -> Self {
+        if moved.is_err() {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.older_hide_lists = candidates.to_vec();
+            st.ignored_unread = true;
+        }
+        self
     }
 
     /// List only these stores, each an agent and a store root, instead of every agent's store on
@@ -1742,25 +1781,67 @@ impl Index {
         self.state_dir.join("ignored.json")
     }
 
+    /// Read the hide list, first moving the older one over when that is still owed (#s1426). Says
+    /// nothing on stderr: it runs at every scan, and the start gave its warning.
+    fn read_hide_list(&self, st: &mut State) -> Result<Option<BTreeSet<String>>, HideListTrouble> {
+        let path = self.hide_list();
+        if !st.older_hide_lists.is_empty() {
+            move_hide_list(&path, &st.older_hide_lists)?;
+            st.older_hide_lists.clear();
+        }
+        read_ignored(&path).map_err(|e| HideListTrouble::Unreadable(path, e))
+    }
+
     /// Toggle a hide key (#113): `add` inserts, else removes. Persists the set to the
     /// monitor's own root and re-assembles the snapshot in place so the very next
     /// `/api/sessions` (the client re-polls right after) reflects the change. Returns a tiny
     /// JSON ack with the current hide count.
+    ///
+    /// The file is read again first (#s1423), and the toggle is made on what it holds. A file
+    /// that cannot be read changes nothing, on disk or in memory, and the answer says why:
+    /// saving the set in memory would write over a list this monitor never saw. A change that
+    /// cannot be saved is not made either, and says so: the next hide or restore reads the file
+    /// again, and would drop it after the page had said it was done. With no file, a set that
+    /// holds anything is saved even when the toggle changes nothing, for the same reason. While the
+    /// move of an older list is owed, it is tried first, and a move that fails changes nothing
+    /// (#s1426).
     pub fn set_ignore(&self, key: &str, add: bool) -> String {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.hide_list();
+        let refused =
+            |why: HideListTrouble| json!({ "ok": false, "error": why.refusal() }).to_string();
+        let read = match self.read_hide_list(&mut st) {
+            Ok(read) => read,
+            Err(why) => return refused(why),
+        };
+        let no_file = read.is_none();
+        let differed = st.take_hide_list(read);
         let changed = if add {
             st.ignored.insert(key.to_string())
         } else {
             st.ignored.remove(key)
         };
-        if changed {
-            save_ignored(&self.hide_list(), &st.ignored);
-            // Re-derive the snapshot from the unchanged rows under the new hide set (no
-            // rescan needed — hiding is a view filter, not a discovery change). The
-            // state pass does not re-run: hiding changes the view, not any state.
-            if st.scanned_at.is_some() {
-                self.reassemble(&mut st);
+        let unsaved = changed || (no_file && !st.ignored.is_empty());
+        let saved = if unsaved {
+            save_ignored(&path, &st.ignored)
+        } else {
+            Ok(())
+        };
+        if changed && saved.is_err() {
+            if add {
+                st.ignored.remove(key);
+            } else {
+                st.ignored.insert(key.to_string());
             }
+        }
+        // Re-derive the snapshot from the unchanged rows under the new hide set (no
+        // rescan needed — hiding is a view filter, not a discovery change). The
+        // state pass does not re-run: hiding changes the view, not any state.
+        if (changed || differed) && st.scanned_at.is_some() {
+            self.reassemble(&mut st);
+        }
+        if let Err(e) = saved {
+            return refused(HideListTrouble::Unsaved(path, e));
         }
         json!({ "ok": true, "ignored": st.ignored.len() }).to_string()
     }
@@ -1906,6 +1987,14 @@ impl Index {
     /// move costs three `stat`s and nothing else.
     fn scan_counted(&self, st: &mut State, register: &dyn Fn(&Path)) {
         use std::sync::atomic::Ordering::SeqCst;
+        // #s1423: a hide list that could not be read at the start is in force once it can be; so is
+        // an older one whose move failed (#s1426).
+        if st.ignored_unread {
+            if let Ok(read) = self.read_hide_list(st) {
+                st.take_hide_list(read);
+            }
+        }
+
         // Liveness refresh on its own slower clock (§5.1).
         if self.probes && st.procs_at.is_none_or(|t| t.elapsed() > PROC_REFRESH) {
             st.procs = scan_procs();
@@ -3524,6 +3613,38 @@ fn read_ignored(path: &Path) -> std::io::Result<Option<BTreeSet<String>>> {
         .map_err(std::io::Error::other)
 }
 
+/// What stops a hide list from being read, moved or saved (#s1423, #s1426).
+#[derive(Debug)]
+pub enum HideListTrouble {
+    /// This file, a hide list, can't be read.
+    Unreadable(PathBuf, std::io::Error),
+    /// The hide list at this path can't be written.
+    Unsaved(PathBuf, std::io::Error),
+}
+
+impl HideListTrouble {
+    /// What a hide or a restore that changed nothing tells the person.
+    fn refusal(&self) -> String {
+        match self {
+            Self::Unreadable(file, _) => format!(
+                "the list of hidden sessions can't be read, so nothing was changed. Mend the \
+                 file {}, or move it away, then try again.",
+                file.display()
+            ),
+            Self::Unsaved(list, _) => {
+                // The folder and not the file: a save makes a new file there and moves it into
+                // place.
+                let file = linked_file(list);
+                format!(
+                    "the list of hidden sessions can't be saved, so nothing was changed. Check \
+                     that the folder {} can be written and has room, then try again.",
+                    file.parent().unwrap_or(&file).display()
+                )
+            }
+        }
+    }
+}
+
 /// Adopt a pre-#197 hide list into the state dir, once, if the state file is ABSENT (#154).
 ///
 /// The candidates are passed IN rather than derived here, for the reason #153 exists: a
@@ -3536,48 +3657,110 @@ fn read_ignored(path: &Path) -> std::io::Result<Option<BTreeSet<String>>> {
 /// with only the first candidate it concluded "nothing to migrate", started with an empty set,
 /// and its first hide-then-unhide persisted `[]` over the shared state path — losing a list it
 /// had never even read. The old copies are left in place, as #197 chose, so a downgrade is safe.
-pub fn migrate_hide_list(state_dir: &Path, candidates: &[PathBuf]) {
+///
+/// An error means a move that was owed did not happen (#s1426): the caller hands it to
+/// [`Index::with_hide_list_move`], which tries again. `Ok` when there was nothing to move, when the
+/// list moved, and when the state dir has a file of its own, readable or not.
+pub fn migrate_hide_list(state_dir: &Path, candidates: &[PathBuf]) -> Result<(), HideListTrouble> {
     let state = state_dir.join("ignored.json");
-    match read_ignored(&state) {
-        Ok(Some(_)) => return, // already migrated (or genuinely empty by the user's choice)
-        Ok(None) => {}         // absent — the only case a migration may act on
-        Err(e) => {
-            // Unreadable is NOT the same as absent: overwriting it with a legacy copy would
-            // silently discard whatever it holds. Leave it and say so.
-            eprintln!(
-                "warning: the hide list at {} exists but cannot be read ({e}) — not migrating \
-                 over it; fix or remove the file",
-                state.display()
-            );
-            return;
+    let moved = move_hide_list(&state, candidates);
+    match &moved {
+        Err(HideListTrouble::Unreadable(file, e)) => eprintln!(
+            "warning: the hide list at {} is unreadable ({e}) — the previous list is not moved yet",
+            file.display()
+        ),
+        Err(HideListTrouble::Unsaved(file, e)) => eprintln!(
+            "warning: the previous hide list could not be saved to {} ({e})",
+            file.display()
+        ),
+        Ok(()) => {
+            if let Err(e) = read_ignored(&state) {
+                eprintln!(
+                    "warning: the hide list at {} exists but cannot be read ({e}) — not \
+                     migrating over it; fix or remove the file",
+                    state.display()
+                );
+            }
         }
+    }
+    moved
+}
+
+/// The move itself, with no warning: the first candidate that holds entries is copied to `state`,
+/// when there is no file there.
+fn move_hide_list(state: &Path, candidates: &[PathBuf]) -> Result<(), HideListTrouble> {
+    match read_ignored(state) {
+        Ok(Some(_)) => return Ok(()), // already migrated (or genuinely empty by the user's choice)
+        Ok(None) => {}                // absent — the only case a migration may act on
+        // Unreadable is NOT the same as absent: overwriting it with a legacy copy would
+        // silently discard whatever it holds. It is left, and it is the one that counts.
+        Err(_) if state.try_exists().unwrap_or(false) => return Ok(()),
+        // Not even known to be there, so the move may still be owed (#s1426).
+        Err(e) => return Err(HideListTrouble::Unreadable(state.to_path_buf(), e)),
     }
     for candidate in candidates {
         match read_ignored(candidate) {
             Ok(Some(set)) if !set.is_empty() => {
-                save_ignored(&state, &set);
-                return;
+                return save_ignored(state, &set)
+                    .map_err(|e| HideListTrouble::Unsaved(state.to_path_buf(), e));
             }
             Ok(_) => {}
-            Err(e) => eprintln!(
-                "warning: the previous hide list at {} is unreadable ({e}) — skipping it",
-                candidate.display()
-            ),
+            // Its folder is a file, so there is no list there to mend.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
+            // No later candidate is taken in its place (#s1426): once the state dir had a file,
+            // this one's entries would never be read.
+            Err(e) => return Err(HideListTrouble::Unreadable(candidate.clone(), e)),
         }
     }
+    Ok(())
 }
 
-/// Persist the hide list (best-effort: a write failure leaves the in-memory set authoritative
-/// for this run rather than crashing the server). Writes the STATE path; the old cache copy
-/// is LEFT in place (#197) so a downgrade does not lose the list — a later release removes it.
-fn save_ignored(path: &Path, set: &BTreeSet<String>) {
+/// Persist the hide list. Writes the STATE path; the old cache copy is LEFT in place (#197) so a
+/// downgrade does not lose the list — a later release removes it.
+///
+/// The list is written to a new file beside the old one and moved into place (#s1423), so a stop
+/// in the middle, or a write that fails, leaves the old list whole, never half of the new one.
+/// A failure goes back to the caller, which says it.
+fn save_ignored(path: &Path, set: &BTreeSet<String>) -> std::io::Result<()> {
+    let path = linked_file(path);
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
     let keys: Vec<&String> = set.iter().collect();
-    if let Ok(json) = serde_json::to_string(&keys) {
-        let _ = std::fs::write(path, json);
+    let json = serde_json::to_string(&keys)?;
+    // Named for this process: two monitors can share the state dir.
+    let mut new = path.clone().into_os_string();
+    new.push(format!(".{}.new", std::process::id()));
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&new)?;
+        file.write_all(json.as_bytes())?;
+        // Who may read the list stays as it was, which a new file would not keep.
+        if let Ok(old) = std::fs::metadata(&path) {
+            file.set_permissions(old.permissions())?;
+        }
+        file.sync_all()?;
+        std::fs::rename(&new, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
     }
+    written
+}
+
+/// The file a write to `path` lands in (#s1423): `path` itself or, where it is a link, what it
+/// links to, followed to the end even when that file is not there yet. A rename over the link
+/// itself would put a plain file in its place.
+fn linked_file(path: &Path) -> PathBuf {
+    let mut at = path.to_path_buf();
+    // A bound, for links that lead round in a circle.
+    for _ in 0..32 {
+        let Ok(to) = std::fs::read_link(&at) else {
+            break;
+        };
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    at
 }
 
 /// Fold a visited entry's meta stream into row counters — `MaterializedMeta` over every
@@ -6384,7 +6567,7 @@ mod tests {
         // A user who hid a project and a session under the old (cache) location:
         std::fs::write(&legacy, r#"["p:/a","s:sid-1"]"#).unwrap();
 
-        migrate_hide_list(&state_dir, std::slice::from_ref(&legacy));
+        migrate_hide_list(&state_dir, std::slice::from_ref(&legacy)).unwrap();
         let want: BTreeSet<String> = ["p:/a".to_string(), "s:sid-1".to_string()]
             .into_iter()
             .collect();
@@ -6397,8 +6580,8 @@ mod tests {
 
         // It is ONCE. A state file that exists wins over every candidate, so a later
         // migration cannot resurrect entries the user has since removed.
-        save_ignored(&state_dir.join("ignored.json"), &BTreeSet::new());
-        migrate_hide_list(&state_dir, std::slice::from_ref(&legacy));
+        save_ignored(&state_dir.join("ignored.json"), &BTreeSet::new()).unwrap();
+        migrate_hide_list(&state_dir, std::slice::from_ref(&legacy)).unwrap();
         assert_eq!(
             read_ignored(&state_dir.join("ignored.json")).unwrap(),
             Some(BTreeSet::new()),
@@ -6431,7 +6614,7 @@ mod tests {
         // THE BUG, stated first: with only its own root to look at, the migration finds nothing
         // and the state file stays absent — which is how an instance started empty and then
         // persisted that emptiness over a list it had never read.
-        migrate_hide_list(&state_dir, std::slice::from_ref(&own));
+        migrate_hide_list(&state_dir, std::slice::from_ref(&own)).unwrap();
         assert_eq!(
             read_ignored(&state_dir.join("ignored.json")).unwrap(),
             None,
@@ -6439,7 +6622,7 @@ mod tests {
         );
 
         // THE FIX: the machine's env-free default is the second candidate.
-        migrate_hide_list(&state_dir, &[own.clone(), default_cache]);
+        migrate_hide_list(&state_dir, &[own.clone(), default_cache]).unwrap();
         let got = read_ignored(&state_dir.join("ignored.json")).unwrap();
         assert_eq!(
             got,
@@ -6492,13 +6675,433 @@ mod tests {
         std::fs::write(broken_state.join("ignored.json"), "{ not an array").unwrap();
         let good_legacy = d.join("good.json");
         std::fs::write(&good_legacy, r#"["p:/keep"]"#).unwrap();
-        migrate_hide_list(&broken_state, std::slice::from_ref(&good_legacy));
+        migrate_hide_list(&broken_state, std::slice::from_ref(&good_legacy))
+            .expect("the state dir's own file is the one that counts");
         assert_eq!(
             std::fs::read_to_string(broken_state.join("ignored.json")).unwrap(),
             "{ not an array",
             "a broken state file is left exactly as it was, for a human to fix"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An index for the hide list's own cases (#s1423): a state folder in scratch, holding `list`,
+    /// and no store or process of this machine's.
+    fn hide_list_index(case: &str, list: &str) -> (PathBuf, StateEnv, Index) {
+        let base = std::env::temp_dir().join(format!("cm-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let env = StateEnv::set(base.join("state"));
+        std::fs::create_dir_all(base.join("state")).unwrap();
+        std::fs::write(base.join("state").join("ignored.json"), list).unwrap();
+        let idx = Index::new(base.join("cache"), base.join("state"), Vec::new())
+            .with_stores(Vec::new())
+            .without_process_probes()
+            .without_writes();
+        (base, env, idx)
+    }
+
+    /// The hide entries the assembled list shows. With no session, every entry is one that no row
+    /// stands for.
+    fn listed_hides(idx: &Index) -> Vec<String> {
+        let snapshot = idx.state.lock().unwrap().snapshot.clone();
+        let answer: Value = serde_json::from_str(&snapshot).unwrap();
+        answer["hiddenUnlisted"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| entry["ignoreKey"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn hide_set(idx: &Index) -> Vec<String> {
+        idx.state.lock().unwrap().ignored.iter().cloned().collect()
+    }
+
+    /// #s1423: a hide or a restore over a list that cannot be read changes neither the file nor
+    /// the set in memory, and says so, naming the file.
+    #[test]
+    fn a_hide_list_that_cannot_be_read_is_not_saved_over() {
+        let (base, _env, idx) = hide_list_index("hide-refused", r#"["p:/a"]"#);
+        let list = base.join("state").join("ignored.json");
+        idx.sessions_json(|_| {});
+        for broken in [r#"["p:/a","p:/kept""#, r#"{"p:/kept":true}"#] {
+            std::fs::write(&list, broken).unwrap();
+            for (key, add) in [("p:/b", true), ("p:/a", false)] {
+                let said: Value = serde_json::from_str(&idx.set_ignore(key, add)).unwrap();
+                assert_eq!(said["ok"], false, "{said}");
+                let error = said["error"].as_str().unwrap_or_default();
+                assert!(error.contains(&list.display().to_string()), "{said}");
+                assert_eq!(std::fs::read_to_string(&list).unwrap(), broken);
+                assert_eq!(hide_set(&idx), ["p:/a"]);
+                assert_eq!(listed_hides(&idx), ["p:/a"]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1423: a hide or a restore that cannot be saved is not made, in the file or in memory, and
+    /// says so, naming the folder.
+    #[test]
+    fn a_hide_that_cannot_be_saved_is_not_made() {
+        let (base, _env, idx) = hide_list_index("hide-unsaved", r#"["p:/a"]"#);
+        let list = base.join("state").join("ignored.json");
+        let file = || std::fs::read_to_string(&list).unwrap();
+        // A folder where the new file would go: the write fails, whoever runs the test.
+        let new_file = format!("ignored.json.{}.new", std::process::id());
+        let in_the_way = base.join("state").join(&new_file);
+        std::fs::create_dir(&in_the_way).unwrap();
+        idx.sessions_json(|_| {});
+        // An entry from outside is the file's, and the list shows it all the same.
+        let held = r#"["p:/a","p:/outside"]"#;
+        std::fs::write(&list, held).unwrap();
+        for (key, add) in [("p:/b", true), ("p:/a", false)] {
+            let said: Value = serde_json::from_str(&idx.set_ignore(key, add)).unwrap();
+            assert_eq!(said["ok"], false, "{said}");
+            let error = said["error"].as_str().unwrap_or_default();
+            assert!(error.contains("can't be saved"), "{said}");
+            let folder = format!("the folder {} can be", base.join("state").display());
+            assert!(error.contains(&folder), "{said}");
+            assert_eq!(file(), held);
+            assert_eq!(hide_set(&idx), ["p:/a", "p:/outside"]);
+            assert_eq!(listed_hides(&idx), ["p:/a", "p:/outside"]);
+        }
+
+        // With the file gone, an entry in memory alone is not said to be hidden, and stays.
+        std::fs::remove_file(&list).unwrap();
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/a", true)).unwrap();
+        assert_eq!(said["ok"], false, "{said}");
+        assert_eq!(hide_set(&idx), ["p:/a", "p:/outside"]);
+        std::fs::write(&list, held).unwrap();
+
+        // The move of an older list into the state dir says it could not, and goes on.
+        let other = base.join("other-state");
+        std::fs::create_dir_all(other.join(&new_file)).unwrap();
+        let legacy = base.join("legacy.json");
+        std::fs::write(&legacy, r#"["p:/old"]"#).unwrap();
+        let moved = migrate_hide_list(&other, std::slice::from_ref(&legacy));
+        assert!(
+            matches!(moved, Err(HideListTrouble::Unsaved(..))),
+            "{moved:?}"
+        );
+        assert!(!other.join("ignored.json").exists());
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/b", true)).unwrap();
+        assert_eq!(said["ok"], true, "{said}");
+        assert_eq!(file(), r#"["p:/a","p:/b","p:/outside"]"#);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Scratch for the older list's cases (#s1426): an older hide list in a cache folder, holding
+    /// `list`, and a state folder with no file.
+    fn older_list_scratch(case: &str, list: &str) -> (PathBuf, StateEnv, PathBuf) {
+        let base = std::env::temp_dir().join(format!("cm-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let env = StateEnv::set(base.join("state"));
+        std::fs::create_dir_all(base.join("state")).unwrap();
+        std::fs::create_dir_all(base.join("older")).unwrap();
+        let older = base.join("older").join("ignored.json");
+        std::fs::write(&older, list).unwrap();
+        (base, env, older)
+    }
+
+    /// The start as `main` makes it (#s1426): the move, and an index given what it came to, with no
+    /// store or process of this machine's.
+    fn started(base: &Path, candidates: &[PathBuf]) -> Index {
+        let moved = migrate_hide_list(&base.join("state"), candidates);
+        Index::new(base.join("cache"), base.join("state"), Vec::new())
+            .with_stores(Vec::new())
+            .without_process_probes()
+            .without_writes()
+            .with_hide_list_move(moved, candidates)
+    }
+
+    fn scan_now(idx: &Index) {
+        idx.native_sessions_changed();
+        idx.sessions_json(|_| {});
+    }
+
+    fn ignore_said(idx: &Index, key: &str, add: bool) -> Value {
+        serde_json::from_str(&idx.set_ignore(key, add)).unwrap()
+    }
+
+    /// #s1426: a move that failed because the state folder could not take the new file is tried
+    /// again before a hide or a restore, which changes nothing until it goes through. The older
+    /// entries are then kept.
+    #[test]
+    fn an_older_hide_list_that_could_not_be_saved_is_moved_later() {
+        let (base, _env, older) = older_list_scratch("older-unsaved", r#"["p:/old"]"#);
+        let list = base.join("state").join("ignored.json");
+        // A folder where the new file would go: the write fails, whoever runs the test.
+        let in_the_way = base
+            .join("state")
+            .join(format!("ignored.json.{}.new", std::process::id()));
+        std::fs::create_dir(&in_the_way).unwrap();
+        let idx = started(&base, std::slice::from_ref(&older));
+        scan_now(&idx);
+        for (key, add) in [("p:/b", true), ("p:/old", false)] {
+            let said = ignore_said(&idx, key, add);
+            assert_eq!(said["ok"], false, "{said}");
+            let error = said["error"].as_str().unwrap_or_default();
+            assert!(error.contains("can't be saved"), "{said}");
+            let folder = format!("the folder {} can be", base.join("state").display());
+            assert!(error.contains(&folder), "{said}");
+            assert!(!list.exists(), "nothing written");
+            assert!(hide_set(&idx).is_empty());
+        }
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let said = ignore_said(&idx, "p:/b", true);
+        assert_eq!(said["ok"], true, "{said}");
+        assert_eq!(
+            std::fs::read_to_string(&list).unwrap(),
+            r#"["p:/b","p:/old"]"#
+        );
+        assert_eq!(listed_hides(&idx), ["p:/b", "p:/old"]);
+
+        // Moved, so the older place is not looked at again, though the state file is taken away.
+        std::fs::write(&older, r#"["p:/later"]"#).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        scan_now(&idx);
+        let again = ignore_said(&idx, "p:/c", true);
+        assert_eq!(again["ok"], true, "{again}");
+        assert_eq!(hide_set(&idx), ["p:/b", "p:/c", "p:/old"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1426: the same with an older file that could not be read, then mended. No other candidate
+    /// is taken in its place, and the refusal names it.
+    #[test]
+    fn an_older_hide_list_that_could_not_be_read_is_moved_once_mended() {
+        let broken = r#"["p:/old""#;
+        let (base, _env, older) = older_list_scratch("older-unread", broken);
+        let list = base.join("state").join("ignored.json");
+        let second = base.join("second.json");
+        std::fs::write(&second, r#"["p:/second"]"#).unwrap();
+        let idx = started(&base, &[older.clone(), second]);
+        scan_now(&idx);
+        let refused = ignore_said(&idx, "p:/b", true);
+        assert_eq!(refused["ok"], false, "{refused}");
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("can't be read"), "{refused}");
+        assert!(error.contains(&older.display().to_string()), "{refused}");
+        assert!(!list.exists(), "nothing written");
+        assert_eq!(std::fs::read_to_string(&older).unwrap(), broken);
+        assert!(hide_set(&idx).is_empty());
+
+        std::fs::write(&older, r#"["p:/old"]"#).unwrap();
+        let mended = ignore_said(&idx, "p:/b", true);
+        assert_eq!(mended["ok"], true, "{mended}");
+        assert_eq!(
+            std::fs::read_to_string(&list).unwrap(),
+            r#"["p:/b","p:/old"]"#
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1426: a scan alone makes a move that is owed, and the entries are in force with no
+    /// restart. A state folder that was no folder at the start counts as owed too.
+    #[test]
+    fn an_older_hide_list_owed_is_moved_by_a_scan() {
+        let (base, _env, older) = older_list_scratch("older-scan", r#"["p:/old"]"#);
+        let state = base.join("state");
+        std::fs::remove_dir(&state).unwrap();
+        std::fs::write(&state, "in the way").unwrap();
+        let idx = started(&base, std::slice::from_ref(&older));
+        scan_now(&idx);
+        assert!(listed_hides(&idx).is_empty());
+
+        std::fs::remove_file(&state).unwrap();
+        scan_now(&idx);
+        assert_eq!(listed_hides(&idx), ["p:/old"]);
+        let list = state.join("ignored.json");
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), r#"["p:/old"]"#);
+
+        std::fs::write(&older, r#"["p:/later"]"#).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        scan_now(&idx);
+        assert!(!list.exists(), "not moved a second time");
+        assert_eq!(listed_hides(&idx), ["p:/old"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1426: when nothing needed moving, a state file taken away does not bring an older list
+    /// back, at a hide or at a scan: with one moved at the start, and with none there to move.
+    #[test]
+    fn with_nothing_owed_the_older_hide_list_is_not_looked_at_again() {
+        for (case, at_start) in [("older-moved", r#"["p:/old"]"#), ("older-none", "[]")] {
+            let (base, _env, older) = older_list_scratch(case, at_start);
+            let list = base.join("state").join("ignored.json");
+            let idx = started(&base, std::slice::from_ref(&older));
+            std::fs::write(&older, r#"["p:/later"]"#).unwrap();
+            let _ = std::fs::remove_file(&list);
+            scan_now(&idx);
+            assert!(!list.exists(), "{case}: a scan moves nothing");
+            let said = ignore_said(&idx, "p:/b", true);
+            assert_eq!(said["ok"], true, "{case}: {said}");
+            assert!(!hide_set(&idx).contains(&"p:/later".to_string()), "{case}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+
+    /// #s1426: while a move is owed, a file that appears in the state folder is the one that
+    /// counts, and an older file moved away owes nothing.
+    #[test]
+    fn a_move_owed_ends_with_a_state_file_or_with_no_older_one() {
+        {
+            let (base, _env, older) = older_list_scratch("older-theirs", "{ not an array");
+            let list = base.join("state").join("ignored.json");
+            let idx = started(&base, std::slice::from_ref(&older));
+            std::fs::write(&list, r#"["p:/theirs"]"#).unwrap();
+            scan_now(&idx);
+            assert_eq!(listed_hides(&idx), ["p:/theirs"]);
+            std::fs::write(&older, r#"["p:/old"]"#).unwrap();
+            std::fs::remove_file(&list).unwrap();
+            let added = ignore_said(&idx, "p:/b", true);
+            assert_eq!(added["ok"], true, "{added}");
+            assert_eq!(hide_set(&idx), ["p:/b", "p:/theirs"]);
+            let _ = std::fs::remove_dir_all(&base);
+        }
+
+        // An older place that can't exist, its folder being a file, owes nothing either.
+        {
+            let (base, _env, older) = older_list_scratch("older-nowhere", r#"["p:/old"]"#);
+            let nowhere = older.join("ignored.json");
+            let idx = started(&base, &[nowhere, older]);
+            assert_eq!(hide_set(&idx), ["p:/old"], "the next place is taken");
+            assert_eq!(ignore_said(&idx, "p:/b", true)["ok"], true);
+            let _ = std::fs::remove_dir_all(&base);
+        }
+
+        let (base, _env, older) = older_list_scratch("older-away", "{ not an array");
+        let idx = started(&base, std::slice::from_ref(&older));
+        std::fs::remove_file(&older).unwrap();
+        let added = ignore_said(&idx, "p:/b", true);
+        assert_eq!(added["ok"], true, "{added}");
+        assert_eq!(hide_set(&idx), ["p:/b"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1423: the file is read again before a hide or a restore, so what was put in it or taken
+    /// out of it since the start stands.
+    #[test]
+    fn a_hide_keeps_what_was_done_to_the_file_from_outside() {
+        let (base, _env, idx) = hide_list_index("hide-outside", r#"["p:/a","p:/b"]"#);
+        let list = base.join("state").join("ignored.json");
+        let file = || std::fs::read_to_string(&list).unwrap();
+        idx.sessions_json(|_| {});
+
+        std::fs::write(&list, r#"["p:/b","p:/outside"]"#).unwrap();
+        idx.set_ignore("p:/c", true);
+        assert_eq!(file(), r#"["p:/b","p:/c","p:/outside"]"#);
+        assert_eq!(listed_hides(&idx), ["p:/b", "p:/c", "p:/outside"]);
+
+        // A restore that changes nothing writes nothing, and the list still shows the file's.
+        let by_hand = r#"[ "p:/z", "p:/b" ]"#;
+        std::fs::write(&list, by_hand).unwrap();
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/not-there", false)).unwrap();
+        assert_eq!(said, json!({ "ok": true, "ignored": 2 }));
+        assert_eq!(file(), by_hand);
+        assert_eq!(listed_hides(&idx), ["p:/b", "p:/z"]);
+
+        // With no file, the set in memory is what counts, and is saved whatever is pressed.
+        std::fs::remove_file(&list).unwrap();
+        idx.set_ignore("p:/d", true);
+        assert_eq!(file(), r#"["p:/b","p:/d","p:/z"]"#);
+        for (key, add) in [("p:/d", true), ("p:/not-there", false)] {
+            std::fs::remove_file(&list).unwrap();
+            idx.set_ignore(key, add);
+            assert_eq!(file(), r#"["p:/b","p:/d","p:/z"]"#);
+        }
+        // An empty set makes no file: a file, even an empty one, says no older list is wanted.
+        for key in ["p:/b", "p:/d", "p:/z"] {
+            idx.set_ignore(key, false);
+        }
+        std::fs::remove_file(&list).unwrap();
+        idx.set_ignore("p:/not-there", false);
+        assert!(!list.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1423: a list that could not be read at the start is tried again at each scan, and is in
+    /// force once it can be, with no restart. Read well once, a scan leaves the file alone.
+    #[test]
+    fn a_hide_list_mended_while_the_monitor_runs_is_in_force() {
+        let (base, _env, idx) = hide_list_index("hide-mended", "{ not an array");
+        let list = base.join("state").join("ignored.json");
+        let scan = || {
+            idx.native_sessions_changed();
+            idx.sessions_json(|_| {});
+        };
+        scan();
+        scan();
+        assert!(listed_hides(&idx).is_empty());
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/b", true)).unwrap();
+        assert_eq!(said["ok"], false, "{said}");
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "{ not an array");
+
+        std::fs::write(&list, r#"["p:/a"]"#).unwrap();
+        scan();
+        assert_eq!(listed_hides(&idx), ["p:/a"]);
+
+        std::fs::write(&list, r#"["p:/later"]"#).unwrap();
+        scan();
+        assert_eq!(listed_hides(&idx), ["p:/a"], "not read at every scan");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1423: a save leaves the old file whole and moves a new one into its place, and a list that
+    /// is a link stays one, its target written.
+    #[cfg(unix)]
+    #[test]
+    fn a_hide_list_is_moved_into_place_and_a_link_stays_a_link() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (base, _env, idx) = hide_list_index("hide-link", r#"["p:/a"]"#);
+        let state = base.join("state");
+        let list = state.join("ignored.json");
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let is_link = |path: &Path| std::fs::symlink_metadata(path).unwrap().is_symlink();
+
+        // A second name for the old file still holds the old list: it was not written in place.
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&list, base.join("held")).unwrap();
+        idx.set_ignore("p:/b", true);
+        assert_eq!(read(&base.join("held")), r#"["p:/a"]"#);
+        assert_eq!(read(&list), r#"["p:/a","p:/b"]"#);
+        let mode = std::fs::metadata(&list).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "who may read it stays as it was");
+        assert_eq!(
+            std::fs::read_dir(&state).unwrap().count(),
+            1,
+            "nothing is left beside it"
+        );
+
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mine = elsewhere.join("mine.json");
+        std::fs::write(&mine, r#"["p:/a"]"#).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        symlink("../elsewhere/mine.json", &list).unwrap();
+        idx.set_ignore("p:/c", true);
+        assert!(is_link(&list));
+        assert_eq!(read(&mine), r#"["p:/a","p:/c"]"#);
+
+        // A link to a file that is not there yet is written through too.
+        std::fs::remove_file(&mine).unwrap();
+        idx.set_ignore("p:/d", true);
+        assert!(is_link(&list));
+        assert_eq!(read(&mine), r#"["p:/a","p:/c","p:/d"]"#);
+
+        // And by the move of an older list into the state dir.
+        let other = base.join("other-state");
+        std::fs::create_dir_all(&other).unwrap();
+        symlink(elsewhere.join("theirs.json"), other.join("ignored.json")).unwrap();
+        let legacy = base.join("legacy.json");
+        std::fs::write(&legacy, r#"["p:/old"]"#).unwrap();
+        migrate_hide_list(&other, std::slice::from_ref(&legacy)).unwrap();
+        assert!(is_link(&other.join("ignored.json")));
+        assert_eq!(read(&elsewhere.join("theirs.json")), r#"["p:/old"]"#);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Format a `SystemTime` as the ISO-8601 UTC shape transcripts carry

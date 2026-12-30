@@ -319,6 +319,20 @@ by itself: a folder that is missing today may be a disk that is not mounted. Hel
 `the_app_shell_restores_a_hide_that_no_row_stands_for` and
 `a_phone_restores_a_hide_that_no_row_stands_for` (`browser_follow.rs`, ports 9553–9554).
 
+**A hide never saves over a list the monitor couldn't read** (#s1423). The hide list is a person's
+own choices, so a hide or a restore reads `ignored.json` again first and, when it can't, changes
+nothing and says why; a save also keeps what another monitor or a person put there. A change that
+can't be saved is not made either, so the page never says "Hidden" of one the file lacks. A list
+unreadable at the start is tried at each scan until it reads, and a save writes a new file and moves
+it into place, through a link where there is one. Cases:
+`the_app_shell_says_why_a_hide_over_an_unreadable_list_was_not_made` and
+`a_phone_says_why_a_restore_over_an_unreadable_list_was_not_made` (`browser_follow.rs`, ports
+9555–9556); a phone's reader has no Hide to press (#s644), so there it is the Restore. A list kept
+in the cache folder by an older version is moved to the state folder at the start; a move that fails
+is tried again at each scan and before each hide or restore, and until it goes through the list
+counts as not read (#s1426). When nothing needed moving, the older place is not looked at again until
+the next start, so a list that is moved away while the monitor runs does not come back.
+
 **An agent read with no session is named at the list's foot** (#s1059): an agent with nothing
 listed has no group in the tree, which reads the same as an agent the monitor does not read, and a
 tester whose help listed Antigravity took its absence as "not supported". Each scan records the

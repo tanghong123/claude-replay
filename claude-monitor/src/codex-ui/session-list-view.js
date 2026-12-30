@@ -1445,6 +1445,11 @@ async function applyIgnore(op, keys) {
       const response = await listBackend().fetch(ignoreQuery({ op, key }), { cache: "no-store" });
       if (unmounted) return;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // #s1423: the monitor answers 200 with `ok: false` when it changed nothing, and says why.
+      // An answer with no body, or none that is JSON, counts as done.
+      const said = await Promise.resolve().then(() => response.json()).catch(() => null);
+      if (unmounted) return;
+      if (said?.ok === false) throw new Error(said.error || "the monitor changed nothing");
       went++;
     } catch (error) { if (unmounted) return; failure = failure || error; }
   }

@@ -1156,6 +1156,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    output, so the hierarchy that colour was carrying is still there, in weight rather than hue. */
 .renderer-terminal .output{color:var(--sub)}
 .renderer-terminal.error .output{color:var(--red)}
+/* The demo drew the command in this box and a line under it, over the output. Here the command is in
+   the card's head and the output comes first, so the line and its room stood over nothing (#s1422).
+   The output's own `pre` kept the browser's 1em margins, inside the box's padding, and between the lines
+   shown at once and the rest once "more lines" is pressed. */
+.renderer-terminal>.output:first-child{margin-top:0;padding-top:0;border-top:0}
+.renderer-terminal>.output:first-child>pre:first-child{margin-top:0}
+.renderer-terminal>.output>:is(pre:last-child,pre:has(+.cap-more.shown)),.renderer-terminal>.output>.cap-more:last-child>pre{margin-bottom:0}
 
 /* #142 — the reading control. Reading preferences are not search options, so they get their
    own header button instead of a third section inside the filter funnel. The cluster is the
@@ -1483,6 +1490,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    their word, as a pill and alone: the rest of the chips (a line count, a duration) give way.
    Failed and done stay wordless there, as the demo has them. */
 @media(max-width:620px){.renderer:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head>.renderer-state{display:block}.renderer-state-more{display:none}}
+/* #s1419: there a failed call is known by its red name alone, and the design demo's red is for a tool call only: a helper
+   agent that never started, or ended as failed, kept its black name, and nothing on its card said so. At every width a
+   failed record has a tool call's three marks, whatever its kind: its name, its pill, its body's line. */
+.renderer-turn .renderer[data-state="failed"]>.renderer-head>:is(.renderer-title,.renderer-state){color:var(--tool-failed)}
+.renderer-turn .renderer[data-state="failed"]>.renderer-head>.renderer-state{background:color-mix(in srgb,var(--tool-failed) 9%,var(--bg))}
+.renderer-turn .renderer[data-state="failed"]>.renderer-body{border-left-color:color-mix(in srgb,var(--tool-failed) 34%,var(--process-rail))}
 /* #s381: a target shown in full (#129's third step) takes the head's width, and the badge goes on
    a line of its own under it. Beside the badge the target had only what the badge left: at an
    iPhone's 402px, "outside the sandbox" (130px) left the whole of "Listed 1 directory, ran 1 shell
@@ -2032,6 +2045,11 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-suggest-row.on .scope-check{border-color:var(--primary-fill);background:var(--primary-fill)}
 .search-suggest-row.on .scope-check:after{opacity:1}
 .search-suggest-empty{padding:8px;color:var(--faint);font-size:11px}
+
+/* #s1423: a toast is as wide as its words, up to the window less 16px at each side and at most
+   560px. A long path breaks where it must, and the corners suit several lines as well as one. The
+   app's own toast alone, a child of its wrapper: mdrev in the preview pane draws a `.toast` too. */
+.app-mount>.toast{width:max-content;max-width:min(560px,calc(100% - 32px));overflow-wrap:anywhere;border-radius:18px}
 
 /* #313 — the phone shell (the owner: "it does not feel native at all"), one breakpoint: `PHONE_QUERY`
    (760px, or a phone held sideways, #s32; every `min-width` rule says "not a phone" the same way, #s33).

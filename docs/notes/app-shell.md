@@ -86,6 +86,9 @@ it again (`redrawJump`), the choice kept by the row's key (the first row until a
 and the scroll with it; a drawing that reads the same writes nothing, and none is written under a
 finger or a held button. Until the first answer of the index it says it is reading, or that the
 reading failed (`tests/jump_no_match.rs`).
+**The app's toast is there to be read** (#s1423): it stays 1.9 s, then 60 ms more for each character
+past 40, 12 s at most (`toast-time.js`), and is as wide as its words, up to the window less 16px a
+side and 560px (`production.css`).
 **The sidebar head is TWO LINES by construction** (#223): the brand takes the first, the controls
 take the second and wrap within it. They never share a row, at any width. Below `SIDEBAR_TIGHT`
 (272px) the shell wears `sidebar-tight`, which squeezes the head's padding, the gaps and the glyphs
