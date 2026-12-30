@@ -2155,6 +2155,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    line's ✕ are 44px targets in the 44px head. */
 @media(pointer:coarse){
   #sessionList .tree-row.session,#sessionList .tree-row.project,#sessionList .tree-row.tree-unlisted,#sessionList .agent-label{min-height:44px}
+  /* #s1414: Restore is all such a row does, so it takes a finger's 44 points round its 22px box. */
+  #sessionList .tree-unlisted .tree-action{position:relative}
+  #sessionList .tree-unlisted .tree-action::after{content:"";position:absolute;inset:-11px}
   #sessionList .arranged-view{width:44px;height:44px;margin-top:-10px;margin-bottom:-10px}
   #sessionList .arranged-view .icon{width:18px;height:18px}
   #sessionList .arrange-strip-close{width:44px;height:44px;margin:-10px -6px -10px 0}
