@@ -40197,8 +40197,10 @@ fn pushes_heard(tab: &headless_chrome::Tab) -> i64 {
 /// #s1387, its other side. A reader whom a wider column left on the session's end pushes down there. That moves
 /// no offset, so no scroll event says it: it asks for the end all the same, and the page follows. A push up does
 /// not, and the trace says so, since the scroll up would turn following off again before the page is looked at.
+/// (A push that ignored its direction would not be heard here either: the view has left the end by the time the
+/// page hears the wheel. The contract holds the direction.)
 /// Nor does a wheel that goes sideways with a pixel down in each event: it scrolls a code block, and asks the
-/// page for nothing.
+/// page for nothing. One that only starts askew, a few pixels, and then goes down is a push.
 fn scenario_a_push_at_the_end_after_a_widening_follows(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -40210,6 +40212,7 @@ fn scenario_a_push_at_the_end_after_a_widening_follows(
         ("End", false, true),
         ("a wheel up", false, false),
         ("a wheel sideways", true, false),
+        ("a wheel down that leans at first", true, true),
     ] {
         left_on_the_end_by_a_widening(tab, surface, what, at_rest);
         if what == "a wheel sideways" {
@@ -40238,6 +40241,10 @@ fn scenario_a_push_at_the_end_after_a_widening_follows(
                 for _ in 0..8 {
                     wheel_across(tab, x, y, 40.0, 1.0);
                 }
+            }
+            "a wheel down that leans at first" => {
+                wheel_across(tab, x, y, 4.0, 3.0);
+                wheel_across(tab, x, y, 0.0, 40.0);
             }
             _ => wheel_across(tab, x, y, 0.0, 120.0),
         }

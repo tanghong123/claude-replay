@@ -4446,6 +4446,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       };
       const after = (ms, events) => events.map((event, i) => ({ ...event, timeStamp: ms + i * 16 }));
       for (const [say, events] of [["a wheel down", wheel(60)], ["a wheel down that leans", wheel(60, { deltaX: -40 })], ["a slow notch of a wheel", wheel(4)], ["a wheel of a pixel at a time", after(0, Array(4).fill(wheel(1)))],
+        ["a wheel that leans at first", after(0, [wheel(3, { deltaX: 4 }), wheel(40)])], ["a finger that leans at first", [finger(394, 1, 209), finger(340, 1, 209)]],
         ["a finger pushing up the glass", finger(380)], ["one that leans", finger(340, 1, 240)], ["Arrow Down", key("ArrowDown")], ["Page Down", key("PageDown")], ["End", key("End")], ["Space", key(" ")]])
         assert.equal(pushed(events), true, `${say} on the end the pull left them on asks for it (#s1387)`);
       for (const [say, events] of [["a wheel up", wheel(-60)], ["a wheel that zooms", wheel(60, { ctrlKey: true })], ["a wheel sideways with a pixel down in each event", after(0, Array(8).fill(wheel(1, { deltaX: 40 })))], ["one the other way", wheel(12, { deltaX: -90 })],
@@ -4470,6 +4471,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         assert.equal(pushed(wheel(60, over(raw))), false, "a wheel down in a turn's raw text scrolls that (#s1387)");
         assert.equal(pushed(wheel(60, over(text))), false, "…also over a line of it");
         assert.equal(pushed(finger(340, 1, 200, over(raw))), false, "…and a finger in it");
+        assert.equal(pushed(key("ArrowDown", over(raw))), false, "…and a key with the focus in it");
         for (const [say, target] of [["at its end", box(0)], ["that only scrolls sideways", box(0, { scrollHeight: 400, scrollTop: 0 })], ["that hides what is below", box(200, { overflowY: "hidden" })], ["that holds the rows", box(200, { contains: () => true })]])
           assert.equal(pushed(wheel(60, over(target))), true, `…and one over a box ${say} is the page's`);
         const vw = standing(), low = box(200);
@@ -4492,7 +4494,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         assert.equal(vw.following, true, "…and further up the glass is");
       }
       const heard = engine.slice(engine.indexOf("const noteIntent = event => {"), engine.indexOf("frame.on(type, noteIntent"));
-      assert.match(heard, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);[\s\S]*\n      if \(!stepGoesOn\) this\.takeEnd\(event\);\n/, "the engine asks this of every input it hears (#s1387)");
+      assert.match(heard, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);[\s\S]*\n      if \(!stepGoesOn\) this\.takeEnd\(event\);\n/, "the engine asks this of every input it hears but a wheel a smooth step goes on through (#s1387, #s1411)");
     }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new

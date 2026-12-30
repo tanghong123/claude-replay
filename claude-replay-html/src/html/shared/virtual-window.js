@@ -225,11 +225,13 @@ function keyPushesDown(event) {
 }
 
 /** What a wheel's or a finger's gesture asks once it has gone `x` across and `y` down (#s1387): a push
- *  down ("down"), anything else ("other"), or too little to say, up to a `tremble` of it (null). As far
- *  sideways as down is no push: it scrolls a code block, and carries a little down with it. Pure, too. */
+ *  down ("down"), anything else ("other"), or too little to say (null): up to a `tremble` of it, or up to four
+ *  while it goes no push's way, as a push may start askew. As far sideways as down is no push: it scrolls a
+ *  code block, and carries a little down with it. Pure, too. */
 function gestureAsks(x, y, tremble) {
-  if (Math.max(Math.abs(x), Math.abs(y)) <= tremble) return null;
-  return y > Math.abs(x) ? "down" : "other";
+  const far = Math.max(Math.abs(x), Math.abs(y));
+  if (far <= tremble) return null;
+  return y > Math.abs(x) ? "down" : far > 4 * tremble ? "other" : null;
 }
 
 /** Is the reader's gesture a pinch once this input is heard (#s989, the engine's `pinching`)? Two
@@ -325,13 +327,14 @@ const SCROLLBAR_ROOM = 24;
  *  so quiet alone is not enough: two reads must agree. The app shell's own glide imports these two
  *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
+const GLIDE_STILL_READ_MS = 50;
 /** #s1387, `pushedDown`: a wheel that comes this long after the one before starts a gesture of its own
  *  (Chrome's own pause, as far as is known, before it asks anew which box a wheel scrolls); and what a
  *  hand gives by itself, a wheel's (a slow notch gives 4px on a Mac) and a finger's. */
 const WHEEL_GESTURE_MS = 500, WHEEL_TREMBLE = 3, FINGER_TREMBLE = 8;
-const GLIDE_STILL_READ_MS = 50;
 /** #s1411, `oldWheel`: a wheel that comes this long after the one before starts a run of its own, by the stamps of the
- *  events, which a busy page does not move (a trackpad's momentum sends one a frame); and what says nothing in a run. */
+ *  events, which a busy page does not move, though wheels heard as one carry only the last one's, so a page busy for
+ *  longer than this ends the run too (a trackpad's momentum sends one a frame); and what says nothing in a run. */
 const WHEEL_RUN_MS = 200, WHEEL_JITTER = 3;
 /** #s1361: within how many overscans of the window's first row the session's top is near enough for its
  *  rows to be measured ahead of a glide (`topRowsFrom`). An iPhone's flick carried the view 1,300 to
@@ -424,7 +427,7 @@ function itemHeight(element) {
   return element.getBoundingClientRect().height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
 }
 
-/** Does a box around `target` take a push down itself (#s1387, `pushedDown`)? One inside the rows, or beside
+/** Does a box around `target` take a push down itself (#s1387, `takeEnd`, `pushedDown`)? One inside the rows, or beside
  *  them, that scrolls and has more below: a turn's raw text. At its end it hands the push on to the page, and
  *  a code block that only scrolls sideways has nothing below, though its `overflow-y` reads as auto too. The
  *  walk ends at the first element that holds the rows, so what the frame scrolls is never asked. */
@@ -2101,10 +2104,11 @@ class VirtualWindow {
    *  no offset, so no scroll event says it, and `onScroll` never hears them ask for the end. The input itself says it.
    *  Without this, one who scrolled down onto the end in the very frame of the widening, which takes nothing there,
    *  could push at the end for as long as they liked and never follow. Only there, and only by a push that would move
-   *  what the frame scrolls (`glidesFrom`, where the page can tell, and `pushedDown`). */
+   *  what the frame scrolls (`glidesFrom`, where the page can tell, and `pushedDown`), so no key either with the
+   *  focus in a box that takes it (`boxTakesPush`). */
   takeEnd(event) {
     if (this.following || this.dragging || this.pinching || !this.leftOnEnd) return;
-    if (event.type === "keydown" ? !keyPushesDown(event) : (this.glides && !this.glidesFrom(event.target)) || !this.pushedDown(event)) return;
+    if (event.type === "keydown" ? !keyPushesDown(event) || boxTakesPush(event.target, this.mount) : (this.glides && !this.glidesFrom(event.target)) || !this.pushedDown(event)) return;
     if (!this.laidOut() || this.furthestTop() - this.frame.scrollTop() > this.slacks.acquire) return;
     this.trace("follow:pushed", { input: event.type });
     this.leftOnEnd = false;

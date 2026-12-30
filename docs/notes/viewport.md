@@ -220,7 +220,9 @@ A step to the session's end takes following as it is asked for. Ended short of t
 would take the reader there after all.
 `…_a_smooth_step_yields_to_the_readers_wheel` compares the record at the top of the view, as the offset moves by itself
 where an estimate is applied above; `…_a_wheel_that_ends_a_step_to_the_end_ends_following` and
-`…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. No real trackpad was played, nor Chrome on a Mac.
+`…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. The contract alone holds that such a step drops
+following: in the browser case the reader's own scroll turns it off as well. The line is for a wheel the page
+doesn't move by, over a box in a record. No real trackpad was played, nor Chrome on a Mac.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
@@ -360,15 +362,20 @@ the trace), until a scroll of their own that leaves the end, on a page not laid 
 a search's step leaves it: where that lands off the end nothing can be pushed there, and at the end a push is a push.
 What scrolls something else is no push at the page (found in the second review: the next turn then carried off
 what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
-sideways as down scrolls a code block, and carries a little down with it. One over a box with more below
-(`boxTakesPush`: a turn's raw text, 70vh high) is the box's, past the box's end too, until a wheel after a pause
-or another finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
+sideways as down scrolls a code block, and carries a little down with it; but a push may start askew, so that is
+said only once it has gone 12px, or a finger 32 (the third review: a swipe whose first wheel leaned took nothing,
+nor did the swipes after it). One over a box with more below (`boxTakesPush`: a turn's raw text, 70vh high; a
+key's too, with the focus in it) is the box's, past the box's end too, until a wheel after a pause or another
+finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
 to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
 the page. A finger on the glass at the widening starts anew from there. Neither a real trackpad nor a finger on
 glass was measured. The pull may also leave a pixel below them, and such a gesture then takes the page down it:
 seen on CI, where the page followed after a sideways wheel. So a reader who stood on the end before a scroll and
-does after it asks for it by a push alone. Arrow Down that pans a zoomed image on the offline page still
-counts as a push; it was only read, not played.
+does after it asks for it by a push alone. A wheel that a smooth step goes on through (#s1411) is not asked
+either: `k` at the end goes up, and what is left of the flick before it would turn following on in the step's
+first frame. The two read a wheel's gesture by pauses of their own: 200ms for whether it is older than the step
+(`WHEEL_RUN_MS`), 500ms for whether it goes on with a push that was none (`WHEEL_GESTURE_MS`). Arrow Down that
+pans a zoomed image on the offline page still counts as a push; it was only read, not played.
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
 `…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
