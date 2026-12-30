@@ -8917,5 +8917,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 {
   for (const [length, ms] of [[0, 1900], [27, 1900], [40, 1900], [41, 1960], [140, 7900], [208, 11980], [209, 12000], [2000, 12000]]) assert.equal(toastTime("x".repeat(length)), ms, `${length} characters`);
   assert.match(mountSource, /toastTimer = setTimeout\(\(\) => element\.classList\.remove\("show"\), toastTime\(message\)\);/, "and the app's toast stays that long");
+  // Its size is the app's toast's alone: a rule for a bare `.toast` reaches mdrev's in the preview pane.
+  assert.match(productionCss, /\n\.app-mount>\.toast\{width:max-content;max-width:min\(560px,calc\(100% - 32px\)\);overflow-wrap:anywhere;border-radius:18px\}\n/, "the app's toast is as wide as its words");
   console.log("#s1423 toast time cases passed");
 }

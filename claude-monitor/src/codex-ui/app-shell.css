@@ -390,7 +390,7 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 @media(prefers-reduced-motion:reduce){
 .rail-flyout{animation:none}
 }
-.toast{width:max-content;max-width:min(560px,calc(100% - 32px));overflow-wrap:anywhere;border-radius:18px}
+.app-mount>.toast{width:max-content;max-width:min(560px,calc(100% - 32px));overflow-wrap:anywhere;border-radius:18px}
 .drawer-handle,.drawer-scrim{display:none}
 @media(hover:hover){
 :where(#app.app-drawer) .drawer-handle:hover{background:var(--hover)}
