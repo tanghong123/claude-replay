@@ -1,4 +1,5 @@
 import { parseJumpQuery } from "../../claude-monitor/src/codex-ui/jump-query.js";
+import { toastTime } from "../../claude-monitor/src/codex-ui/toast-time.js";
 import assert from "node:assert/strict";
 import "./quoted_replies.mjs";
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -8881,4 +8882,42 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   for (const long of ["a".repeat(25), "see /w/petrel/skua_rollout_notes.md twice", "观测站点 /w/petrel/skua_rollout_notes_and_more.md", "观测站点见/w/petrel/skua_rollout_notes.md。"]) assert.equal(cellKind(long), "long", long);
   for (const cjk of ["观测站点0", "ペトレル", "바다제비들", "风暴之后，各观测站点的数量与上一季保持一致，没有发现新的差异。", "观测站点 station_12（已核对）"]) assert.equal(cellKind(cjk), "cjk", cjk);
   console.log("#s1205 table cell cases passed");
+}
+
+// #s1423: a hide or a restore the monitor did not make is said as a failure, in its words, though it
+// answers 200. An answer with no body, or none that is JSON, is done, as before. The list over several
+// machines passes a machine's answer on, body and all.
+{
+  const source = /^async function applyIgnore\(op, keys\) \{\n[\s\S]*?\n\}\n/m.exec(listSource);
+  assert.ok(source, "the list hides and restores in one function");
+  const make = new Function("listBackend", "ignoreQuery", "onToast", "sessionIndex", `let unmounted = false;\n${source[0]}return applyIgnore;`);
+  const press = async (backend, op, keys) => {
+    const toasts = [];
+    let refreshed = 0;
+    await make(() => backend, ignoreQuery, text => toasts.push(text), { refresh: async () => { refreshed++; } })(op, keys);
+    return { toasts, refreshed };
+  };
+  const answers = (...bodies) => ({ fetch: async () => new Response(bodies.shift()) });
+  const why = "the list of hidden sessions can't be read, so nothing was changed";
+  const no = JSON.stringify({ ok: false, error: why });
+  assert.deepEqual(await press(answers(no), "add", "s:a"), { toasts: [`Could not hide: ${why}`], refreshed: 0 }, "nothing hidden, and why");
+  assert.deepEqual(await press(answers(no), "remove", "s:a"), { toasts: [`Could not restore: ${why}`], refreshed: 0 }, "nothing restored, and why");
+  assert.deepEqual(await press(answers('{"ok":false}'), "add", "s:a"), { toasts: ["Could not hide: the monitor changed nothing"], refreshed: 0 }, "a refusal with no reason");
+  const done = { toasts: ["Hidden — find it under Hidden"], refreshed: 1 };
+  for (const body of ['{"ok":true,"ignored":1}', null, "", "<p>done</p>", "null"]) assert.deepEqual(await press(answers(body), "add", "s:a"), done, `done: ${JSON.stringify(body)}`);
+  assert.deepEqual(await press({ fetch: async () => ({ ok: true }) }, "add", "s:a"), done, "a host's answer that has no body to read");
+  assert.deepEqual(await press(answers('{"ok":true}', no), "add", ["p:/a", "p:/b"]), { toasts: [`Could not hide it on every machine: ${why}`], refreshed: 1 }, "one machine of two");
+  const { mergedBackend } = await import("../../claude-monitor/src/codex-ui/merged-source.js");
+  const merged = mergedBackend([{ machine: "a", handle: answers(no) }]);
+  assert.deepEqual(await press(merged, "add", "a/s:a"), { toasts: [`Could not hide: ${why}`], refreshed: 0 }, "a machine's own words, through the merged list");
+  console.log("#s1423 hide refused cases passed");
+}
+
+// #s1423: a toast stays as long as its words take to read.
+{
+  for (const [length, ms] of [[0, 1900], [27, 1900], [40, 1900], [41, 1960], [140, 7900], [208, 11980], [209, 12000], [2000, 12000]]) assert.equal(toastTime("x".repeat(length)), ms, `${length} characters`);
+  assert.match(mountSource, /toastTimer = setTimeout\(\(\) => element\.classList\.remove\("show"\), toastTime\(message\)\);/, "and the app's toast stays that long");
+  // Its size is the app's toast's alone: a rule for a bare `.toast` reaches mdrev's in the preview pane.
+  assert.match(productionCss, /\n\.app-mount>\.toast\{width:max-content;max-width:min\(560px,calc\(100% - 32px\)\);overflow-wrap:anywhere;border-radius:18px\}\n/, "the app's toast is as wide as its words");
+  console.log("#s1423 toast time cases passed");
 }

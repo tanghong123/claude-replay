@@ -198,6 +198,11 @@ pub fn asset(name: &str) -> Option<HttpResponse> {
             "text/javascript; charset=utf-8",
             include_bytes!("codex-ui/jump-query.js").as_slice(),
         ),
+        // How long a toast stays up (#s1423).
+        "monitor-ui/toast-time.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("codex-ui/toast-time.js").as_slice(),
+        ),
         "monitor-ui/record-store.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("codex-ui/record-store.js").as_slice(),
@@ -1210,6 +1215,7 @@ mod tests {
             ("icons.js", include_str!("codex-ui/icons.js")),
             ("preview.js", include_str!("codex-ui/preview.js")),
             ("jump-query.js", include_str!("codex-ui/jump-query.js")),
+            ("toast-time.js", include_str!("codex-ui/toast-time.js")),
             ("mdrev-pane.js", include_str!("codex-ui/mdrev-pane.js")),
             ("detached.js", include_str!("codex-ui/detached.js")),
             (
