@@ -84,8 +84,8 @@ fn no_keyboard(tab: &headless_chrome::Tab) {
     );
 }
 
-/// The dialog open with every session listed and its field focused. Asked again on every look: it does
-/// not redraw by itself when the list arrives after it was opened (#s1424).
+/// The dialog open with every session listed and its field focused. Asked again on every look, though the
+/// dialog follows the list by itself when it arrives after it was opened (#s1424).
 fn open_jump(tab: &headless_chrome::Tab) {
     until(
         tab,
