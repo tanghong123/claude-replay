@@ -6,7 +6,7 @@
 //! on an iPhone 17 Pro in Safari (`docs/notes/phone.md`). The app shell alone: the classic page has no
 //! such dialog.
 //!
-//! Ports 3238 and 3239.
+//! Ports 3238, 3239 and 3240.
 
 mod harness;
 
@@ -46,7 +46,7 @@ const READ: &str = r#"(function(){
     return { l: r.left, t: r.top, r: r.right, b: r.bottom, hit: !!h && (h === e || e.contains(h)) }; }
   var rows = list.querySelectorAll('.search-result');
   return { open: layer.classList.contains('production-open'), size: layer.dataset.keyboard || '', room: layer.style.getPropertyValue('--jump-room'), top: layer.style.getPropertyValue('--jump-top'),
-    typing: document.activeElement === field, box: at(document.querySelector('.searchbox')), input: at(document.querySelector('.search-input')), field: at(field), first: at(rows[0]), last: at(rows[rows.length - 1]), rows: rows.length };
+    typing: document.activeElement === field, none: at(list.querySelector('.no-results')), second: at(rows[1]), box: at(document.querySelector('.searchbox')), input: at(document.querySelector('.search-input')), field: at(field), first: at(rows[0]), last: at(rows[rows.length - 1]), rows: rows.length };
 })()"#;
 
 fn read(tab: &headless_chrome::Tab) -> serde_json::Value {
@@ -95,6 +95,15 @@ fn open_jump(tab: &headless_chrome::Tab) {
         "the jump-to to list every session",
         Duration::from_secs(30),
         "document.getElementById('searchLayer').className + ' ' + document.querySelectorAll('#searchResults .search-result').length",
+    );
+}
+
+fn typed(tab: &headless_chrome::Tab, words: &str) {
+    eval(
+        tab,
+        &format!(
+            "(function(){{ var f = document.getElementById('searchInput'); f.value = '{words}'; f.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()"
+        ),
     );
 }
 
@@ -182,6 +191,19 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         "68px: the field and a row are whole: {v}"
     );
 
+    // iOS moves its viewport with a scroll alone, and no resize: the dialog follows. The same keyboard told
+    // again writes nothing.
+    eval(&tab, "(function(){ ['offsetTop', 'pageTop'].forEach(function (p) { Object.defineProperty(visualViewport, p, { configurable: true, get: function () { return 10; } }); }); visualViewport.dispatchEvent(new Event('scroll')); return true; })()");
+    until(
+        &tab,
+        "document.getElementById('searchLayer').style.getPropertyValue('--jump-top') === '10px'",
+        "the dialog to follow a scroll of the viewport",
+        Duration::from_secs(5),
+        "document.getElementById('searchLayer').getAttribute('style')",
+    );
+    let writes = eval(&tab, "(function(){ var layer = document.getElementById('searchLayer'), seen = new MutationObserver(function () {}); seen.observe(layer, { attributes: true }); ['resize', 'scroll', 'resize'].forEach(function (t) { visualViewport.dispatchEvent(new Event(t)); }); var n = seen.takeRecords().length; seen.disconnect(); return n; })()");
+    assert_eq!(writes, 0, "the same keyboard told again writes nothing");
+
     // Safari's bars gone (measured on a page that was scrolled, 282px), or the Home Screen app: 158px and
     // 126px. A row stands under the field.
     for (room, page) in [(158u32, 282u32), (126, 0)] {
@@ -196,6 +218,21 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
             "{room}px: the field, a row under it, and the box ends above the keyboard: {v}"
         );
     }
+
+    // The words for no match are whole too, under the field and beside it.
+    typed(&tab, "qqqq");
+    for (room, size) in [(126u32, "small"), (48, "beside")] {
+        keyboard(&tab, room, 0, 0);
+        until_size(&tab, size);
+        let v = read(&tab);
+        assert!(
+            whole_in(&v, "none", 0.0, f64::from(room)),
+            "{room}px: the words for no match are whole: {v}"
+        );
+    }
+    typed(&tab, "nest count");
+    keyboard(&tab, 126, 0, 0);
+    until_size(&tab, "small");
 
     // A pinch is the reader's: the dialog is as its rules draw it.
     eval(&tab, "(function(){ Object.defineProperty(visualViewport, 'scale', { configurable: true, get: function () { return 2; } }); visualViewport.dispatchEvent(new Event('resize')); return true; })()");
@@ -219,12 +256,22 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
     keyboard(&tab, 16, 0, 0);
     until_size(&tab, "beside");
     let was = eval(&tab, "location.href");
+    // While an input method composes, Return is its own: Chrome says so, WebKit by keyCode 229.
+    for how in ["isComposing: true", "keyCode: 229"] {
+        eval(&tab, &format!("(function(){{ document.getElementById('searchInput').dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', {how}, bubbles: true, cancelable: true }})); return true; }})()"));
+        let v = read(&tab);
+        assert!(
+            v["open"] == true && v["typing"] == true,
+            "{how}: a Return that commits words leaves the keyboard up: {v}"
+        );
+    }
     let enter = "(function(){ document.getElementById('searchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()";
+    keyboard(&tab, 43, 0, 0);
     eval(&tab, enter);
     let v = read(&tab);
     assert!(
         v["open"] == true && v["typing"] == false && eval(&tab, "location.href") == was,
-        "16px: Return puts the keyboard down and opens nothing: {v}"
+        "under a row's 44px Return puts the keyboard down and opens nothing: {v}"
     );
     no_keyboard(&tab);
     until_size(&tab, "");
@@ -247,6 +294,78 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         &tab,
         "!document.getElementById('searchLayer').classList.contains('production-open') && location.href.indexOf('session=') >= 0",
         "Return to open the row it shows",
+        Duration::from_secs(5),
+        "location.href",
+    );
+}
+
+/// A row pressed over the keyboard is the row that opens. The press must not take the focus from the
+/// field: the keyboard's room would go with it, and the rows would move before the release.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_row_pressed_over_the_keyboard_stays_under_the_press_and_opens() {
+    use headless_chrome::protocol::cdp::Input;
+    let _serial = serial();
+    let (_m, _b, tab) = world(3240, "jump-keyboard-press", Some((874, 402)));
+    open_jump(&tab);
+    keyboard(&tab, 158, 0, 0);
+    until_size(&tab, "small");
+    let before = read(&tab);
+    let (x, y) = (
+        (n(&before, "second", "l") + n(&before, "second", "r")) / 2.0,
+        (n(&before, "second", "t") + n(&before, "second", "b")) / 2.0,
+    );
+    let name = eval(
+        &tab,
+        "document.querySelectorAll('#searchResults .search-result b')[1].textContent",
+    );
+    let nth: u32 = name
+        .as_str()
+        .and_then(|t| t.rsplit(' ').next())
+        .and_then(|t| t.parse().ok())
+        .expect("the second row names its session");
+    let mouse = |kind| {
+        tab.call_method(Input::DispatchMouseEvent {
+            Type: kind,
+            x,
+            y,
+            modifiers: None,
+            timestamp: None,
+            button: Some(Input::MouseButton::Left),
+            buttons: None,
+            click_count: Some(1),
+            force: None,
+            tangential_pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            twist: None,
+            delta_x: None,
+            delta_y: None,
+            pointer_Type: None,
+        })
+        .expect("a mouse event");
+    };
+    mouse(Input::DispatchMouseEventTypeOption::MousePressed);
+    // Two frames: a layout the press asked for would have been drawn.
+    eval(&tab, "(function(){ window.__drawn = 0; requestAnimationFrame(function () { requestAnimationFrame(function () { window.__drawn = 1; }); }); return true; })()");
+    until(
+        &tab,
+        "window.__drawn === 1",
+        "two frames",
+        Duration::from_secs(5),
+        "String(window.__drawn)",
+    );
+    let held = read(&tab);
+    assert_eq!(
+        (&held["typing"], &held["second"]),
+        (&true.into(), &before["second"]),
+        "the press leaves the focus in the field and the row under it"
+    );
+    mouse(Input::DispatchMouseEventTypeOption::MouseReleased);
+    until(
+        &tab,
+        &format!("!document.getElementById('searchLayer').classList.contains('production-open') && location.href.indexOf('{}') >= 0", sid(nth)),
+        "the row pressed to open",
         Duration::from_secs(5),
         "location.href",
     );

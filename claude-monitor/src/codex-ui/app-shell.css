@@ -392,7 +392,7 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 .search-layer[data-keyboard="beside"] .search-input{flex:0 0 42%}
 .search-layer[data-keyboard="beside"] .kbd{display:none}
 .search-layer[data-keyboard="beside"] .search-result{padding:2px 11px}
-.search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:max(44px,calc(var(--jump-room) - 4px));padding:0 8px 0 0}
+.search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:calc(var(--jump-room) - 4px);padding:0 8px 0 0}
 .search-layer[data-keyboard="beside"] .no-results{height:44px;padding:0 11px;display:grid;align-content:center;text-align:left}
 .rail-flyout{position:fixed;z-index:60;width:292px;max-width:calc(100vw - 80px);max-height:calc(100vh - 16px);display:flex;flex-direction:column;padding:8px 6px;border:1px solid var(--line);border-radius:12px;background:var(--bg);box-shadow:0 16px 44px rgba(34,43,73,.16);animation:pop .12s ease-out}
 .rail-flyout[hidden]{display:none}

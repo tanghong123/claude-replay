@@ -376,7 +376,7 @@ function parentShown(parentId) {
   try { const child = location.href; history.replaceState({}, "", sessionUrl(parentId)); history.pushState({}, "", child); } catch (_) {}
   synthesizedFor = indexState.selected;
 }
-function openGlobalSearch() { page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; renderGlobalSearch(); page.byId("searchInput").focus(); fitJumpTo(); }
+function openGlobalSearch() { page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; renderGlobalSearch(); page.byId("searchInput").focus(); }
 /** Under these heights of what a touch keyboard leaves of the page, the jump-to is laid out small at its
  *  top, and its rows stand beside its field (`fitJumpTo`; the rules are production.css's). */
 const JUMP_SMALL = 200, JUMP_BESIDE = 100, JUMP_ROW = 44;
@@ -506,9 +506,15 @@ function chooseGlobal(index) {
   if (row.sid) selectSession(row.sid, true);
 }
 page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
+// A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
+// and the rows would move from under the press before its release made it a click.
+page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index]")) event.preventDefault(); };
 // A jump-to is done from the keyboard: ↑/↓ move the highlight, Enter goes. The demo's own handler
 // never runs here, so without this Enter did nothing (#294's gap, found by #296's case).
 page.byId("searchInput").onkeydown = event => {
+  // A key that belongs to an input method's composition is its own: an Enter there commits the words
+  // (WebKit sends it with `isComposing` false and keyCode 229), an arrow moves among the candidates.
+  if (event.isComposing || event.keyCode === 229) return;
   const n = searchState.globalResults.length;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault(); if (!n) return;
@@ -530,9 +536,8 @@ page.byId("searchInput").onkeydown = event => {
   }
 };
 for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener(type, fitJumpTo);
-// Focus may come or go with no resize (a stale short viewport). In the next frame: a tap on a row takes the
-// focus at its mousedown, and a dialog laid out anew before the click would move the row from under it.
-for (const type of ["focusin", "focusout"]) page.byId("searchLayer").addEventListener(type, () => requestAnimationFrame(fitJumpTo));
+// Focus may come or go with no resize: the dialog opened with the keyboard up, a viewport that stays short.
+for (const type of ["focusin", "focusout"]) page.byId("searchLayer").addEventListener(type, fitJumpTo);
 page.byId("searchLayer").onclick = event => { if (event.target === page.byId("searchLayer")) page.byId("searchLayer").classList.remove("production-open"); };
 // The theme is the app's: its chrome reads it on the page's root, and the list and the view, which
 // each carry their own on their element (#s430 stage 3, #s429 stage 5b), are told together, one value.

@@ -1980,7 +1980,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="beside"] .search-input{flex:0 0 42%}
 .search-layer[data-keyboard="beside"] .kbd{display:none}
 .search-layer[data-keyboard="beside"] .search-result{padding:2px 11px}
-.search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:max(44px,calc(var(--jump-room) - 4px));padding:0 8px 0 0}
+.search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:calc(var(--jump-room) - 4px);padding:0 8px 0 0}
 .search-layer[data-keyboard="beside"] .no-results{height:44px;padding:0 11px;display:grid;align-content:center;text-align:left}
 
 /* #300 — the collapsed rail's flyout: beside the 64px rail, over the transcript, holding either one

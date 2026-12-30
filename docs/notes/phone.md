@@ -134,7 +134,9 @@ stands beside it, so it is moved back by `visualViewport.offsetTop` (not `pageTo
 is scrolled the fixed layer is where it should be). Upright the dialog stands where it did and its list
 ends above the keyboard, so its last row can be reached. Under 200px it goes to the top edge with a field
 and rows of 44px; under 100px its rows stand beside its field, one row in sight. In the 16px nothing fits:
-there Return puts the keyboard down and the rows show, as the find pill's Return does. No keyboard, a
+there Return puts the keyboard down and the rows show, as the find pill's Return does (a Return that
+commits an input method's words is left to it). A press on a row leaves the focus in the field, or the
+rows would move from under it before its release. No keyboard, a
 pinch or a field without the focus: nothing is written, and the dialog is as its rules draw it
 (`tests/jump_keyboard.rs`; the classic page has no such dialog).
 
