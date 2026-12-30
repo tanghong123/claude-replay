@@ -3364,7 +3364,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;\n\s*if \(pulled\) this\.leftOnEnd = true;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;\n\s*if \(pulled\) this\.leaveOnEnd\(\);/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -4417,24 +4417,65 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // Left on the end by such a pull, a push down moves nothing, so no scroll event says it: the input does.
     {
       const wheel = (deltaY, more = {}) => ({ type: "wheel", deltaY, ...more }), key = (name, more = {}) => ({ type: "keydown", key: name, ...more });
-      const finger = (y, n = 1) => ({ type: "touchmove", touches: Array.from({ length: n }, () => ({ clientY: y })) });
-      const pushed = (event, fields = {}, short = 0) => {
-        let told = 0;
-        const vw = following({ at: 1000 - short }, { at: short }, { following: false, leftOnEnd: true, touchFrom: 400, dragging: false, pinching: false, glides: false, ...fields });
-        vw.furthestTop = () => 1000; vw.laidOut = () => true; vw.followChanged = () => told++; vw.scheduleRemember = () => {};
-        vw.takeEnd(event);
-        assert.equal(told, vw.following && !fields.following ? 1 : 0, "the page is told once, and only of a change");
+      const finger = (y, n = 1, x = 200, more = {}) => ({ type: "touchmove", touches: Array.from({ length: n }, () => ({ clientX: x, clientY: y })), ...more });
+      const standing = (fields = {}, short = 0) => {
+        const vw = following({ at: 1000 - short }, { at: short }, { following: false, leftOnEnd: true, push: { from: { x: 200, y: 400 }, over: false }, dragging: false, pinching: false, glides: true, glidesFrom: () => true, mount: {}, ...fields });
+        vw.told = 0; vw.furthestTop = () => 1000; vw.laidOut = () => true; vw.followChanged = () => vw.told++; vw.scheduleRemember = () => {};
+        return vw;
+      };
+      const pushed = (events, fields, short) => {
+        const vw = standing(fields, short);
+        for (const event of [].concat(events)) vw.takeEnd(event);
+        assert.equal(vw.told, vw.following && !(fields && fields.following) ? 1 : 0, "the page is told once, and only of a change");
         return vw.following;
       };
-      for (const [say, event] of [["a wheel down", wheel(60)], ["Arrow Down", key("ArrowDown")], ["Page Down", key("PageDown")], ["End", key("End")], ["Space", key(" ")], ["a finger pushing up the glass", finger(380)]])
-        assert.equal(pushed(event), true, `${say} on the end the pull left them on asks for it (#s1387)`);
-      for (const [say, event] of [["a wheel up", wheel(-60)], ["a wheel that zooms", wheel(60, { ctrlKey: true })], ["Arrow Up", key("ArrowUp")], ["Shift and Space", key(" ", { shiftKey: true })], ["another key", key("j")],
+      const after = (ms, events) => events.map((event, i) => ({ ...event, timeStamp: ms + i * 16 }));
+      for (const [say, events] of [["a wheel down", wheel(60)], ["a wheel down that leans", wheel(60, { deltaX: -40 })], ["a slow notch of a wheel", wheel(4)], ["a wheel of a pixel at a time", after(0, Array(4).fill(wheel(1)))],
+        ["a finger pushing up the glass", finger(380)], ["one that leans", finger(340, 1, 240)], ["Arrow Down", key("ArrowDown")], ["Page Down", key("PageDown")], ["End", key("End")], ["Space", key(" ")]])
+        assert.equal(pushed(events), true, `${say} on the end the pull left them on asks for it (#s1387)`);
+      for (const [say, events] of [["a wheel up", wheel(-60)], ["a wheel that zooms", wheel(60, { ctrlKey: true })], ["a wheel sideways with a pixel down in each event", after(0, Array(8).fill(wheel(1, { deltaX: 40 })))], ["one the other way", wheel(12, { deltaX: -90 })],
+        ["one that begins with a pixel down", after(0, [wheel(1), wheel(1, { deltaX: 8 }), wheel(2, { deltaX: 40 })])], ["one that ends with some down", after(0, [wheel(1, { deltaX: 40 }), wheel(60)])], ["a wheel's tremble", wheel(1)],
+        ["a finger sideways that goes a little up the glass", finger(386, 1, 88)], ["one that goes up the glass later", [finger(390, 1, 140), finger(200, 1, 140)]],
+        ["Arrow Up", key("ArrowUp")], ["Shift and Space", key(" ", { shiftKey: true })], ["another key", key("j")],
         ["Space on a button", key(" ", { target: { closest: () => ({}) } })], ["a finger's tremble", finger(395)], ["a finger pulling down", finger(450)], ["two fingers", finger(300, 2)], ["a press", { type: "pointerdown" }]])
-        assert.equal(pushed(event), false, `…and ${say} does not`);
+        assert.equal(pushed(events), false, `…and ${say} does not`);
       assert.equal(pushed(wheel(60), { leftOnEnd: false }), false, "with no widening before it a push at the end is what it was: nothing");
       assert.equal(pushed(wheel(60), {}, 40), false, "…nor does one from 40px above the end take it: its own scroll event says where it went");
-      assert.equal(pushed(wheel(60), { glides: true, glidesFrom: () => false }), false, "…nor one over a box that scrolls for itself");
+      assert.equal(pushed(wheel(60), { glidesFrom: () => false }), false, "…nor one over what the page says it doesn't scroll");
       assert.equal(pushed(wheel(60), { dragging: true }), false, "…nor one under a held thumb");
+      assert.equal(pushed([...after(0, [wheel(1, { deltaX: 40 })]), ...after(700, [wheel(60)])]), true, "…and a wheel after a pause is a gesture of its own");
+      // A box inside the rows that scrolls takes its own push, though the page's test of the target says yes to
+      // everything in its transcript, and keeps the gesture it took past its own end, as the browser has it.
+      const savedStyle = globalThis.getComputedStyle;
+      try {
+        globalThis.getComputedStyle = box => ({ overflowY: box.overflowY });
+        const box = (room, more = {}) => ({ contains: () => false, parentElement: null, scrollHeight: 900, clientHeight: 400, scrollTop: 500 - room, overflowY: "auto", ...more });
+        const over = target => ({ target });
+        const raw = box(200), text = box(0, { scrollHeight: 20, clientHeight: 20, scrollTop: 0, overflowY: "visible", parentElement: raw });
+        assert.equal(pushed(wheel(60, over(raw))), false, "a wheel down in a turn's raw text scrolls that (#s1387)");
+        assert.equal(pushed(wheel(60, over(text))), false, "…also over a line of it");
+        assert.equal(pushed(finger(340, 1, 200, over(raw))), false, "…and a finger in it");
+        for (const [say, target] of [["at its end", box(0)], ["that only scrolls sideways", box(0, { scrollHeight: 400, scrollTop: 0 })], ["that hides what is below", box(200, { overflowY: "hidden" })], ["that holds the rows", box(200, { contains: () => true })]])
+          assert.equal(pushed(wheel(60, over(target))), true, `…and one over a box ${say} is the page's`);
+        const vw = standing(), low = box(200);
+        for (const event of after(0, [wheel(120, over(low))])) vw.takeEnd(event);
+        low.scrollTop = 500;
+        for (const event of after(100, Array(6).fill(wheel(120, over(low))))) vw.takeEnd(event);
+        assert.equal(vw.following, false, "…a flick through a box to its end stays the box's");
+        for (const event of after(900, [wheel(120, over(low))])) vw.takeEnd(event);
+        assert.equal(vw.following, true, "…and the next one there is the page's");
+        const touched = standing(), deep = box(200);
+        touched.takeEnd(finger(380, 1, 200, over(deep))); deep.scrollTop = 500; touched.takeEnd(finger(100, 1, 200, over(deep)));
+        assert.equal(touched.following, false, "…a finger's the same, until it lifts");
+      } finally { globalThis.getComputedStyle = savedStyle; }
+      // A finger already up the glass when the column widens starts anew from there.
+      {
+        const vw = standing({ leftOnEnd: false, push: { from: { x: 200, y: 400 }, over: false }, finger: { x: 200, y: 360 } });
+        vw.leaveOnEnd(); vw.takeEnd(finger(359));
+        assert.equal(vw.following, false, "how a finger got to the end before the widening is no push at it (#s1387)");
+        vw.leaveOnEnd(); vw.takeEnd(finger(345));
+        assert.equal(vw.following, true, "…and further up the glass is");
+      }
       const heard = engine.slice(engine.indexOf("const noteIntent = event => {"), engine.indexOf("frame.on(type, noteIntent"));
       assert.match(heard, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);[\s\S]*\n      this\.takeEnd\(event\);\n/, "the engine asks this of every input it hears (#s1387)");
     }

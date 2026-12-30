@@ -39153,16 +39153,10 @@ fn app_shell_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
     );
 }
 
-/// #s1387, its other side. A reader 40px above the session's end wheels down, and the column widens in that
-/// wheel's own frame. The scroll takes nothing, since the browser's pull looks the same, and they stand on
-/// the end. Their next push down moves no offset, so no scroll event says it: it asks for the end all the
-/// same, and the page follows. A push up from there does not. The classic page widens by its own wide button:
-/// by a style alone the review of #s1387 never met the fault there.
-fn scenario_a_push_at_the_end_after_a_widening_follows(
-    tab: &headless_chrome::Tab,
-    surface: Surface,
-) {
-    let (column, narrow, widen) = match surface {
+/// The column a page's rows stand in, and how a case makes it narrow and then wide again (#s1387). The classic
+/// page widens by its own wide button: by a style alone the review of #s1387 never met the fault there.
+fn widening(surface: Surface) -> (&'static str, &'static str, &'static str) {
+    match surface {
         Surface::Classic => (
             "document.getElementById('stream')",
             "if (document.getElementById('main').style.maxWidth === 'none') document.getElementById('btn-wide').click(); document.getElementById('main').style.maxWidth = '480px';",
@@ -39173,47 +39167,132 @@ fn scenario_a_push_at_the_end_after_a_widening_follows(
             "document.getElementById('sessionView').style.width = 'calc(100% - 300px)';",
             "document.getElementById('sessionView').style.width = '';",
         ),
-    };
+    }
+}
+
+/// `wheel_at` with a sideways half.
+fn wheel_across(tab: &headless_chrome::Tab, x: f64, y: f64, across: f64, by: f64) {
+    use headless_chrome::protocol::cdp::Input::{DispatchMouseEvent, DispatchMouseEventTypeOption};
+    tab.call_method(DispatchMouseEvent {
+        Type: DispatchMouseEventTypeOption::MouseWheel,
+        x,
+        y,
+        modifiers: None,
+        timestamp: None,
+        button: None,
+        buttons: None,
+        click_count: None,
+        force: None,
+        tangential_pressure: None,
+        tilt_x: None,
+        tilt_y: None,
+        twist: None,
+        delta_x: Some(across),
+        delta_y: Some(by),
+        pointer_Type: None,
+    })
+    .expect("a wheel");
+}
+
+/// The middle of the window, over the column of the rows.
+fn over_the_column(tab: &headless_chrome::Tab, surface: Surface) -> (f64, f64) {
+    let column = widening(surface).0;
+    let at = eval(
+        tab,
+        &format!("(function () {{ var b = {column}.getBoundingClientRect(); return JSON.stringify([b.left + b.width / 2, innerHeight / 2]); }})()"),
+    );
+    let at: Vec<f64> =
+        serde_json::from_str(at.as_str().unwrap_or("")).expect("a point over the column");
+    (at[0], at[1])
+}
+
+/// A reader 40px above the session's end, not following, whom a wider column leaves on the end (#s1387): it
+/// widens under them at rest, or in the frame of a wheel down of theirs, whose scroll takes nothing since the
+/// browser's pull looks the same.
+fn left_on_the_end_by_a_widening(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    what: &str,
+    at_rest: bool,
+) {
+    let (column, narrow, widen) = widening(surface);
     let s = surface.scroller();
-    let wheel = |by: f64| {
-        let at = eval(
-            tab,
-            &format!("(function () {{ var b = {column}.getBoundingClientRect(); return JSON.stringify([b.left + b.width / 2, innerHeight / 2]); }})()"),
-        );
-        let at: Vec<f64> =
-            serde_json::from_str(at.as_str().unwrap_or("")).expect("a point over the column");
-        wheel_at(tab, at[0], at[1], by);
-    };
-    let mut wrong = Vec::new();
-    for (what, follows) in [("a wheel down", true), ("End", true), ("a wheel up", false)] {
-        eval(tab, &format!("(function () {{ {narrow} return 1; }})()"));
-        settle();
-        std::thread::sleep(Duration::from_millis(700));
-        jump_to_end(tab, surface);
-        settle();
-        scroll_by(tab, surface, -40);
-        settle();
-        // Past the 300ms in which a scroll is the reader's.
-        std::thread::sleep(Duration::from_millis(900));
-        assert!(
-            !is_following(tab, surface),
-            "{surface:?}, {what}: premise, a reader 40px above the end doesn't follow"
-        );
+    eval(tab, &format!("(function () {{ {narrow} return 1; }})()"));
+    settle();
+    std::thread::sleep(Duration::from_millis(700));
+    jump_to_end(tab, surface);
+    settle();
+    scroll_by(tab, surface, -40);
+    settle();
+    // Past the 300ms in which a scroll is the reader's, and the 500ms in which a wheel joins the one before.
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(
+        !is_following(tab, surface),
+        "{surface:?}, {what}: premise, a reader 40px above the end doesn't follow"
+    );
+    eval(
+        tab,
+        &format!("window.__was = {column}.getBoundingClientRect().width; 1"),
+    );
+    if at_rest {
+        eval(tab, &format!("(function () {{ {widen} return 1; }})()"));
+    } else {
         eval(
             tab,
-            &format!(
-                "(function () {{ window.__was = {column}.getBoundingClientRect().width; window.addEventListener('wheel', function () {{ {widen} }}, {{ once: true, capture: true, passive: true }}); return 1; }})()"
-            ),
+            &format!("(function () {{ window.addEventListener('wheel', function () {{ {widen} }}, {{ once: true, capture: true, passive: true }}); return 1; }})()"),
         );
-        wheel(120.0);
-        settle();
-        std::thread::sleep(Duration::from_millis(900));
-        let at = eval(
-            tab,
-            &format!("(function () {{ var s = {s}; return JSON.stringify([Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), Math.round({column}.getBoundingClientRect().width - window.__was)]); }})()"),
-        );
-        let at: Vec<i64> = serde_json::from_str(at.as_str().unwrap_or("")).expect("two readings");
-        let before = is_following(tab, surface);
+        let (x, y) = over_the_column(tab, surface);
+        wheel_across(tab, x, y, 0.0, 120.0);
+    }
+    settle();
+    std::thread::sleep(Duration::from_millis(900));
+    let at = eval(
+        tab,
+        &format!("(function () {{ var s = {s}; return JSON.stringify([Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), Math.round({column}.getBoundingClientRect().width - window.__was)]); }})()"),
+    );
+    let at: Vec<i64> = serde_json::from_str(at.as_str().unwrap_or("")).expect("two readings");
+    let before = is_following(tab, surface);
+    eprintln!("{surface:?} {what}: [px above the end, wider by] {at:?} after the widening, following {before}");
+    assert!(
+        at[0] <= 1 && at[1] > 40,
+        "{surface:?}, {what}: premise, the column widened and left them on the end: {at:?}"
+    );
+    assert!(
+        !before,
+        "{surface:?}, {what}: premise, the widening itself doesn't make them follow"
+    );
+}
+
+/// How often the engine has heard a push at the end as one (`takeEnd`), read from its trace.
+fn pushes_heard(tab: &headless_chrome::Tab) -> i64 {
+    eval(
+        tab,
+        "(window.__viewportTrace || []).filter(function (e) { return e.event === 'follow:pushed'; }).length",
+    )
+    .as_i64()
+    .expect("the trace is on")
+}
+
+/// #s1387, its other side. A reader whom a wider column left on the session's end pushes down there. That moves
+/// no offset, so no scroll event says it: it asks for the end all the same, and the page follows. A push up does
+/// not, and the trace says so, since the scroll up would turn following off again before the page is looked at.
+/// Nor does a wheel that goes sideways with a pixel down in each event: it scrolls a code block, and asks the
+/// page for nothing.
+fn scenario_a_push_at_the_end_after_a_widening_follows(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let mut wrong = Vec::new();
+    for (what, at_rest, follows) in [
+        ("a wheel down", false, true),
+        ("a wheel down after a widening at rest", true, true),
+        ("End", false, true),
+        ("a wheel up", false, false),
+        ("a wheel sideways", true, false),
+    ] {
+        left_on_the_end_by_a_widening(tab, surface, what, at_rest);
+        let heard = pushes_heard(tab);
+        let (x, y) = over_the_column(tab, surface);
         match what {
             "End" => {
                 let target = match surface {
@@ -39222,23 +39301,22 @@ fn scenario_a_push_at_the_end_after_a_widening_follows(
                 };
                 eval(tab, &format!("{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'End', bubbles: true, cancelable: true }})); 1"));
             }
-            "a wheel up" => wheel(-120.0),
-            _ => wheel(120.0),
+            "a wheel up" => wheel_across(tab, x, y, 0.0, -120.0),
+            "a wheel sideways" => {
+                for _ in 0..8 {
+                    wheel_across(tab, x, y, 40.0, 1.0);
+                }
+            }
+            _ => wheel_across(tab, x, y, 0.0, 120.0),
         }
         settle();
         std::thread::sleep(Duration::from_millis(400));
-        let after = is_following(tab, surface);
-        eprintln!("{surface:?} {what}: [px above the end, wider by] {at:?} after the widening, following {before}, then {after}");
-        assert!(
-            at[0] <= 1 && at[1] > 40,
-            "{surface:?}, {what}: premise, the column widened and left them on the end: {at:?}"
-        );
-        assert!(
-            !before,
-            "{surface:?}, {what}: premise, the scroll in the widening's own frame takes nothing"
-        );
-        if after != follows {
-            wrong.push(format!("{what}: following {after} after it"));
+        let (after, heard) = (is_following(tab, surface), pushes_heard(tab) - heard);
+        eprintln!("{surface:?} {what}: following {after}, pushes heard {heard}");
+        if after != follows || heard != i64::from(follows) {
+            wrong.push(format!(
+                "{what}: following {after} after it, {heard} pushes heard"
+            ));
         }
         assert_eq!(violations(tab), Vec::<serde_json::Value>::new(), "{what}");
     }
@@ -39265,6 +39343,124 @@ fn app_shell_a_push_at_the_end_after_a_widening_follows() {
     let fx = uneven_answers_fixture("scenario-s1387-push-app", 60);
     let page = open_with(Surface::AppShell, &fx, 4169, "trace=viewport");
     scenario_a_push_at_the_end_after_a_widening_follows(&page.tab, Surface::AppShell);
+}
+
+/// #s1387, a box of the transcript's own. A user turn's raw text in the app is at most 70vh high and scrolls. A
+/// reader whom a wider column left on the session's end wheels down in it: that reads on in the turn, and the
+/// page doesn't start to follow, which would carry the turn off with the next one. Nor does it once the box is
+/// at its end, by the same run of wheels. A wheel after a pause there is the page's. Only the app has such a box.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
+    let _serial = serial();
+    let surface = Surface::AppShell;
+    let base = base("scenario-s1387-raw-app");
+    let stores = Stores::new(&base);
+    let prose = |n: usize| {
+        (0..n)
+            .map(|_| ["answer"; 40].join(" "))
+            .collect::<Vec<_>>()
+            .join("\\n\\n")
+    };
+    let mut transcript = String::new();
+    for i in 0..30u32 {
+        transcript += &harness::user(&format!("question {i}: and then?"), i * 2);
+        transcript += &harness::assistant(&prose(1 + i as usize % 3), i * 2 + 1);
+    }
+    let long = (0..80)
+        .map(|line| format!("line {line} of the last question"))
+        .collect::<Vec<_>>()
+        .join("\\n");
+    transcript += &harness::user(&long, 60);
+    transcript += &harness::assistant(&prose(3), 61);
+    let path = stores.claude_session(SID, &transcript);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 31,
+    };
+    let page = open_with(surface, &fx, 4170, "trace=viewport");
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    settle();
+    eval(tab, "document.getElementById('readingBtn').click(); 1");
+    harness::until(
+        tab,
+        "!!document.querySelector('[data-reading-toggle=\"rawUser\"]')",
+        "the reading popover",
+        Duration::from_secs(10),
+        "document.body.innerText.slice(0, 120)",
+    );
+    eval(tab, "document.querySelector('[data-reading-toggle=\"rawUser\"]').click(); document.getElementById('readingBtn').click(); 1");
+    let raw = "[...document.querySelectorAll('.turn.user pre.turn-raw')].pop()";
+    harness::until(
+        tab,
+        &format!("(function () {{ var p = {raw}; return !!p && p.scrollHeight > p.clientHeight + 200; }})()"),
+        "the last question raw, in a box that scrolls",
+        Duration::from_secs(10),
+        "document.body.innerText.slice(0, 120)",
+    );
+    left_on_the_end_by_a_widening(tab, surface, "a wheel in a raw turn", true);
+    let read = || -> Vec<f64> {
+        let at = eval(
+            tab,
+            &format!("(function () {{ var p = {raw}, b = p.getBoundingClientRect(), top = Math.max(b.top, 120); return JSON.stringify([b.left + b.width / 2, (top + b.bottom) / 2, b.bottom - top, p.scrollTop, p.scrollHeight - p.clientHeight - p.scrollTop, document.elementFromPoint(b.left + b.width / 2, (top + b.bottom) / 2) === p ? 1 : 0]); }})()"),
+        );
+        serde_json::from_str(at.as_str().unwrap_or("")).expect("the raw box's place")
+    };
+    let at = read();
+    eprintln!("the raw box: [x, y, shown, scrolled, below, under the pointer] {at:?}");
+    assert!(
+        at[2] > 60.0 && at[4] > 200.0 && at[5] == 1.0,
+        "premise: the raw box is shown, has more below, and takes the pointer: {at:?}"
+    );
+    wheel_across(tab, at[0], at[1], 0.0, 100.0);
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    let mid = read();
+    assert!(
+        mid[3] > at[3] + 40.0 && mid[4] > 1.0,
+        "premise: the wheel scrolled the raw text, and not to its end: {at:?}, then {mid:?}"
+    );
+    assert_eq!(
+        (is_following(tab, surface), pushes_heard(tab)),
+        (false, 0),
+        "a wheel down in a turn's raw text is no push at the page's end (#s1387)"
+    );
+    // One run of wheels to the box's end and past it. A gap of half a second in it would start a gesture anew, so
+    // the page counts the gaps, and a run with one says nothing.
+    std::thread::sleep(Duration::from_millis(700));
+    eval(tab, "window.__gap = 0; window.__last = 0; window.addEventListener('wheel', function (e) { if (window.__last) window.__gap = Math.max(window.__gap, e.timeStamp - window.__last); window.__last = e.timeStamp; }, { capture: true, passive: true }); 1");
+    for _ in 0..(mid[4] / 200.0).ceil() as usize + 6 {
+        wheel_across(tab, at[0], at[1], 0.0, 200.0);
+    }
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    let end = read();
+    let gap = eval(tab, "window.__gap").as_f64().unwrap_or(0.0);
+    let seen = (is_following(tab, surface), pushes_heard(tab));
+    eprintln!("the run past the box's end: {end:?}, longest gap {gap:.0}ms, following and pushes heard {seen:?}");
+    assert!(
+        end[4] <= 1.0,
+        "premise: the raw text is at its end: {end:?}"
+    );
+    if gap < 450.0 {
+        assert_eq!(
+            seen,
+            (false, 0),
+            "…nor is the rest of a flick that took the text to its end (#s1387)"
+        );
+        std::thread::sleep(Duration::from_millis(700));
+        wheel_across(tab, at[0], at[1], 0.0, 100.0);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            (is_following(tab, surface), pushes_heard(tab)),
+            (true, 1),
+            "…and a wheel down after a pause, over a box with nothing below, is the page's (#s1387)"
+        );
+    }
+    assert_eq!(violations(tab), Vec::<serde_json::Value>::new());
 }
 
 /// Forty turns, each reply a code block of 18 to 34 lines, one of them long, so that wrapping long lines

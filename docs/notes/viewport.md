@@ -335,11 +335,21 @@ reached the end in the very frame of the widening, or whose fling was still trav
 follow until their next move. And a move down from there moves nothing, since they stand on the end, so no
 scroll event says it, and at first they could push at the end and never follow (found in review). So a push
 down on the end a widening left them on (`leftOnEnd`: by such a pull, or by a scroll that took nothing there)
-is heard from the input itself (`takeEnd`, `inputPushesDown`: a wheel, a key or a finger; `follow:pushed` in
-the trace), until a move of their own ends that.
+is heard from the input itself (`takeEnd`: a key, or a wheel or a finger by `pushedDown`; `follow:pushed` in
+the trace), until a scroll of their own on a page not laid out anew ends that. A jump or a search's step leaves
+it: where that lands off the end nothing can be pushed there, and at the end a push is a push.
+What scrolls something else is no push at the page (found in the second review: the next turn then carried off
+what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
+sideways as down scrolls a code block, and carries a little down with it. One over a box with more below
+(`boxTakesPush`: a turn's raw text, 70vh high) is the box's, past the box's end too, as the browser has it, until
+a wheel after a pause or another finger. A finger on the glass at the widening starts anew from there. Neither a
+real trackpad nor a finger on glass was measured. Arrow Down that pans a zoomed image on the offline page still
+counts as a push; it was only read, not played.
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
-`…_a_push_at_the_end_after_a_widening_follows` a wheel and a key at the end after it. One case is left, older than all of this (found in the same review): where the reader moves up
+`…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
+`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box. One case is left, older than all of
+this (found in the first review): where the reader moves up
 2px or more between the pull and the transaction, the view is off the end again, and the whole pull still
 counts as theirs. In Chrome that needs the page's height read in the widening's own task, which neither page's
 own controls do.
