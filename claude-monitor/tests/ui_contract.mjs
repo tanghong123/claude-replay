@@ -8898,7 +8898,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     return { toasts, refreshed };
   };
   const answers = (...bodies) => ({ fetch: async () => new Response(bodies.shift()) });
-  const why = "the list of what you have hidden can't be read, so nothing was changed";
+  const why = "the list of hidden sessions can't be read, so nothing was changed";
   const no = JSON.stringify({ ok: false, error: why });
   assert.deepEqual(await press(answers(no), "add", "s:a"), { toasts: [`Could not hide: ${why}`], refreshed: 0 }, "nothing hidden, and why");
   assert.deepEqual(await press(answers(no), "remove", "s:a"), { toasts: [`Could not restore: ${why}`], refreshed: 0 }, "nothing restored, and why");

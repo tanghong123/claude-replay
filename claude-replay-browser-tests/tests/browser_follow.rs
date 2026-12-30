@@ -1757,10 +1757,13 @@ fn unreadable_hide_list_world(port: u16, case: &str, phone: bool) {
         ("add", "hide", "Hidden — find it under Hidden")
     };
     let action = format!("{row} .tree-action[data-ignore-op=\"{op}\"]");
-    // A finger on a phone, the mouse on a desktop, once the control has stopped moving.
+    // A finger on a phone, once the control has stopped moving. A desktop's Hide takes the mouse only
+    // under a pointer that hovers, which Linux's headless Chrome need not have (#s791), so there it
+    // is pressed from the page.
     let press = || {
         if !phone {
-            harness::click_when_settled(&tab, &action, "the row's Hide");
+            let pressed = format!("(function () {{ var b = document.querySelector('{action}'); if (!b) return false; b.click(); return true; }})()");
+            wait(&pressed, "the row's Hide to press");
             return;
         }
         harness::eval(&tab, "delete window.__pressAt; 1");
@@ -1779,7 +1782,7 @@ fn unreadable_hide_list_world(port: u16, case: &str, phone: bool) {
     std::fs::write(&list, broken).unwrap();
     press();
     let why = format!(
-        "Could not {verb}: the list of hidden sessions can't be read, so nothing was changed. Mend the file {}, or remove it to start a new list, then try again.",
+        "Could not {verb}: the list of hidden sessions can't be read, so nothing was changed. Mend the file {}, or move it away, then try again.",
         list.display()
     );
     let why = serde_json::to_string(&why).unwrap();

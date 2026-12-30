@@ -1769,7 +1769,8 @@ impl Index {
     /// that cannot be read changes nothing, on disk or in memory, and the answer says why:
     /// saving the set in memory would write over a list this monitor never saw. A change that
     /// cannot be saved is not made either, and says so: the next hide or restore reads the file
-    /// again, and would drop it after the page had said it was done.
+    /// again, and would drop it after the page had said it was done. With no file, a set that
+    /// holds anything is saved even when the toggle changes nothing, for the same reason.
     pub fn set_ignore(&self, key: &str, add: bool) -> String {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.hide_list();
@@ -1777,18 +1778,20 @@ impl Index {
         let Ok(read) = read_ignored(&path) else {
             return refused(format!(
                 "the list of hidden sessions can't be read, so nothing was changed. Mend the \
-                 file {}, or remove it to start a new list, then try again.",
+                 file {}, or move it away, then try again.",
                 path.display()
             ));
         };
+        let no_file = read.is_none();
         let differed = st.take_hide_list(read);
         let changed = if add {
             st.ignored.insert(key.to_string())
         } else {
             st.ignored.remove(key)
         };
-        let saved = !changed || save_ignored(&path, &st.ignored).is_ok();
-        if !saved {
+        let unsaved = changed || (no_file && !st.ignored.is_empty());
+        let saved = !unsaved || save_ignored(&path, &st.ignored).is_ok();
+        if changed && !saved {
             if add {
                 st.ignored.remove(key);
             } else {
@@ -1802,10 +1805,12 @@ impl Index {
             self.reassemble(&mut st);
         }
         if !saved {
+            // The folder and not the file: the save makes a new file there and moves it into place.
+            let file = linked_file(&path);
             return refused(format!(
                 "the list of hidden sessions can't be saved, so nothing was changed. Check that \
-                 {} can be written, then try again.",
-                path.display()
+                 the folder {} can be written and has room, then try again.",
+                file.parent().unwrap_or(&file).display()
             ));
         }
         json!({ "ok": true, "ignored": st.ignored.len() }).to_string()
@@ -6649,7 +6654,7 @@ mod tests {
     }
 
     /// #s1423: a hide or a restore that cannot be saved is not made, in the file or in memory, and
-    /// says so, naming the file.
+    /// says so, naming the folder.
     #[test]
     fn a_hide_that_cannot_be_saved_is_not_made() {
         let (base, _env, idx) = hide_list_index("hide-unsaved", r#"["p:/a"]"#);
@@ -6668,11 +6673,19 @@ mod tests {
             assert_eq!(said["ok"], false, "{said}");
             let error = said["error"].as_str().unwrap_or_default();
             assert!(error.contains("can't be saved"), "{said}");
-            assert!(error.contains(&list.display().to_string()), "{said}");
+            let folder = format!("the folder {} can be", base.join("state").display());
+            assert!(error.contains(&folder), "{said}");
             assert_eq!(file(), held);
             assert_eq!(hide_set(&idx), ["p:/a", "p:/outside"]);
             assert_eq!(listed_hides(&idx), ["p:/a", "p:/outside"]);
         }
+
+        // With the file gone, an entry in memory alone is not said to be hidden, and stays.
+        std::fs::remove_file(&list).unwrap();
+        let said: Value = serde_json::from_str(&idx.set_ignore("p:/a", true)).unwrap();
+        assert_eq!(said["ok"], false, "{said}");
+        assert_eq!(hide_set(&idx), ["p:/a", "p:/outside"]);
+        std::fs::write(&list, held).unwrap();
 
         // The move of an older list into the state dir says it could not, and goes on.
         let other = base.join("other-state");
@@ -6711,10 +6724,22 @@ mod tests {
         assert_eq!(file(), by_hand);
         assert_eq!(listed_hides(&idx), ["p:/b", "p:/z"]);
 
-        // With no file, the set in memory is what counts.
+        // With no file, the set in memory is what counts, and is saved whatever is pressed.
         std::fs::remove_file(&list).unwrap();
         idx.set_ignore("p:/d", true);
         assert_eq!(file(), r#"["p:/b","p:/d","p:/z"]"#);
+        for (key, add) in [("p:/d", true), ("p:/not-there", false)] {
+            std::fs::remove_file(&list).unwrap();
+            idx.set_ignore(key, add);
+            assert_eq!(file(), r#"["p:/b","p:/d","p:/z"]"#);
+        }
+        // An empty set makes no file: a file, even an empty one, says no older list is wanted.
+        for key in ["p:/b", "p:/d", "p:/z"] {
+            idx.set_ignore(key, false);
+        }
+        std::fs::remove_file(&list).unwrap();
+        idx.set_ignore("p:/not-there", false);
+        assert!(!list.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 
