@@ -385,8 +385,11 @@ function parentShown(parentId) {
   synthesizedFor = indexState.selected;
 }
 function openGlobalSearch() {
-  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; jumpMoved = false; renderGlobalSearch(); page.byId("searchInput").focus();
-  // It opens on its first row, the chosen one.
+  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; jumpFromTop(); page.byId("searchInput").focus();
+}
+/** The box was just opened or typed in: the choice is the first row, and the results show it. */
+function jumpFromTop() {
+  jumpMoved = false; renderGlobalSearch();
   const list = page.byId("searchResults"); if (list.scrollTop) list.scrollTop = 0;
 }
 /** ⌘K is a JUMP-TO (#294, design/global-search.md): agents, projects and sessions by name, ranked
@@ -483,11 +486,11 @@ function renderGlobalSearch() {
     at = rows.findIndex(row => row.key === chosen);
     if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
   }
-  searchState.globalResults = rows; searchState.globalIndex = at;
-  const html = rows.map((row, index) => {
   // A row may hold the focus: which one is read by its key, before the rows are replaced.
   const results = page.byId("searchResults"), focused = page.active();
   const held = focused?.parentElement === results ? searchState.globalResults[focused.dataset.globalIndex].key : null;
+  searchState.globalResults = rows; searchState.globalIndex = at;
+  const html = rows.map((row, index) => {
     // A machine not answering (#s603) is said first, then what hides the row in the sidebar.
     const title = [row.trouble?.words, row.why.length ? `The sidebar is not showing this (${row.why.join(", ")}) — opening it shows it there again` : ""].filter(Boolean).join(" · ");
     // The machine's note in the list's amber, the sidebar's words beside it kept faint.
@@ -511,17 +514,17 @@ function redrawJump() {
   jumpWanted = false;
   renderGlobalSearch();
 }
-// The press on the results, held as the session list holds one (#s1105): until 400 ms after it ends,
-// which is after its click, and 5 s at most for one the page never hears end. A finger's end is its
-// touch's: a finger that pans gets `pointercancel` while it is still down.
+// The press on the results is held until 400 ms after it ends, which is after its click, and 5 s at
+// most for one the page never hears end. A finger's end is read from its touch, since a finger that
+// pans gets `pointercancel` while it is still down, and only the last touch that began here ends it.
 function holdJump() { jumpHeld = true; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 5000); }
 function liftJump() { if (!jumpHeld) return; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 400); }
 function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
 page.byId("searchResults").addEventListener("pointerdown", holdJump);
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
-for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (!event.targetTouches.length) liftJump(); }, { passive: true });
+for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
-page.byId("searchInput").oninput = () => { jumpMoved = false; renderGlobalSearch(); };
+page.byId("searchInput").oninput = jumpFromTop;
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {
   const row = searchState.globalResults[index]; if (!row) return;
