@@ -325,9 +325,9 @@ const SCROLLBAR_ROOM = 24;
  *  so quiet alone is not enough: two reads must agree. The app shell's own glide imports these two
  *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
-/** #s1387, `pushedDown`: a wheel that comes this long after the one before starts a gesture of its own,
- *  as Chrome asks anew then which box a wheel scrolls; and what a hand gives by itself, a wheel's (a slow
- *  notch gives 4px on a Mac) and a finger's. */
+/** #s1387, `pushedDown`: a wheel that comes this long after the one before starts a gesture of its own
+ *  (Chrome's own pause, as far as is known, before it asks anew which box a wheel scrolls); and what a
+ *  hand gives by itself, a wheel's (a slow notch gives 4px on a Mac) and a finger's. */
 const WHEEL_GESTURE_MS = 500, WHEEL_TREMBLE = 3, FINGER_TREMBLE = 8;
 const GLIDE_STILL_READ_MS = 50;
 /** #s1361: within how many overscans of the window's first row the session's top is near enough for its
@@ -2058,9 +2058,10 @@ class VirtualWindow {
 
   /** Has the reader's wheel or finger pushed the page down (#s1387)? The gesture is asked, not one event of it: a
    *  sideways flick begins and ends with a pixel down, and a flick through a box that scrolls goes on past the box's
-   *  end, where the browser still gives it to the box. So what a gesture does first decides it. One that goes
-   *  sideways or up, or that a box takes (`boxTakesPush`), is no push until the next: another finger, or a wheel after
-   *  a pause (`WHEEL_GESTURE_MS`). A wheel that zooms (`ctrlKey`, as a trackpad's pinch comes) is none at all. */
+   *  end, where the reader asked for the text in it and not for the page's end. So what a gesture does first decides
+   *  it. One that goes sideways or up, or that a box takes (`boxTakesPush`), is no push until the next: another finger,
+   *  or a wheel after a pause (`WHEEL_GESTURE_MS`). A wheel that zooms (`ctrlKey`, as a trackpad's pinch comes) is
+   *  none at all. */
   pushedDown(event) {
     const wheel = event.type === "wheel";
     if (wheel ? event.ctrlKey : event.type !== "touchmove" || !event.touches || event.touches.length !== 1 || !this.push || !this.push.from) return false;

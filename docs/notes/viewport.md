@@ -341,9 +341,11 @@ it: where that lands off the end nothing can be pushed there, and at the end a p
 What scrolls something else is no push at the page (found in the second review: the next turn then carried off
 what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
 sideways as down scrolls a code block, and carries a little down with it. One over a box with more below
-(`boxTakesPush`: a turn's raw text, 70vh high) is the box's, past the box's end too, as the browser has it, until
-a wheel after a pause or another finger. A finger on the glass at the widening starts anew from there. Neither a
-real trackpad nor a finger on glass was measured. Arrow Down that pans a zoomed image on the offline page still
+(`boxTakesPush`: a turn's raw text, 70vh high) is the box's, past the box's end too, until a wheel after a pause
+or another finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
+to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
+the page. A finger on the glass at the widening starts anew from there. Neither a real trackpad nor a finger on
+glass was measured. Arrow Down that pans a zoomed image on the offline page still
 counts as a push; it was only read, not played.
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;

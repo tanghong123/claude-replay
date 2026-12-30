@@ -39401,18 +39401,25 @@ fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
         "document.body.innerText.slice(0, 120)",
     );
     left_on_the_end_by_a_widening(tab, surface, "a wheel in a raw turn", true);
+    // A point where the box takes the pointer: the page's own bars and menus lie over parts of it.
     let read = || -> Vec<f64> {
         let at = eval(
             tab,
-            &format!("(function () {{ var p = {raw}, b = p.getBoundingClientRect(), top = Math.max(b.top, 120); return JSON.stringify([b.left + b.width / 2, (top + b.bottom) / 2, b.bottom - top, p.scrollTop, p.scrollHeight - p.clientHeight - p.scrollTop, document.elementFromPoint(b.left + b.width / 2, (top + b.bottom) / 2) === p ? 1 : 0]); }})()"),
+            &format!("(function () {{ var p = {raw}, b = p.getBoundingClientRect(), top = Math.max(b.top, 0), bottom = Math.min(b.bottom, innerHeight), spot = [b.left + b.width / 2, (top + bottom) / 2, 0]; for (var i = 1; i < 10 && !spot[2]; i++) for (var j = 1; j < 10 && !spot[2]; j++) {{ var x = b.left + b.width * i / 10, y = top + (bottom - top) * j / 10; if (document.elementFromPoint(x, y) === p) spot = [x, y, 1]; }} return JSON.stringify([spot[0], spot[1], bottom - top, p.scrollTop, p.scrollHeight - p.clientHeight - p.scrollTop, spot[2]]); }})()"),
         );
         serde_json::from_str(at.as_str().unwrap_or("")).expect("the raw box's place")
     };
     let at = read();
-    eprintln!("the raw box: [x, y, shown, scrolled, below, under the pointer] {at:?}");
+    let over = eval(
+        tab,
+        &format!("(function () {{ var b = {raw}.getBoundingClientRect(), said = ['the box ' + [b.left, b.top, b.right, b.bottom].map(Math.round), 'the window ' + [innerWidth, innerHeight]]; for (var e = document.elementFromPoint({}, {}); e && said.length < 9; e = e.parentElement) {{ var r = e.getBoundingClientRect(); said.push(e.tagName + '#' + e.id + '.' + e.className + ' ' + [r.left, r.top, r.right, r.bottom].map(Math.round)); }} return said.join(' < '); }})()", at[0], at[1]),
+    );
+    eprintln!(
+        "the raw box: [x, y, shown, scrolled, below, under the pointer] {at:?}; there: {over}"
+    );
     assert!(
         at[2] > 60.0 && at[4] > 200.0 && at[5] == 1.0,
-        "premise: the raw box is shown, has more below, and takes the pointer: {at:?}"
+        "premise: the raw box is shown, has more below, and takes the pointer: {at:?}; there: {over}"
     );
     wheel_across(tab, at[0], at[1], 0.0, 100.0);
     settle();
