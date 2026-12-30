@@ -388,8 +388,10 @@ let jumpRoom = 0;
  *  back over that; this layer stands beside `#app`, so it is moved back here. A short viewport is a
  *  keyboard only while the field has the focus (#s451), and a pinch is none (`sharedKeyboardFrame`). */
 function fitJumpTo() {
-  const layer = page.byId("searchLayer"), view = window.visualViewport, height = layer.clientHeight;
-  const frame = view && height && page.active() === page.byId("searchInput")
+  // The focus is asked first: the height is a layout read, and this runs at every scroll of the viewport.
+  const layer = page.byId("searchLayer"), view = window.visualViewport;
+  const height = view && page.active() === page.byId("searchInput") ? layer.clientHeight : 0;
+  const frame = height
     ? sharedKeyboardFrame(height, { height: view.height, scale: view.scale, pageTop: view.offsetTop }) : null;
   jumpRoom = frame?.keyboardOpen ? Math.floor(view.height) : 0;
   const size = !jumpRoom ? "" : jumpRoom < JUMP_BESIDE ? "beside" : jumpRoom < JUMP_SMALL ? "small" : "tall";

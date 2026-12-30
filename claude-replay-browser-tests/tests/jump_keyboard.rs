@@ -176,7 +176,7 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         "48px: a row can be read beside it: {v}"
     );
 
-    // The suggestions shown: 68px, 31px down.
+    // Safari's floating bar not shown: 68px, 31px down.
     keyboard(&tab, 68, 31, 31);
     until(
         &tab,
@@ -263,6 +263,15 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         assert!(
             v["open"] == true && v["typing"] == true,
             "{how}: a Return that commits words leaves the keyboard up: {v}"
+        );
+        let lit =
+            "document.querySelector('#searchResults .search-result.active').dataset.globalIndex";
+        let was = eval(&tab, lit);
+        eval(&tab, &format!("(function(){{ document.getElementById('searchInput').dispatchEvent(new KeyboardEvent('keydown', {{ key: 'ArrowDown', {how}, bubbles: true, cancelable: true }})); return true; }})()"));
+        assert_eq!(
+            eval(&tab, lit),
+            was,
+            "{how}: an arrow among the candidates leaves the highlight"
         );
     }
     let enter = "(function(){ document.getElementById('searchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()";

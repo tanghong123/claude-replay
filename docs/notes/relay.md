@@ -97,9 +97,9 @@ in the transcript, it now says `delivered: already, at <time>` (#s1215, below).
 
 **Aries reads `relayed.jsonl`** (aries#s5905, on its main since 2026-12-30). Its facts job looks there on each
 Mac for the id of every relayed message a session got, and a message whose id has no line looks made up. So
-each line keeps its `id`, `sid`, `fromName` and `at`, and is written before the message is typed. The 30
-days' forgetting keeps an id's last line whole, so it is no trouble there. A change to any of this names
-aries#s5905 and is told to Aries before it ships.
+each line keeps its `id`, `sid`, `fromName` and `at`, and an id's first line (`typing`) is written before
+the message is typed. Forgetting an id 30 days after its last record is no trouble there: that job looks
+at the last 48 hours. A change to any of this names aries#s5905 and is told to Aries before it ships.
 
 **A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the
 first, `typing`, and the message may be with the agent, unsent in its input, or nowhere. A repeat of an
