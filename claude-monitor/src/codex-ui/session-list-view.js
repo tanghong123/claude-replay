@@ -627,7 +627,7 @@ function unlistedHidesHtml() {
   for (const entry of expanded ? entries : entries.slice(0, SIDEBAR_SESSION_LIMIT)) {
     const label = entry.label || entry.ignoreKey;
     const under = entry.secondary || (entry.kind === "session" ? "Session" : entry.kind === "agent" ? "Desktop sessions" : "");
-    html += `<div class="tree-row tree-unlisted is-hidden" role="treeitem" title="${escapeText(entry.secondary || label)}"><span class="tree-main"><span class="tree-title">${escapeText(label)}</span><span class="tree-context"><span class="tree-project">${escapeText(under)}</span>${machineTag(entry.machine)}</span></span>${treeAction({ ignoreKey: entry.ignoreKey, hidden: true }, entry.kind)}</div>`;
+    html += `<div class="tree-row tree-unlisted is-hidden" role="treeitem" title="${escapeText([...new Set([label, entry.secondary || label])].join("\n"))}"><span class="tree-main"><span class="tree-title">${escapeText(label)}</span><span class="tree-context"><span class="tree-project">${escapeText(under)}</span>${machineTag(entry.machine)}</span></span>${treeAction({ ignoreKey: entry.ignoreKey, hidden: true }, entry.kind)}</div>`;
   }
   if (entries.length > SIDEBAR_SESSION_LIMIT) html += `<button class="tree-project-more" type="button" data-project-more="${UNLISTED}" aria-expanded="${expanded}"><span>${expanded ? "Show fewer" : `Show ${entries.length - SIDEBAR_SESSION_LIMIT} more`}</span><span aria-hidden="true">${expanded ? "⌃" : "⌄"}</span></button>`;
   return html;

@@ -1603,7 +1603,7 @@ fn unlisted_hides_world(port: u16, case: &str, phone: bool) {
     );
     let rows = harness::probe(
         &tab,
-        "(function(){ var list = document.getElementById('tree').getBoundingClientRect(); return [...document.querySelectorAll('.tree-row.tree-unlisted')].map(function (row) { row.scrollIntoView({ block: 'center' }); var r = row.getBoundingClientRect(), b = row.querySelector('.tree-action'), at = b.getBoundingClientRect(); var hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2); return { name: row.querySelector('.tree-title').textContent, under: row.querySelector('.tree-project').textContent, says: b.getAttribute('aria-label'), inside: r.left >= list.left - 0.5 && r.right <= list.right + 0.5 && at.right <= r.right, tall: Math.round(r.height), seen: getComputedStyle(b).opacity === '1' && b.contains(hit), finger: [-20, 20].every(function (d) { return b.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2 + d)); }) && b.contains(document.elementFromPoint(at.left + at.width / 2 - 20, at.top + at.height / 2)) }; }); })()",
+        "(function(){ var list = document.getElementById('tree').getBoundingClientRect(); return [...document.querySelectorAll('.tree-row.tree-unlisted')].map(function (row) { row.scrollIntoView({ block: 'center' }); var r = row.getBoundingClientRect(), b = row.querySelector('.tree-action'), at = b.getBoundingClientRect(); var hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2); return { name: row.querySelector('.tree-title').textContent, under: row.querySelector('.tree-project').textContent, title: row.title, says: b.getAttribute('aria-label'), inside: r.left >= list.left - 0.5 && r.right <= list.right + 0.5 && at.right <= r.right, tall: Math.round(r.height), seen: getComputedStyle(b).opacity === '1' && b.contains(hit), finger: [-20, 20].every(function (d) { return b.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2 + d)); }) && b.contains(document.elementFromPoint(at.left + at.width / 2 - 20, at.top + at.height / 2)) }; }); })()",
     );
     let rows = rows.as_array().expect("the rows");
     assert_eq!(
@@ -1623,6 +1623,11 @@ fn unlisted_hides_world(port: u16, case: &str, phone: bool) {
             &"Restore this session".into()
         ),
         "a session by the id it had: {rows:?}"
+    );
+    assert_eq!(
+        (&rows[1]["title"], &rows[6]["title"]),
+        (&"b\n/w/tern/b".into(), &rows[6]["name"]),
+        "each says its name whole on a hover, then its path: {rows:?}"
     );
     for row in rows {
         assert_eq!(
