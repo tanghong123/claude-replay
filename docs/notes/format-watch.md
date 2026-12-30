@@ -403,15 +403,16 @@ question for the owner), a non-empty `markers`, a call made elsewhere, a tool ot
 decline with no result after it, or one in a sub-agent's or a headless transcript, none of which
 has been seen.
 
-**An `Agent` call whose result is an error started no agent** (#s1412). Its result carries no agent id
+**The errored `Agent` calls measured started no agent** (#s1412). Such a result carries no agent id
 and no status word, only `is_error` and the client's text, so the fold marks the call Failed: its head
-says "failed", its error stands where the report would, and `--json` says `failed`. It read "launched"
+says "failed" (with a blank error too), its error stands where the report would, and `--json` says `failed`. It read "launched"
 and `running` for good, and the TUI's `a active` counted it. Measured on one machine, 2026-12-29: 6 of
 2,168 calls, each naming an agent type the session lacks, 3 with `toolUseResult` a string and 3 with
 none (`an_agent_call_that_errored_reads_failed`). A refused, blocked or stopped `Agent` call was met in
 none of its 2,400 transcripts, where the same sweep found over 1,000 refusals of other tools; such a
-call would read failed too, with the client's sentence. REVISIT: one met, which should read declined or
-blocked as any other call does.
+call would read failed too, with the client's sentence, and so would one the person stopped while it ran
+(#s949) or whose session ended under it (#s1114), which any other call reads as cancelled. REVISIT: one
+met. `AgentStatus` has no word for declined, blocked or cancelled, so `--json` would need one.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving

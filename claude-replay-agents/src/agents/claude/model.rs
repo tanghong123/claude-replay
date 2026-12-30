@@ -17079,6 +17079,16 @@ mod tests {
             };
             assert_eq!(sa.status, want, "is_error {is_error:?}, {tur}");
             assert_eq!(sa.result.as_deref(), Some(ERROR), "the error is kept");
+            let blank =
+                parse(&jsonl.replace(&format!("\"content\":\"{ERROR}\""), "\"content\":\" \""));
+            let [Block::SubAgent(sa)] = &blank[..] else {
+                panic!("one agent call: {blank:?}");
+            };
+            assert_eq!(
+                (sa.status, &sa.result),
+                (want, &None),
+                "a blank text, {tur}"
+            );
         }
     }
 
