@@ -36085,7 +36085,12 @@ fn scenario_a_call_a_hook_allowed_says_so(
         let wide = |h: &serde_json::Value| h["target"].as_f64().unwrap_or(-1.0);
         for needle in HOOKED {
             let h = &v["heads"][needle];
-            assert!(wide(h) > 0.0, "{surface:?} {at} {needle}: a command: {v}");
+            // With the badge a narrow head leaves the command no room at all, note or none
+            // (`docs/notes/app-shell.md`): only beside a twin that has none either.
+            assert!(
+                wide(h) > 0.0 || (outside && wide(h) == 0.0 && wide(plain) == 0.0),
+                "{surface:?} {at} {needle}: a command: {v}"
+            );
             assert!(
                 h["whole"] == plain["whole"]
                     && (h["whole"] == true || (wide(h) - wide(plain)).abs() <= 0.5),
@@ -36153,6 +36158,15 @@ fn scenario_a_call_a_hook_allowed_says_so(
         notes[1]["before"], "\"· \"",
         "{surface:?}: the dot is the second note's own: {desk}"
     );
+    for (what, note) in [
+        ("the first of two", &notes[0]),
+        ("one alone", &desk["heads"][HOOKED[1]]["notes"][0]),
+    ] {
+        assert_eq!(
+            note["before"], "none",
+            "{surface:?}: no dot before {what}: {desk}"
+        );
+    }
     // Narrower and narrower: both, then the hook's alone, then neither.
     let counts: Vec<usize> = (12..=40)
         .rev()

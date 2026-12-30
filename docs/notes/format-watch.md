@@ -257,12 +257,12 @@ draw a muted "allowed by a hook" beside the call's time, ahead of how long it wa
 `--json` adds `allowed_by: "hook"`, absent otherwise. A yes the person gave says nothing, by the same
 choice. Measured on 2026-12-29 over 14 days on maunakea and denali: 8 accepts, all of 2.1.358 on
 denali, each with `reasonCode` "safetyCheck". One whose code begins `hook:PreToolUse` is left out: none
-has been seen, and such a hook answers before the person would be asked. So is one whose code is missing
-or no text (#s1410, FOLD_VERSION 161). Held by
+has been seen, and such a hook answers before the person would be asked. So is one whose code is missing,
+empty or no text (#s1410, FOLD_VERSION 161). Held by
 `a_hooks_yes_to_a_permission_prompt_marks_its_call`, `a_call_a_hook_allowed_says_so_in_the_stream`,
 `a_call_a_hook_allowed_wears_a_note_before_its_wait`, `a_call_a_hook_allowed_says_so_beside_its_time`
 (the TUI) and the browser cases `classic_page_notes_a_call_a_hook_allowed` and
-`app_shell_notes_a_call_a_hook_allowed`.
+`app_shell_notes_a_call_a_hook_allowed`, each also as `…_outside_the_sandbox`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the

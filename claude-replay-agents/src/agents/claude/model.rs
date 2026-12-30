@@ -1767,7 +1767,7 @@ fn hook_answered_prompt(a: &Value) -> bool {
         && a.get("toolUseID").is_some_and(Value::is_string)
 }
 
-/// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
+/// #s1208 (clients 2.1.354 to 2.1.357): the fourth content a `critical_system_reminder` carries,
 /// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
 /// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
 /// `renderedRole: system` as for the marker. Measured on hong-devserver, 2026-12-22: 17 records in
@@ -9172,9 +9172,9 @@ fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<St
 /// denali, each with `reasonCode` "safetyCheck", why the client asked; of the rejects, 1,354 carry
 /// `hook:PreToolUse` and 3 `hook:PermissionRequest`. An accept whose code begins `hook:PreToolUse`
 /// is left out: none has been seen, and by the event's place such a hook answers before the person
-/// would be asked, so the call may have raised no prompt at all. So is one whose code is missing or
-/// is no text (#s1410): nothing then says that a prompt was raised. Only a record holding one result
-/// says it of that one (`results`, the record's count).
+/// would be asked, so the call may have raised no prompt at all. So is one whose code is missing,
+/// empty or no text (#s1410): nothing then says that a prompt was raised. Only a record holding one
+/// result says it of that one (`results`, the record's count).
 fn hook_allowed_call(v: &Value, results: usize) -> bool {
     let of = |key: &str| {
         v.get("permissionDecision")
@@ -9184,7 +9184,8 @@ fn hook_allowed_call(v: &Value, results: usize) -> bool {
     results == 1
         && of("decision") == Some("accept")
         && of("source") == Some("hook")
-        && of("reasonCode").is_some_and(|code| !code.starts_with("hook:PreToolUse"))
+        && of("reasonCode")
+            .is_some_and(|code| !code.is_empty() && !code.starts_with("hook:PreToolUse"))
 }
 
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
@@ -18645,6 +18646,12 @@ mod tests {
             (
                 "a hook's yes with no code",
                 r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a hook's yes whose code is empty",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":""},"#,
                 false,
                 vec![false],
             ),

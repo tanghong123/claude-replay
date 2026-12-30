@@ -752,8 +752,8 @@ pub const COMPACT_AFTER: usize = 256;
 /// (`ToolExecution::allowed_by_hook`), which the pages and the TUI note beside its time and `--json`
 /// carries as `allowed_by`. A v159 fold holds no such mark, so it is folded again.
 ///
-/// v161: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing or is no text
-/// marks no call. A v160 fold may hold such a mark, though no such record has been seen.
+/// v161: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing, empty
+/// or no text marks no call. A v160 fold may hold such a mark, though no such record has been seen.
 pub const FOLD_VERSION: u16 = 161;
 
 impl Versions {
