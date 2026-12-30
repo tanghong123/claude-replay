@@ -1480,6 +1480,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    their word, as a pill and alone: the rest of the chips (a line count, a duration) give way.
    Failed and done stay wordless there, as the demo has them. */
 @media(max-width:620px){.renderer:is([data-state-word="blocked"],[data-state-word="declined"])>.renderer-head>.renderer-state{display:block}.renderer-state-more{display:none}}
+/* #s1419: there a failed call is known by its red name alone, and the design demo's red is for a tool call only: a helper
+   agent that never started, or ended as failed, kept its black name, and nothing on its card said so. At every width a
+   failed record has a tool call's three marks, whatever its kind: its name, its pill, its body's line. */
+.renderer-turn .renderer[data-state="failed"]>.renderer-head>:is(.renderer-title,.renderer-state){color:var(--tool-failed)}
+.renderer-turn .renderer[data-state="failed"]>.renderer-head>.renderer-state{background:color-mix(in srgb,var(--tool-failed) 9%,var(--bg))}
+.renderer-turn .renderer[data-state="failed"]>.renderer-body{border-left-color:color-mix(in srgb,var(--tool-failed) 34%,var(--process-rail))}
 /* #s381: a target shown in full (#129's third step) takes the head's width, and the badge goes on
    a line of its own under it. Beside the badge the target had only what the badge left: at an
    iPhone's 402px, "outside the sandbox" (130px) left the whole of "Listed 1 directory, ran 1 shell
