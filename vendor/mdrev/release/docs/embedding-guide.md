@@ -10,7 +10,7 @@ You will serve some static files, add one script to a page, implement six small 
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.106/
+mdrev-embed-1.1.107/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -181,14 +181,14 @@ $(brew --prefix mdrev)/bin/mdrev-v2
 
 `brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current. The commands run on the node the application carries (Node 24, built for the Mac's CPU), never on Homebrew's or one from `PATH`.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.106`, with three tarballs: `mdrev-1.1.106-macos-arm64.tar.gz` and `mdrev-1.1.106-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.106.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.107`, with three tarballs: `mdrev-1.1.107-macos-arm64.tar.gz` and `mdrev-1.1.107-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.107.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.106/mdrev-embed-1.1.106.tar.gz
-tar xzf mdrev-embed-1.1.106.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.106
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.107/mdrev-embed-1.1.107.tar.gz
+tar xzf mdrev-embed-1.1.107.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.107
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.106/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.107/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -197,8 +197,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.106/mdrev-cli` —
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.106.tar.gz
-cd mdrev-embed-1.1.106
+tar xzf mdrev-embed-1.1.107.tar.gz
+cd mdrev-embed-1.1.107
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…

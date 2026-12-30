@@ -546,6 +546,10 @@ var CatFile = class {
       this.settle(parts[1] === "blob" ? { ok: true, body: body3 } : { ok: false });
     }
   }
+  /** Nothing more is asked of this git: it answers what it was asked, and ends. A read after that starts another. */
+  close() {
+    this.child?.stdin.end();
+  }
   settle(r) {
     this.waiting.shift()?.(r);
     if (this.waiting.length === 0)
@@ -578,13 +582,13 @@ function carried(step, name) {
   return step.added.has(name) ? null : name;
 }
 function cameThrough(edges, name) {
-  const same2 = edges.find(([, step]) => step === null || !step.entries.has(name))?.[0];
+  const same3 = edges.find(([, step]) => step === null || !step.entries.has(name))?.[0];
   const out = [];
   for (const [parent, step] of edges) {
     const was = carried(step, name);
     if (was === null)
       continue;
-    if (was !== name || (same2 === void 0 ? true : parent === same2))
+    if (was !== name || (same3 === void 0 ? true : parent === same3))
       out.push([parent, was]);
   }
   return out;
@@ -638,6 +642,10 @@ var GitBlobSource = class {
     this.tip = this.copyRef ? [this.copyRef] : [];
     this.notesAt = opts.notes ? { dir: opts.notes } : this.copyRef ? null : repoRoot;
   }
+  /** Whoever held this source is done with it: the git it kept for its reads ends, which holds the repository's files open. */
+  close() {
+    this.batch.close();
+  }
   /** Where this repository's notes are kept (annotations.ts): the checkout's sidecars, or the directory given. */
   get notesHome() {
     if (this.notesAt === null)
@@ -667,9 +675,20 @@ var GitBlobSource = class {
     if (this.copyRef)
       throw new GitError("a bare copy has no working tree, and is every reader's: nothing is written into it");
   }
-  async git(...args) {
+  git(...args) {
+    return this.gitIn(args);
+  }
+  /**
+   * A log with `-c`, for the documents a merge settled or added itself, never those it only brings in (#s7771). To tell a
+   * rename in a merge git may need contents, which a clone made without them lacks: its server is not waited for, and the
+   * log is asked without the merges' own documents, as it was before.
+   */
+  withMerges(log) {
+    return this.gitIn(log(["-c"]), { ...process.env, GIT_NO_LAZY_FETCH: "1" }).catch(() => this.gitIn(log([])));
+  }
+  async gitIn(args, env2) {
     try {
-      const { stdout } = await run("git", ["-c", "core.quotePath=false", ...args], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024 });
+      const { stdout } = await run("git", ["-c", "core.quotePath=false", ...args], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024, ...env2 && { env: env2 } });
       return stdout;
     } catch (err) {
       const e = err;
@@ -1742,7 +1761,7 @@ ${staged}`;
     const when = /* @__PURE__ */ new Map();
     const newest2 = /* @__PURE__ */ new Map();
     const oldest = /* @__PURE__ */ new Map();
-    const walk = (limit) => this.git("log", limit, "--format=%x00%ct", "--name-status", "--find-renames", end, "--", "*.md");
+    const walk = (limit) => this.withMerges((merges) => ["log", ...merges, limit, "--format=%x00%ct", "--name-status", "--find-renames", end, "--", "*.md"]);
     let log = "";
     try {
       log = await walk(`--since-as-filter=${since}`);
@@ -1838,7 +1857,18 @@ ${staged}`;
       anchor = Number(ct) || now;
     }
     const window = RECENT_DAYS * 86400;
-    const walk = (since) => this.git("log", since, `--until=@${pinned ? anchor + window : now}`, "--format=%x00%ct %H", "--name-status", "--find-renames", this.head, "--", "*.md");
+    const walk = (since) => this.withMerges((merges) => [
+      "log",
+      ...merges,
+      since,
+      `--until=@${pinned ? anchor + window : now}`,
+      "--format=%x00%ct %H",
+      "--name-status",
+      "--find-renames",
+      this.head,
+      "--",
+      "*.md"
+    ]);
     let log = "";
     try {
       log = await walk(`--since-as-filter=@${anchor - window}`);
@@ -1899,7 +1929,7 @@ ${staged}`;
     const when = /* @__PURE__ */ new Map();
     let log;
     try {
-      log = await this.git("log", "--format=%x00%ct", "--name-only", fromRev === null ? end : `${fromRev}..${end}`, "--", "*.md");
+      log = await this.git("log", "-c", "--format=%x00%ct", "--name-only", "--no-renames", fromRev === null ? end : `${fromRev}..${end}`, "--", "*.md");
     } catch {
       return when;
     }
@@ -34606,7 +34636,7 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
     const cells2 = cellsOf(tr2);
     columns = Math.max(columns, cells2.length);
     cells2.forEach((cell, j) => {
-      const plain = textOf3(cell);
+      const plain2 = textOf3(cell);
       const drawn = [drawnOf(cell, false), drawnOf(cell, true)];
       if (head2) {
         header[j] = Math.max(header[j] ?? 0, ...drawn.map((d) => columnsOf(wordsIn(asLetters(d)).join(" "))));
@@ -34618,8 +34648,8 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
       shown[j] = Math.max(shown[j] ?? 0, s2.chars);
       if (!folded[j] || f.chars + 2.5 * f.cuts > folded[j].chars + 2.5 * folded[j].cuts)
         folded[j] = f;
-      letters2[j] = Math.max(letters2[j] ?? 0, longestIn(plain));
-      amount[j] = (amount[j] ?? 0) + columnsOf(wordsIn(plain).join(""));
+      letters2[j] = Math.max(letters2[j] ?? 0, longestIn(plain2));
+      amount[j] = (amount[j] ?? 0) + columnsOf(wordsIn(plain2).join(""));
       for (const side of ["ins", "del"]) {
         const words2 = wordsIn(textOf3(cell, side));
         if (words2.length)
@@ -35444,8 +35474,8 @@ function closeInThread(note) {
   const replies = note.replies ?? [];
   const closer = c.by ?? note.author;
   const mark3 = (a) => typeof a === "object" ? `${a.name ?? ""}@${a.host}` : a ? "agent" : "";
-  const same2 = (r) => (note.status === "open" || r.event === note.status) && r.body === (c.note ?? "") && (r.commit ?? "") === (c.commit ?? "") && r.author === closer && mark3(r.agent) === mark3(c.agent);
-  return replies.find((r) => isMovedClose(r) && same2(r) && movedFrom(r, c.at, replies));
+  const same3 = (r) => (note.status === "open" || r.event === note.status) && r.body === (c.note ?? "") && (r.commit ?? "") === (c.commit ?? "") && r.author === closer && mark3(r.agent) === mark3(c.agent);
+  return replies.find((r) => isMovedClose(r) && same3(r) && movedFrom(r, c.at, replies));
 }
 function movedFrom(r, at, replies) {
   const until = Date.parse(r.at);
@@ -35565,10 +35595,10 @@ function intoRewrite(toText, anchor, del2, start, end) {
   const heir = readsMostLike(toText, anchor, Math.max(at, start - HEIR_REACH), Math.min(runEnd, start + HEIR_REACH));
   if (heir && heir.similarity >= HEIR_FLOOR && own12(heir.start, heir.end))
     return { state: "changed", start: heir.start, end: heir.end, similarity: heir.similarity, rewritten: true };
-  const same2 = onSameLine(toText, anchor, at, runEnd, start, end);
-  if ((same2.similarity ?? 0) < WALK_FLOOR)
-    return { state: "orphaned", at: same2.start, rewritten: true };
-  return same2;
+  const same3 = onSameLine(toText, anchor, at, runEnd, start, end);
+  if ((same3.similarity ?? 0) < WALK_FLOOR)
+    return { state: "orphaned", at: same3.start, rewritten: true };
+  return same3;
 }
 function linesOf3(toText, at, runEnd, start, end) {
   const from = Math.max(at, toText.lastIndexOf("\n", start - 1) + 1);
@@ -35799,10 +35829,10 @@ function renderPlainTail(src, opts) {
   return chunks.join("\n");
 }
 function renderPlain(src, opts = {}) {
-  const plain = renderPlainTail(src, opts);
-  if (plain !== void 0) {
+  const plain2 = renderPlainTail(src, opts);
+  if (plain2 !== void 0) {
     lastPlain = { src };
-    return { html: plain };
+    return { html: plain2 };
   }
   const root5 = parseMd(src);
   root5.children = root5.children.filter((c) => c.type !== "yaml");
@@ -35925,7 +35955,7 @@ function noteWhere(src, at) {
 import { spawn as spawn5 } from "node:child_process";
 import { createHash as createHash3, randomBytes as randomBytes3, randomInt } from "node:crypto";
 import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync8, readdirSync as readdirSync5, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync6, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import { homedir as homedir4, hostname as hostname3, userInfo } from "node:os";
+import { homedir as homedir5, hostname as hostname3, userInfo } from "node:os";
 import { basename as basename4, dirname as dirname5, join as join10 } from "node:path";
 
 // packages/core/dist/events.js
@@ -36078,10 +36108,10 @@ function codeAccount(name, staffOut, login) {
     return { unknown: `a1 lists ${list4.length} people for "${name}", as many as it prints, so it cannot say that only one has the name` };
   }
   const wanted = name.trim().normalize("NFC").toLowerCase();
-  const same2 = (s2) => typeof s2 === "string" && s2.trim().normalize("NFC").toLowerCase() === wanted;
+  const same3 = (s2) => typeof s2 === "string" && s2.trim().normalize("NFC").toLowerCase() === wanted;
   const people = /* @__PURE__ */ new Map();
   for (const p2 of list4) {
-    if (!p2 || typeof p2 !== "object" || !(same2(p2.nickname) || same2(p2.realName)))
+    if (!p2 || typeof p2 !== "object" || !(same3(p2.nickname) || same3(p2.realName)))
       continue;
     const email = typeof p2.email === "string" && p2.email.trim() ? p2.email.trim().toLowerCase() : void 0;
     const key2 = typeof p2.employeeId === "string" && p2.employeeId ? `id:${p2.employeeId}` : email ? `email:${email}` : `row:${people.size}`;
@@ -36543,13 +36573,50 @@ import { execFile as execFile4 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { stat as stat2 } from "node:fs/promises";
-import { homedir as homedir3 } from "node:os";
+import { homedir as homedir4 } from "node:os";
 import { basename as basename3, dirname as dirname4, join as join9 } from "node:path";
+
+// packages/core/dist/asked-places.js
+import { homedir as homedir3 } from "node:os";
+import { posix } from "node:path";
+var AT_HOME = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/Containers", "Library/Group Containers"];
+var EACH_AT_HOME = ["Library/CloudStorage"];
+var VOLUMES = "/Volumes";
+function askedPlacesHome(env2 = process.env, platform = process.platform) {
+  const given = env2.MDREV_ASKED_PLACES_HOME;
+  if (given)
+    return given;
+  return platform === "darwin" ? homedir3() : null;
+}
+var plain = (path2) => {
+  const at = posix.normalize(path2).replace(/(.)\/+$/, "$1");
+  return at.toLowerCase().startsWith("/system/volumes/data/") ? at.slice("/System/Volumes/Data".length) : at;
+};
+var same = (a, b) => a.toLowerCase() === b.toLowerCase();
+var under = (dir, path2) => path2.toLowerCase().startsWith((dir === "/" ? dir : `${dir}/`).toLowerCase());
+function askedPlace(path2, home = askedPlacesHome()) {
+  if (home === null || !path2.startsWith("/"))
+    return null;
+  const at = plain(path2);
+  const base3 = plain(home);
+  for (const name of AT_HOME) {
+    const place = `${base3}/${name}`;
+    if (same(at, place) || under(place, at))
+      return place;
+  }
+  for (const holder of [...EACH_AT_HOME.map((name) => `${base3}/${name}`), VOLUMES]) {
+    if (!under(holder, at))
+      continue;
+    const [name] = at.slice(holder.length + 1).split("/");
+    return `${holder}/${name}`;
+  }
+  return null;
+}
 
 // packages/core/dist/note-ops.js
 import { createHash, randomBytes as randomBytes2 } from "node:crypto";
 var opId = () => `op-${Date.now().toString(36)}-${randomBytes2(5).toString("hex")}`;
-var same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+var same2 = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function opsFor(path2, before, after) {
   if (!before && !after)
     return [];
@@ -36578,7 +36645,7 @@ function opsFor(path2, before, after) {
     const edit = (after.edits ?? []).find((e) => !hasEdit(before.edits, e));
     out.push({ ...base3, op: opId(), kind: "edit", body: after.body, ...edit ? { edit } : {}, was });
   }
-  if (after.status !== before.status || !same(after.resolvedBy, before.resolvedBy)) {
+  if (after.status !== before.status || !same2(after.resolvedBy, before.resolvedBy)) {
     out.push({ ...base3, op: opId(), kind: "status", status: after.status, ...after.resolvedBy ? { resolvedBy: after.resolvedBy } : {}, was: { status: before.status, body: after.body } });
   }
   return out;
@@ -36593,7 +36660,7 @@ async function applyOp(home, op, moved = /* @__PURE__ */ new Map()) {
     return "records" in answer ? { records: answer.records, answer: { op: op.op, applied: true } } : { answer };
   });
 }
-var sameReply = (a, b) => a.draft?.id || b.draft?.id ? a.draft?.id === b.draft?.id : a.author === b.author && a.body === b.body && a.event === b.event && same(a.agent, b.agent);
+var sameReply = (a, b) => a.draft?.id || b.draft?.id ? a.draft?.id === b.draft?.id : a.author === b.author && a.body === b.body && a.event === b.event && same2(a.agent, b.agent);
 var replyKey = (r) => createHash("sha256").update(JSON.stringify(r.draft?.id ? [r.draft.id] : [r.author, r.body, r.event ?? null, r.agent ?? null])).digest("base64url").slice(0, 16);
 var hasEdit = (edits, e) => (edits ?? []).some((x) => x.at === e.at && x.body === e.body);
 var sameClose = (a, b) => a?.at === b?.at && a?.by === b?.by && a?.note === b?.note && a?.commit === b?.commit;
@@ -36644,7 +36711,7 @@ function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
   const note = all4[at];
   const here = (when) => moved.get(movedKey(op.id, when)) ?? when;
   if ((op.kind === "status" || op.kind === "edit") && op.was) {
-    const done = op.kind === "status" ? note.status === op.status && same(note.resolvedBy, op.resolvedBy) : note.body === op.body;
+    const done = op.kind === "status" ? note.status === op.status && same2(note.resolvedBy, op.resolvedBy) : note.body === op.body;
     if (done)
       return { op: op.op, applied: true };
     if (note.status !== op.was.status || note.body !== op.was.body) {
@@ -36804,8 +36871,8 @@ function isNoteOp(v) {
 var ASK_MS = 2e3;
 var QUIET_MS = 6e4;
 var REPOS_MAX_AGE_MS = 10 * 6e4;
-var joinedFile = () => join9(homedir3(), ".config", "mdrev", "service");
-var serviceDir = () => join9(process.env.MDREV_STATE_DIR ?? join9(homedir3(), ".mdrev"), "service");
+var joinedFile = () => join9(homedir4(), ".config", "mdrev", "service");
+var serviceDir = () => join9(process.env.MDREV_STATE_DIR ?? join9(homedir4(), ".mdrev"), "service");
 var repoDir = (id) => join9(serviceDir(), String(id));
 function readJoined() {
   try {
@@ -37680,13 +37747,13 @@ async function dropGoneCheckouts(id, keep) {
     if (file === keep || !name.endsWith(".json"))
       return;
     const root5 = readJson(file)?.root;
-    if (typeof root5 === "string" && await gone2(root5))
+    if (typeof root5 === "string" && askedPlace(root5) === null && await gone2(root5))
       rmSync4(file, { force: true });
   }));
 }
 async function pull(mode, timeoutMs = ASK_MS) {
   if ((await toSend(mode)).length > 0)
-    return 0;
+    return null;
   const until = Date.now() + timeoutMs;
   const file = checkoutFile(mode.repo.id, mode.root);
   const state2 = checkoutState(mode) ?? { root: mode.root, cursor: "0" };
@@ -37697,7 +37764,7 @@ async function pull(mode, timeoutMs = ASK_MS) {
     got = { ...await from("0"), reset: true };
   return withLock(mode.repo.id, async () => {
     if ((await toSend(mode)).length > 0)
-      return 0;
+      return null;
     const [again, left] = [await mine(mode, kept(againDir(mode.repo.id))), await mine(mode, kept(refusedDir(mode.repo.id)))];
     const here = (p2, was) => {
       const of2 = (ws) => ws.map((w) => w.op).filter((op) => op.id === p2.id && op.kind !== "delete");
@@ -37768,7 +37835,12 @@ async function sync(mode, o = {}) {
     const stay = await flush(mode, until, dropped);
     if (o.pull !== false) {
       const off = await letGo2(mode, until);
-      await pull(mode, until - Date.now());
+      const read = await pull(mode, until - Date.now());
+      if (read === null) {
+        for (const w of kept(againDir(mode.repo.id)))
+          if (w.op.kind === "delete")
+            off.add(w.op.op);
+      }
       for (const next2 of [takeUp, sendAgain]) {
         try {
           await next2(mode, until, dropped, off, answered);
@@ -37897,12 +37969,12 @@ function firstPriorIn(h2, kept2, c) {
   }
   return null;
 }
-function firstOtherwiseIn(h2, kept2, same2, tip) {
+function firstOtherwiseIn(h2, kept2, same3, tip) {
   const mine2 = kept2.get(tip);
   for (let p2 = h2.commits.get(tip)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
     if (!h2.commits.has(p2))
       return OUTSIDE;
-    if (kept2.has(p2) && !same2(mine2, kept2.get(p2)))
+    if (kept2.has(p2) && !same3(mine2, kept2.get(p2)))
       return p2;
   }
   return null;
@@ -37920,12 +37992,12 @@ function isAncestorIn(h2, a, b) {
   }
   return false;
 }
-function saidOnFirstLine(h2, kept2, same2, tip, before) {
+function saidOnFirstLine(h2, kept2, same3, tip, before) {
   const mine2 = kept2.get(tip);
   for (let p2 = h2.commits.get(before)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
     if (!h2.commits.has(p2))
       return false;
-    if (kept2.has(p2) && same2(mine2, kept2.get(p2)))
+    if (kept2.has(p2) && same3(mine2, kept2.get(p2)))
       return true;
   }
   return false;
@@ -37942,7 +38014,7 @@ function leavingFirstLine(h2, kept2, tip, before) {
   }
   return child;
 }
-function lastChangeIn(h2, kept2, same2) {
+function lastChangeIn(h2, kept2, same3) {
   const tip = h2.order.find((c) => kept2.has(c));
   if (tip === void 0)
     return null;
@@ -37950,17 +38022,17 @@ function lastChangeIn(h2, kept2, same2) {
   for (; ; ) {
     const here = at;
     const priors = priorsIn(h2, kept2, here);
-    const kin = priors.find((p2) => p2 !== OUTSIDE && same2(kept2.get(here), kept2.get(p2)));
+    const kin = priors.find((p2) => p2 !== OUTSIDE && same3(kept2.get(here), kept2.get(p2)));
     if (kin !== void 0) {
       at = kin;
       continue;
     }
     if (priors.includes(OUTSIDE))
       return OUTSIDE;
-    const before = firstOtherwiseIn(h2, kept2, same2, tip);
+    const before = firstOtherwiseIn(h2, kept2, same3, tip);
     if (before === OUTSIDE)
       return { commit: here, before: null };
-    if (before !== null && isAncestorIn(h2, here, before) && saidOnFirstLine(h2, kept2, same2, tip, before))
+    if (before !== null && isAncestorIn(h2, here, before) && saidOnFirstLine(h2, kept2, same3, tip, before))
       return { commit: leavingFirstLine(h2, kept2, tip, before), before };
     return { commit: here, before };
   }
@@ -38049,7 +38121,7 @@ function setSharedStamp(s2) {
   if (s2.from)
     stamp2.from = s2.from;
 }
-var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join10(homedir4(), ".mdrev");
+var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join10(homedir5(), ".mdrev");
 function logEvent(kind, fields) {
   appendEvent(stateHome2(), eventLine({ from: stamp2.from, v: stamp2.version, pid: process.pid }, kind, fields));
 }
@@ -38150,9 +38222,9 @@ function serverMove(said2, remote) {
   return sameRepository(to) === sameRepository(remote) ? null : to;
 }
 function storeKey(p2) {
-  const same2 = sameRepository(p2.remote);
-  const readable2 = same2.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60);
-  const hash = createHash3("sha1").update(`${same2}\0${p2.branch}`).digest("hex").slice(0, 8);
+  const same3 = sameRepository(p2.remote);
+  const readable2 = same3.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60);
+  const hash = createHash3("sha1").update(`${same3}\0${p2.branch}`).digest("hex").slice(0, 8);
   return `${readable2}-${p2.branch.replace(/[^A-Za-z0-9._-]+/g, "-")}-${hash}`;
 }
 var SCRUB = [
@@ -39045,9 +39117,9 @@ var SharedStore = class {
     const sw = tip ? await this.switchAt(tip, before) : {};
     if (tip === before.tip && before.fetchedAt) {
       const { switch: _s, switchChanged: _c, moved: _m, ...rest } = before;
-      const same2 = { ...rest, ...root5 ? { root: root5 } : {}, ...sw, ...moved, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      writeAtomic(this.cacheFile, JSON.stringify(same2, null, 2));
-      return same2;
+      const same3 = { ...rest, ...root5 ? { root: root5 } : {}, ...sw, ...moved, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      writeAtomic(this.cacheFile, JSON.stringify(same3, null, 2));
+      return same3;
     }
     let rewritten = before.rewritten;
     if (before.tip && (tip === null || (await git(["merge-base", "--is-ancestor", before.tip, tip], { gitDir: this.gitDir })).code !== 0)) {
@@ -39749,8 +39821,8 @@ function foldThreads(records, me, read, snapshots = /* @__PURE__ */ new Set()) {
   return order2.map((id) => roots.get(id));
 }
 var serverOf = (remote) => {
-  const same2 = sameRepository(remote);
-  return same2.startsWith("/") || !same2.includes("/") ? "" : same2.split("/")[0];
+  const same3 = sameRepository(remote);
+  return same3.startsWith("/") || !same3.includes("/") ? "" : same3.split("/")[0];
 };
 async function remoteUrl(root5, name) {
   const r = await git(["remote", "get-url", name], { cwd: root5 });
@@ -39765,9 +39837,14 @@ async function repositoryOf(root5) {
 }
 async function pointerFor(root5) {
   const named3 = readPointer(root5);
-  if (named3)
-    return { ...named3, source: "pointer" };
-  return switchPointer(root5);
+  const p2 = named3 ? { ...named3, source: "pointer" } : switchPointer(root5);
+  if (p2 && storeGivenUp(p2.remote, (process.env.MDREV_STORE_NOT ?? "").split("\n").filter(Boolean))) {
+    throw new StoreError(`the review store's address, ${p2.remote}, is another repository's now: nothing is read or sent there until the store is named where it is`, "other");
+  }
+  return p2;
+}
+function storeGivenUp(remote, given) {
+  return given.length > 0 && given.some((a) => sameRepository(a) === sameRepository(remote));
 }
 function switchPointer(root5) {
   if (isCopy(root5)) {
@@ -39999,7 +40076,7 @@ async function discoverSwitch(root5, opts = {}) {
       } else if (!use.parsed.ok) {
         e = known && (known.state === "on" || known.state === "off") ? { ...known, remote: own12.remote, asked: at, refused: use.parsed.why } : { remote: own12.remote, repo, ref: use.ref, state: "none", at, asked: at, refused: use.parsed.why };
       } else {
-        const same2 = known && known.ref === use.ref && known.text === use.text;
+        const same3 = known && known.ref === use.ref && known.text === use.text;
         e = {
           remote: own12.remote,
           repo,
@@ -40010,7 +40087,7 @@ async function discoverSwitch(root5, opts = {}) {
           at,
           asked: at,
           // who changed it is known from a paired fetch, which has the history; a depth-1 read cannot say
-          ...same2 && known.by ? { by: known.by, when: known.when, commit: known.commit } : {},
+          ...same3 && known.by ? { by: known.by, when: known.when, commit: known.commit } : {},
           ...other ? { other: { ref: other.ref, state: other.parsed.ok ? other.parsed.read.state : "unreadable" } } : {}
         };
       }
@@ -40589,8 +40666,8 @@ async function carryMoved(root5, store, fresh) {
     return { pairing: null };
   let c;
   if (probe.kind === "root") {
-    const same2 = candidates.filter((x) => x.root === probe.root);
-    c = same2.find((x) => !x.adopted) ?? same2[0];
+    const same3 = candidates.filter((x) => x.root === probe.root);
+    c = same3.find((x) => !x.adopted) ?? same3[0];
   } else {
     const own12 = candidates.filter((x) => !x.adopted);
     if (own12.length === 0)
@@ -40807,7 +40884,7 @@ function defaultDisplayName(gitName) {
   return `${gitName.trim() || userInfo().username}-on-${hostname3().split(".")[0]}`;
 }
 function machineConfigPath() {
-  return join10(process.env.XDG_CONFIG_HOME || join10(homedir4(), ".config"), "taskq", "config.json");
+  return join10(process.env.XDG_CONFIG_HOME || join10(homedir5(), ".config"), "taskq", "config.json");
 }
 function machineConfig() {
   try {
@@ -43613,14 +43690,14 @@ function placed(t, { paragraph: paragraph3, twin, ours, theirs, walk }, r, k, at
     if (kept2)
       return twin.start + kept2.at + (at - sentence.start);
   }
-  const same2 = sentencePartner(t, r, k);
-  if (!same2)
+  const same3 = sentencePartner(t, r, k);
+  if (!same3)
     return null;
-  const head2 = t.committed.slice(same2.start, same2.end);
+  const head2 = t.committed.slice(same3.start, same3.end);
   const quoted = t.seen.slice(at, to);
   if (copies2(said2, quoted) > copies2(head2, quoted))
     return null;
-  return same2.start + carried3(walkWordDiff(said2, head2), at - sentence.start);
+  return same3.start + carried3(walkWordDiff(said2, head2), at - sentence.start);
 }
 function copies2(text9, part) {
   let n = 0;
@@ -43817,7 +43894,7 @@ function choose(env2, api) {
 }
 
 // packages/cli/dist/cli.js
-import { homedir as homedir6, hostname as hostname6, userInfo as userInfo4 } from "node:os";
+import { homedir as homedir7, hostname as hostname6, userInfo as userInfo4 } from "node:os";
 import { existsSync as existsSync6, readFileSync as readFileSync12 } from "node:fs";
 import { join as join16 } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -44558,7 +44635,7 @@ function sleep(ms2, signal) {
 // packages/cli/dist/service-notes.js
 import { execFile as execFile5 } from "node:child_process";
 import { readFile as readFile5 } from "node:fs/promises";
-import { homedir as homedir5 } from "node:os";
+import { homedir as homedir6 } from "node:os";
 import { join as join14 } from "node:path";
 
 // packages/cli/dist/language.js
@@ -44937,7 +45014,8 @@ var InService = class _InService {
    */
   async listing(say, o = {}) {
     const limit = o.timeoutMs ?? ASK_MS;
-    const holds = (h2) => say(heldLine(h2, languageOf(process.env, keptLanguage(homedir5()))));
+    const lang = () => languageOf(process.env, keptLanguage(homedir6()));
+    const holds = (h2) => say(heldLine(h2, lang()));
     const { waited, held } = await this.anyWaiting(o.path) ? await this.releaseWithin(limit / 2, o.path) : { waited: 0, held: null };
     if (held)
       holds(held);
@@ -44957,7 +45035,7 @@ var InService = class _InService {
       say(notTaken(d));
     const left = o.flush && !o.unsaid ? leftBehind2(this.mode.repo.id) : null;
     if (left) {
-      say(leftLine(left, languageOf(process.env, null)));
+      say(leftLine(left, lang()));
       toldLeftBehind(this.mode.repo.id);
     }
     const told = r.said || !o.flush ? null : await flushServiceNotify(this.source, this.mode).catch(() => null);
@@ -46265,7 +46343,7 @@ var NOTES_KEY_ONLY = `the notes key is for the person's own notes: anything shar
 function keyOk(given, file) {
   let token = "";
   try {
-    token = readFileSync12(join16(process.env.MDREV_STATE_DIR ?? join16(homedir6(), ".mdrev"), file), "utf8").trim();
+    token = readFileSync12(join16(process.env.MDREV_STATE_DIR ?? join16(homedir7(), ".mdrev"), file), "utf8").trim();
   } catch {
     return false;
   }

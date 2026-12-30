@@ -1114,10 +1114,20 @@ impl<'a> Replayer<'a> {
                 }
                 Message::Attachment(att) => {
                     let mut att = att.clone();
+                    let mut listed = None;
                     if att.kind == AttachmentKind::File && self.gives(&att) {
                         att.given = true;
+                        listed = self.listed(&att);
                     }
-                    self.out.push(Block::Attachment(att));
+                    match listed {
+                        // The Qoder app lists such a file in the prompt too: one card for it, the
+                        // one that holds its text as it was sent.
+                        Some(rel) => {
+                            self.out[rel] = Block::Attachment(att);
+                            note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
+                        }
+                        None => self.out.push(Block::Attachment(att)),
+                    }
                 }
                 // #s836, #s838: the prompt is the last block that is not one of its attachments,
                 // and only the person's own prompt block can be given to.
@@ -1595,6 +1605,19 @@ impl<'a> Replayer<'a> {
             run.iter()
                 .all(|b| matches!(b, Block::Attachment(_)) || b.is_unstated_row())
         }) && names.iter().any(|n| att.named_by(n))
+    }
+
+    /// Where the prompt's own list already put the file `att` holds: a card the person gave with a
+    /// path and no text, among those right after the prompt [`Replayer::gives`] just matched.
+    fn listed(&self, att: &Attachment) -> Option<usize> {
+        let after = self.named.as_ref()?.0.checked_sub(self.base)? + 1;
+        let run = self.out.get(after..)?;
+        let at = run.iter().position(|b| {
+            matches!(b, Block::Attachment(a) if a.given
+                && a.path == att.path
+                && matches!(a.content, AttachmentContent::None))
+        })?;
+        Some(after + at)
     }
 
     /// The stopped replies nothing has named yet (#s378, #s470) — the gauge the builder captures

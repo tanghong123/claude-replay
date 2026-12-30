@@ -192,7 +192,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // run time, and a notice that ended a Yield's wait is a row too, where a main session's page
     // drew nothing mid-turn and one line between turns, so every record log holding one is
     // rendered again.
-    const RECORD_SCHEMA: u16 = 45;
+    // v46: a file the person attached to a Qoder prompt draws as a card with a `Handed` stamp,
+    // where its path was words in the prompt, so every record of such a session is rendered again.
+    const RECORD_SCHEMA: u16 = 46;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

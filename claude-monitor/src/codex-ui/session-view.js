@@ -3116,11 +3116,14 @@ function holdsOf(block) {
 //
 // #s1343: a page held by its own work hears no scroll until the hold ends, so a scroll that followed
 // the reader's input at once can reach it any time later: a wheel, then the page held 700ms, lost the
-// place the reader had set. What the hold delays still comes in the first frame drawn after it. So a
-// window also stays open until the page has drawn `READER_SCROLL_FRAMES` frames since it opened, which
-// at any usual rate is long before the gap has passed.
+// place the reader had set. What the hold delays nearly always comes in the first frame drawn after it:
+// on a loaded box 176 of 180 did and four came in the second, and one CI run lost a scroll to a window
+// of two frames, so it came in the third or later (#s1394).
+// So a window also stays open until the page has drawn `READER_SCROLL_FRAMES` frames since it opened,
+// which at any usual rate is long before the gap has passed. Four is room to spare, no bound: right after
+// a hold the first frames come at once, the third as soon as 1.5ms on, the fourth never before 17.9ms.
 const READER_SCROLL_GAP = 400;
-const READER_SCROLL_FRAMES = 2;
+const READER_SCROLL_FRAMES = 4;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 let readerInput = null; // { at: a `readerMoment`, target, key: whether a key, which names no block } the reader's last
 let readerHeld = null; // what a mouse or pen pressed in the transcript until it lets go: a scrollbar's drag

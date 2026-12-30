@@ -742,7 +742,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v158: #s1337 — the notice an Antigravity client sends once a session goes on after the client went
 /// away ends every command then running, each with a `Block::TaskDelivery`, and, where it says so,
 /// every sub-agent's open round. A v157 fold holds neither.
-pub const FOLD_VERSION: u16 = 158;
+///
+/// v159: the files a person attached in the Qoder desktop app, which it lists in the prompt's text,
+/// are attachments marked as given, and that list leaves the prompt's words. A `file` record whose
+/// text is its `content` itself, as the Qoder client writes one, is an attachment where it was
+/// nothing, and a file a compaction restored is never given. A v158 fold holds the old of each.
+pub const FOLD_VERSION: u16 = 159;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
