@@ -218,6 +218,20 @@ function inputMovesView(event) {
   return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
 
+/** Does this key push the view down (#s1387, the engine's `takeEnd`)? One the browser scrolls down with.
+ *  Pure, so the contract can ask it without a browser. */
+function keyPushesDown(event) {
+  return inputMovesView(event) && (["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey));
+}
+
+/** What a wheel's or a finger's gesture asks once it has gone `x` across and `y` down (#s1387): a push
+ *  down ("down"), anything else ("other"), or too little to say, up to a `tremble` of it (null). As far
+ *  sideways as down is no push: it scrolls a code block, and carries a little down with it. Pure, too. */
+function gestureAsks(x, y, tremble) {
+  if (Math.max(Math.abs(x), Math.abs(y)) <= tremble) return null;
+  return y > Math.abs(x) ? "down" : "other";
+}
+
 /** Is the reader's gesture a pinch once this input is heard (#s989, the engine's `pinching`)? Two
  *  fingers on the glass make it one: a `touchstart` or `touchmove` that carries two or more touches,
  *  or WebKit's `gesturestart`, which iOS fires as the second finger lands. It stays one until the
@@ -311,6 +325,10 @@ const SCROLLBAR_ROOM = 24;
  *  so quiet alone is not enough: two reads must agree. The app shell's own glide imports these two
  *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
+/** #s1387, `pushedDown`: a wheel that comes this long after the one before starts a gesture of its own
+ *  (Chrome's own pause, as far as is known, before it asks anew which box a wheel scrolls); and what a
+ *  hand gives by itself, a wheel's (a slow notch gives 4px on a Mac) and a finger's. */
+const WHEEL_GESTURE_MS = 500, WHEEL_TREMBLE = 3, FINGER_TREMBLE = 8;
 const GLIDE_STILL_READ_MS = 50;
 /** #s1411, `oldWheel`: a wheel that comes this long after the one before starts a run of its own, by the stamps of the
  *  events, which a busy page does not move (a trackpad's momentum sends one a frame); and what says nothing in a run. */
@@ -404,6 +422,17 @@ function classifyScroll(following, userIntent, gap, acquire, hold, heal, up = fa
 function itemHeight(element) {
   const style = getComputedStyle(element);
   return element.getBoundingClientRect().height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+}
+
+/** Does a box around `target` take a push down itself (#s1387, `pushedDown`)? One inside the rows, or beside
+ *  them, that scrolls and has more below: a turn's raw text. At its end it hands the push on to the page, and
+ *  a code block that only scrolls sideways has nothing below, though its `overflow-y` reads as auto too. The
+ *  walk ends at the first element that holds the rows, so what the frame scrolls is never asked. */
+function boxTakesPush(target, rows) {
+  for (let box = target; box && typeof box.contains === "function" && !box.contains(rows); box = box.parentElement) {
+    if (box.scrollHeight - box.clientHeight - box.scrollTop > 1 && /^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) return true;
+  }
+  return false;
 }
 
 /** `P` when the reader follows: the end, whatever the end is (framework §1.7). */
@@ -598,6 +627,16 @@ class VirtualWindow {
     // while it is: zoomed in on iOS, a spread whose fingers are at the foot of the screen keeps the
     // view on the document's end, and its first scroll read 1px short of the furthest end.
     this.pinching = false;
+    // When the page last got shorter under a reader not following, and the browser pulled the offset onto its end
+    // (#s1387, `transact`): from then until an input of theirs, being at the end is none of their doing.
+    this.pulledAt = -Infinity;
+    // Did the transaction under way start on such a pull? `place` asks it.
+    this.pulledNow = false;
+    // Does a reader not following stand on the page's end by such a pull, or by a scroll of theirs that took
+    // nothing because the page was laid out anew under it (`onScroll`)? Then a push down asks for it (`takeEnd`).
+    this.leftOnEnd = false;
+    // The wheel's or the finger's gesture such a push is read from (`pushedDown`), and where the finger is.
+    this.push = this.finger = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -664,6 +703,9 @@ class VirtualWindow {
       this.pinching = pinchAfter(this.pinching, event);
       this.markIntent(event.timeStamp, inputMovesView(event), stepGoesOn);
       this.noteInput(event);
+      if (!stepGoesOn) this.takeEnd(event);
+      if (event.type === "touchstart" || event.type === "touchmove") this.finger = event.touches && event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+      if (event.type === "touchstart") this.push = this.finger && { from: this.finger, over: false };
     };
     for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove", "keydown"]) {
       if (type === "keydown" && frame.onKey) frame.onKey(noteIntent, { passive: true, capture: true });
@@ -1255,9 +1297,15 @@ class VirtualWindow {
     // debt is settled with one write once the view is still. Only a correction — a command's
     // destination, a smooth write and the tail are written as ever — and only where the pad can
     // hold it; the page decides what a glide is (`absorbCorrections`). The pad moves the content,
-    // not the offset, so the whole shift is absorbed, past the end or not.
+    // not the offset, so the whole shift is absorbed, past the end or not: a view a finger stretched
+    // past the end keeps its rows. But not where the browser has just pulled the offset onto the end
+    // (`pulledNow`, #s1387): there a pad that gives makes the page shorter than the offset, and the
+    // browser pulls it once more by as much, with the rows where they were. So it gives only what the
+    // end allows, as a write goes, and the record says it is held short of `want` (I7), as below.
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
-      const delta = correction(current, want, PLACE_EPSILON);
+      const aim = this.pulledNow && want > current ? Math.max(current, Math.min(want, this.furthestTop())) : want;
+      if (aim !== want) this.lastWrite = { want, got: aim };
+      const delta = correction(current, aim, PLACE_EPSILON);
       if (!delta) return true;
       // How far the content moved down under the reader. In a size report the two pads must come out as
       // high together as they were (`holdHeight`), and the browser cuts each to its own smallest unit
@@ -2039,6 +2087,53 @@ class VirtualWindow {
     if (!this.transacting) this.violation("I4", {});
     if (!this.applyEstimates()) return;
     this.trace("estimates:applied", { estimate: this.count ? Math.round(this.estimateAt(0)) : null, late: true });
+  }
+
+  /** A widening leaves a reader on the page's end (#s1387). A finger on the glass then starts anew from where
+   *  it is: how it got there was no push at this end. */
+  leaveOnEnd() {
+    if (this.leftOnEnd) return;
+    this.leftOnEnd = true;
+    this.push = this.finger && { from: this.finger, over: false };
+  }
+
+  /** A reader left on the page's end by a widening (#s1387, `leftOnEnd`) can go no further down: a push that way moves
+   *  no offset, so no scroll event says it, and `onScroll` never hears them ask for the end. The input itself says it.
+   *  Without this, one who scrolled down onto the end in the very frame of the widening, which takes nothing there,
+   *  could push at the end for as long as they liked and never follow. Only there, and only by a push that would move
+   *  what the frame scrolls (`glidesFrom`, where the page can tell, and `pushedDown`). */
+  takeEnd(event) {
+    if (this.following || this.dragging || this.pinching || !this.leftOnEnd) return;
+    if (event.type === "keydown" ? !keyPushesDown(event) : (this.glides && !this.glidesFrom(event.target)) || !this.pushedDown(event)) return;
+    if (!this.laidOut() || this.furthestTop() - this.frame.scrollTop() > this.slacks.acquire) return;
+    this.trace("follow:pushed", { input: event.type });
+    this.leftOnEnd = false;
+    this.following = true;
+    this.followChanged();
+    this.scheduleRemember();
+  }
+
+  /** Has the reader's wheel or finger pushed the page down (#s1387)? The gesture is asked, not one event of it: a
+   *  sideways flick begins and ends with a pixel down, and a flick through a box that scrolls goes on past the box's
+   *  end, where the reader asked for the text in it and not for the page's end. So what a gesture does first decides
+   *  it. One that goes sideways or up, or that a box takes (`boxTakesPush`), is no push until the next: another finger,
+   *  or a wheel after a pause (`WHEEL_GESTURE_MS`). A wheel that zooms (`ctrlKey`, as a trackpad's pinch comes) is
+   *  none at all. */
+  pushedDown(event) {
+    const wheel = event.type === "wheel";
+    if (wheel ? event.ctrlKey : event.type !== "touchmove" || !event.touches || event.touches.length !== 1 || !this.push || !this.push.from) return false;
+    if (wheel && !(this.push && event.timeStamp - this.push.at < WHEEL_GESTURE_MS)) this.push = { x: 0, y: 0, over: false };
+    const push = this.push;
+    if (wheel) {
+      push.at = event.timeStamp;
+      push.x += event.deltaX || 0;
+      push.y += event.deltaY;
+    }
+    if (push.over) return false;
+    const asks = wheel ? gestureAsks(push.x, push.y, WHEEL_TREMBLE) : gestureAsks(event.touches[0].clientX - push.from.x, push.from.y - event.touches[0].clientY, FINGER_TREMBLE);
+    if (asks === "down" && !boxTakesPush(event.target, this.mount)) return true;
+    push.over = !!asks;
+    return false;
   }
 
   beginDrag() {
@@ -2850,7 +2945,15 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      let drift = across && !this.movedByReader(p0) ? 0 : moved;
+      // Nor, whatever the reader did just before, is a move up that ends on the page's end (#s1387):
+      // nobody scrolls up onto the end, so the page got shorter and the browser pulled the offset
+      // there. Within the input window of a wheel or a finger the pull was taken as theirs, and a
+      // reader 40px above the end when the column widened was moved up three records.
+      const pulled = across && moved < 0 && !this.dragging && startTop >= this.furthestTop() - 1;
+      this.pulledNow = pulled;
+      if (pulled) this.pulledAt = performance.now();
+      let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
+      if (pulled) this.leaveOnEnd();
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -3561,8 +3664,24 @@ class VirtualWindow {
     // the transaction's read is the next event's offset, so a glide's frames still count.
     const ceiling = furthest != null && before != null ? Math.max(furthest, before) : before;
     const glided = !user && !this.following && !this.pinching && this.gliding() && before != null && seen != null && top > seen + 0.5 && top >= ceiling - 0.5;
-    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
+    // Nor does a reader acquire it on a page laid out again since the engine last read where they are
+    // (#s1387): a column that widens makes the page shorter, and the browser pulls the offset onto the
+    // new end. A wheel in the frame of the widening had that pull heard as the reader's own scroll to
+    // the end, 40px or 300px above it: the page followed from then on, and the row they were reading
+    // went. The transaction that takes the new layout says where they are; their next move decides. Nor
+    // from there on by what the page does as it settles, inside the window of the input before it: held at
+    // their row, they still stand on the end, and each height that comes in moves the offset once more. An
+    // input after the pull that moves the view, a Tab too (`readerLeft`), is their own again; one that pushes
+    // at the end moves nothing and comes through no scroll event (`takeEnd`). Nor by the last pixel there: the
+    // pull may leave one below them, and a wheel sideways over a code block, or the rest of a flick through a
+    // box, takes the page down it. Who stood on the end before a scroll and does after it asks by the push alone.
+    const stays = this.leftOnEnd && !this.dragging && before != null && Math.max(reach, reach + top - before) <= this.slacks.acquire;
+    const relaid = !this.following && (stays || (!!this.position && this.relaidSince(this.position)) || (!this.dragging && Math.max(this.lastMoveInput, this.lastMovedInput) <= this.pulledAt));
+    const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    // What they were refused here a push down may still ask for (`takeEnd`); a move of their own ends that.
+    if (relaid && reach <= this.slacks.acquire) this.leaveOnEnd();
+    else if (user && !relaid) this.leftOnEnd = false;
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, relaid, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();

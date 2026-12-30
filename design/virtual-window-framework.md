@@ -180,7 +180,8 @@ arrow, Page Up or Down, Home, End, or Space anywhere but on a button, a summary,
 one that moves the view does it through a commanded move that stamps its own intent:
 `inputMovesView`) came after
 it, or is still under way (a held thumb, the intent window, the app shell's touch glide); without
-one, the browser moved the offset (a clamp as the page got shorter). Across a change of the
+one, the browser moved the offset (a clamp as the page got shorter), and so it did, input or none,
+where the move is up and ends on the page's end (#s1387). Across a change of the
 column's width the record the reader is inside reflows too, so the pixels of it above the view name
 other text: a `P` read from the page records its row's height (and its item's), and the transaction
 places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
@@ -561,7 +562,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // not P's, #s886); else re-read when the offset moved since (I1)
   drift = P0.at != null ? startTop - P0.at : 0                        // the reader's scroll since
                                // — none across a relayout with no move of theirs since P or under
-                               // way (#s886, `movedByReader`)
+                               // way (#s886, `movedByReader`), nor for a move up that ends on the
+                               // furthest offset there: the browser's pull as the page got shorter (#s1387)
   mutate()                     // heights, estimates, skips, records
   rebuildPrefix()              // I3
   if mutate: updatePads()      // the pads follow the sums BEFORE a mount decides it has nothing to do;
@@ -630,7 +632,8 @@ the tail waited for good, #s431), and while it lasts:
   model's origin moves with it (`padDebt`, carried by `contentTop`, so every offset ↔ record conversion
   stays exact); the reader's content stays where the screen shows it. Inside a size report the bottom pad
   takes what the top one gives until the next task (`padHeld`, #s1351), so the content stays as high as
-  the browser just read it, and no `ResizeObserver loop` error comes;
+  the browser just read it, and no `ResizeObserver loop` error comes. Where the browser has just pulled
+  the offset onto the page's end, the pad gives only what the end allows, as a write goes (#s1387);
 - **a correction the pad cannot hold is yielded**: no write, the reader is where the glide put them,
   the window mounts around that offset and `P` is re-read there (`placed: "yielded"`; one visible jump
   at worst — only where content above was estimated far too short with too little estimated above it).

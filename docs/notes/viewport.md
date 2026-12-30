@@ -333,6 +333,50 @@ click's input window. The late event goes out in a microtask, not 16ms on as on 
 case checks on the trace's clock that it came well inside the 120ms window: a timer a slow runner
 delayed failed it as if the fix were missing (#s1020). It stands in for the device; the walk is the
 check.
+**A pull that leaves the view on the end is the browser's, whatever the reader did just before (#s1387).** A column that
+widens near the end (a pane hidden, the list folded) makes the page shorter by more than lies below
+the view, and the browser pulls the offset onto the new end. #s1004 took that as the engine's own for
+a reader at rest; within the 300ms of a wheel, or in a touch glide, `movedByReader` counted it as
+theirs. Two things went wrong, both in headless Chrome on both pages. A wheel in the same task as the
+widening had its scroll event read the shorter page: reach 0, inside the window, so following came on.
+And up to 300ms after a wheel or a finger the whole pull was added to their move: a reader 46px above
+the end was held three records further up (326px on the classic page). So a reader not following
+acquires nothing by an event that meets the page laid out again since `P` was read (`relaid` in the
+trace's `scroll`), and a transaction takes a move up across a relayout that ends on the furthest
+offset as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
+still stand on the end, and each height that comes in as the page settles moves the offset once more,
+inside the window of the input before the widening: with the first half alone the row was kept and
+following came on all the same. So from a pull on, only an input that comes after it and moves the view,
+a Tab too, acquires the end (`pulledAt`). In a glide the correction goes into the top pad, and on the
+end the pad gives only what the end allows (`pulledNow`): it gave the whole shift, the page got shorter
+by as much, the browser pulled the offset again, and I7 found the row 30 and 49px off its line. A view
+stretched past the end by a finger still keeps its rows, with the whole shift. The cost is the one #s1004 has: a reader whose own scroll
+reached the end in the very frame of the widening, or whose fling was still travelling there, does not
+follow until their next move. And a move down from there moves nothing, since they stand on the end, so no
+scroll event says it, and at first they could push at the end and never follow (found in review). So a push
+down on the end a widening left them on (`leftOnEnd`: by such a pull, or by a scroll that took nothing there)
+is heard from the input itself (`takeEnd`: a key, or a wheel or a finger by `pushedDown`; `follow:pushed` in
+the trace), until a scroll of their own that leaves the end, on a page not laid out anew, ends that. A jump or
+a search's step leaves it: where that lands off the end nothing can be pushed there, and at the end a push is a push.
+What scrolls something else is no push at the page (found in the second review: the next turn then carried off
+what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
+sideways as down scrolls a code block, and carries a little down with it. One over a box with more below
+(`boxTakesPush`: a turn's raw text, 70vh high) is the box's, past the box's end too, until a wheel after a pause
+or another finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
+to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
+the page. A finger on the glass at the widening starts anew from there. Neither a real trackpad nor a finger on
+glass was measured. The pull may also leave a pixel below them, and such a gesture then takes the page down it:
+seen on CI, where the page followed after a sideways wheel. So a reader who stood on the end before a scroll and
+does after it asks for it by a push alone. Arrow Down that pans a zoomed image on the offline page still
+counts as a push; it was only read, not played.
+`…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
+plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
+`…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
+`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box. One case is left, older than all of
+this (found in the first review): where the reader moves up
+2px or more between the pull and the transaction, the view is off the end again, and the whole pull still
+counts as theirs. In Chrome that needs the page's height read in the widening's own task, which neither page's
+own controls do.
 **An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
 thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a
