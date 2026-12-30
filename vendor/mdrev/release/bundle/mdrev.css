@@ -419,6 +419,7 @@
 .mdrev-host .topbar.tier-5 .history-picks {display:flex}
 .mdrev-host .topbar.tier-4 .display-wrap, .mdrev-host .topbar.tier-5 .display-wrap, .mdrev-host .topbar.set-read.tier-2 .display-wrap, .mdrev-host .topbar.set-annotate.tier-2 .display-wrap, .mdrev-host .app.is-phone .topbar .display-wrap {position:static}
 .mdrev-host .topbar.tier-4 .display-menu, .mdrev-host .topbar.tier-5 .display-menu, .mdrev-host .topbar.set-read.tier-2 .display-menu, .mdrev-host .topbar.set-annotate.tier-2 .display-menu, .mdrev-host .app.is-phone .topbar .display-menu {right:calc(8px + var(--mdv-edge-r));top:calc(100% - 6px)}
+.mdrev-host .app.is-phone.phone-measure .topbar .display-menu, .mdrev-host .app:not(.is-phone) .topbar.set-read.tier-2 .display-menu, .mdrev-host .app:not(.is-phone) .topbar.set-annotate.tier-2 .display-menu {top:calc(100% + 6px)}
 .mdrev-host .topbar.tier-5 .controls {justify-content:flex-start;margin-left:0}
 .mdrev-host .topbar.tier-5 .controls>.acts {display:contents}
 .mdrev-host .topbar.title-1 .note-hint, .mdrev-host .topbar.title-2 .note-hint, .mdrev-host .topbar.title-2 .file-dir, .mdrev-host .topbar.title-2 .doc-time, .mdrev-host .topbar.title-3 .note-hint, .mdrev-host .topbar.title-3 .file-dir, .mdrev-host .topbar.title-3 .doc-time, .mdrev-host .topbar.title-2[data-display-offered][data-display-offered] .build, .mdrev-host .topbar.title-3[data-display-offered][data-display-offered] .build {display:none}
@@ -1136,6 +1137,7 @@
 .mdrev-host .ann-marker.ann-in-range {box-shadow:inset 0 0 0 2px var(--accent), 0 1px 3px hsl(from var(--ink) h s l / 14%)}
 .mdrev-host .ann-marker.ann-in-range.is-open {box-shadow:inset 0 0 0 2px var(--on-accent)}
 .mdrev-host .ann-err {color:var(--del-fg);font-size:12.5px}
+.mdrev-host .mdv-system-line {color:var(--ink-soft);overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;margin-top:3px;font-size:.85em;font-weight:400;line-height:1.4;display:block}
 .mdrev-host .ann-corner-line {z-index:30;flex-direction:column;align-items:flex-end;gap:6px;height:0;display:flex;position:sticky;top:6px}
 .mdrev-host .app.bars-step .ann-corner-line {top:calc(var(--mdv-bar-h,0px) + 6px)}
 .mdrev-host .app.is-hosted-scroll .ann-corner-line {top:calc(var(--mdrev-topbar-h,0px) + 6px)}
@@ -1227,7 +1229,7 @@
 .mdrev-host .app:has(.ann-invite-group.at-foot) .note-step:not(.on-phone) {visibility:hidden}
 .mdrev-host .app:has(.note-step:not(.on-phone)) .ann-review {max-width:min(420px, calc(var(--mdv-app-w,100vw) + var(--mdv-edge-l) - 32px - var(--mdv-pane-x,0px)), max(150px, calc((var(--mdv-app-w,100vw) + var(--mdv-edge-l) - var(--mdv-pane-x,0px) - var(--mdv-steps-w,196px)) / 2 - 16px - 8px)))}
 .mdrev-host :is(.app:has(.note-step:not(.on-phone)) .ann-review:has(>.ann-review-panel.ann-push), .mdrev-host .app:has(.note-step:not(.on-phone)) .ann-review:has(>.ann-review-panel.ann-follow), .mdrev-host .app:has(.note-step:not(.on-phone)) .ann-review:has(>.ann-review-panel.is-asking), .mdrev-host .app:has(.note-step:not(.on-phone)) .ann-review:has(.ann-pair-setup)) {max-width:min(420px, calc(var(--mdv-app-w,100vw) + var(--mdv-edge-l) - 32px - var(--mdv-pane-x,0px)), max(200px, calc((var(--mdv-app-w,100vw) + var(--mdv-edge-l) - var(--mdv-pane-x,0px) - var(--mdv-steps-w,196px)) / 2 - 16px - 8px)))}
-.mdrev-host .app.push-over-cards.is-notes-open .ann-review.is-under-card:not(:has(.ann-review-panel.is-asking)):not(:has(.ann-push)):not(:has(.ann-follow)):not(:has(.ann-pair-setup)) {visibility:hidden}
+.mdrev-host .app .ann-review.is-under-card:not(:has(.ann-review-panel.is-asking)):not(:has(.ann-push)):not(:has(.ann-follow)):not(:has(.ann-pair-setup)) {visibility:hidden}
 .mdrev-host :is(.app:not(.is-phone) .ann-review:has(>.ann-review-panel), .mdrev-host .app.phone-measure .ann-review:has(>.ann-review-panel)) {z-index:31}
 .mdrev-host .app.is-phone:not(.phone-measure) .ann-review:has(>.ann-review-panel.ann-push) {z-index:42}
 .mdrev-host :is(.app:not(.is-phone) .ann-review:has(.ann-stale-why), .mdrev-host .app.phone-measure .ann-review:has(.ann-stale-why)) {z-index:31}
@@ -1610,6 +1612,8 @@
 .mdrev-host .ann-chat .ann-whole-head {z-index:1;background:var(--bg);padding:10px 12px;font-size:13px;position:sticky;top:0}
 .mdrev-host .ann-chat-list {background:var(--bg-soft,var(--bg));flex-direction:column;flex:1;gap:10px;min-height:0;padding:12px;display:flex;overflow-y:auto}
 .mdrev-host .ann-chat-list.has-lines {min-height:calc(var(--ann-whole-cut,0) * max(0px, var(--ann-whole-h,0px) - 48px))}
+.mdrev-host .ann-chat-list.has-lines.over-composer {min-height:max(calc(var(--ann-whole-cut,0) * max(0px, var(--ann-whole-h,0px) - 48px)), calc(var(--ann-whole-row,0px) + 24px))}
+.mdrev-host .ann-chat-list.has-lines.over-composer>.ann-chat-end {scroll-margin-bottom:calc((1 - var(--ann-whole-cut,0)) * (var(--ann-whole-under,0px) + 12px));margin-top:-10px}
 .mdrev-host .ann-chat-empty {text-align:center;color:var(--ink-faint);margin:auto 8px;font-size:12.5px;line-height:1.6}
 .mdrev-host .ann-chat-msg {flex-direction:column;gap:3px;max-width:85%;display:flex}
 .mdrev-host .ann-chat-msg.is-me {align-self:flex-end;align-items:flex-end}
@@ -1778,8 +1782,28 @@
 .mdrev-host article[data-mdv-editing] {caret-color:var(--accent);outline:none}
 .mdrev-host article[data-mdv-editing] [contenteditable=false] {cursor:default}
 .mdrev-host article[data-mdv-editing] p[data-mdv-ghost] {min-height:1.4em}
-.mdrev-host .mdv-edit-status {right:calc(16px + var(--mdv-edge-r));bottom:calc(16px + var(--mdv-edge-b));z-index:40;max-width:min(26rem, calc(var(--mdv-app-w,100vw) - 32px));pointer-events:none;flex-direction:column;align-items:flex-end;gap:8px;font-size:12px;display:flex;position:fixed}
-.mdrev-host .mdv-edit-status>* {pointer-events:auto}
+.mdrev-host .mdv-edit-status {--beside:calc(var(--mdv-sideways-corner-inset,12px) + 32px);--cards-foot:max(16px, var(--mdv-corner-lift,14px));right:calc(16px + var(--mdv-edge-r));bottom:calc(var(--cards-foot) + var(--mdv-edge-b) + max(0px, calc(var(--shell-foot-rest,0px) - 8px - var(--mdv-edge-b))));z-index:40;max-width:min(calc(26rem + var(--beside)), calc(var(--mdv-app-w,100vw) - 32px));pointer-events:none;flex-direction:column;align-items:flex-end;gap:8px;font-size:12px;display:flex;position:fixed}
+.mdrev-host .mdv-edit-status>* {pointer-events:auto;margin-right:var(--beside)}
+.mdrev-host .app.is-paged .mdv-edit-status {--cards-foot:max(74px, var(--mdv-corner-lift,14px))}
+.mdrev-host .app.is-paged:not(.corner-batch):not(.corner-steps) .mdv-edit-status {--beside:0px}
+@media (height<=400px) {
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card)) {top:max(var(--mdv-edge-t), calc(max(var(--mdv-bar-h,0px), var(--mdrev-topbar-h,0px)) - 36px));--mdv-tools-line:0}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):not([data-mdv-no-room]):has(>.mdv-table-card~.mdv-edit-card):not(:has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card))) {bottom:min(calc(var(--tools-foot) + var(--mdv-edge-b) + max(0px, calc(var(--shell-foot-rest,0px) - 8px - var(--mdv-edge-b)))), calc(100% - max(var(--mdv-bar-h,0px), var(--mdrev-topbar-h,0px)) - 95px))}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card))>.mdv-edit-card {flex:none}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card))>.mdv-edit-card:nth-child(1 of :not(.mdv-table-card)) {margin-top:auto}
+.mdrev-host :is(.app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):not([data-mdv-tools]):has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card)), .mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])[data-mdv-no-room]:has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card))) {bottom:calc(var(--mdv-edge-b) + max(0px, calc(var(--shell-foot-rest,0px) - 8px - var(--mdv-edge-b))));justify-content:flex-end}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys]):not([data-mdv-tools]):has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card)):after {content:"";order:2;flex:0 1 var(--tools-foot,var(--cards-foot));margin-top:-8px}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])[data-mdv-no-room]:has(>.mdv-edit-card:not(.mdv-table-card)~.mdv-edit-card:not(.mdv-table-card)):after {content:"";order:2;flex:0 1 var(--tools-foot,var(--cards-foot));margin-top:-8px}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused] {flex-wrap:wrap;align-items:flex-end;display:flex}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused]>.mdv-edit-card-head {display:contents}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused] .mdv-edit-card-why {flex:1 0 100%}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused] .mdv-edit-card-close {order:1;margin:8px -4px 3px auto}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused]>.mdv-edit-card-actions {flex-wrap:nowrap;flex:1}
+.mdrev-host .app.is-phone .mdv-edit-status:not([data-mdv-over-keys])>.mdv-edit-card[data-mdv-save-card=refused]>.mdv-edit-card-actions button {padding-inline:10px}
+}
+@media (width>=360px) and (height>=521px) {
+.mdrev-host .app.is-phone.corner-shift:not(.phone-measure):not(.corner-batch):not([data-push-bar]) .mdv-edit-status, .mdrev-host .app.is-phone.corner-steps:not(.phone-measure):not(.corner-batch):not([data-push-bar]) .mdv-edit-status {--beside:0px}
+}
 .mdrev-host .mdv-edit-line {border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:999px;align-items:center;gap:8px;padding:5px 10px;display:flex;box-shadow:0 1px 3px #00000014}
 .mdrev-host .mdv-edit-dot {background:var(--rule);border-radius:50%;flex:none;width:7px;height:7px}
 .mdrev-host .mdv-edit-dot.is-edited, .mdrev-host .mdv-edit-dot.is-held {background:var(--accent)}
@@ -1801,12 +1825,35 @@
 .mdrev-host .mdv-edit-card-head>.mdv-edit-card-why {overflow-wrap:anywhere;flex:1;min-width:0;margin-bottom:0}
 .mdrev-host .mdv-edit-card-close {width:20px;height:20px;font:inherit;color:var(--ink-faint);cursor:pointer;background:0 0;border:0;border-radius:5px;flex:none;justify-content:center;align-items:center;margin:-2px -4px 0 0;padding:0;font-size:15px;line-height:1;display:inline-flex;position:relative}
 .mdrev-host .mdv-edit-card-close:hover {color:var(--ink);background:var(--rule)}
-.mdrev-host .mdv-edit-status>[data-mdv-redline-too-large] {margin-right:44px}
 .mdrev-host .mdv-edit-status>[data-mdv-redline-too-large] .mdv-edit-card-why {margin-bottom:0}
 .mdrev-host .mdv-table-card {flex-wrap:wrap;align-items:center;gap:6px;display:flex}
 .mdrev-host .mdv-table-card-title {margin-right:2px;font-weight:600}
 .mdrev-host .mdv-table-card button {font:inherit;border:1px solid var(--rule);color:inherit;cursor:pointer;background:0 0;border-radius:6px;padding:2px 8px}
-.mdrev-host .mdv-table-card button:disabled {opacity:.4;cursor:default}
+.mdrev-host .mdv-table-card button[aria-disabled=true] {opacity:.4;cursor:default}
+.mdrev-host .mdv-edit-status[data-mdv-tools] {--tools-foot:max(16px, var(--mdv-corner-lift));bottom:calc(var(--tools-foot) + var(--mdv-edge-b) + max(0px, calc(var(--shell-foot-rest,0px) - 8px - var(--mdv-edge-b))));max-width:calc(var(--mdv-app-w,100vw) - 28px - var(--mdv-edge-l,0px) - var(--mdv-edge-r))}
+.mdrev-host .mdv-edit-status[data-mdv-tools]>.mdv-edit-card {box-sizing:border-box;max-width:min(26rem,100% - 4px)}
+.mdrev-host .mdv-edit-status[data-mdv-tools=pager] {--tools-foot:max(74px, var(--mdv-corner-lift))}
+.mdrev-host .mdv-edit-status[data-mdv-tools]>.mdv-table-card {--beside:calc(var(--mdv-sideways-corner-inset) + 34px)}
+.mdrev-host .app.phone-measure:not(.corner-batch) .mdv-edit-status[data-mdv-tools=pager]>.mdv-table-card {--beside:0px}
+@media (width>=360px) and (height>=521px) {
+.mdrev-host .app.is-phone:not(.phone-measure):not(.corner-batch):not([data-push-bar]) .mdv-edit-status>.mdv-table-card {--beside:50px}
+.mdrev-host .app.is-phone.corner-shift:not(.phone-measure):not(.corner-batch):not([data-push-bar]) .mdv-edit-status>.mdv-table-card, .mdrev-host .app.is-phone.corner-steps:not(.phone-measure):not(.corner-batch):not([data-push-bar]) .mdv-edit-status>.mdv-table-card {--beside:0px}
+}
+.mdrev-host .mdv-edit-status[data-mdv-tools]>.mdv-table-card {max-width:calc(100% - var(--beside));margin-right:var(--beside);order:1;padding:0;display:block;overflow:hidden}
+.mdrev-host .mdv-table-row {overscroll-behavior-x:contain;scrollbar-width:none;align-items:center;gap:6px;height:44px;padding:0 8px;display:flex;overflow:auto hidden}
+.mdrev-host .mdv-table-row::-webkit-scrollbar {display:none}
+.mdrev-host .mdv-table-card[data-mdv-more=right]>.mdv-table-row {-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 24px),#0000);mask-image:linear-gradient(90deg,#000 calc(100% - 24px),#0000)}
+.mdrev-host .mdv-table-card[data-mdv-more=left]>.mdv-table-row {-webkit-mask-image:linear-gradient(270deg,#000 calc(100% - 24px),#0000);mask-image:linear-gradient(270deg,#000 calc(100% - 24px),#0000)}
+.mdrev-host .mdv-table-card[data-mdv-more=both]>.mdv-table-row {-webkit-mask-image:linear-gradient(90deg,#0000,#000 24px calc(100% - 24px),#0000);mask-image:linear-gradient(90deg,#0000,#000 24px calc(100% - 24px),#0000)}
+.mdrev-host .mdv-table-card.is-row button {box-sizing:border-box;white-space:nowrap;flex:none;min-height:30px;position:relative}
+.mdrev-host .mdv-table-card.is-row button:after {content:"";position:absolute;inset:-8px -3px}
+.mdrev-host .mdv-table-rule {background:var(--rule);flex:none;width:1px;height:20px}
+.mdrev-host .mdv-edit-status[data-mdv-no-room]>.mdv-table-card {display:none}
+.mdrev-host .mdv-edit-status[data-mdv-over-keys] {max-width:none;bottom:0;left:0;right:0}
+.mdrev-host .mdv-edit-status[data-mdv-over-keys]>.mdv-edit-card {margin:0 16px}
+.mdrev-host .mdv-edit-status[data-mdv-over-keys]>.mdv-table-card {max-width:none;box-shadow:none;border-width:1px 0 0;border-radius:0;align-self:stretch;margin:0}
+.mdrev-host .mdv-edit-status[data-mdv-over-keys] .mdv-table-row {padding:0 max(8px, var(--mdv-edge-r)) 0 max(8px, var(--mdv-edge-l))}
+.mdrev-host .app.is-phone .layout-doc {padding-bottom:calc(var(--mdv-edge-b) + var(--mdv-keys,0px))}
 .mdrev-host .mdv-edit-card-where {align-items:baseline;gap:8px;min-width:0;margin-bottom:6px;font-weight:600;display:flex}
 .mdrev-host .mdv-edit-card-where>span {text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
 .mdrev-host .mdv-edit-card-show {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;flex:none;padding:0;font-weight:400}
@@ -1864,6 +1911,7 @@
 .mdrev-host .mdv-footnote-label {flex-direction:column;flex:auto;gap:6px;min-height:0;font-weight:600;display:flex}
 .mdrev-host .mdv-footnote-label textarea {flex:auto;min-height:2.6em}
 .mdrev-host .mdv-footnote-actions {flex:none}
+.mdrev-host .mdv-box-says {color:var(--ink-soft);overflow-wrap:anywhere;flex:none;margin:6px 0 0;font-size:12.5px;line-height:1.45}
 .mdrev-host .mdv-footnote-label input, .mdrev-host .mdv-footnote-label textarea {font:inherit;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:8px;padding:6px 8px;font-weight:400}
 .mdrev-host .mdv-footnote-actions {justify-content:flex-end;gap:6px;margin-top:8px;display:flex}
 .mdrev-host .mdv-footnote-actions button {font:inherit;border:1px solid var(--rule);color:inherit;cursor:pointer;background:0 0;border-radius:6px;padding:3px 10px}
@@ -2283,7 +2331,14 @@
 .mdrev-host .agent-left-hint[data-brief]>.agent-left-brief {display:inline}
 .mdrev-host .agent-pair-short, .mdrev-host .agent-pair-wrap[data-gave-way] {display:none}
 .mdrev-host .topbar:not([data-agent-out]) .agent-pair-wrap[data-gave-way]:has(>.agent-pair-menu) {top:0;bottom:0;right:calc(var(--mdv-edge-r,0px) + 8px);width:0;display:block;position:absolute}
-.mdrev-host .agent-pair-wrap[data-gave-way]>:not(.agent-pair-menu), .mdrev-host .topbar[data-agent-out] .agent-pair-wrap, .mdrev-host .agent-pair-button[data-compact]>.agent-pair-full {display:none}
+.mdrev-host .agent-pair-wrap[data-gave-way]>:not(.agent-pair-menu) {display:none}
+@container topbar (width<=599.98px) {
+.mdrev-host .topbar .agent-pair-wrap:has(>.agent-pair-menu) {pointer-events:none;width:auto;position:absolute;inset:0}
+.mdrev-host .topbar:not([data-agent-out]) .agent-pair-wrap[data-gave-way]:has(>.agent-pair-menu) {pointer-events:none;width:auto;position:absolute;inset:0}
+.mdrev-host .topbar .agent-pair-wrap[data-quiet]:not([data-gave-way]):has(>.agent-pair-menu) {pointer-events:auto;position:static}
+.mdrev-host .topbar .agent-pair-wrap>.agent-pair-menu {width:auto;max-height:calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,56px) - 24px);pointer-events:auto;position:absolute;top:calc(100% + 6px);left:8px;right:8px;overflow-y:auto}
+}
+.mdrev-host .topbar[data-agent-out] .agent-pair-wrap, .mdrev-host .agent-pair-button[data-compact]>.agent-pair-full {display:none}
 .mdrev-host .agent-pair-button[data-compact]>.agent-pair-short {display:inline}
 .mdrev-host .agent-left-hint[data-tight] {display:none}
 .mdrev-host .agent-pair-left {border-bottom:1px solid var(--rule);margin:0 0 10px;padding:0 0 10px;font-size:12px}
@@ -2321,7 +2376,7 @@
 .mdrev-host .folder-field-choose, .mdrev-host .folder-picker button, .mdrev-host .folder-field-suggest button {min-height:44px!important}
 .mdrev-host .folder-picker-naming>input, .mdrev-host .folder-picker-field>input {padding:8px;font-size:16px}
 .mdrev-host .agent-panel button {min-height:44px!important}
-.mdrev-host .agent-panel .agent-copy-id {min-width:44px!important}
+.mdrev-host .agent-panel .agent-copy-id, .mdrev-host .agent-panel .agent-new-branch-form button {min-width:44px!important}
 }
 .mdrev-host .agent-outcome-into input {font:12px var(--mono,ui-monospace, monospace);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;min-width:0;padding:5px 7px}
 .mdrev-host .folder-field-row {align-items:stretch;gap:6px;display:flex}
@@ -2404,10 +2459,11 @@
 .mdrev-host .agent-session-id code {font-size:12px}
 .mdrev-host .agent-copy-id {font:inherit;border:1px solid var(--rule);color:var(--ink-faint);cursor:pointer;background:0 0;border-radius:4px;padding:0 6px;font-size:12px}
 .mdrev-host .agent-panel-actions {flex-direction:column;gap:8px;display:flex}
-.mdrev-host .agent-action {align-items:baseline;gap:10px;display:flex}
+.mdrev-host .agent-action {flex-wrap:wrap;align-items:baseline;gap:4px 10px;display:flex}
 .mdrev-host .agent-action button {flex:none}
-.mdrev-host .agent-action-hint {color:var(--ink-faint);font-size:12px}
+.mdrev-host .agent-action-hint {min-width:0;color:var(--ink-faint);flex:16em;font-size:12px}
 .mdrev-host .agent-unpair {font:inherit;color:var(--ink-faint);cursor:pointer;text-align:left;background:0 0;border:0;margin-top:10px;padding:0;font-size:12px;text-decoration:underline}
+.mdrev-host .agent-unpair[aria-disabled=true] {opacity:.5;cursor:default;text-decoration:none}
 .mdrev-host .agent-panel-actions button, .mdrev-host .agent-new-session-row>button {font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule-soft);cursor:pointer;border-radius:6px;padding:3px 10px;font-size:12.5px}
 .mdrev-host .agent-panel-actions button:disabled {opacity:.5;cursor:default}
 .mdrev-host .ann-agent-line {color:var(--ink-faint);margin-top:6px;font-size:11.5px}
@@ -2498,11 +2554,13 @@
 .mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .note-step.on-phone:not(.is-list-only) .note-step-at:before, .mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .note-step.on-phone:not(.is-list-only) .note-step-at:after {content:none}
 .mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-row>button:not(.agent-batch-count) {display:none}
 .mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-all {display:none}
+.mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-why {display:none}
 .mdrev-host .app.is-phone.corner-batch:not(.phone-measure) .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-folded {display:inline}
 }
 @media (orientation:landscape) and (height<=520px) and (width<=599px) {
 .mdrev-host .app.is-phone.corner-batch.phone-measure .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-row>button:not(.agent-batch-count) {display:none}
 .mdrev-host .app.is-phone.corner-batch.phone-measure .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-all {display:none}
+.mdrev-host .app.is-phone.corner-batch.phone-measure .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-why {display:none}
 .mdrev-host .app.is-phone.corner-batch.phone-measure .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-folded {display:inline}
 }
 @media (orientation:landscape) and (height<=520px) {
@@ -2511,6 +2569,7 @@
 .mdrev-host .app.is-phone.corner-batch .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-count {gap:4px}
 .mdrev-host .app.is-phone.corner-batch .ann-review-unpaired~.agent-batch:not(:has(.agent-batch-list)) .agent-batch-toggle {padding-inline:3px}
 }
+.mdrev-host .agent-batch[data-aside] .agent-batch-list {display:none}
 @media (height<=520px) {
 .mdrev-host .app.corner-batch.corner-shift .agent-batch-list {max-height:min(calc(var(--mdv-app-h,100vh) * .4), max(20px, calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,0px) - max(0px, calc(var(--shell-foot,0px) - 8px - var(--mdv-edge-b))) - 141px)))}
 .mdrev-host .app.corner-batch.corner-shift.corner-steps .ann-whole {--ann-whole-cap:max(14px, calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,0px) - max(0px, calc(var(--shell-foot,0px) - 8px - var(--mdv-edge-b))) - 48px));--ann-whole-lift:min(var(--mdv-corner-lift), var(--ann-whole-cap));right:calc(var(--mdv-sideways-corner-inset) + 6px + var(--mdv-edge-r) + clamp(0px, (var(--mdv-corner-lift) - var(--ann-whole-cap)) * 1000, max(34px, var(--mdv-sideways-corner-inset)) + 130px - var(--mdv-sideways-corner-inset)))}
@@ -2538,6 +2597,7 @@
 .mdrev-host .app.is-phone .agent-batch .agent-batch-count {position:relative}
 .mdrev-host .app.is-phone .agent-batch .agent-batch-count:after {content:"";height:44px;position:absolute;top:50%;left:0;right:0;transform:translateY(-50%)}
 .mdrev-host .agent-batch-folded {display:none}
+.mdrev-host .agent-batch-why {color:var(--ink-soft,var(--ink));overflow-wrap:anywhere;margin:6px 0 0;font-size:12px}
 .mdrev-host .agent-batch-list {max-height:calc(var(--mdv-app-h,100vh) * .4);margin:8px 0 0;padding:0 0 0 20px;overflow:auto}
 .mdrev-host .agent-batch-list li {align-items:baseline;gap:8px;padding:2px 0;display:flex}
 .mdrev-host .agent-batch-words {min-width:0;color:var(--ink-soft,var(--ink));overflow-wrap:anywhere;flex:1}
@@ -2836,6 +2896,7 @@
 .mdrev-host .ann-float .ann-reply-box>.ann-agent-copy:hover {color:var(--ink);background:0 0;text-decoration:underline}
 .mdrev-host .toast.ann-undo {bottom:calc(70px + var(--mdv-edge-b));border:1px solid var(--rule);background:var(--bg);color:var(--ink);pointer-events:auto;align-items:center;gap:12px;display:flex}
 .mdrev-host .app.is-phone .toast.ann-undo {top:calc(max(var(--mdv-bar-h,0px), var(--mdv-reveal-foot,0px), var(--mdv-said-foot,0px)) + 10px);height:max-content;padding-block:0;bottom:auto}
+.mdrev-host .app.is-phone .toast.ann-undo.is-low {top:auto;bottom:calc(70px + var(--mdv-edge-b))}
 .mdrev-host .app.is-phone:has(.ann-draft:focus-within) .toast.ann-undo {visibility:hidden}
 .mdrev-host .toast.ann-undo>button {color:inherit;font:inherit;text-underline-offset:2px;cursor:pointer;background:0 0;border:0;border-radius:6px;padding:2px 6px;font-weight:600;text-decoration:underline}
 .mdrev-host .ann-composer-row:has(>.agent-send)>.ann-keys {display:none}

@@ -138,9 +138,9 @@ fn ensure_known(backend: &Backend, id: &str) {
 pub const CONTRACT_VERSION: u16 = 1;
 
 /// The largest body a request to this table's route may carry (#s426, `design/backend-mount.md`):
-/// a send with images 12 MiB, mdrev's `hold` a whole document, every other route 64 KiB. A host
-/// that mounts the table refuses a larger body with 413 before the route reads it, as the
-/// monitor's listener does (`main.rs` gives the listener the same numbers).
+/// a send with images 12 MiB, mdrev's `hold` a whole document, its `resolve` 320 KiB, every other
+/// route 64 KiB. A host that mounts the table refuses a larger body with 413 before the route reads
+/// it, as the monitor's listener does (`main.rs` gives the listener the same numbers).
 pub fn body_limit(route: &str) -> usize {
     match route {
         "api/send" => control::SEND_BODY_LIMIT,
@@ -889,6 +889,11 @@ mod tests {
     fn a_host_reads_each_routes_body_limit_from_the_table() {
         assert_eq!(body_limit("api/send"), 12 * 1024 * 1024);
         assert_eq!(body_limit("api/mdrev/hold"), 8 * 1024 * 1024 + 64 * 1024);
+        assert_eq!(body_limit("api/mdrev/resolve"), 256 * 1024 + 64 * 1024);
+        assert_eq!(
+            body_limit("api/mdrev-review/resolve"),
+            256 * 1024 + 64 * 1024
+        );
         assert_eq!(body_limit("api/consent"), 64 * 1024);
         assert_eq!(body_limit("api/answer"), 64 * 1024);
     }
