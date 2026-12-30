@@ -117,7 +117,17 @@ The session routes answer for the ids this list shows. A reader need not ask for
 a session route asked for an id the server has not seen scans as this route does (at most every
 5 seconds) and then answers. An id the list would never show stays unknown.
 
-Reply: `{groups: Group[], ignoredCount: number, emptyAgents?: string[]}`.
+Reply: `{groups: Group[], ignoredCount: number, hiddenUnlisted?: Hide[], emptyAgents?: string[]}`.
+
+`ignoredCount` is how many of the answer's rows are hidden, headless workers (a row with
+`startedBy`) among them. The page draws those in their starter's Agents pane, never in the list, so it
+counts the hidden rows itself. `hiddenUnlisted`, present only when there are any, names what was
+hidden and has no row in the list (#s1414): a project whose sessions are filed under another folder
+now or that holds only workers, a session whose transcript is gone, a worker. A `Hide` is
+`{ignoreKey, kind, label, secondary}`: the key `/api/ignore?remove=` takes, `"project"`, `"agent"`,
+`"session"` or `"other"` (a key of no known kind), and the words a group would have. The page counts
+them with the hidden sessions and lists them at the list's foot while Include hidden is on, each
+with its Restore.
 
 `emptyAgents`, present only when there are any, names the agents this scan read and listed no
 session for, by the names `--agents` takes (`antigravity`, `qoder`, …). The page names them in one
@@ -127,7 +137,8 @@ A server answers for its own machine. The kit's merged source (`mergedBackend`),
 gives the list to show several machines' sessions in one, answers this route in the page from each
 machine's reply: it adds `machine` to each group and row, writes each id and key `<machine>/<the
 machine's own>`, and adds `machines`, how each machine answered. No server writes those, and
-nothing here changes for one. It leaves out `emptyAgents`, so a list of several machines draws no
+nothing here changes for one. It names each machine's `hiddenUnlisted` with its `machine` and key
+written the same way. It leaves out `emptyAgents`, so a list of several machines draws no
 line about agents without a session.
 
 A `Group`:

@@ -30,7 +30,7 @@ import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTa
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
@@ -8341,6 +8341,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(first.groups.map(group => [group.machine, group.ignoreKey]), [["a", "a/p:~/code/x"], ["a", "a/a:Claude"], ["b", "b/p:~/code/x"], ["b", "b/a:Claude"]], "every group names its machine and its key is its machine's");
   assert.equal(rows.length, 8, "nothing dropped");
 
+  // #s1414: what was hidden on a machine and has no row there comes with its machine and key, so its
+  // Restore goes back there; none, and the reply has no such field.
+  assert.ok(!("hiddenUnlisted" in first), "no machine named any");
+  const gone = { ignoreKey: "p:/w/old", kind: "project", label: "old", secondary: "/w/old" };
+  const withGone = machine("b", path => path === "/api/sessions" ? reply({ ...index("sb"), hiddenUnlisted: [gone, null, { kind: "project" }] }) : reply({ ok: true, ignored: 0 }));
+  const both = mergedBackend([{ machine: "a", handle: a.handle }, { machine: "b", handle: withGone.handle }], { timeout: 400, now });
+  assert.deepEqual((await (await both.fetch("/api/sessions")).json()).hiddenUnlisted, [{ ...gone, machine: "b", ignoreKey: "b/p:/w/old" }]);
+  await both.fetch(`/api/ignore?remove=${encodeURIComponent("b/p:/w/old")}`);
+  assert.equal(withGone.asked.at(-1), "/api/ignore?remove=p%3A%2Fw%2Fold", "sent to b, as b keys it");
+
   // One monitor's groups are grouped as they always were; a merged source's, by machine.
   assert.deepEqual(groupAcrossMachines(index("sa").groups), groupSessions(index("sa").groups), "no machine: the one grouping");
   const tree = groupAcrossMachines(first.groups);
@@ -8462,7 +8472,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(listViewSource, /if \(machinePart\.hidden !== machineCount\(\) < 2\) machinePart\.hidden = machineCount\(\) < 2;/, "and is offered only over more than one machine");
   assert.match(listViewSource, /filterSheet\.innerHTML = [^\n]*sheetParts\.join\([^\n]*\);\n(?:\/\/[^\n]*\n)*paintMachinePart\(\);/, "hidden from the mount on, before the first answer draws the list");
   assert.match(listViewSource, /function toggleFilterSheet\(open\) \{\n(?:  [^\n]*\n){0,3}  if \(open\) paintMachinePart\(\);/, "and painted again as the sheet opens");
-  assert.match(listViewSource, /collapseBtn\.onclick = \(\) => \{\n  if \(drawnGroupedFlat\) \{ for \(const entry of indexState\.machines\) indexState\.collapsed\.add\(`m:\$\{entry\.machine\}`\); persist\(\); renderTree\(\); return; \}/, "in the list by activity grouped by machine, Collapse all folds the machines' heads alone");
+  assert.match(listViewSource, /collapseBtn\.onclick = \(\) => \{\n  if \(includeHidden\(\) && indexState\.hiddenUnlisted\.length\) indexState\.collapsed\.add\(UNLISTED\);\n  if \(drawnGroupedFlat\) \{ for \(const entry of indexState\.machines\) indexState\.collapsed\.add\(`m:\$\{entry\.machine\}`\); persist\(\); renderTree\(\); return; \}/, "in the list by activity grouped by machine, Collapse all folds the machines' heads and, where one is drawn, that of the hides with no row (#s1414), alone");
   assert.match(listViewSource, /const groupedByMachine = \(\) => shows\("filter"\) && indexState\.byMachine && machineCount\(\) > 1;/);
   assert.match(listViewSource, /const entry = drawingMachine \? null : machineState\(key\);/, "under its head, a machine is not named again");
   assert.match(listViewSource, /const was = drawingMachine;[\s\S]*?finally \{ drawingMachine = was; \}/, "and a draw inside a draw gives the mark back as it found it");
@@ -8812,6 +8822,28 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");
   assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopImmediatePropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys and the document's other listeners");
   console.log("#s1054 failed call count cases passed");
+}
+
+// #s1414: the entries of the hide list that nothing in the list stands for, each to be restored from
+// the list's foot. One that a group or a row carries has its switch there: a list may hold rows the
+// server's answer did not.
+{
+  const entry = ignoreKey => ({ ignoreKey, kind: "project", label: ignoreKey, secondary: "" });
+  const groups = [{ ignoreKey: "p:/w/a", hidden: true, rows: [{ id: "x", ignoreKey: "s:x", hidden: true }] }, { ignoreKey: "p:/w/b", hidden: true }];
+  assert.deepEqual(unlistedHides([entry("p:/w/old"), entry("p:/w/a"), entry("s:x"), entry("s:gone"), entry("p:/w/b")], groups).map(e => e.ignoreKey), ["p:/w/old", "s:gone", "p:/w/b"], "a group with no row in the list has no head there");
+  const worker = { id: "w", ignoreKey: "s:w", hidden: true, startedBy: "x" };
+  assert.deepEqual(unlistedHides([entry("p:/w/c"), entry("s:w")], [{ ignoreKey: "p:/w/c", hidden: true, rows: [worker] }]).map(e => e.ignoreKey), ["p:/w/c", "s:w"], "a headless worker is no row of the list, nor is a project of workers alone");
+  assert.deepEqual(unlistedHides([entry("p:/w/c"), entry("s:w")], [{ ignoreKey: "p:/w/c", hidden: true, rows: [worker, { id: "y", ignoreKey: "s:y", hidden: true }] }]).map(e => e.ignoreKey), ["s:w"], "a session beside it gives the project its head");
+  assert.deepEqual(unlistedHides([entry("p:/w/a"), entry("s:x")], [{ ignoreKey: "p:/w/a", hidden: false, rows: [{ id: "x", ignoreKey: "s:x" }] }]).length, 2, "a row that offers Hide gives no way back");
+  assert.deepEqual(unlistedHides([entry("p:/w/old")]).length, 1, "a list with no group at all");
+  assert.deepEqual(unlistedHides([null, {}, { ignoreKey: "" }, { ignoreKey: 7 }], groups), [], "an entry with no key could not be restored");
+  for (const none of [undefined, null, 3, "p:/w/old", []]) assert.deepEqual(unlistedHides(none, groups), [], "a server that names none");
+  const counted = [{ hidden: true }, { hidden: false }, {}, { hidden: true, startedBy: "s" }];
+  assert.equal(hiddenTotal(counted, []), 1, "the hidden rows, a headless worker being no row of the list");
+  assert.equal(hiddenTotal(new Map(counted.map((row, i) => [i, row])).values(), [entry("p:/gone"), entry("s:w")]), 3, "and the hides no row stands for");
+  assert.equal(hiddenTotal([], []), 0, "nothing hidden");
+  assert.deepEqual(hideAction({ ignoreKey: "odd", hidden: true }, "other"), { op: "remove", key: "odd", title: "Restore this entry", icon: "back" }, "an entry of no known kind is no session");
+  console.log("#s1414 hides with no row cases passed");
 }
 
 // #s1059: the line at the session list's foot naming the agents the monitor read and found no

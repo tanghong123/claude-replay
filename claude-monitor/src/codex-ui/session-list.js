@@ -570,3 +570,26 @@ export function viewSection(section, view, facts) {
   const labels = [...buckets.keys()].sort((a, b) => rank ? rank(a) - rank(b) : a.localeCompare(b));
   return { ...section, nodes: [], groups: labels.map(label => ({ id: `${v.group}:${label}`, label, collapsed: false, keep: false, nodes: order(buckets.get(label)) })) };
 }
+
+/** #s1414: the entries of the hide list that nothing in the list stands for, from the index's
+ *  `hiddenUnlisted`: a hidden project whose sessions are filed under another folder now, a hidden
+ *  session whose transcript is gone, a hidden project that holds only headless workers, which the list
+ *  draws no row for (#s53). An entry a hidden group or row of the list does carry is left out, since
+ *  that row has the Restore: a list may hold rows the server's answer did not (the native Codex
+ *  threads). One whose group or row is not marked hidden offers Hide there, so its entry stays. */
+export function unlistedHides(entries, groups = []) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const carried = new Set(groups.flatMap(group => {
+    const rows = (group.rows || []).filter(row => !row.startedBy);
+    return (rows.length ? [group, ...rows] : []).filter(carrier => carrier.hidden).map(carrier => carrier.ignoreKey);
+  }));
+  return entries.filter(entry => typeof entry?.ignoreKey === "string" && entry.ignoreKey && !carried.has(entry.ignoreKey));
+}
+
+/** What Include hidden opens, and counts: the hidden rows of the list, a headless worker being none, and
+ *  the hides no row stands for (`unlistedHides`). Counted here, as the rows here may not be the server's. */
+export function hiddenTotal(rows, unlisted) {
+  let count = unlisted.length;
+  for (const row of rows) if (row.hidden && !row.startedBy) count++;
+  return count;
+}

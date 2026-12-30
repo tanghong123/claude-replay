@@ -1520,6 +1520,181 @@ fn the_app_shell_hides_and_restores_a_session() {
     assert_eq!(after_restore, before, "the count fell back");
 }
 
+/// #s1414: a hide that outlived its sessions (a project whose folder is filed under another one now, a
+/// session whose transcript is gone) has no row, and nothing on the page could take it off. The
+/// sheet's Include hidden counts it, with no hidden session beside it too, and the list's foot shows
+/// each under a head of its own with the Restore a hidden row has. Ports 9553–9554.
+fn unlisted_hides_world(port: u16, case: &str, phone: bool) {
+    let _serial = serial();
+    let base = base(case);
+    let stores = Stores::new(&base);
+    stores.claude_session(
+        "cccccccc-0000-4000-8000-000000141401",
+        &harness::long_session(2, harness::Shape::default()),
+    );
+    let monitor = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    if phone {
+        harness::phone(&tab, 390, 844);
+    }
+    monitor.pair(&tab);
+    harness::show_every_session(&tab, &format!("http://127.0.0.1:{port}/"));
+    let wait = |js: &str, what: &str| {
+        harness::until(
+            &tab,
+            js,
+            what,
+            Duration::from_secs(30),
+            "document.getElementById('tree') && document.getElementById('tree').innerText.slice(0, 600)",
+        )
+    };
+    wait(
+        "document.querySelectorAll('.tree-row.session').length === 1",
+        "the list to show its session",
+    );
+    let count =
+        "document.querySelector('#sessionFilter [data-bucket-count=\"hidden\"]').textContent";
+    let include = "document.querySelector('#sessionFilter [data-include-hidden]')";
+    assert_eq!(harness::probe(&tab, count), "0", "nothing is hidden yet");
+    // Seven, two more than a project shows before its Show more: six folders and a session.
+    harness::eval(
+        &tab,
+        "(function(){ window.__hid = 0; ['p:/w/tern/a-rather-long-name-for-one-folder-of-a-weather-station', 'p:/w/tern/b', 'p:/w/tern/c', 'p:/w/tern/d', 'p:/w/tern/e', 'p:/w/tern/f', 's:cccccccc-0000-4000-8000-00000014ff14'].forEach(function (key) { fetch('/api/ignore?add=' + encodeURIComponent(key)).then(function () { window.__hid++; }); }); return 1; })()",
+    );
+    wait("window.__hid === 7", "the seven hides to be taken");
+    wait(&format!("{count} === '7'"), "the sheet to count the seven");
+    assert_eq!(
+        harness::probe(
+            &tab,
+            "document.querySelectorAll('.tree-row.tree-unlisted, .tree-unlisted-head').length"
+        ),
+        0,
+        "hidden stays hidden until Include hidden"
+    );
+    // On a phone the list is the drawer, shut at first: the reader opens it with its handle.
+    if phone {
+        harness::click_when_settled(&tab, "#drawerHandle", "the drawer's handle");
+        wait(
+            "!document.getElementById('app').classList.contains('mobile-detail')",
+            "the drawer to open",
+        );
+    }
+    harness::eval(&tab, &format!("{include}.click(); 1"));
+    wait(
+        "document.querySelectorAll('.tree-row.tree-unlisted').length === 5",
+        "the first five under their head",
+    );
+    let more = "#tree [data-project-more=\"hidden-unlisted\"]";
+    assert_eq!(
+        harness::probe(
+            &tab,
+            &format!("document.querySelector('{more}').innerText.trim().split('\\n')[0]")
+        ),
+        "Show 2 more"
+    );
+    harness::click_when_settled(&tab, more, "the foot's Show more");
+    wait(
+        "document.querySelectorAll('.tree-row.tree-unlisted').length === 7",
+        "all seven",
+    );
+    harness::eval(
+        &tab,
+        "document.querySelector('.tree-unlisted-head').scrollIntoView({ block: 'center' }); 1",
+    );
+    let rows = harness::probe(
+        &tab,
+        "(function(){ var list = document.getElementById('tree').getBoundingClientRect(); return [...document.querySelectorAll('.tree-row.tree-unlisted')].map(function (row) { row.scrollIntoView({ block: 'center' }); var r = row.getBoundingClientRect(), b = row.querySelector('.tree-action'), at = b.getBoundingClientRect(); var hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2); return { name: row.querySelector('.tree-title').textContent, under: row.querySelector('.tree-project').textContent, says: b.getAttribute('aria-label'), inside: r.left >= list.left - 0.5 && r.right <= list.right + 0.5 && at.right <= r.right, tall: Math.round(r.height), seen: getComputedStyle(b).opacity === '1' && b.contains(hit), finger: [-20, 20].every(function (d) { return b.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2 + d)); }) && b.contains(document.elementFromPoint(at.left + at.width / 2 - 20, at.top + at.height / 2)) }; }); })()",
+    );
+    let rows = rows.as_array().expect("the rows");
+    assert_eq!(
+        (&rows[1]["name"], &rows[1]["under"], &rows[1]["says"]),
+        (
+            &"b".into(),
+            &"/w/tern/b".into(),
+            &"Restore this project".into()
+        ),
+        "a project by its folder and path: {rows:?}"
+    );
+    assert_eq!(
+        (&rows[6]["name"], &rows[6]["under"], &rows[6]["says"]),
+        (
+            &"cccccccc-0000-4000-8000-00000014ff14".into(),
+            &"Session".into(),
+            &"Restore this session".into()
+        ),
+        "a session by the id it had: {rows:?}"
+    );
+    for row in rows {
+        assert_eq!(
+            (&row["inside"], &row["seen"]),
+            (&true.into(), &true.into()),
+            "each row keeps inside the list and its Restore can be pressed: {row}"
+        );
+        assert!(
+            row["tall"].as_i64().unwrap() >= if phone { 44 } else { 32 },
+            "a row a finger can hit: {row}"
+        );
+        assert!(
+            !phone || row["finger"] == true,
+            "and its Restore takes a finger's 44 points: {row}"
+        );
+    }
+    // `CR_SHOTS=<folder>` keeps a picture of the foot, for a look at it.
+    if let Some(dir) = std::env::var_os("CR_SHOTS") {
+        use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption::Png;
+        let png = tab.capture_screenshot(Png, None, None, true).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{case}.png")), png).unwrap();
+    }
+    // Its Restore takes one off, on the server too, and the rest stay.
+    let restore = |key: &str| {
+        harness::click_when_settled(
+            &tab,
+            &format!(
+                ".tree-row.tree-unlisted [data-ignore-op=\"remove\"][data-ignore-key=\"{key}\"]"
+            ),
+            "the entry's Restore",
+        )
+    };
+    restore("p:/w/tern/b");
+    wait(
+        "document.querySelectorAll('.tree-row.tree-unlisted').length === 6",
+        "the restored one to go",
+    );
+    assert_eq!(harness::probe(&tab, count), "6");
+    harness::eval(
+        &tab,
+        "fetch('/api/sessions').then(r => r.json()).then(d => { window.__left = d.hiddenUnlisted.map(e => e.ignoreKey); }); 1",
+    );
+    wait("!!window.__left", "the server's own answer");
+    let left = harness::probe(&tab, "window.__left");
+    assert!(
+        left.as_array()
+            .is_some_and(|l| l.len() == 6 && !l.contains(&"p:/w/tern/b".into())),
+        "the server took it off: {left}"
+    );
+    // The last one gone, the head goes with it and Include hidden is off again.
+    harness::eval(
+        &tab,
+        "Promise.all(window.__left.map(key => fetch('/api/ignore?remove=' + encodeURIComponent(key)))); 1",
+    );
+    wait(
+        &format!("{count} === '0' && {include}.getAttribute('aria-checked') === 'false' && !document.querySelector('.tree-row.tree-unlisted, .tree-unlisted-head')"),
+        "nothing hidden, and no head for it",
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_restores_a_hide_that_no_row_stands_for() {
+    unlisted_hides_world(9553, "unlisted-hides-desktop", false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_restores_a_hide_that_no_row_stands_for() {
+    unlisted_hides_world(9554, "unlisted-hides-phone", true);
+}
+
 /// A sub-agent child opened directly has a way back up, and stays open (parity #3). The
 /// child is never a list row, so the first app shell declared it "gone" on the next index
 /// poll — a child could be looked at for at most five seconds. Now the parent control goes
