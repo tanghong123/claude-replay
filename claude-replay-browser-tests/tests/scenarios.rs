@@ -21773,6 +21773,8 @@ fn scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(
         panic!("{surface:?}: the premise: the wheel meets a step to the end on its way, in one of the tries: {tries:?}")
     });
     let after = is_following(tab, surface);
+    // Their row, not the offset: a turn that comes may teach the heights above them, and the offset goes with those.
+    let (row, top) = root_at_top(tab, surface);
     harness::append(
         &fx.path,
         &format!(
@@ -21783,11 +21785,16 @@ fn scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(
     );
     std::thread::sleep(Duration::from_millis(4000));
     until_engine_quiet(tab);
-    let then = scroll_now(tab, surface);
-    eprintln!("{surface:?}: following {after} after the wheel; at {rest}, and {then} once a turn has come");
+    let (then, now, far) = (
+        scroll_now(tab, surface),
+        top_of(tab, surface, &row),
+        end(tab),
+    );
+    let seen = format!("following {after} after the wheel, their row {row} {top}px below the top; once a turn has come it is at {now}px, the offset {rest} then {then}, the end {far}");
+    eprintln!("{surface:?}: {seen}");
     assert!(
-        !after && (then - rest).abs() <= 4.0,
-        "{surface:?}: a reader whose wheel ended a step short of the end stays there (#s1411): following {after}, at {rest}, then {then}; {tries:?}"
+        !after && !is_following(tab, surface) && (now - top).abs() <= 4.0 && far - then > 250.0,
+        "{surface:?}: a reader whose wheel ended a step short of the end stays there (#s1411): {seen}; {tries:?}"
     );
 }
 
