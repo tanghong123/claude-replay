@@ -74,7 +74,7 @@ export function nativeSessionGroups(legacy, threads, projects) {
   // The threads may file a hidden project's sessions under other folders, or leave a hidden session out
   // (an archived one). So each hide the server gave a row is named too, once: the page leaves out every
   // one that a row of its list carries (`unlistedHides`).
-  const hides = (legacy.groups || []).flatMap(group => group.hidden ? [group] : (group.rows || []).filter(row => row.hidden).map(row => ({ ignoreKey: row.ignoreKey, kind: "session", label: row.name || row.id, secondary: "" })))
+  const hides = (legacy.groups || []).flatMap(group => group.hidden ? [group] : (group.rows || []).filter(row => row.hidden).map(row => ({ ignoreKey: row.ignoreKey, kind: "session", label: row.name || row.id, secondary: group.secondary || "" })))
     .filter(hide => !hiddenKeys.has(hide.ignoreKey)).map(({ ignoreKey, kind, label, secondary }) => ({ ignoreKey, kind, label, secondary }));
   return { ...legacy, groups: [...ordinaryGroups, ...groups.values()], ...(hides.length ? { hiddenUnlisted: [...unlisted, ...hides] } : {}) };
 }

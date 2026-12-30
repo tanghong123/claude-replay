@@ -123,10 +123,10 @@ test("whatever the native threads leave of a hide, it is counted once and has on
   assert.deepEqual(play([group("/repo", [row("ra")], true)], [thread("ra", "/repo/sub")]), { count: 2, rows: ["ra"], foot: ["p:/repo"] });
   // The same with another project's worker left in the repository, which has no head in the list.
   assert.deepEqual(play([group("/repo", [row("ra"), row("w", { agent: "claude", startedBy: "x" })], true)], [thread("ra", "/repo/sub")]), { count: 2, rows: ["ra"], foot: ["p:/repo"] });
-  // A hidden session that is no native thread now, as an archived one, by its name.
+  // A hidden session that is no native thread now, as an archived one, by its name over its project's path.
   const archived = nativeSessionGroups({ groups: [group("/repo", [row("ra", { hidden: true }), row("rb")])] }, [thread("rb", "/repo")], []);
   assert.deepEqual(included(archived), { count: 1, rows: [], foot: ["s:ra"] });
-  assert.deepEqual(archived.hiddenUnlisted, [{ ignoreKey: "s:ra", kind: "session", label: "the ra count", secondary: "" }]);
+  assert.deepEqual(archived.hiddenUnlisted, [{ ignoreKey: "s:ra", kind: "session", label: "the ra count", secondary: "~/repo" }]);
   // A hidden project none of whose sessions is a native thread now: one entry, not one more for the session.
   assert.deepEqual(play([group("/repo", [row("ra")], true)]), { count: 1, rows: [], foot: ["p:/repo"] });
   // A thread hidden in a project that isn't, and one in a hidden project it stays in: on their rows alone.
