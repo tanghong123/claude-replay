@@ -222,12 +222,57 @@ var require_format = __commonJS({
   }
 });
 
+// packages/core/dist/index-kept.js
+import { constants } from "node:fs";
+import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+var ONLY_ASKED = { GIT_OPTIONAL_LOCKS: "0" };
+function readsDisk(args) {
+  if (args[0] !== "diff" || args.includes("--cached"))
+    return false;
+  const paths = args.indexOf("--");
+  return args.slice(1, paths < 0 ? void 0 : paths).filter((a) => !a.startsWith("-")).length < 2;
+}
+async function copyIndex(from, to) {
+  const at = Number((await stat(from, { bigint: true })).mtimeNs / 1000000000n);
+  await copyFile(from, to, constants.COPYFILE_FICLONE);
+  await utimes(to, at, at);
+}
+async function indexKept(cwd, args, ask2, copy = copyIndex) {
+  if (!readsDisk(args))
+    return ask2(args, ONLY_ASKED);
+  const index2 = resolve(cwd, (await ask2(["rev-parse", "--git-path", "index"], ONLY_ASKED)).replace(/\r?\n$/, ""));
+  const uncopied = () => ask2(["-c", "diff.autoRefreshIndex=false", ...args], ONLY_ASKED);
+  let own12 = null;
+  try {
+    let GIT_INDEX_FILE;
+    try {
+      own12 = await mkdtemp(join(tmpdir(), "mdrev-index-"));
+      GIT_INDEX_FILE = join(own12, "index");
+      await copy(index2, GIT_INDEX_FILE);
+    } catch {
+      return await uncopied();
+    }
+    try {
+      return await ask2(args, { ...ONLY_ASKED, GIT_INDEX_FILE });
+    } catch (e) {
+      if (typeof e.code !== "number")
+        throw e;
+      return await uncopied();
+    }
+  } finally {
+    if (own12 !== null)
+      await rm(own12, { recursive: true, force: true }).catch(() => void 0);
+  }
+}
+
 // packages/core/dist/git.js
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
+import { readdir, readFile, stat as stat2, writeFile } from "node:fs/promises";
+import { basename, join as join2, relative, resolve as resolve2 } from "node:path";
 
 // packages/core/dist/renames.js
 var NOTHING = /^0+$/;
@@ -562,8 +607,8 @@ var CatFile = class {
     const child = this.start();
     if (!child)
       return null;
-    return new Promise((resolve2) => {
-      this.waiting.push((r) => resolve2(r.ok ? r.body : null));
+    return new Promise((resolve3) => {
+      this.waiting.push((r) => resolve3(r.ok ? r.body : null));
       this.hold(true);
       try {
         child.stdin.write(`${rev}:${path2}
@@ -688,8 +733,10 @@ var GitBlobSource = class {
   }
   async gitIn(args, env2) {
     try {
-      const { stdout } = await run("git", ["-c", "core.quotePath=false", ...args], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024, ...env2 && { env: env2 } });
-      return stdout;
+      return await indexKept(this.repoRoot, args, async (asked2, more) => {
+        const { stdout } = await run("git", ["-c", "core.quotePath=false", ...asked2], { cwd: this.repoRoot, maxBuffer: 64 * 1024 * 1024, env: { ...env2 ?? process.env, ...more } });
+        return stdout;
+      });
     } catch (err) {
       const e = err;
       throw new GitError((e.stderr || e.message || "git failed").trim());
@@ -779,7 +826,7 @@ var GitBlobSource = class {
       return "";
     rev = this.standing(rev);
     if (rev === WORKTREE2)
-      return readFile(join(this.repoRoot, path2), "utf8");
+      return readFile(join2(this.repoRoot, path2), "utf8");
     const placed2 = await this.nameAt(rev, path2);
     if (placed2 === null) {
       throw new GitError(`no such document at that revision: ${path2} at ${rev}`);
@@ -1551,27 +1598,27 @@ ${staged}`;
   async repoMark() {
     this.gitDirs ??= this.git("rev-parse", "--git-dir", "--git-common-dir").then((out) => {
       const [dir, common] = out.split("\n").map((l) => l.trim());
-      return dir ? { dir: resolve(this.repoRoot, dir), common: resolve(this.repoRoot, common || dir) } : null;
+      return dir ? { dir: resolve2(this.repoRoot, dir), common: resolve2(this.repoRoot, common || dir) } : null;
     }).catch(() => null);
     const dirs = await this.gitDirs;
     if (!dirs)
       return null;
     let head2;
     try {
-      head2 = this.copyRef ? `ref: ${this.copyRef}` : (await readFile(join(dirs.dir, "HEAD"), "utf8")).trim();
+      head2 = this.copyRef ? `ref: ${this.copyRef}` : (await readFile(join2(dirs.dir, "HEAD"), "utf8")).trim();
     } catch {
       return null;
     }
     const mark3 = async (file) => {
       try {
-        const s2 = await stat(file, { bigint: true });
+        const s2 = await stat2(file, { bigint: true });
         return `${s2.ino}:${s2.size}:${s2.mtimeNs}`;
       } catch {
         return "-";
       }
     };
     const ref = head2.startsWith("ref: ") ? head2.slice(5).trim() : null;
-    return [head2, await mark3(join(dirs.dir, "index")), ref ? await mark3(join(dirs.common, ref)) : "", await mark3(join(dirs.common, "packed-refs"))].join("|");
+    return [head2, await mark3(join2(dirs.dir, "index")), ref ? await mark3(join2(dirs.common, ref)) : "", await mark3(join2(dirs.common, "packed-refs"))].join("|");
   }
   /** Every commit on the first-parent chain, oldest first, and its position; one call per HEAD. */
   trunkPositions(cache) {
@@ -2010,7 +2057,7 @@ ${staged}`;
   /** Write the working-tree copy of a file. */
   async writeBlob(path2, text9) {
     this.noWorkTree();
-    await writeFile(join(this.repoRoot, path2), text9, "utf8");
+    await writeFile(join2(this.repoRoot, path2), text9, "utf8");
   }
   /**
    * Repo-relative path of a file.
@@ -2087,7 +2134,7 @@ ${staged}`;
     const out = (await this.git("ls-files", "--full-name", "--", absOrRelPath)).trim();
     if (out)
       return out.split("\n")[0];
-    const abs = resolve(this.repoRoot, absOrRelPath);
+    const abs = resolve2(this.repoRoot, absOrRelPath);
     const rel = relative(this.repoRoot, abs);
     if (rel.startsWith("..") || rel.length === 0) {
       throw new GitError(`'${absOrRelPath}' is outside ${this.repoRoot}`);
@@ -2118,7 +2165,7 @@ var FileSource = class {
   async readBlob(rev, path2) {
     if (rev === EMPTY)
       return "";
-    return readFile(join(this.repoRoot, path2), "utf8");
+    return readFile(join2(this.repoRoot, path2), "utf8");
   }
   async commitsFor() {
     return [];
@@ -2164,7 +2211,7 @@ var FileSource = class {
           continue;
         const child = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) {
-          await walk(join(dir, e.name), child);
+          await walk(join2(dir, e.name), child);
           if (spent)
             return;
           continue;
@@ -2172,7 +2219,7 @@ var FileSource = class {
         if (!IS_DOCUMENT.test(e.name))
           continue;
         try {
-          const st = await stat(join(dir, e.name));
+          const st = await stat2(join2(dir, e.name));
           const at = Math.floor(st.mtimeMs / 1e3);
           if (at >= oldest)
             found.push({ path: child, status: "M", at, side: "before" });
@@ -2190,7 +2237,7 @@ var FileSource = class {
     return [];
   }
   async writeBlob(path2, text9) {
-    await writeFile(join(this.repoRoot, path2), text9, "utf8");
+    await writeFile(join2(this.repoRoot, path2), text9, "utf8");
   }
   /** No history, so no range: every note is in scope. */
   async revsBetween() {
@@ -2255,19 +2302,19 @@ import { homedir as homedir2 } from "node:os";
 // packages/core/dist/project-file.js
 import { execFile as execFile3, execFileSync as execFileSync2 } from "node:child_process";
 import { readFileSync as readFileSync3 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // packages/core/dist/switch.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // packages/core/dist/file-lock.js
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename as basename2, dirname, join as join2 } from "node:path";
+import { basename as basename2, dirname, join as join3 } from "node:path";
 var LEFT_MS = 1e4;
 var STALLED_MS = 2e3;
 var OLDER_MS = 3e3;
@@ -2394,7 +2441,7 @@ function takeOver(file, judged, me) {
   const folder = dirname(file);
   for (const f of readdirSync(folder))
     if (f.startsWith(`${basename2(file)}.`) && f.endsWith(".next"))
-      rmSync(join2(folder, f), { force: true });
+      rmSync(join3(folder, f), { force: true });
   return true;
 }
 function tryLock(lock, me, keeps = "short") {
@@ -2566,8 +2613,8 @@ function switchText(branch, state2, notify) {
   return `${JSON.stringify({ v: 1, review: { branch, state: state2 }, ...notify !== void 0 ? { notify } : {} }, null, 2)}
 `;
 }
-var stateHome = () => process.env.MDREV_STATE_DIR ?? join3(homedir(), ".mdrev");
-var switchFilePath = () => join3(stateHome(), "switch.json");
+var stateHome = () => process.env.MDREV_STATE_DIR ?? join4(homedir(), ".mdrev");
+var switchFilePath = () => join4(stateHome(), "switch.json");
 function switchesIn(text9) {
   try {
     const doc = JSON.parse(text9 ?? "");
@@ -2630,12 +2677,12 @@ function useCopyPointer(dir, ref) {
 var isCopy = (root5) => copies.has(root5);
 function projectFileName(root5, name) {
   const ref = copies.get(root5);
-  return ref ? `${name} on ${ref.replace(/^refs\/heads\//, "")} in ${root5}` : join4(root5, name);
+  return ref ? `${name} on ${ref.replace(/^refs\/heads\//, "")} in ${root5}` : join5(root5, name);
 }
 function readProjectFile(root5, name) {
   const ref = copies.get(root5);
   try {
-    return ref ? execFileSync2("git", [`--git-dir=${root5}`, "show", `${ref}:${name}`], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 }).toString("utf8") : readFileSync3(join4(root5, name), "utf8");
+    return ref ? execFileSync2("git", [`--git-dir=${root5}`, "show", `${ref}:${name}`], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 }).toString("utf8") : readFileSync3(join5(root5, name), "utf8");
   } catch {
     return null;
   }
@@ -2700,7 +2747,7 @@ function copyRemote(dir) {
 }
 
 // packages/core/dist/notify.js
-import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
+import { delimiter, dirname as dirname2, isAbsolute, join as join6 } from "node:path";
 var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 function usableLink(link3, o = {}) {
@@ -2781,7 +2828,7 @@ function channelsFor(root5, file = process.env.MDREV_NOTIFY_FILE) {
     return { ...project2, refused: [...project2.refused, machine.error] };
   return machine.channels?.length ? { ...project2, channels: machine.channels, byMachine: true } : project2;
 }
-var machineNotifyPath = () => join5(process.env.MDREV_STATE_DIR ?? join5(homedir2(), ".mdrev"), "notify.json");
+var machineNotifyPath = () => join6(process.env.MDREV_STATE_DIR ?? join6(homedir2(), ".mdrev"), "notify.json");
 var readMachineFile = () => {
   let text9;
   try {
@@ -2906,7 +2953,7 @@ function launcherDirs(script = process.argv[1] ?? "") {
   const dirs = [];
   const brew = /^(.*)\/Cellar\/[^/]+\/[^/]+\/libexec\//.exec(script);
   if (brew)
-    dirs.push(join5(brew[1], "bin"));
+    dirs.push(join6(brew[1], "bin"));
   dirs.push(dirname2(script));
   return dirs;
 }
@@ -2923,7 +2970,7 @@ function toolFor(name, path2 = process.env.PATH ?? "", script) {
   if (!CHANNEL_NAME.test(name))
     return null;
   for (const dir of toolDirs(path2, script)) {
-    const at = join5(dir, `mdrev-notify-${name}`);
+    const at = join6(dir, `mdrev-notify-${name}`);
     if (executable(at))
       return at;
   }
@@ -2940,7 +2987,7 @@ function channelsHere(path2 = process.env.PATH ?? "", script) {
     }
     for (const n of names) {
       const name = n.startsWith("mdrev-notify-") ? n.slice("mdrev-notify-".length) : "";
-      if (CHANNEL_NAME.test(name) && name !== "none" && executable(join5(dir, n)))
+      if (CHANNEL_NAME.test(name) && name !== "none" && executable(join6(dir, n)))
         found.add(name);
     }
   }
@@ -3075,7 +3122,7 @@ function failedIn(out) {
 // packages/core/dist/annotations.js
 import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync5, renameSync as renameSync3, rmSync as rmSync2, statSync as statSync3 } from "node:fs";
 import { mkdir, readFile as readFile3, readdir as readdir2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname3, join as join6, relative as relative2 } from "node:path";
+import { dirname as dirname3, join as join7, relative as relative2 } from "node:path";
 
 // packages/core/dist/sidecar-lock.js
 var WAIT_MS = 2e4;
@@ -3110,15 +3157,15 @@ async function lockSidecars(sidecars, waitMs = WAIT_MS) {
 }
 
 // packages/core/dist/annotations.js
-var notesBase = (home) => typeof home === "string" ? join6(home, ".mdrev", "annotations") : home.dir;
+var notesBase = (home) => typeof home === "string" ? join7(home, ".mdrev", "annotations") : home.dir;
 function sidecarPath(home, relPath) {
-  return join6(notesBase(home), `${relPath}.jsonl`);
+  return join7(notesBase(home), `${relPath}.jsonl`);
 }
 var NOTES_IGNORED = ["# mdrev keeps review local; delete this file to commit notes", "*"];
 async function ensureNotesIgnored(home) {
   if (typeof home !== "string")
     return;
-  const marker = join6(home, ".mdrev", ".gitignore");
+  const marker = join7(home, ".mdrev", ".gitignore");
   try {
     await writeFile2(marker, `${NOTES_IGNORED.join("\n")}
 `, { flag: "wx" });
@@ -3263,7 +3310,7 @@ async function listAllAnnotations(home) {
       return;
     }
     for (const e of entries) {
-      const full = join6(dir, e.name);
+      const full = join7(dir, e.name);
       if (e.isDirectory()) {
         await walk(full);
       } else if (e.name.endsWith(".jsonl")) {
@@ -4324,7 +4371,7 @@ var Processor = class _Processor extends CallableInstance {
     assertParser("process", this.parser || this.Parser);
     assertCompiler("process", this.compiler || this.Compiler);
     return done ? executor(void 0, done) : new Promise(executor);
-    function executor(resolve2, reject) {
+    function executor(resolve3, reject) {
       const realFile = vfile(file);
       const parseTree = (
         /** @type {HeadTree extends undefined ? Node : HeadTree} */
@@ -4355,8 +4402,8 @@ var Processor = class _Processor extends CallableInstance {
       function realDone(error, file2) {
         if (error || !file2) {
           reject(error);
-        } else if (resolve2) {
-          resolve2(file2);
+        } else if (resolve3) {
+          resolve3(file2);
         } else {
           ok(done, "`done` is defined if `resolve` is not");
           done(void 0, file2);
@@ -4458,7 +4505,7 @@ var Processor = class _Processor extends CallableInstance {
       file = void 0;
     }
     return done ? executor(void 0, done) : new Promise(executor);
-    function executor(resolve2, reject) {
+    function executor(resolve3, reject) {
       ok(
         typeof file !== "function",
         "`file` can\u2019t be a `done` anymore, we checked"
@@ -4472,8 +4519,8 @@ var Processor = class _Processor extends CallableInstance {
         );
         if (error) {
           reject(error);
-        } else if (resolve2) {
-          resolve2(resultingTree);
+        } else if (resolve3) {
+          resolve3(resultingTree);
         } else {
           ok(done, "`done` is defined if `resolve` is not");
           done(void 0, resultingTree, file2);
@@ -7340,10 +7387,10 @@ function resolveAll(constructs2, events, context) {
   const called = [];
   let index2 = -1;
   while (++index2 < constructs2.length) {
-    const resolve2 = constructs2[index2].resolveAll;
-    if (resolve2 && !called.includes(resolve2)) {
-      events = resolve2(events, context);
-      called.push(resolve2);
+    const resolve3 = constructs2[index2].resolveAll;
+    if (resolve3 && !called.includes(resolve3)) {
+      events = resolve3(events, context);
+      called.push(resolve3);
     }
   }
   return events;
@@ -15226,7 +15273,7 @@ var codes = (
 );
 
 // node_modules/micromark-util-symbol/lib/constants.js
-var constants = (
+var constants2 = (
   /** @type {const} */
   {
     attentionSideAfter: 2,
@@ -15799,10 +15846,10 @@ function regexCheck2(regex) {
 
 // node_modules/micromark-extension-cjk-friendly-util/dist/categoryUtil.js
 function isUnicodeWhitespace(category) {
-  return Boolean(category & constants.characterGroupWhitespace);
+  return Boolean(category & constants2.characterGroupWhitespace);
 }
 function isNonCjkPunctuation(category) {
-  return (category & constantsEx.cjkPunctuation) === constants.characterGroupPunctuation;
+  return (category & constantsEx.cjkPunctuation) === constants2.characterGroupPunctuation;
 }
 function isCjk(category) {
   return Boolean(category & constantsEx.cjk);
@@ -15830,7 +15877,7 @@ var constantsEx;
   _constantsEx.ivsToCjkRightShift = 1;
 })(constantsEx || (constantsEx = {}));
 function classifyCharacter2(code4) {
-  if (code4 === codes.eof || markdownLineEndingOrSpace(code4) || unicodeWhitespace2(code4)) return constants.characterGroupWhitespace;
+  if (code4 === codes.eof || markdownLineEndingOrSpace(code4) || unicodeWhitespace2(code4)) return constants2.characterGroupWhitespace;
   let value2 = 0;
   if (code4 >= 4352) {
     if (nonEmojiGeneralUseVS(code4)) return constantsEx.nonEmojiGeneralUseVS;
@@ -15842,7 +15889,7 @@ function classifyCharacter2(code4) {
         break;
     }
   }
-  if (unicodePunctuation2(code4)) value2 |= constants.characterGroupPunctuation;
+  if (unicodePunctuation2(code4)) value2 |= constants2.characterGroupPunctuation;
   return value2;
 }
 function classifyPrecedingCharacter(before, get2Previous, previous5) {
@@ -19498,6 +19545,8 @@ function mdvExtensions(src) {
 
 // packages/engine/dist/latexMath.js
 var BACKSLASH = 92;
+var DOLLAR = 36;
+var GRAVE_ACCENT = 96;
 var LEFT_PAREN = 40;
 var RIGHT_PAREN = 41;
 var LEFT_BRACKET = 91;
@@ -19930,6 +19979,144 @@ var latexMathText = {
   tokenize: tokenizeLatexMathText,
   resolve: resolveLatexMathText
 };
+var noDollarCodeCloseUntil = /* @__PURE__ */ new WeakMap();
+function dollarCodeMemo(parser) {
+  let m = noDollarCodeCloseUntil.get(parser);
+  if (!m) {
+    m = /* @__PURE__ */ new Map();
+    noDollarCodeCloseUntil.set(parser, m);
+  }
+  return m;
+}
+function tokenizeDollarCodeMathText(effects, ok3, nok) {
+  const self2 = this;
+  let openTicks = 0;
+  let hasData = false;
+  let seenTicks = 0;
+  const nonMatchingBacktickRun = {
+    partial: true,
+    tokenize(runEffects, runOk, runNok) {
+      let count = 0;
+      const startRun = (code4) => {
+        if (code4 !== GRAVE_ACCENT)
+          return runNok(code4);
+        runEffects.enter("mathTextData");
+        return more(code4);
+      };
+      const more = (code4) => {
+        if (code4 === GRAVE_ACCENT) {
+          count++;
+          runEffects.consume(code4);
+          return more;
+        }
+        seenTicks = count;
+        if (count === openTicks)
+          return runNok(code4);
+        runEffects.exit("mathTextData");
+        return runOk(code4);
+      };
+      return startRun;
+    }
+  };
+  const start = (code4) => {
+    if (code4 !== DOLLAR)
+      return nok(code4);
+    effects.enter("mathText");
+    effects.enter("mathTextSequence");
+    effects.consume(code4);
+    return openBacktick;
+  };
+  const openBacktick = (code4) => {
+    if (code4 === GRAVE_ACCENT) {
+      openTicks++;
+      effects.consume(code4);
+      return openBacktick;
+    }
+    if (openTicks === 0)
+      return nok(code4);
+    const memo = dollarCodeMemo(self2.parser);
+    if (self2.now().offset < (memo.get(openTicks) ?? -1))
+      return nok(code4);
+    effects.exit("mathTextSequence");
+    return between(code4);
+  };
+  const afterNonMatchingRun = (code4) => {
+    hasData = true;
+    return between(code4);
+  };
+  const atMatchingTickRun = (code4) => {
+    if (!hasData || seenTicks !== openTicks)
+      return nok(code4);
+    effects.enter("mathTextSequence");
+    return consumeClosingTicks(code4);
+  };
+  let closeLeft = 0;
+  const consumeClosingTicks = (code4) => {
+    closeLeft = openTicks;
+    return closingTickLoop(code4);
+  };
+  const closingTickLoop = (code4) => {
+    if (closeLeft > 0) {
+      if (code4 !== GRAVE_ACCENT)
+        return nok(code4);
+      closeLeft--;
+      effects.consume(code4);
+      return closingTickLoop;
+    }
+    if (code4 !== DOLLAR)
+      return nok(code4);
+    effects.consume(code4);
+    effects.exit("mathTextSequence");
+    effects.exit("mathText");
+    return ok3;
+  };
+  const between = (code4) => {
+    if (code4 === null) {
+      dollarCodeMemo(self2.parser).set(openTicks, self2.now().offset);
+      return nok(code4);
+    }
+    if (code4 === GRAVE_ACCENT) {
+      seenTicks = 0;
+      return effects.attempt(nonMatchingBacktickRun, afterNonMatchingRun, atMatchingTickRun)(code4);
+    }
+    if (code4 === SPACE) {
+      effects.enter("space");
+      effects.consume(code4);
+      effects.exit("space");
+      return between;
+    }
+    if (isLineEnding(code4)) {
+      effects.enter("lineEnding");
+      effects.consume(code4);
+      effects.exit("lineEnding");
+      return between;
+    }
+    if (!isSpace(code4))
+      hasData = true;
+    effects.enter("mathTextData");
+    return data(code4);
+  };
+  const data = (code4) => {
+    if (code4 === null || code4 === SPACE || code4 === GRAVE_ACCENT || isLineEnding(code4)) {
+      effects.exit("mathTextData");
+      return between(code4);
+    }
+    if (!isSpace(code4))
+      hasData = true;
+    effects.consume(code4);
+    return data;
+  };
+  return start;
+}
+function previousDollarCode(code4) {
+  return code4 !== DOLLAR || this.events[this.events.length - 1]?.[1].type === "characterEscape";
+}
+var dollarCodeMathText = {
+  name: "dollarCodeMathText",
+  previous: previousDollarCode,
+  tokenize: tokenizeDollarCodeMathText,
+  resolve: resolveLatexMathText
+};
 var nonLazyContinuation3 = {
   partial: true,
   tokenize(effects, ok3, nok) {
@@ -20130,12 +20317,27 @@ var documentHooks = {
 for (const code4 of CONTAINER_CODES) {
   documentHooks[code4] = createContainerSpy(code4);
 }
+function exitMathTextInTable(token) {
+  let value2 = this.resume();
+  if (this.data.inTable && this.sliceSerialize(token).startsWith("$`")) {
+    value2 = value2.replace(/\\([\\|])/g, ($0, $1) => $1 === "|" ? $1 : $0);
+  }
+  const node2 = this.stack[this.stack.length - 1];
+  this.exit(token);
+  node2.value = value2;
+  if (node2.data?.hChildren) {
+    node2.data.hChildren.push({ type: "text", value: value2 });
+  }
+}
 function remarkLatexMath() {
   const data = this.data();
   (data.micromarkExtensions ??= []).push({
     document: documentHooks,
     flow: { [BACKSLASH]: latexMathFlow },
-    text: { [BACKSLASH]: latexMathText }
+    text: { [BACKSLASH]: latexMathText, [DOLLAR]: dollarCodeMathText }
+  });
+  (data.fromMarkdownExtensions ??= []).push({
+    exit: { mathText: exitMathTextInTable }
   });
 }
 
@@ -20772,8 +20974,12 @@ function diffArrays(oldArr, newArr, options) {
 // packages/engine/dist/text.js
 var SEGMENTED = String.raw`[\u2E80-\u2FFF\u3001-\u30FF\u3190-\u319F\u31C0-\u9FFF\uAC00-\uD7A3\uF900-\uFAFF\uFF70\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]`;
 var EXT_LETTERS = String.raw`\uFF9E\uFF9F`;
-var EXT = String.raw`(?:(?!\u200B)[\p{M}\p{Cf}\p{Emoji_Modifier}${EXT_LETTERS}]|(?<=\u200D)\p{Extended_Pictographic})`;
-var DICT_RUN_RE = new RegExp(String.raw`(?:(?!${EXT})${SEGMENTED}${EXT}*)+`, "gu");
+var EXT = String.raw`(?:(?!\u200B)[\p{M}\p{Cf}\p{Emoji_Modifier}${EXT_LETTERS}])`;
+var PICT = String.raw`(?<=\u200D)\p{Extended_Pictographic}`;
+var PICT_NOT_LETTER = String.raw`(?:(?!\p{Alphabetic})\p{Extended_Pictographic})`;
+var LETTER_PICT = String.raw`(?:(?<=\u200D)(?=\p{Alphabetic})\p{Extended_Pictographic})`;
+var EXT_OR_PICT = String.raw`(?:${EXT}|${PICT})`;
+var DICT_RUN_RE = new RegExp(String.raw`(?:(?!${EXT_OR_PICT})${SEGMENTED}${EXT_OR_PICT}*)+`, "gu");
 var KATAKANA = String.raw`[\p{sc=Katakana}\u3031-\u3035\u309B\u309C\u30A0\u30FC\uFF70]`;
 var KANJI_KANA_HANGUL = String.raw`[\p{sc=Han}\p{sc=Hiragana}\uAC00-\uD7A3]`;
 var AHLETTER = String.raw`(?:(?!${KANJI_KANA_HANGUL}|${KATAKANA}|\p{Ideographic}|[${EXT_LETTERS}])[\p{L}\p{Nl}])`;
@@ -20783,8 +20989,11 @@ var HEBREW_LETTER = String.raw`[\u05D0-\u05EA\u05EF-\u05F2\uFB1D\uFB1F-\uFB28\uF
 var MID_LETTER = String.raw`:\u00B7\u0387\u055F\u05F4\u2027\uFE13\uFE55\uFF1A`;
 var MID_NUM = String.raw`,;\u037E\u0589\u060C\u060D\u066C\u07F8\u2044\uFE10\uFE14\uFE50\uFE54\uFF0C\uFF1B`;
 var MID_NUM_LET_Q = String.raw`.\u2018\u2019\u2024\uFE52\uFF07\uFF0E'`;
-var WORD = String.raw`(?:${AHLETTER}|${NUMERIC}|${EXTEND_NUM_LET}|${KATAKANA})${EXT}*` + String.raw`(?:(?<!${KATAKANA}${EXT}*)(?:${AHLETTER}|${NUMERIC})${EXT}*` + String.raw`|${EXTEND_NUM_LET}${EXT}*` + String.raw`|(?<=(?:${KATAKANA}|${EXTEND_NUM_LET})${EXT}*)${KATAKANA}${EXT}*` + String.raw`|(?<=${AHLETTER}${EXT}*)[${MID_LETTER}${MID_NUM_LET_Q}]${EXT}*(?=${AHLETTER})` + String.raw`|(?<=${NUMERIC}${EXT}*)[${MID_NUM}${MID_NUM_LET_Q}]${EXT}*(?=${NUMERIC})` + String.raw`|(?<=${HEBREW_LETTER}${EXT}*)"${EXT}*(?=${HEBREW_LETTER}))*` + String.raw`(?:(?<=${HEBREW_LETTER}${EXT}*)'${EXT}*)?`;
-var RULE_RE = new RegExp(String.raw`\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]|(?:(?![\u00A0\u2007\u202F])\p{Zs})+${EXT}*|(?:${KANJI_KANA_HANGUL}${EXT}*)+|${WORD}|\p{Regional_Indicator}{1,2}${EXT}*|[^]${EXT}*`, "gu");
+var WORD_LETTER = String.raw`(?:${AHLETTER}|${LETTER_PICT})`;
+var WORD_JOINS = String.raw`(?:(?<!(?:${KATAKANA}|${PICT_NOT_LETTER})${EXT}*)(?:${AHLETTER}|${NUMERIC})${EXT}*` + String.raw`|(?<!${PICT_NOT_LETTER}${EXT}*)${EXTEND_NUM_LET}${EXT}*` + String.raw`|${PICT}${EXT}*` + String.raw`|(?<=(?:${KATAKANA}|${EXTEND_NUM_LET})${EXT}*)${KATAKANA}${EXT}*` + String.raw`|(?<=${WORD_LETTER}${EXT}*)[${MID_LETTER}${MID_NUM_LET_Q}]${EXT}*(?=${WORD_LETTER})` + String.raw`|(?<=${NUMERIC}${EXT}*)[${MID_NUM}${MID_NUM_LET_Q}]${EXT}*(?=${NUMERIC})` + String.raw`|(?<=${HEBREW_LETTER}${EXT}*)"${EXT}*(?=${HEBREW_LETTER})` + String.raw`|(?<=${HEBREW_LETTER}${EXT}*)'${EXT}*(?:${PICT}${EXT}*)+(?<=${LETTER_PICT}${EXT}*))*` + String.raw`(?:(?<=${HEBREW_LETTER}${EXT}*)'${EXT}*(?:${PICT}${EXT}*)*)?`;
+var WORD = String.raw`(?:${AHLETTER}|${NUMERIC}|${EXTEND_NUM_LET}|${KATAKANA})${EXT}*${WORD_JOINS}`;
+var THEN_LETTER_PICT = String.raw`(?:(?<=${LETTER_PICT}${EXT}*)${WORD_JOINS})?`;
+var RULE_RE = new RegExp(String.raw`\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]` + String.raw`|(?:(?:(?![\u00A0\u2007\u202F])\p{Zs})+|(?:${KANJI_KANA_HANGUL}${EXT_OR_PICT}*)+)${EXT_OR_PICT}*${THEN_LETTER_PICT}` + String.raw`|${WORD}|(?:\p{Regional_Indicator}{1,2}|[^])${EXT_OR_PICT}*${THEN_LETTER_PICT}`, "gu");
 
 // packages/engine/dist/similarity.js
 function bigrams(s2) {
@@ -23421,7 +23630,7 @@ function tbody2(node2, index2, parent) {
 }
 
 // node_modules/hast-util-to-html/lib/handle/element.js
-var constants2 = {
+var constants3 = {
   // See: <https://html.spec.whatwg.org/#attribute-name-state>.
   name: [
     ["	\n\f\r &/=>".split(""), "	\n\f\r \"&'/=>`".split("")],
@@ -23514,7 +23723,7 @@ function serializeAttribute(state2, key2, value2) {
     info.attribute,
     Object.assign({}, state2.settings.characterReferences, {
       // Always encode without parse errors in non-HTML.
-      subset: constants2.name[x][y]
+      subset: constants3.name[x][y]
     })
   );
   if (value2 === true) return name;
@@ -23527,7 +23736,7 @@ function serializeAttribute(state2, key2, value2) {
       value2,
       Object.assign({}, state2.settings.characterReferences, {
         attribute: true,
-        subset: constants2.unquoted[x][y]
+        subset: constants3.unquoted[x][y]
       })
     );
   }
@@ -23539,7 +23748,7 @@ function serializeAttribute(state2, key2, value2) {
       value2,
       Object.assign({}, state2.settings.characterReferences, {
         // Always encode without parse errors in non-HTML.
-        subset: (quote === "'" ? constants2.single : constants2.double)[x][y],
+        subset: (quote === "'" ? constants3.single : constants3.double)[x][y],
         attribute: true
       })
     ) + quote;
@@ -25104,7 +25313,7 @@ function mergeDiagramLabels(before, after) {
       return null;
     let k = 0;
     let tooLong = false;
-    const join17 = (from, to) => {
+    const join18 = (from, to) => {
       const body3 = markChangedWords(from.trim(), to.trim());
       if (body3.split(LABEL_SEAM).join("").length > MAX_MERGED_LABEL)
         tooLong = true;
@@ -25117,7 +25326,7 @@ function mergeDiagramLabels(before, after) {
       }
       changed++;
       const i2 = colonAt(lineB);
-      const body3 = join17(was[0], now[0]);
+      const body3 = join18(was[0], now[0]);
       const line2 = `${lineB.slice(0, i2 + 1)} ${grammar === "quoted-colon" ? `"${body3.replace(/"/g, "'")}"` : body3}`;
       if (tooLong)
         return null;
@@ -25136,7 +25345,7 @@ function mergeDiagramLabels(before, after) {
         if (id)
           nodes.add(id[1]);
       }
-      return `${open}"${join17(from, to).replace(/"/g, "'")}"${close2}`;
+      return `${open}"${join18(from, to).replace(/"/g, "'")}"${close2}`;
     });
     if (tooLong)
       return null;
@@ -35807,8 +36016,20 @@ function mapAnchor(fromText, toText, given) {
 }
 
 // packages/engine/dist/index.js
+function codeIn(root5) {
+  const found = [];
+  const walk = (node2) => {
+    if (node2.type === "code")
+      found.push({ text: node2.value, lang: node2.lang });
+    else if ("children" in node2)
+      for (const child of node2.children)
+        walk(child);
+  };
+  walk(root5);
+  return found;
+}
 var lastPlain = null;
-function renderPlainTail(src, opts) {
+function plainTailOf(src) {
   const tail = plainTailForRender(src);
   if (!tail)
     return;
@@ -35816,6 +36037,9 @@ function renderPlainTail(src, opts) {
   if (tail.tree.children.some((node2) => hasFootnotes(node2)))
     return;
   tail.tree.children = tail.tree.children.filter((c) => c.type !== "yaml");
+  return tail;
+}
+function drawPlainTail(tail, opts) {
   const chunks = [treeToHtml(tail.tree, opts)];
   let offset = tail.end + 1;
   for (let n = tail.first + 1; n < tail.lines.length; n++) {
@@ -35828,17 +36052,31 @@ function renderPlainTail(src, opts) {
   }
   return chunks.join("\n");
 }
-function renderPlain(src, opts = {}) {
-  const plain2 = renderPlainTail(src, opts);
-  if (plain2 !== void 0) {
-    lastPlain = { src };
-    return { html: plain2 };
+function drawingOfPlain(src) {
+  const tail = plainTailOf(src);
+  if (tail) {
+    return {
+      code: codeIn(tail.tree),
+      draw(opts) {
+        const html7 = drawPlainTail(tail, opts);
+        lastPlain = { src };
+        return { html: html7 };
+      }
+    };
   }
   const root5 = parseMd(src);
   root5.children = root5.children.filter((c) => c.type !== "yaml");
-  const html7 = treeToHtml(root5, opts);
-  lastPlain = { src, root: root5 };
-  return { html: html7 };
+  return {
+    code: codeIn(root5),
+    draw(opts) {
+      const html7 = treeToHtml(root5, opts);
+      lastPlain = { src, root: root5 };
+      return { html: html7 };
+    }
+  };
+}
+function renderPlain(src, opts = {}) {
+  return drawingOfPlain(src).draw(opts);
 }
 
 // packages/core/dist/notes.js
@@ -35953,14 +36191,14 @@ function noteWhere(src, at) {
 
 // packages/core/dist/shared.js
 import { spawn as spawn5 } from "node:child_process";
-import { createHash as createHash3, randomBytes as randomBytes3, randomInt } from "node:crypto";
+import { createHash as createHash4, randomBytes as randomBytes3, randomInt } from "node:crypto";
 import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync8, readdirSync as readdirSync5, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync6, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir5, hostname as hostname3, userInfo } from "node:os";
-import { basename as basename4, dirname as dirname5, join as join10 } from "node:path";
+import { basename as basename4, dirname as dirname5, join as join11 } from "node:path";
 
 // packages/core/dist/events.js
 import { appendFileSync as appendFileSync2, existsSync as existsSync3, mkdirSync as mkdirSync3, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync4, statSync as statSync4, unlinkSync } from "node:fs";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 var EVENTS_FILE = "events.jsonl";
 var EVENTS_MAX_BYTES = 1e6;
 var EVENTS_KEEP = 2;
@@ -36003,9 +36241,9 @@ function rotate(stateDir, file) {
       if (sizeOf(file) < EVENTS_MAX_BYTES)
         return;
       let at = Date.now();
-      while (existsSync3(join7(stateDir, `events.${at}.jsonl`)))
+      while (existsSync3(join8(stateDir, `events.${at}.jsonl`)))
         at++;
-      renameSync4(file, join7(stateDir, `events.${at}.jsonl`));
+      renameSync4(file, join8(stateDir, `events.${at}.jsonl`));
     }, 0);
   } catch {
     return;
@@ -36013,7 +36251,7 @@ function rotate(stateDir, file) {
   const archives = readdirSync3(stateDir).filter((f) => ARCHIVE.test(f)).sort((a, b) => Number(ARCHIVE.exec(b)[1]) - Number(ARCHIVE.exec(a)[1]));
   for (const old2 of archives.slice(EVENTS_KEEP)) {
     try {
-      unlinkSync(join7(stateDir, old2));
+      unlinkSync(join8(stateDir, old2));
     } catch {
     }
   }
@@ -36026,7 +36264,7 @@ function appendEvent(stateDir, line) {
       text9 = JSON.stringify({ at, from, v, pid, via, was, kind, cut: true });
     }
     mkdirSync3(stateDir, { recursive: true, mode: 448 });
-    const file = join7(stateDir, EVENTS_FILE);
+    const file = join8(stateDir, EVENTS_FILE);
     rotate(stateDir, file);
     appendFileSync2(file, `${text9}
 `, { encoding: "utf8", mode: 384 });
@@ -36047,7 +36285,7 @@ function readEvents(stateDir, opts = {}) {
   for (const f of files) {
     let text9;
     try {
-      text9 = readFileSync6(join7(stateDir, f), "utf8");
+      text9 = readFileSync6(join8(stateDir, f), "utf8");
     } catch {
       continue;
     }
@@ -36385,8 +36623,8 @@ function shellWord(s2) {
 // packages/core/dist/visibility.js
 import { spawn as spawn4 } from "node:child_process";
 import { mkdtempSync, rmSync as rmSync3 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join as join8 } from "node:path";
+import { tmpdir as tmpdir2 } from "node:os";
+import { join as join9 } from "node:path";
 function anonymousUrl(url) {
   const u = url.trim();
   let m = /^(https?):\/\/(?:[^@/]*@)?([^/]+)(\/.+)$/i.exec(u);
@@ -36452,7 +36690,7 @@ async function anonymousRead(url, cwd) {
     if (sp > 0 && REPLAY.test(line.slice(0, sp)))
       keep.push([line.slice(0, sp), line.slice(sp + 1)]);
   }
-  const home = mkdtempSync(join8(tmpdir(), "mdrev-public-"));
+  const home = mkdtempSync(join9(tmpdir2(), "mdrev-public-"));
   try {
     const env2 = {};
     for (const [k, v] of Object.entries(process.env))
@@ -36570,11 +36808,11 @@ function notifyWords(locale) {
 
 // packages/core/dist/service-mode.js
 import { execFile as execFile4 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
-import { stat as stat2 } from "node:fs/promises";
+import { stat as stat3 } from "node:fs/promises";
 import { homedir as homedir4 } from "node:os";
-import { basename as basename3, dirname as dirname4, join as join9 } from "node:path";
+import { basename as basename3, dirname as dirname4, join as join10 } from "node:path";
 
 // packages/core/dist/asked-places.js
 import { homedir as homedir3 } from "node:os";
@@ -36614,7 +36852,21 @@ function askedPlace(path2, home = askedPlacesHome()) {
 }
 
 // packages/core/dist/note-ops.js
-import { createHash, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+
+// packages/core/dist/last-close.js
+import { createHash } from "node:crypto";
+function lastClose(note) {
+  const c = note.resolvedBy;
+  const held = c ? digest(c.by ?? note.author, c.note ?? "", c.commit, c.at) : "";
+  if (note.status !== "open")
+    return held;
+  const undone = (note.replies ?? []).filter(isMovedClose).reduce((last, r) => last && last.at > r.at ? last : r, null);
+  return undone && undone.at >= (c?.at ?? "") ? digest(undone.author, undone.body, undone.commit, undone.at) : held;
+}
+var digest = (...close2) => createHash("sha256").update(JSON.stringify(close2)).digest("base64url").slice(0, 16);
+
+// packages/core/dist/note-ops.js
 var opId = () => `op-${Date.now().toString(36)}-${randomBytes2(5).toString("hex")}`;
 var same2 = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function opsFor(path2, before, after) {
@@ -36646,7 +36898,8 @@ function opsFor(path2, before, after) {
     out.push({ ...base3, op: opId(), kind: "edit", body: after.body, ...edit ? { edit } : {}, was });
   }
   if (after.status !== before.status || !same2(after.resolvedBy, before.resolvedBy)) {
-    out.push({ ...base3, op: opId(), kind: "status", status: after.status, ...after.resolvedBy ? { resolvedBy: after.resolvedBy } : {}, was: { status: before.status, body: after.body } });
+    const seen = { status: before.status, body: after.body, ...after.status !== "open" ? { close: lastClose(before) } : {} };
+    out.push({ ...base3, op: opId(), kind: "status", status: after.status, ...after.resolvedBy ? { resolvedBy: after.resolvedBy } : {}, was: seen });
   }
   return out;
 }
@@ -36661,12 +36914,16 @@ async function applyOp(home, op, moved = /* @__PURE__ */ new Map()) {
   });
 }
 var sameReply = (a, b) => a.draft?.id || b.draft?.id ? a.draft?.id === b.draft?.id : a.author === b.author && a.body === b.body && a.event === b.event && same2(a.agent, b.agent);
-var replyKey = (r) => createHash("sha256").update(JSON.stringify(r.draft?.id ? [r.draft.id] : [r.author, r.body, r.event ?? null, r.agent ?? null])).digest("base64url").slice(0, 16);
+var replyKey = (r) => createHash2("sha256").update(JSON.stringify(r.draft?.id ? [r.draft.id] : [r.author, r.body, r.event ?? null, r.agent ?? null])).digest("base64url").slice(0, 16);
 var hasEdit = (edits, e) => (edits ?? []).some((x) => x.at === e.at && x.body === e.body);
 var sameClose = (a, b) => a?.at === b?.at && a?.by === b?.by && a?.note === b?.note && a?.commit === b?.commit;
-function threadAfter(note, op) {
+function knewLast(note, op, moved) {
+  return typeof op.was?.close !== "string" || [op.was.close, moved.get(ownKey(op.id))].includes(lastClose(note));
+}
+var saidAlone = (note, status, close2) => ({ ...note, ...closeIntoThread({ ...note, resolvedBy: close2 }, status) });
+function threadAfter(note, op, knew) {
   const c = note.resolvedBy;
-  if (!c || sameClose(c, op.resolvedBy) || note.status !== "open" && op.status !== "open")
+  if (!c || sameClose(c, op.resolvedBy) || note.status !== "open" && op.status !== "open" && knew)
     return null;
   if (!c.at && (note.replies ?? []).some((r) => closeInThread({ ...note, resolvedBy: { ...c, at: r.at } })))
     return null;
@@ -36704,12 +36961,21 @@ var withoutReplies = (copy, gone2) => {
 };
 var movedKey = (id, at) => `${id}
 ${at}`;
+var ownKey = (id) => `${id}
+`;
+var NOT_MADE = "not made";
 function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
   const at = all4.findIndex((a) => a.id === op.id);
   if (at === -1)
     return op.kind === "delete" ? { op: op.op, applied: true } : { op: op.op, dropped: `${op.id} was deleted on another device` };
   const note = all4[at];
   const here = (when) => moved.get(movedKey(op.id, when)) ?? when;
+  if (op.kind === "status" && moved.get(ownKey(op.id)) === NOT_MADE) {
+    if (op.status === "open")
+      return { op: op.op, applied: true };
+    all4[at] = saidAlone(note, op.status, op.resolvedBy);
+    return { records: all4 };
+  }
   if ((op.kind === "status" || op.kind === "edit") && op.was) {
     const done = op.kind === "status" ? note.status === op.status && same2(note.resolvedBy, op.resolvedBy) : note.body === op.body;
     if (done)
@@ -36722,7 +36988,7 @@ function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
   switch (op.kind) {
     case "delete":
       all4.splice(at, 1);
-      break;
+      return { records: all4 };
     case "reply": {
       const replies = note.replies ?? [];
       const time = timeIn(replies, op.reply);
@@ -36750,11 +37016,24 @@ function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
       break;
     }
     case "status": {
+      const knew = knewLast(note, op, moved);
+      if (op.status !== "open") {
+        if (closeInThread({ ...note, status: "open", resolvedBy: op.resolvedBy }))
+          return { op: op.op, applied: true };
+        if (note.status === "open" && !knew) {
+          moved.set(ownKey(op.id), NOT_MADE);
+          all4[at] = saidAlone(note, op.status, op.resolvedBy);
+          return { records: all4 };
+        }
+      }
       const { resolvedBy: _was, ...rest } = note;
-      all4[at] = { ...rest, status: op.status, ...op.resolvedBy ? { resolvedBy: op.resolvedBy } : {}, ...threadAfter(note, op) };
+      all4[at] = { ...rest, status: op.status, ...op.resolvedBy ? { resolvedBy: op.resolvedBy } : {}, ...threadAfter(note, op, knew) };
       break;
     }
   }
+  const last = lastClose(all4[at]);
+  if (all4[at].status === "open" && (note.status !== "open" || last !== lastClose(note)))
+    moved.set(ownKey(op.id), last);
   return { records: all4 };
 }
 function withOps(record, ops) {
@@ -36839,7 +37118,7 @@ function onTop(waiting, copy, copies3 = []) {
   }
   if (turned || add && made.status !== "open" && copies3.length > 0 && copies3.every((c) => c.status === "open"))
     Object.assign(next2, { status: copy.status, resolvedBy: copy.resolvedBy });
-  return opsFor(waiting[0].path, made, next2);
+  return opsFor(waiting[0].path, made, next2).map((op) => op.kind === "status" && op.was ? { ...op, was: { status: op.was.status, body: op.was.body } } : op);
 }
 function isNoteOp(v) {
   const o = v;
@@ -36871,9 +37150,9 @@ function isNoteOp(v) {
 var ASK_MS = 2e3;
 var QUIET_MS = 6e4;
 var REPOS_MAX_AGE_MS = 10 * 6e4;
-var joinedFile = () => join9(homedir4(), ".config", "mdrev", "service");
-var serviceDir = () => join9(process.env.MDREV_STATE_DIR ?? join9(homedir4(), ".mdrev"), "service");
-var repoDir = (id) => join9(serviceDir(), String(id));
+var joinedFile = () => join10(homedir4(), ".config", "mdrev", "service");
+var serviceDir = () => join10(process.env.MDREV_STATE_DIR ?? join10(homedir4(), ".mdrev"), "service");
+var repoDir = (id) => join10(serviceDir(), String(id));
 function readJoined() {
   try {
     const j = JSON.parse(readFileSync7(joinedFile(), "utf8"));
@@ -36909,7 +37188,7 @@ function writeJson(file, value2) {
   }
 }
 async function withLock(id, fn, waitMs = 5e3) {
-  const file = join9(repoDir(id), "lock");
+  const file = join10(repoDir(id), "lock");
   mkdirSync4(dirname4(file), { recursive: true });
   const me = lockWords();
   const until = Date.now() + waitMs;
@@ -36980,8 +37259,8 @@ async function ask(joined, method, path2, body3, timeoutMs = ASK_MS) {
   return parsed;
 }
 async function registeredRepos(joined, o = {}) {
-  const file = join9(serviceDir(), "repos.json");
-  const quiet = join9(serviceDir(), "quiet.json");
+  const file = join10(serviceDir(), "repos.json");
+  const quiet = join10(serviceDir(), "quiet.json");
   const kept2 = readJson(file);
   const usable = kept2 && kept2.url === joined.url ? kept2 : null;
   if (usable && !o.refresh && Date.now() - usable.at < REPOS_MAX_AGE_MS)
@@ -37051,12 +37330,12 @@ async function serviceRemote(root5, repos) {
 async function notesOutOfGit(root5, o = {}) {
   let unwritten = false;
   try {
-    statSync5(join9(root5, ".mdrev"));
+    statSync5(join10(root5, ".mdrev"));
   } catch {
     if (o.write === false)
       unwritten = true;
     else {
-      mkdirSync4(join9(root5, ".mdrev"), { recursive: true });
+      mkdirSync4(join10(root5, ".mdrev"), { recursive: true });
       await ensureNotesIgnored(root5);
     }
   }
@@ -37094,7 +37373,7 @@ function modeLine(a) {
     return `service mode: ${a.mode.joined.url}; end the round with \`mdrev --push\``;
   return `not in service mode: ${a.not}`;
 }
-var keptMark = (id) => join9(repoDir(id), "notify-kept");
+var keptMark = (id) => join10(repoDir(id), "notify-kept");
 function markKept(id, any) {
   if (!any)
     return void rmSync4(keptMark(id), { force: true });
@@ -37108,15 +37387,15 @@ function keptDue(id, gapMs = 15e3) {
     return false;
   }
 }
-var queueDir = (id) => join9(repoDir(id), "queue");
-var againDir = (id) => join9(queueDir(id), "again");
-var refusedDir = (id) => join9(queueDir(id), "refused");
+var queueDir = (id) => join10(repoDir(id), "queue");
+var againDir = (id) => join10(queueDir(id), "again");
+var refusedDir = (id) => join10(queueDir(id), "refused");
 var notTaken = (d) => `${d.op.id}: ${d.why}; ${d.kept ? "the change is kept on this computer and tried again later" : `this change was not kept${d.words ? `; what was written is in ${d.words}` : ""}`}`;
 var hasWords = (op) => op.kind === "add" || op.kind === "reply" && !!op.reply.body.trim() || op.kind === "edit" || op.kind === "status" && !!op.resolvedBy?.note;
 function keepWords(id, w) {
   if (!hasWords(w.op))
     return void 0;
-  const file = join9(repoDir(id), "dropped", basename3(w.file));
+  const file = join10(repoDir(id), "dropped", basename3(w.file));
   const beside = `${w.file}.dropped`;
   const holds = (f) => readJson(f)?.op === w.op.op;
   try {
@@ -37174,9 +37453,9 @@ function kept(dir, tries = 5) {
   const out = [];
   for (const n of names) {
     try {
-      const op = JSON.parse(readFileSync7(join9(dir, n), "utf8"));
+      const op = JSON.parse(readFileSync7(join10(dir, n), "utf8"));
       if (op)
-        out.push({ file: join9(dir, n), op });
+        out.push({ file: join10(dir, n), op });
     } catch (e) {
       if (tries > 0 && e.code === "ENOENT")
         return kept(dir, tries - 1);
@@ -37200,7 +37479,7 @@ function enqueue(id, ops) {
   for (const op of ops) {
     named2 = Math.max(Date.now(), named2 + 1);
     after = Math.max(after + 1, named2);
-    writeJson(join9(queueDir(id), `${stamp(after)}-${op.op}.json`), op);
+    writeJson(join10(queueDir(id), `${stamp(after)}-${op.op}.json`), op);
   }
 }
 var queued = (id) => kept(queueDir(id));
@@ -37224,20 +37503,20 @@ async function toSend(mode) {
   return again.length > 0 ? waiting.filter((w) => !again.some((a) => undoes(a.op, w.op) && madeBefore(w, a))) : waiting;
 }
 function copiesIn(mode) {
-  const dir = join9(repoDir(mode.repo.id), "checkouts");
+  const dir = join10(repoDir(mode.repo.id), "checkouts");
   let records = [];
   try {
     records = readdirSync4(dir).filter((n) => n.endsWith(".json"));
   } catch {
   }
-  const roots = /* @__PURE__ */ new Set([mode.root, ...records.map((n) => readJson(join9(dir, n))?.root).filter((r) => typeof r === "string")]);
+  const roots = /* @__PURE__ */ new Set([mode.root, ...records.map((n) => readJson(join10(dir, n))?.root).filter((r) => typeof r === "string")]);
   const files = /* @__PURE__ */ new Map();
   const ours = /* @__PURE__ */ new Map([[mode.root, Promise.resolve(true)]]);
   const once = (answers, key2, ask2) => answers.get(key2) ?? answers.set(key2, ask2()).get(key2);
   return async (op) => {
     const out = [];
     for (const root5 of roots) {
-      const note = (await once(files, join9(root5, op.path), () => readSidecar(root5, op.path)))?.find((a) => a.id === op.id && a.personal);
+      const note = (await once(files, join10(root5, op.path), () => readSidecar(root5, op.path)))?.find((a) => a.id === op.id && a.personal);
       if (note && await once(ours, root5, async () => await serviceRemote(root5, [mode.repo]) !== null))
         out.push(note);
     }
@@ -37252,7 +37531,7 @@ var restMs = (times) => Math.min(REST_MS * 2 ** Math.max(0, times - 1), 24 * RES
 var passed = (at, ms2) => Date.now() - at >= ms2 || at > Date.now() + 6e4;
 var refusals = (w) => Number(/\.(\d+)\.json$/.exec(w.file)?.[1] ?? 0);
 function setAside(id, w, times, at) {
-  const to = join9(againDir(id), `${basename3(w.file).replace(/(\.\d+)?\.json$/, "")}.${times}.json`);
+  const to = join10(againDir(id), `${basename3(w.file).replace(/(\.\d+)?\.json$/, "")}.${times}.json`);
   try {
     mkdirSync4(againDir(id), { recursive: true });
     if (to !== w.file)
@@ -37415,7 +37694,7 @@ function overtaken(id, w, now, dropped) {
 }
 async function takeUp(mode, until, dropped) {
   const id = mode.repo.id;
-  const looked = join9(refusedDir(id), "looked");
+  const looked = join10(refusedDir(id), "looked");
   if (until - Date.now() < 300 || !kept(refusedDir(id)).some((w) => passed(triedAt(w), REST_MS)) || !passed(timeOf(looked), REST_MS))
     return;
   const copies3 = copiesIn(mode);
@@ -37504,7 +37783,7 @@ async function leave(id, ws, until) {
   if (ws.length === 0)
     return;
   await withLock(id, async () => {
-    const all4 = ws.filter((w) => existsSync4(w.file)).map((w) => ({ w, to: join9(refusedDir(id), basename3(w.file).replace(/(\.\d+)?\.json$/, ".json")) }));
+    const all4 = ws.filter((w) => existsSync4(w.file)).map((w) => ({ w, to: join10(refusedDir(id), basename3(w.file).replace(/(\.\d+)?\.json$/, ".json")) }));
     const news = all4.filter(({ w, to }) => (to !== w.file || undecided(w)) && ["reply", "edit", "status"].includes(w.op.kind));
     if (news.length > 0) {
       try {
@@ -37549,7 +37828,7 @@ async function letGo2(mode, until) {
 }
 function sendAfter(id, last, ops) {
   ops.forEach((op, i) => {
-    const file = join9(againDir(id), `${stamp(madeAt(last) + 1 + i)}-${op.op}.0.json`);
+    const file = join10(againDir(id), `${stamp(madeAt(last) + 1 + i)}-${op.op}.0.json`);
     writeJson(file, op);
     utimesSync(file, 0, 0);
   });
@@ -37561,7 +37840,7 @@ function timeOf(file) {
     return 0;
   }
 }
-var leftFile = (id) => join9(repoDir(id), "left.json");
+var leftFile = (id) => join10(repoDir(id), "left.json");
 var toTell = (id) => readJson(leftFile(id))?.ops ?? [];
 function leftBehind2(id) {
   const ops = new Set(toTell(id));
@@ -37681,12 +37960,12 @@ async function sendAgain(mode, until, dropped, off, stay) {
     throw e;
   }
 }
-var checkoutFile = (id, root5) => join9(repoDir(id), "checkouts", `${createHash2("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
+var checkoutFile = (id, root5) => join10(repoDir(id), "checkouts", `${createHash3("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
 function checkoutState(mode) {
   const s2 = readJson(checkoutFile(mode.repo.id, mode.root));
   return s2 && (s2.answered ?? 0) >= joinedSince() ? s2 : null;
 }
-var effectiveFile = (id) => join9(repoDir(id), "effective.json");
+var effectiveFile = (id) => join10(repoDir(id), "effective.json");
 function effectiveBranches(id) {
   const kept2 = readJson(effectiveFile(id));
   const out = /* @__PURE__ */ new Map();
@@ -37710,7 +37989,7 @@ function keepEffective(id, got) {
   }
   writeJson(effectiveFile(id), { effectiveAt: typeof got.effectiveAt === "number" ? got.effectiveAt : kept2?.effectiveAt ?? 0, notes });
 }
-var heldFile = (id) => join9(repoDir(id), "held.json");
+var heldFile = (id) => join10(repoDir(id), "held.json");
 function heldLooks(id) {
   const kept2 = readJson(heldFile(id));
   const out = /* @__PURE__ */ new Map();
@@ -37728,13 +38007,13 @@ var statting = /* @__PURE__ */ new Map();
 function goneOnce(root5) {
   let pending = statting.get(root5);
   if (!pending) {
-    pending = stat2(root5).then((s2) => !s2.isDirectory(), (e) => e.code === "ENOENT").finally(() => statting.delete(root5));
+    pending = stat3(root5).then((s2) => !s2.isDirectory(), (e) => e.code === "ENOENT").finally(() => statting.delete(root5));
     statting.set(root5, pending);
   }
   return pending;
 }
 async function dropGoneCheckouts(id, keep) {
-  const dir = join9(repoDir(id), "checkouts");
+  const dir = join10(repoDir(id), "checkouts");
   let names;
   try {
     names = readdirSync4(dir);
@@ -37743,7 +38022,7 @@ async function dropGoneCheckouts(id, keep) {
   }
   const gone2 = (root5) => Promise.race([goneOnce(root5), new Promise((done) => setTimeout(done, 250, false).unref())]);
   await Promise.all(names.map(async (name) => {
-    const file = join9(dir, name);
+    const file = join10(dir, name);
     if (file === keep || !name.endsWith(".json"))
       return;
     const root5 = readJson(file)?.root;
@@ -37813,7 +38092,7 @@ function answeredAt(mode) {
   const s2 = checkoutState(mode);
   return s2?.answered ? new Date(s2.answered).toISOString().replace(/\.\d+Z$/, "Z") : "never";
 }
-var quietFile = (id) => join9(repoDir(id), "quiet.json");
+var quietFile = (id) => join10(repoDir(id), "quiet.json");
 function silence(mode) {
   const quiet = readJson(quietFile(mode.repo.id));
   if (!quiet || Date.now() - quiet.at >= QUIET_MS)
@@ -38121,12 +38400,12 @@ function setSharedStamp(s2) {
   if (s2.from)
     stamp2.from = s2.from;
 }
-var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join10(homedir5(), ".mdrev");
+var stateHome2 = () => process.env.MDREV_STATE_DIR ?? join11(homedir5(), ".mdrev");
 function logEvent(kind, fields) {
   appendEvent(stateHome2(), eventLine({ from: stamp2.from, v: stamp2.version, pid: process.pid }, kind, fields));
 }
 function machineId() {
-  const file = join10(stateHome2(), "machine-id");
+  const file = join11(stateHome2(), "machine-id");
   try {
     const id2 = readFileSync8(file, "utf8").trim();
     if (/^[0-9a-f]{12}$/.test(id2))
@@ -38224,7 +38503,7 @@ function serverMove(said2, remote) {
 function storeKey(p2) {
   const same3 = sameRepository(p2.remote);
   const readable2 = same3.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60);
-  const hash = createHash3("sha1").update(`${same3}\0${p2.branch}`).digest("hex").slice(0, 8);
+  const hash = createHash4("sha1").update(`${same3}\0${p2.branch}`).digest("hex").slice(0, 8);
   return `${readable2}-${p2.branch.replace(/[^A-Za-z0-9._-]+/g, "-")}-${hash}`;
 }
 var SCRUB = [
@@ -38434,7 +38713,7 @@ function clearGitLocks(dir) {
     for (const n of names) {
       if (n === "objects")
         continue;
-      const p2 = join10(d, n);
+      const p2 = join11(d, n);
       if (n.endsWith(".lock")) {
         if (Date.now() - (statSync6(p2, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 6e4)
           rmSync5(p2, { force: true });
@@ -38445,7 +38724,7 @@ function clearGitLocks(dir) {
   walk(dir);
 }
 async function withLock2(dir, fn, waitMs = 75e3) {
-  const file = join10(dir, "lock");
+  const file = join11(dir, "lock");
   const me = JSON.stringify({ pid: process.pid, host: hostname3(), at: (/* @__PURE__ */ new Date()).toISOString() });
   const until = Date.now() + waitMs;
   for (; ; ) {
@@ -38465,7 +38744,7 @@ async function withLock2(dir, fn, waitMs = 75e3) {
     const dead = age > 5 * 6e4 || typeof holder.pid === "number" && holder.host === hostname3() && !alive(holder.pid);
     if (dead) {
       rmSync5(file, { force: true });
-      clearGitLocks(join10(dir, "store.git"));
+      clearGitLocks(join11(dir, "store.git"));
       logEvent("review.lock-taken", { store: dir, holder: holder.pid ?? "unknown", since: holder.at ?? "" });
       continue;
     }
@@ -38553,22 +38832,22 @@ var SharedStore = class {
   restoredSwitch = false;
   constructor(pointer, stateDir = stateHome2()) {
     this.pointer = pointer;
-    this.dir = join10(stateDir, "review", storeKey(pointer));
-    this.gitDir = join10(this.dir, "store.git");
+    this.dir = join11(stateDir, "review", storeKey(pointer));
+    this.gitDir = join11(this.dir, "store.git");
   }
   get outboxDir() {
-    return join10(this.dir, "outbox");
+    return join11(this.dir, "outbox");
   }
   get cacheFile() {
-    return join10(this.dir, "cache.json");
+    return join11(this.dir, "cache.json");
   }
   /** Subscriptions and read marks waiting to go (H7): a directory no older mdrev reads, and nothing that lists the push reads either. */
   get quietDir() {
-    return join10(this.outboxDir, "quiet");
+    return join11(this.outboxDir, "quiet");
   }
   ensureDirs() {
-    mkdirSync5(join10(this.outboxDir, "deleted"), { recursive: true, mode: 448 });
-    mkdirSync5(join10(this.outboxDir, "sent"), { recursive: true, mode: 448 });
+    mkdirSync5(join11(this.outboxDir, "deleted"), { recursive: true, mode: 448 });
+    mkdirSync5(join11(this.outboxDir, "sent"), { recursive: true, mode: 448 });
     mkdirSync5(this.quietDir, { recursive: true, mode: 448 });
   }
   /**
@@ -38578,7 +38857,7 @@ var SharedStore = class {
    */
   keepSent(id) {
     try {
-      renameSync6(join10(this.outboxDir, `${id}.json`), join10(this.outboxDir, "sent", `${id}.json`));
+      renameSync6(join11(this.outboxDir, `${id}.json`), join11(this.outboxDir, "sent", `${id}.json`));
     } catch {
     }
   }
@@ -38590,7 +38869,7 @@ var SharedStore = class {
    */
   savedAs(saveId, path2, reply) {
     const since = Date.now() - 24 * 36e5;
-    for (const dir of [this.outboxDir, join10(this.outboxDir, "sent")]) {
+    for (const dir of [this.outboxDir, join11(this.outboxDir, "sent")]) {
       let names;
       try {
         names = readdirSync5(dir).filter((n) => n.endsWith(".json"));
@@ -38599,7 +38878,7 @@ var SharedStore = class {
       }
       for (const n of names) {
         try {
-          const file = join10(dir, n);
+          const file = join11(dir, n);
           if (statSync6(file).mtimeMs < since)
             continue;
           const e = JSON.parse(readFileSync8(file, "utf8"));
@@ -38618,7 +38897,7 @@ var SharedStore = class {
   /** The ids taken back before a push (not edits that came too late), newest last. */
   takenBack() {
     try {
-      return readdirSync5(join10(this.outboxDir, "deleted")).filter((n) => n.endsWith(".json") && !n.endsWith(".diverged.json")).map((n) => n.replace(/\.\d+\.json$/, ""));
+      return readdirSync5(join11(this.outboxDir, "deleted")).filter((n) => n.endsWith(".json") && !n.endsWith(".diverged.json")).map((n) => n.replace(/\.\d+\.json$/, ""));
     } catch {
       return [];
     }
@@ -38646,7 +38925,7 @@ var SharedStore = class {
     const out = [];
     for (const n of names) {
       try {
-        const e = JSON.parse(readFileSync8(join10(this.outboxDir, n), "utf8"));
+        const e = JSON.parse(readFileSync8(join11(this.outboxDir, n), "utf8"));
         if (e?.record?.id)
           out.push(e);
       } catch {
@@ -38665,7 +38944,7 @@ var SharedStore = class {
     const out = [];
     for (const n of names) {
       try {
-        const e = JSON.parse(readFileSync8(join10(this.quietDir, n), "utf8"));
+        const e = JSON.parse(readFileSync8(join11(this.quietDir, n), "utf8"));
         if (e?.record?.id)
           out.push(e);
       } catch {
@@ -38676,8 +38955,8 @@ var SharedStore = class {
   /** Save a subscription or a read mark: it counts here at once, and goes with the next send (H7). */
   writeQuiet(record, local2) {
     this.ensureDirs();
-    writeAtomic(join10(this.dir, "store.json"), JSON.stringify(this.pointer));
-    writeAtomic(join10(this.quietDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
+    writeAtomic(join11(this.dir, "store.json"), JSON.stringify(this.pointer));
+    writeAtomic(join11(this.quietDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
     if (record.kind !== "read")
       logEvent(`review.${record.kind}`, { store: this.pointer.remote, id: record.id, path: record.path ?? "(project)", email: record.email ?? "", entry: local2.via, ...local2.for ? { asked: local2.for } : {} });
   }
@@ -38767,7 +39046,7 @@ var SharedStore = class {
           writeAtomic(this.cacheFile, JSON.stringify({ ...cache, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), quiet }, null, 2));
           for (const e2 of send)
             this.keepQuietSent(e2.record.id);
-          rmSync5(join10(this.quietDir, "failed.json"), { force: true });
+          rmSync5(join11(this.quietDir, "failed.json"), { force: true });
           const kinds = [...new Set(send.map((e2) => e2.record.kind))].join(" ");
           logEvent("review.quiet-sent", { store: this.pointer.remote, commit, records: send.length, kinds, entry: who.via });
           return { sent: send.length };
@@ -38787,14 +39066,14 @@ var SharedStore = class {
    * laptop's, which a service tells people of) has only this.
    */
   get notifiedDir() {
-    return join10(this.dir, "notified");
+    return join11(this.dir, "notified");
   }
   /** A record already announced (H2): told once, whichever push — or whichever request to tell — found it in the store. */
   wasNotified(id) {
-    if (SAFE_ID.test(id) && existsSync5(join10(this.notifiedDir, id)))
+    if (SAFE_ID.test(id) && existsSync5(join11(this.notifiedDir, id)))
       return true;
     try {
-      return JSON.parse(readFileSync8(join10(this.outboxDir, "sent", `${id}.json`), "utf8")).notified === true;
+      return JSON.parse(readFileSync8(join11(this.outboxDir, "sent", `${id}.json`), "utf8")).notified === true;
     } catch {
       return false;
     }
@@ -38802,22 +39081,22 @@ var SharedStore = class {
   /** The channel move this machine has told people of (#s1566, guard 1(b)): its commit, told once, by the first push that tells anyone. */
   moveTold(commit) {
     try {
-      return readFileSync8(join10(this.dir, "move-told"), "utf8").trim() === commit;
+      return readFileSync8(join11(this.dir, "move-told"), "utf8").trim() === commit;
     } catch {
       return false;
     }
   }
   markMoveTold(commit) {
     mkdirSync5(this.dir, { recursive: true, mode: 448 });
-    writeFileSync4(join10(this.dir, "move-told"), `${commit}
+    writeFileSync4(join11(this.dir, "move-told"), `${commit}
 `, { mode: 384 });
   }
   markNotified(id) {
     if (SAFE_ID.test(id)) {
       mkdirSync5(this.notifiedDir, { recursive: true, mode: 448 });
-      writeFileSync4(join10(this.notifiedDir, id), "", { mode: 384 });
+      writeFileSync4(join11(this.notifiedDir, id), "", { mode: 384 });
     }
-    const file = join10(this.outboxDir, "sent", `${id}.json`);
+    const file = join11(this.outboxDir, "sent", `${id}.json`);
     try {
       const e = JSON.parse(readFileSync8(file, "utf8"));
       writeAtomic(file, JSON.stringify({ ...e, notified: true }, null, 2));
@@ -38831,7 +39110,7 @@ var SharedStore = class {
    * while the service is asked.
    */
   get serviceNotifyFile() {
-    return join10(this.dir, "service-notify.json");
+    return join11(this.dir, "service-notify.json");
   }
   serviceKept() {
     try {
@@ -38856,20 +39135,20 @@ var SharedStore = class {
   }
   keepQuietSent(id) {
     try {
-      renameSync6(join10(this.quietDir, `${id}.json`), join10(this.outboxDir, "sent", `${id}.json`));
+      renameSync6(join11(this.quietDir, `${id}.json`), join11(this.outboxDir, "sent", `${id}.json`));
     } catch {
     }
   }
   quietFailedAt() {
     try {
-      return Date.parse(JSON.parse(readFileSync8(join10(this.quietDir, "failed.json"), "utf8")).at) || null;
+      return Date.parse(JSON.parse(readFileSync8(join11(this.quietDir, "failed.json"), "utf8")).at) || null;
     } catch {
       return null;
     }
   }
   quietFailed(e) {
     try {
-      writeAtomic(join10(this.quietDir, "failed.json"), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), message: e.message }));
+      writeAtomic(join11(this.quietDir, "failed.json"), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), message: e.message }));
     } catch {
     }
     logEvent("review.quiet-failed", { store: this.pointer.remote, failure: e instanceof StoreError ? e.kind : "other", message: e.message });
@@ -38898,7 +39177,7 @@ var SharedStore = class {
    */
   pairing() {
     try {
-      const p2 = JSON.parse(readFileSync8(join10(this.dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join11(this.dir, "pairing.json"), "utf8"));
       return sameRepository(p2.remote) === sameRepository(this.pointer.remote) && p2.branch === this.pointer.branch && typeof p2.email === "string" && p2.email ? p2 : null;
     } catch {
       return null;
@@ -38909,14 +39188,14 @@ var SharedStore = class {
     const p2 = this.pairing();
     if (!p2 || p2.root === root5)
       return;
-    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify({ ...p2, root: root5 }, null, 2));
+    writeAtomic(join11(this.dir, "pairing.json"), JSON.stringify({ ...p2, root: root5 }, null, 2));
   }
   /** Keep the project's first commit with this machine's pairing (#s610). */
   rememberSource(source) {
     const p2 = this.pairing();
     if (!p2 || p2.source === source)
       return;
-    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify({ ...p2, source }, null, 2));
+    writeAtomic(join11(this.dir, "pairing.json"), JSON.stringify({ ...p2, source }, null, 2));
   }
   /** Pair this machine with the store, as this person (E3). The CLI asks; this records. */
   pair(identity, extra = {}) {
@@ -38936,19 +39215,19 @@ var SharedStore = class {
       ...extra.by === "agent" ? { by: "agent" } : {},
       ...this.cache().root ? { root: this.cache().root } : {}
     };
-    writeAtomic(join10(this.dir, "pairing.json"), JSON.stringify(pairing, null, 2));
-    rmSync5(join10(this.dir, "pairing.moved.json"), { force: true });
+    writeAtomic(join11(this.dir, "pairing.json"), JSON.stringify(pairing, null, 2));
+    rmSync5(join11(this.dir, "pairing.moved.json"), { force: true });
     this.dropPairRequest();
     let restamped = 0;
     for (const e of this.outbox()) {
       if (e.record.author.email === pairing.email && e.record.author.name === pairing.name)
         continue;
-      writeAtomic(join10(this.outboxDir, `${e.record.id}.json`), JSON.stringify({ ...e, record: { ...e.record, author: { name: pairing.name, email: pairing.email } } }, null, 2));
+      writeAtomic(join11(this.outboxDir, `${e.record.id}.json`), JSON.stringify({ ...e, record: { ...e.record, author: { name: pairing.name, email: pairing.email } } }, null, 2));
       restamped++;
     }
     if (restamped > 0)
       logEvent("review.restamp", { store: this.pointer.remote, records: restamped, email: pairing.email, name: pairing.name });
-    writeAtomic(join10(this.dir, "store.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch }));
+    writeAtomic(join11(this.dir, "store.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch }));
     logEvent("review.pair", { store: this.pointer.remote, branch: this.pointer.branch, email: pairing.email, name: pairing.name, machine: pairing.machine, check: pairing.server?.check ?? "unconfirmed", ...pairing.server?.user ? { serverUser: pairing.server.user } : {}, ...pairing.by ? { by: pairing.by } : {} });
     return pairing;
   }
@@ -38958,7 +39237,7 @@ var SharedStore = class {
    */
   pairRequest() {
     try {
-      const r = JSON.parse(readFileSync8(join10(this.dir, "pair-request.json"), "utf8"));
+      const r = JSON.parse(readFileSync8(join11(this.dir, "pair-request.json"), "utf8"));
       if (Date.now() - Date.parse(r.at) > 24 * 36e5)
         return null;
       return sameRepository(r.remote) === sameRepository(this.pointer.remote) && r.branch === this.pointer.branch ? { email: r.email, name: r.name, at: r.at, ...r.check ? { check: r.check } : {} } : null;
@@ -38969,11 +39248,11 @@ var SharedStore = class {
   /** Record the requested identity with the server's check for the viewer to show; confirming checks again. */
   requestPairing(identity, check) {
     this.ensureDirs();
-    writeAtomic(join10(this.dir, "pair-request.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch, email: identity.email.trim().toLowerCase(), name: identity.name.trim(), at: (/* @__PURE__ */ new Date()).toISOString(), ...check ? { check } : {} }, null, 2));
+    writeAtomic(join11(this.dir, "pair-request.json"), JSON.stringify({ remote: this.pointer.remote, branch: this.pointer.branch, email: identity.email.trim().toLowerCase(), name: identity.name.trim(), at: (/* @__PURE__ */ new Date()).toISOString(), ...check ? { check } : {} }, null, 2));
     logEvent("review.pair-requested", { store: this.pointer.remote, email: identity.email, name: identity.name, check: check?.result ?? "unknown" });
   }
   dropPairRequest() {
-    rmSync5(join10(this.dir, "pair-request.json"), { force: true });
+    rmSync5(join11(this.dir, "pair-request.json"), { force: true });
   }
   /**
    * Edit an unpushed record's words (C5), keeping the earlier ones on this
@@ -38983,7 +39262,7 @@ var SharedStore = class {
   async edit(id, body3, by = { agent: false }) {
     this.ensureDirs();
     return withLock2(this.dir, async () => {
-      const file = join10(this.outboxDir, `${id}.json`);
+      const file = join11(this.outboxDir, `${id}.json`);
       let entry;
       try {
         entry = JSON.parse(readFileSync8(file, "utf8"));
@@ -39008,8 +39287,8 @@ var SharedStore = class {
   /** Save a record to the outbox: one new file, so no two writers can collide. */
   write(record, local2) {
     this.ensureDirs();
-    writeAtomic(join10(this.dir, "store.json"), JSON.stringify(this.pointer));
-    writeAtomic(join10(this.outboxDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
+    writeAtomic(join11(this.dir, "store.json"), JSON.stringify(this.pointer));
+    writeAtomic(join11(this.outboxDir, `${record.id}.json`), JSON.stringify({ record, local: local2 }, null, 2));
     logEvent("review.write", { store: this.pointer.remote, id: record.id, recordKind: record.kind, thread: record.thread, entry: local2.via, ...local2.for ? { asked: local2.for } : {} });
   }
   /**
@@ -39023,7 +39302,7 @@ var SharedStore = class {
       const moved = [];
       for (const id of ids) {
         try {
-          renameSync6(join10(this.outboxDir, `${id}.json`), join10(this.outboxDir, "deleted", `${id}.${Date.now()}.json`));
+          renameSync6(join11(this.outboxDir, `${id}.json`), join11(this.outboxDir, "deleted", `${id}.${Date.now()}.json`));
           moved.push(id);
         } catch {
         }
@@ -39035,7 +39314,7 @@ var SharedStore = class {
   }
   async ensureRepo() {
     this.ensureDirs();
-    if (statSync6(join10(this.gitDir, "HEAD"), { throwIfNoEntry: false })) {
+    if (statSync6(join11(this.gitDir, "HEAD"), { throwIfNoEntry: false })) {
       const now = await git(["remote", "get-url", "origin"], { gitDir: this.gitDir });
       if (now.code === 0 && now.out.trim() !== this.pointer.remote)
         await gitOk(["remote", "set-url", "--", "origin", this.pointer.remote], { gitDir: this.gitDir });
@@ -39046,7 +39325,7 @@ var SharedStore = class {
   }
   /** The URL git will really use, after any `insteadOf` in the person's config (E3). */
   async destination() {
-    if (!statSync6(join10(this.gitDir, "HEAD"), { throwIfNoEntry: false }))
+    if (!statSync6(join11(this.gitDir, "HEAD"), { throwIfNoEntry: false }))
       return `${this.pointer.remote} (${this.pointer.branch.startsWith("refs/") ? "ref" : "branch"} ${this.pointer.branch})`;
     const r = await git(["ls-remote", "--get-url", "origin"], { gitDir: this.gitDir });
     const url = r.code === 0 ? r.out.trim() : this.pointer.remote;
@@ -39123,7 +39402,7 @@ var SharedStore = class {
     }
     let rewritten = before.rewritten;
     if (before.tip && (tip === null || (await git(["merge-base", "--is-ancestor", before.tip, tip], { gitDir: this.gitDir })).code !== 0)) {
-      const aside = join10(this.dir, `cache.${before.tip.slice(0, 12)}.json`);
+      const aside = join11(this.dir, `cache.${before.tip.slice(0, 12)}.json`);
       writeAtomic(aside, JSON.stringify(before, null, 2));
       rewritten = { from: before.tip, to: tip, aside, at: (/* @__PURE__ */ new Date()).toISOString() };
       logEvent("review.rewritten", { store: this.pointer.remote, from: before.tip, to: tip ?? "nothing", aside });
@@ -39507,7 +39786,7 @@ var SharedStore = class {
             continue;
           }
           try {
-            renameSync6(join10(this.outboxDir, `${e2.record.id}.json`), join10(this.outboxDir, "deleted", `${e2.record.id}.${Date.now()}.diverged.json`));
+            renameSync6(join11(this.outboxDir, `${e2.record.id}.json`), join11(this.outboxDir, "deleted", `${e2.record.id}.${Date.now()}.diverged.json`));
           } catch {
           }
           diverged.push(e2.record.id);
@@ -39518,7 +39797,7 @@ var SharedStore = class {
           logEvent("review.push-diverged", { store: this.pointer.remote, ids: diverged.join(" "), entry });
           result.warnings = [
             ...stranded,
-            ...diverged.map((id) => `${id} had already arrived when you changed it: the reviewers have the earlier words \u2014 reply to correct it (your change is kept in ${join10(this.outboxDir, "deleted")})`)
+            ...diverged.map((id) => `${id} had already arrived when you changed it: the reviewers have the earlier words \u2014 reply to correct it (your change is kept in ${join11(this.outboxDir, "deleted")})`)
           ];
         }
         const send = entries.filter((e2) => !known.has(e2.record.id));
@@ -39552,10 +39831,10 @@ var SharedStore = class {
   }
   /** One commit on `tip` adding these records, built through a temporary index. */
   async commitOn(tip, records) {
-    const tmp = join10(this.dir, `push.${process.pid}.${randomBytes3(3).toString("hex")}`);
+    const tmp = join11(this.dir, `push.${process.pid}.${randomBytes3(3).toString("hex")}`);
     mkdirSync5(tmp, { recursive: true });
     try {
-      const env2 = { GIT_INDEX_FILE: join10(tmp, "index") };
+      const env2 = { GIT_INDEX_FILE: join11(tmp, "index") };
       await gitOk(tip ? ["read-tree", tip] : ["read-tree", "--empty"], { gitDir: this.gitDir, env: env2 });
       this.restoredSwitch = false;
       const kept2 = this.pointer.source === "switch" && tip ? this.cache().switch : void 0;
@@ -39566,7 +39845,7 @@ var SharedStore = class {
         logEvent("review.switch-restored", { store: this.pointer.remote, ref: refOf(this.pointer.branch), tip });
       }
       const paths = records.map((r) => {
-        const p2 = join10(tmp, `${r.id}.json`);
+        const p2 = join11(tmp, `${r.id}.json`);
         writeFileSync4(p2, canonical(r), "utf8");
         return p2;
       });
@@ -39629,11 +39908,11 @@ var SharedStore = class {
         const text9 = await make2(now);
         if (text9 === now)
           return { commit: null, already: true };
-        const tmp = join10(this.dir, `switch.${process.pid}.${randomBytes3(3).toString("hex")}`);
+        const tmp = join11(this.dir, `switch.${process.pid}.${randomBytes3(3).toString("hex")}`);
         mkdirSync5(tmp, { recursive: true });
         let commit;
         try {
-          const env2 = { GIT_INDEX_FILE: join10(tmp, "index") };
+          const env2 = { GIT_INDEX_FILE: join11(tmp, "index") };
           await gitOk(base3 ? ["read-tree", base3] : ["read-tree", "--empty"], { gitDir: this.gitDir, env: env2 });
           const sha = (await gitOk(["hash-object", "-w", "--stdin"], { gitDir: this.gitDir, input: text9 })).trim();
           await gitOk(["update-index", "--add", "--cacheinfo", `100644,${sha},.mdrev.json`], { gitDir: this.gitDir, env: env2 });
@@ -39887,7 +40166,7 @@ function followedMove(root5, upstream) {
 async function writePointer(root5, storeUrl, change, who, confirm) {
   if (isCopy(root5))
     throw new StoreError("a bare copy has no working tree to commit .mdrev.json in: name the store from a checkout of the project, and push it", "other");
-  const file = join10(root5, ".mdrev.json");
+  const file = join11(root5, ".mdrev.json");
   const named3 = readPointer(root5);
   const asked2 = storeUrl?.trim() ? storeAddressRefused(storeUrl.trim(), DEFAULT_BRANCH) : null;
   if (asked2)
@@ -40010,7 +40289,7 @@ async function sshCommandOf(cwd) {
   return program ? `'${program.replace(/'/g, `'\\''`)}'` : "ssh";
 }
 async function switchBlob(remote, ref, env2) {
-  const dir = join10(stateHome2(), `.switch-probe-${randomBytes3(4).toString("hex")}`);
+  const dir = join11(stateHome2(), `.switch-probe-${randomBytes3(4).toString("hex")}`);
   const o = (t) => ({ gitDir: dir, timeoutMs: t, ...env2 ? { env: env2 } : {} });
   try {
     await gitOk(["init", "--bare", "--quiet", dir]);
@@ -40052,7 +40331,7 @@ async function discoverSwitch(root5, opts = {}) {
   }
   const repo = sameRepository(own12.remote);
   const known = was && (was.repo === repo || own12.followedFrom !== void 0 && was.repo === sameRepository(own12.followedFrom)) ? was : null;
-  const lockDir = join10(stateHome2(), "discover", createHash3("sha1").update(root5).digest("hex").slice(0, 16));
+  const lockDir = join11(stateHome2(), "discover", createHash4("sha1").update(root5).digest("hex").slice(0, 16));
   mkdirSync5(lockDir, { recursive: true, mode: 448 });
   const run6 = async () => {
     const found = await switchLookup(own12.remote, { background, cwd: root5 });
@@ -40179,7 +40458,7 @@ var SwitchTipMoved = class extends Error {
 async function writeSwitch(root5, o, who) {
   if (isCopy(root5))
     return writeSwitchInCopy(root5, o, who);
-  if (statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false })) {
+  if (statSync6(join11(root5, ".mdrev.json"), { throwIfNoEntry: false })) {
     throw new StoreError("this project has a .mdrev.json, and mdrev never writes the switch where one is: its store and channels are named there \u2014 mdrev --review-pointer --in-file changes it", "other");
   }
   const own12 = await suggestedPointer(root5);
@@ -40448,7 +40727,7 @@ async function storeVsOrigin(root5, p2) {
   return { kind: "elsewhere", origin };
 }
 async function pairedElsewhere(root5, now) {
-  const home = join10(stateHome2(), "review");
+  const home = join11(stateHome2(), "review");
   let names;
   try {
     names = readdirSync5(home);
@@ -40463,11 +40742,11 @@ async function pairedElsewhere(root5, now) {
       remotes.add(sameRepository(u));
   }
   for (const n of names) {
-    const dir = join10(home, n);
+    const dir = join11(home, n);
     if (dir === now.dir)
       continue;
     try {
-      const p2 = JSON.parse(readFileSync8(join10(dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join11(dir, "pairing.json"), "utf8"));
       if (p2.project && p2.project === project2 || !p2.project && remotes.has(sameRepository(p2.remote)))
         return { remote: p2.remote, branch: p2.branch };
     } catch {
@@ -40488,7 +40767,7 @@ async function probeStore(p2) {
     return { kind: "unreachable" };
   if (!ls.out.trim())
     return { kind: "absent" };
-  const dir = join10(stateHome2(), "review", `.probe-${randomBytes3(4).toString("hex")}`);
+  const dir = join11(stateHome2(), "review", `.probe-${randomBytes3(4).toString("hex")}`);
   try {
     await gitOk(["init", "--bare", "--quiet", dir]);
     const r = await git(["fetch", "--no-tags", "--quiet", "--", p2.remote, `+${ref}:refs/probe`], { gitDir: dir, timeoutMs: 15e3 });
@@ -40524,7 +40803,7 @@ function checkoutGone(path2, drives = mountsDrives) {
   return !drives(dir);
 }
 async function projectPairings(root5, except) {
-  const home = join10(stateHome2(), "review");
+  const home = join11(stateHome2(), "review");
   let names;
   try {
     names = readdirSync5(home).filter((n) => !n.startsWith("."));
@@ -40536,17 +40815,17 @@ async function projectPairings(root5, except) {
     return [];
   const out = [];
   for (const n of names) {
-    const dir = join10(home, n);
+    const dir = join11(home, n);
     if (dir === except)
       continue;
     try {
-      const p2 = JSON.parse(readFileSync8(join10(dir, "pairing.json"), "utf8"));
+      const p2 = JSON.parse(readFileSync8(join11(dir, "pairing.json"), "utf8"));
       if (!p2.email || !p2.project)
         continue;
       const adopted = p2.project !== project2;
       if (adopted && !checkoutGone(p2.project))
         continue;
-      const storeRoot = p2.root ?? await rootOf(join10(dir, "store.git"), TIP);
+      const storeRoot = p2.root ?? await rootOf(join11(dir, "store.git"), TIP);
       if (adopted && !storeRoot)
         continue;
       out.push({ dir, pairing: p2, root: storeRoot, adopted });
@@ -40598,7 +40877,7 @@ async function claimed(root5, store, p2) {
   const source = p2.source ?? await sourceOf(root5);
   const next2 = { ...p2, project: project2, ...source ? { source } : {} };
   try {
-    writeAtomic(join10(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
+    writeAtomic(join11(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
   } catch {
     return p2;
   }
@@ -40631,7 +40910,7 @@ function gitHasNoCredential() {
   return cleared;
 }
 async function probeKept(p2, fresh) {
-  const file = join10(stateHome2(), "review", ".probes.json");
+  const file = join11(stateHome2(), "review", ".probes.json");
   let memo = {};
   try {
     memo = JSON.parse(readFileSync8(file, "utf8"));
@@ -40680,7 +40959,7 @@ async function carryMoved(root5, store, fresh) {
     if (!c) {
       const had = own12.find((x) => x.root !== null);
       if (had)
-        return { pairing: null, leftBehind: { from: had.pairing.remote, branch: had.pairing.branch, copy: join10(had.dir, "store.git") } };
+        return { pairing: null, leftBehind: { from: had.pairing.remote, branch: had.pairing.branch, copy: join11(had.dir, "store.git") } };
       return { pairing: null };
     }
   }
@@ -40708,14 +40987,14 @@ async function carryMoved(root5, store, fresh) {
   }
   const { root: _was, ...kept2 } = old2;
   const next2 = { ...kept2, ...project2 ? { project: project2 } : {}, remote: now.remote, branch: now.branch, ...probe.kind === "root" ? { root: probe.root } : {}, moved: [...old2.moved ?? [], { from: old2.remote, branch: old2.branch, at: (/* @__PURE__ */ new Date()).toISOString() }], ...server ? { server } : {} };
-  writeAtomic(join10(store.dir, "store.json"), JSON.stringify({ remote: now.remote, branch: now.branch }));
+  writeAtomic(join11(store.dir, "store.json"), JSON.stringify({ remote: now.remote, branch: now.branch }));
   if (why) {
-    writeAtomic(join10(store.dir, "pairing.moved.json"), JSON.stringify({ ...next2, why }, null, 2));
-    rmSync5(join10(store.dir, "pairing.json"), { force: true });
+    writeAtomic(join11(store.dir, "pairing.moved.json"), JSON.stringify({ ...next2, why }, null, 2));
+    rmSync5(join11(store.dir, "pairing.json"), { force: true });
     logEvent("review.moved", { from: old2.remote, to: now.remote, carried: "records only", why });
     return { pairing: null };
   }
-  writeAtomic(join10(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
+  writeAtomic(join11(store.dir, "pairing.json"), JSON.stringify(next2, null, 2));
   logEvent("review.moved", { from: old2.remote, to: now.remote, carried: "pairing", by: probe.kind === "root" ? "root commit" : "checkout remote", check: next2.server?.check ?? "unconfirmed" });
   return { pairing: next2 };
 }
@@ -40731,7 +41010,7 @@ function formatFollowed(p2) {
 }
 function movedAwaitingPairing(store) {
   try {
-    const p2 = JSON.parse(readFileSync8(join10(store.dir, "pairing.moved.json"), "utf8"));
+    const p2 = JSON.parse(readFileSync8(join11(store.dir, "pairing.moved.json"), "utf8"));
     const last = p2.moved?.at(-1);
     return last ? { from: last.from, why: p2.why ?? "" } : null;
   } catch {
@@ -40884,7 +41163,7 @@ function defaultDisplayName(gitName) {
   return `${gitName.trim() || userInfo().username}-on-${hostname3().split(".")[0]}`;
 }
 function machineConfigPath() {
-  return join10(process.env.XDG_CONFIG_HOME || join10(homedir5(), ".config"), "taskq", "config.json");
+  return join11(process.env.XDG_CONFIG_HOME || join11(homedir5(), ".config"), "taskq", "config.json");
 }
 function machineConfig() {
   try {
@@ -40910,7 +41189,7 @@ function setMachineDisplayName(name) {
     delete cfg.display_name;
   const sorted = Object.fromEntries(Object.keys(cfg).sort().map((k) => [k, cfg[k]]));
   const file = machineConfigPath();
-  mkdirSync5(join10(file, ".."), { recursive: true });
+  mkdirSync5(join11(file, ".."), { recursive: true });
   writeAtomic(file, `${JSON.stringify(sorted, null, 1)}
 `);
   logEvent("review.display-name", { name: name.trim() || "(cleared)", file });
@@ -40942,7 +41221,7 @@ async function pairAtTerminal(root5, io, given = {}) {
     const offer = await suggestedPointer(root5);
     if (!offer)
       throw new StoreError(NO_POINTER, "other");
-    const inFile = Boolean(statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false }));
+    const inFile = Boolean(statSync6(join11(root5, ".mdrev.json"), { throwIfNoEntry: false }));
     const sw = rememberedSwitch(root5);
     const off = sw?.state === "off" && sw.repo === sameRepository(offer.remote);
     if (inFile) {
@@ -41074,7 +41353,7 @@ async function headOf(root5) {
   return r.code === 0 ? r.out.trim() : void 0;
 }
 function sharedReviewInPlay(root5) {
-  if (isCopy(root5) ? readPointerOrNull(root5) !== null : statSync6(join10(root5, ".mdrev.json"), { throwIfNoEntry: false }))
+  if (isCopy(root5) ? readPointerOrNull(root5) !== null : statSync6(join11(root5, ".mdrev.json"), { throwIfNoEntry: false }))
     return true;
   if (isCopy(root5)) {
     const c = copySwitch(root5);
@@ -41085,7 +41364,7 @@ function sharedReviewInPlay(root5) {
   if (sw && (sw.state === "on" || sw.state === "off"))
     return true;
   try {
-    return readdirSync5(join10(stateHome2(), "review")).length > 0;
+    return readdirSync5(join11(stateHome2(), "review")).length > 0;
   } catch {
     return false;
   }
@@ -41869,7 +42148,7 @@ async function commonDir(root5) {
   return r.code === 0 ? r.out.trim() : null;
 }
 async function otherOutboxes(root5, except) {
-  const home = join10(stateHome2(), "review");
+  const home = join11(stateHome2(), "review");
   let names;
   try {
     names = readdirSync5(home);
@@ -41881,12 +42160,12 @@ async function otherOutboxes(root5, except) {
     return [];
   const out = [];
   for (const n of names) {
-    const dir = join10(home, n);
+    const dir = join11(home, n);
     if (dir === except)
       continue;
     let files;
     try {
-      files = readdirSync5(join10(dir, "outbox")).filter((f) => f.endsWith(".json"));
+      files = readdirSync5(join11(dir, "outbox")).filter((f) => f.endsWith(".json"));
     } catch {
       continue;
     }
@@ -41894,7 +42173,7 @@ async function otherOutboxes(root5, except) {
       continue;
     let theirs = null;
     try {
-      const e = JSON.parse(readFileSync8(join10(dir, "outbox", files[0]), "utf8"));
+      const e = JSON.parse(readFileSync8(join11(dir, "outbox", files[0]), "utf8"));
       theirs = await commonDir(e.local.root);
     } catch {
       continue;
@@ -41903,7 +42182,7 @@ async function otherOutboxes(root5, except) {
       continue;
     let store = n;
     try {
-      store = JSON.parse(readFileSync8(join10(dir, "store.json"), "utf8")).remote ?? n;
+      store = JSON.parse(readFileSync8(join11(dir, "store.json"), "utf8")).remote ?? n;
     } catch {
     }
     out.push({ store, count: files.length });
@@ -42169,7 +42448,7 @@ async function subscribers(source, path2) {
 }
 var codeChannel = (channels) => channels.includes("email") ? "email" : channels[0];
 var CODE_LIFE_MS = 10 * 6e4;
-var codeHash = (code4) => createHash3("sha256").update(code4).digest("hex");
+var codeHash = (code4) => createHash4("sha256").update(code4).digest("hex");
 async function subscribe(source, opts, who) {
   const { store, me } = await pairedStore(source.repoRoot);
   const person = who.via === "viewer" || who.via === "person";
@@ -42194,7 +42473,7 @@ async function subscribe(source, opts, who) {
   return { subscribed: { author: me.email.toLowerCase(), name: me.name, email, ...opts.path ? { path: opts.path } : {}, at: record.at } };
 }
 async function sendCode(source, store, me, want) {
-  const file = join10(store.dir, "subscribe-request.json");
+  const file = join11(store.dir, "subscribe-request.json");
   try {
     const was = JSON.parse(readFileSync8(file, "utf8"));
     if (was.email === want.email && Date.now() - Date.parse(was.at) < CODE_LIFE_MS) {
@@ -42226,7 +42505,7 @@ async function confirmSubscription(source, code4, who) {
   if (who.via !== "viewer" && who.via !== "person")
     throw new StoreError("a code is typed back by its person, in the viewer or at their terminal", "other");
   const { store, me } = await pairedStore(source.repoRoot);
-  const file = join10(store.dir, "subscribe-request.json");
+  const file = join11(store.dir, "subscribe-request.json");
   let want;
   try {
     want = JSON.parse(readFileSync8(file, "utf8"));
@@ -42843,7 +43122,12 @@ async function consolidateNotes(source, opts = {}) {
       }
     }
   }
+  const stays = (note) => Boolean(opts.inService && note.personal);
+  if (plan.some((m) => stays(m.note)))
+    out.stay = plan.filter((m) => stays(m.note)).map((m) => m.note.id);
   for (const m of plan) {
+    if (stays(m.note))
+      continue;
     const moved = await moveAnnotation(root5, m.at, m.to, m.note.id, (note) => {
       const { from: _from, leftFor: _leftFor, ...record } = note;
       return { ...record, path: m.to, movedFrom: [...note.movedFrom ?? [], m.stamp] };
@@ -43222,7 +43506,7 @@ function linesOf4(src, start, end) {
 
 // packages/core/dist/agent-read.js
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync7, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname6, join as join11 } from "node:path";
+import { dirname as dirname6, join as join12 } from "node:path";
 var ms = (at) => {
   const t = Date.parse(at);
   return Number.isNaN(t) ? 0 : t;
@@ -43243,7 +43527,7 @@ function instructionOf(a) {
   const said2 = personWords(a).filter((w) => w.kind !== "edit");
   return [a.body, ...said2.map((r) => `[${r.author.split("@")[0]} ${r.kind === "reopen" ? "reopened it" : "replied"}, ${r.at}] ${r.body}`)].join("\n\n");
 }
-var fileOf = (home) => join11(dirname6(sidecarPath(home, "x")), ".agent-read.json");
+var fileOf = (home) => join12(dirname6(sidecarPath(home, "x")), ".agent-read.json");
 var KEEP = 5e3;
 function readMarks(home) {
   try {
@@ -43896,13 +44180,13 @@ function choose(env2, api) {
 // packages/cli/dist/cli.js
 import { homedir as homedir7, hostname as hostname6, userInfo as userInfo4 } from "node:os";
 import { existsSync as existsSync6, readFileSync as readFileSync12 } from "node:fs";
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { timingSafeEqual } from "node:crypto";
 import { resolve as resolvePath2 } from "node:path";
 
 // packages/cli/dist/conform.js
-import { stat as stat3 } from "node:fs/promises";
+import { stat as stat4 } from "node:fs/promises";
 var STREAM_ANSWERS_MS = 5e3;
 var FILE_STATUSES = /* @__PURE__ */ new Set(["A", "M", "D", "R"]);
 var isMilliseconds = (n) => n >= 1e11;
@@ -44292,7 +44576,7 @@ async function conform(opts, fetchImpl = fetch) {
       fail("GET /annotations lists the new note", `${e instanceof Error ? e.message : e}`);
     }
     if (opts.root) {
-      const here = await stat3(opts.root).then((st) => st.isDirectory(), () => false);
+      const here = await stat4(opts.root).then((st) => st.isDirectory(), () => false);
       if (!here)
         skip("the note is in the sidecar mdrev reads", `${opts.root} is not a directory on this machine`);
       else
@@ -44424,14 +44708,14 @@ function formatChecks(checks2, opts) {
 }
 
 // packages/cli/dist/notes-follow.js
-import { readFile as readFile4, readdir as readdir3, stat as stat4 } from "node:fs/promises";
-import { join as join12 } from "node:path";
+import { readFile as readFile4, readdir as readdir3, stat as stat5 } from "node:fs/promises";
+import { join as join13 } from "node:path";
 var FOLLOW_INTERVAL_MS = 1e3;
 function isAgentReply(reply) {
   return Boolean(reply.agent);
 }
 var replyKey2 = (reply) => JSON.stringify([reply.at, reply.author, reply.body, reply.agent ?? null]);
-var sidecarBase = (home) => typeof home === "string" ? join12(home, ".mdrev", "annotations") : home.dir;
+var sidecarBase = (home) => typeof home === "string" ? join13(home, ".mdrev", "annotations") : home.dir;
 async function sidecarFingerprint(source) {
   let home;
   try {
@@ -44451,10 +44735,10 @@ async function sidecarFingerprint(source) {
     }
     for (const e of entries) {
       if (e.isDirectory())
-        await walk(join12(dir, e.name), `${rel}${e.name}/`);
+        await walk(join13(dir, e.name), `${rel}${e.name}/`);
       else if (e.name.endsWith(".jsonl")) {
         try {
-          const s2 = await stat4(join12(dir, e.name), { bigint: true });
+          const s2 = await stat5(join13(dir, e.name), { bigint: true });
           parts.push(`${rel}${e.name} ${s2.size} ${s2.mtimeNs} ${s2.ctimeNs}`);
         } catch (e2) {
           if (e2.code !== "ENOENT")
@@ -44616,16 +44900,16 @@ async function followNotes(o) {
   }
 }
 function sleep(ms2, signal) {
-  return new Promise((resolve2) => {
+  return new Promise((resolve3) => {
     if (signal?.aborted) {
-      resolve2();
+      resolve3();
       return;
     }
     let timer;
     const done = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", done);
-      resolve2();
+      resolve3();
     };
     timer = setTimeout(done, ms2);
     signal?.addEventListener("abort", done, { once: true });
@@ -44636,17 +44920,17 @@ function sleep(ms2, signal) {
 import { execFile as execFile5 } from "node:child_process";
 import { readFile as readFile5 } from "node:fs/promises";
 import { homedir as homedir6 } from "node:os";
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 
 // packages/cli/dist/language.js
 import { readFileSync as readFileSync10 } from "node:fs";
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 var langOf = (s2) => !s2 ? null : /^zh/i.test(s2) ? "zh-Hans" : /^en/i.test(s2) || /^(C|POSIX)(\.|$)/.test(s2) ? "en" : null;
 function languageOf(env2, chosen) {
   return langOf(env2.MDREV_LANG) ?? langOf(chosen) ?? langOf(env2.LC_ALL) ?? langOf(env2.LC_MESSAGES) ?? langOf(env2.LANG) ?? "en";
 }
-var configDir = (home) => join13(home, ".config", "mdrev");
-var accessPath = (home) => join13(configDir(home), "service-access.json");
+var configDir = (home) => join14(home, ".config", "mdrev");
+var accessPath = (home) => join14(configDir(home), "service-access.json");
 function keptLanguage(home) {
   try {
     const { language } = JSON.parse(readFileSync10(accessPath(home), "utf8"));
@@ -44657,7 +44941,7 @@ function keptLanguage(home) {
 }
 
 // packages/cli/dist/service-notes.js
-var git2 = (cwd, args) => new Promise((done) => execFile5("git", args, { cwd }, (e, out) => done({ code: e ? 1 : 0, out: String(out) })));
+var git2 = (cwd, args) => new Promise((done) => execFile5("git", args, { cwd, env: { ...process.env, ...ONLY_ASKED } }, (e, out) => done({ code: e ? 1 : 0, out: String(out) })));
 var elsewhereHeading = (branch) => `On ${branch}, not this checkout's branch:`;
 function formatElsewhere(groups, o = {}) {
   return groups.map((g) => `${elsewhereHeading(g.branch)}
@@ -44673,6 +44957,15 @@ function leftLine(left, lang) {
 }
 function elsewhereLines(groups) {
   return groups.map((g) => `${elsewhereHeading(g.branch)} ${g.views.map((v) => `${v.annotation.id} (${v.path})`).join(", ")}`);
+}
+function stayLine(ids, lang) {
+  const n = ids.length;
+  const zh = lang === "zh-Hans";
+  const some = `${ids.slice(0, 5).join(zh ? "\u3001" : ", ")}${n > 5 ? zh ? ` \u7B49 ${n} \u6761\u6279\u6CE8` : ` and ${n - 5} more` : ""}`;
+  if (zh)
+    return `\u6709 ${n} \u6761\u6279\u6CE8\u5B58\u5728\u6279\u6CE8\u670D\u52A1\u4E0A\uFF0C\u8BB0\u5728\u6587\u6863\u7684\u65E7\u540D\u4E0B\uFF0C\u8FD9\u91CC\u6CA1\u6709\u642C\uFF1A\u53EA\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u642C\uFF0C\u4F1A\u53D8\u6210\u4E24\u4EFD\u3002git \u91CC\u6709\u6539\u540D\u8BB0\u5F55\u7684\uFF0C\u6279\u6CE8\u7167\u6837\u663E\u793A\u5728\u65B0\u540D\u4E0B\uFF08${some}\uFF09`;
+  const [notes, are, their] = n === 1 ? ["note", "is", "its"] : ["notes", "are", "their"];
+  return `${n} ${notes} ${are} kept by the notes service under ${their} document's old name, and ${are} not moved: moved on this computer alone, ${n === 1 ? "it" : "each"} would be here twice. Where git has the rename, ${n === 1 ? "it is" : "they are"} still shown under the new name (${some})`;
 }
 var InService = class _InService {
   mode;
@@ -44911,7 +45204,7 @@ var InService = class _InService {
     if (!note.blob || !note.anchor)
       return false;
     const seen = await this.source.readSnapshot(note.blob);
-    const now = await readFile5(join14(this.mode.root, path2), "utf8").catch(() => void 0);
+    const now = await readFile5(join15(this.mode.root, path2), "utf8").catch(() => void 0);
     return seen !== void 0 && now !== void 0 && anchorOnCommitted(seen, now, note.anchor) !== null;
   }
   /** Whether any note is held here for its words to be committed: read without the lock, so a poll with none takes none. */
@@ -45101,11 +45394,11 @@ var InService = class _InService {
 
 // packages/cli/dist/version.js
 import { readFileSync as readFileSync11 } from "node:fs";
-import { dirname as dirname8, join as join15 } from "node:path";
+import { dirname as dirname8, join as join16 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function mdrevVersion() {
   const here = dirname8(fileURLToPath2(import.meta.url));
-  for (const candidate of [join15(here, "package.json"), join15(here, "..", "package.json")]) {
+  for (const candidate of [join16(here, "package.json"), join16(here, "..", "package.json")]) {
     try {
       const { version } = JSON.parse(readFileSync11(candidate, "utf8"));
       if (typeof version === "string" && version)
@@ -45883,7 +46176,10 @@ act on them first, then close it \u2014 mdrev --notes shows the whole thread; --
             return 0;
           }
           case "follow-renames": {
-            const done = await consolidateNotes(source, { path: o.path, from: o.from, to: o.to });
+            const { stay, ...done } = await consolidateNotes(source, { path: o.path, from: o.from, to: o.to, inService: side !== null });
+            if (stay)
+              err(`${stayLine(stay, languageOf(process.env, keptLanguage(homedir7())))}
+`);
             if (o.text) {
               if (done.moved.length === 0)
                 out("nothing to move\n");
@@ -46146,7 +46442,7 @@ Write this? [y/N] `)).trim().toLowerCase();
           } : void 0;
           const own12 = await suggestedPointer(root5);
           const elsewhere2 = Boolean(o.store?.trim() && (!own12 || sameRepository(o.store.trim()) !== sameRepository(own12.remote)));
-          const hasFile = existsSync6(join16(root5, ".mdrev.json"));
+          const hasFile = existsSync6(join17(root5, ".mdrev.json"));
           if (o.inFile || hasFile || elsewhere2) {
             if (o.off)
               throw new UsageError(hasFile ? `this project names its store in .mdrev.json: --off turns off the switch in the store's ref, which is not read here \u2014 remove "review" from .mdrev.json and commit that to stop naming the store` : "--off turns off the switch in the store's ref of the project's own repository: it takes no --in-file and no --store naming another");
@@ -46343,7 +46639,7 @@ var NOTES_KEY_ONLY = `the notes key is for the person's own notes: anything shar
 function keyOk(given, file) {
   let token = "";
   try {
-    token = readFileSync12(join16(process.env.MDREV_STATE_DIR ?? join16(homedir7(), ".mdrev"), file), "utf8").trim();
+    token = readFileSync12(join17(process.env.MDREV_STATE_DIR ?? join17(homedir7(), ".mdrev"), file), "utf8").trim();
   } catch {
     return false;
   }

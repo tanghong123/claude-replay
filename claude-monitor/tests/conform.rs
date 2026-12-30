@@ -272,6 +272,7 @@ fn the_conformance_check_passes_against_a_paired_agent_monitor() {
         "writes.refusal",
         "request.body-limit",
         "request.hold-limit",
+        "request.resolve-limit",
         "tabs.static",
         "index.core",
     ] {

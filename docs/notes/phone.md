@@ -123,6 +123,23 @@ The transcript's foot is padded by the dock's static height
 (`--phone-dock-h`, never a measured value a keyboard would move under a glide), and the search's
 landing treats the dock as an obstacle.
 
+**The jump-to over the keyboard** (#s1427, `fitJumpTo` in `app-mount.js`): the ⌘K dialog is laid out in
+what the keyboard leaves of the page, as the visual viewport reports it while its field has the focus.
+Measured on the iPhone 17 Pro Simulator in Safari, iOS 27.2, with the field focused: upright 415px of 714
+(388 with the keyboard's suggestions); held sideways 48px of 292 with Safari's tab bar, under which its
+⌃ ⌄ ✓ bar floats (68 where that bar was not shown, 16 with a Chinese keyboard's candidates), and 158 of 402
+once Safari's bars had gone. Sideways iOS also moved the visual viewport 41px down the page to bring
+the field up, and the dialog's top went off the page: the ride moves `#app` alone, and the dialog's layer
+stands beside it, so it is moved back by `visualViewport.offsetTop` (not `pageTop`: on a page that really
+is scrolled the fixed layer is where it should be). Upright the dialog stands where it did and its list
+ends above the keyboard, so its last row can be reached. Under 200px it goes to the top edge with a field
+and rows of 44px; under 100px its rows stand beside its field, one row in sight. Under 44px, as in the
+16px, no row fits: there Return puts the keyboard down and the rows show, as the find pill's Return does.
+A key of an input method's composition is left to it. A press on a row leaves the focus in the field, or
+the rows would move from under it before its release. No keyboard, a pinch or a field without the focus:
+nothing is written, and the dialog is as its rules draw it (`tests/jump_keyboard.rs`; the classic page has
+no such dialog).
+
 **The transcript moves up and down only** (#s1186, Hong, on his iPhone: "The whole transcript can be
 dragged sideways", about a third of the screen blank). It was `overflow:auto` on both axes, so one
 thing wider than the column let any drag that leaned sideways take the whole column with it. There it

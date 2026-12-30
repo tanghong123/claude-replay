@@ -1940,16 +1940,29 @@ async function main() {
     return verdict(problems, "each refused with no target named");
   });
 
-  await rule("request.body-limit", S.request, "a body over 64 KiB gets 413 (401 from a client that is not paired)", async () => {
+  await rule("request.body-limit", S.request, "a body over its route's limit (64 KiB, 320 KiB for mdrev's resolve) gets 413 (401 from a client that is not paired)", async () => {
     // A route the contract gives a body, asked about nothing: an answer to no session's dialog, or
     // the links of a held document.
-    const route = writes.served ? `api/answer?target=${NO_SUCH_SESSION}` : held.path ? "api/mdrev/resolve?root=held" : null;
+    const [route, limit] = writes.served ? [`api/answer?target=${NO_SUCH_SESSION}`, 64 * 1024] : held.path ? ["api/mdrev/resolve?root=held", 320 * 1024] : [];
     if (!route) return skip("neither the writes nor mdrev's routes are served, and no other route takes a body");
-    const reply = await askWithLength("POST", route, 64 * 1024 + 1);
+    const over = limit + 1;
+    const reply = await askWithLength("POST", route, over);
     if (reply.status === 404) return skip(`${reply.what} answered 404: not served`);
     if (reply.status === 401) return `${reply.what}: 401, the reader is not paired`;
-    if (reply.status !== 413) fail(`${reply.what} with ${64 * 1024 + 1} bytes answered ${reply.status ?? `nothing (${reply.why})`}`);
-    return `${reply.what} with 65,537 bytes: 413`;
+    if (reply.status !== 413) fail(`${reply.what} with ${over} bytes answered ${reply.status ?? `nothing (${reply.why})`}`);
+    return `${reply.what} with ${over.toLocaleString("en")} bytes: 413`;
+  });
+
+  await rule("request.resolve-limit", S.request, "mdrev's resolve takes a call of 256 KiB, the most its viewer sends in one (its limit is 320 KiB)", async () => {
+    if (!held.path) return skip("hold is not served");
+    // As the viewer asks: at most 500 targets, a picture's path in `targets` and in `images`.
+    const targets = Array.from({ length: 500 }, (_, i) => `tern-${i}-${"a".repeat(240)}.png`);
+    const body = JSON.stringify({ from: { path: held.path, cap: held.cap }, targets, images: targets });
+    const reply = await ask("POST", `api/mdrev/resolve?root=${enc(held.root)}`, { body, headers: { "content-type": "application/json" } });
+    if (reply.status !== 200) fail(`${reply.what} with ${body.length} bytes answered ${reply.status}: ${brief(reply.text())}${originHint(reply)}`);
+    const caps = reply.json()?.caps;
+    if (!Array.isArray(caps) || caps.length !== targets.length) fail(`${targets.length} targets were asked about and ${Array.isArray(caps) ? caps.length : "no"} answers came`);
+    return `${body.length.toLocaleString("en")} bytes, ${caps.length} targets answered`;
   });
 
   await rule("request.hold-limit", S.request, "mdrev's hold takes a body over 64 KiB (its limit is 8 MiB plus 64 KiB)", async () => {
