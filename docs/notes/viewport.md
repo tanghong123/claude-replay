@@ -364,9 +364,10 @@ What scrolls something else is no push at the page (found in the second review: 
 what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
 sideways as down scrolls a code block, and carries a little down with it; but a push may start askew, so that is
 said only once it has gone 12px, or a finger 32 (the third review: a swipe whose first wheel leaned took nothing,
-nor did the swipes after it). One over a box with more below (`boxTakesPush`: a turn's raw text, 70vh high; a
-key's too, with the focus in it) is the box's, past the box's end too, until a wheel after a pause or another
-finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
+nor did the swipes after it). One over a box with more below (`boxTakesPush`: a turn's raw text, 70vh high) is
+the box's, past the box's end too, until a wheel after a pause or another finger: they asked for the text in it.
+A key with the focus in such a box is the box's as well, but each press is asked by itself, so the next one at the
+box's end is the page's. Whether the browser gives the rest of a real flick to the box or
 to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
 the page. A finger on the glass at the widening starts anew from there. Neither a real trackpad nor a finger on
 glass was measured. The pull may also leave a pixel below them, and such a gesture then takes the page down it:
