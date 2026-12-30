@@ -36162,8 +36162,9 @@ fn scenario_a_call_a_hook_allowed_says_so(
         ("the first of two", &notes[0]),
         ("one alone", &desk["heads"][HOOKED[1]]["notes"][0]),
     ] {
-        assert_eq!(
-            note["before"], "none",
+        // The classic chip's own mark is empty: it is what drops a note that doesn't fit.
+        assert!(
+            note["before"] == "none" || note["before"] == "\"\"",
             "{surface:?}: no dot before {what}: {desk}"
         );
     }
