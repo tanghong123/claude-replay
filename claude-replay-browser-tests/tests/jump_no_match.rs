@@ -830,11 +830,10 @@ fn a_reading_that_changes_nothing_writes_nothing_in_the_dialog() {
 /// every later ask unanswered, so only what waited can be drawn.
 const PRESS_PROBE: &str = r#"(function () {
   window.__writes = []; window.__held = []; window.__marker = null; window.__stop = false;
-  window.__read = null; window.__pressed = null; window.__cancels = 0; window.__pressedAt = null; window.__ends = [];
+  window.__read = null; window.__pressed = null; window.__cancels = 0; window.__pressedAt = null;
   new MutationObserver(function () { window.__writes.push(performance.now()); }).observe(document.getElementById('searchResults'), { subtree: true, childList: true, attributes: true, characterData: true });
   addEventListener('pointerdown', function (e) { window.__pressed = e.target.closest('.search-result'); window.__pressedAt = performance.now(); }, true);
   addEventListener('pointercancel', function () { window.__cancels++; }, true);
-  addEventListener('touchend', function (e) { window.__ends.push(e.touches.length); }, true);
   var real = window.fetch;
   window.fetch = function (input) {
     if (!/\/api\/sessions(\?|$)/.test(String(input && input.url || input))) return real.apply(this, arguments);
@@ -920,18 +919,16 @@ fn drawn_after_the_press(tab: &headless_chrome::Tab) -> f64 {
         .unwrap()
 }
 
-/// What the fingers do: `down` and `move` name every finger on the glass by its place in `at`, and
-/// one left out of a later `move` is lifted; `up` lifts them all.
-fn fingers(tab: &headless_chrome::Tab, kind: &str, at: &[(f64, f64)]) {
+fn finger(tab: &headless_chrome::Tab, kind: &str, at: (f64, f64)) {
     use headless_chrome::protocol::cdp::Input::{
         DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
     };
-    let kind = match kind {
-        "down" => Touch::TouchStart,
-        "move" => Touch::TouchMove,
-        _ => Touch::TouchEnd,
+    let (kind, points) = match kind {
+        "down" => (Touch::TouchStart, true),
+        "move" => (Touch::TouchMove, true),
+        _ => (Touch::TouchEnd, false),
     };
-    let points = at.iter().zip(0u8..).map(|(at, id)| TouchPoint {
+    let point = TouchPoint {
         x: at.0,
         y: at.1,
         radius_x: None,
@@ -942,15 +939,15 @@ fn fingers(tab: &headless_chrome::Tab, kind: &str, at: &[(f64, f64)]) {
         tilt_x: None,
         tilt_y: None,
         twist: None,
-        id: Some(f64::from(id)),
-    });
+        id: Some(0.0),
+    };
     tab.call_method(DispatchTouchEvent {
         Type: kind,
-        touch_points: points.collect(),
+        touch_points: if points { vec![point] } else { Vec::new() },
         modifiers: None,
         timestamp: None,
     })
-    .expect("the fingers' touch");
+    .expect("the finger's touch");
 }
 
 fn jobs_world(
@@ -999,9 +996,9 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     hold_a_newer_job(&tab, &stores, 41, "job-new", 40);
     eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function () { setTimeout(function () { if (window.__pressed && window.__pressed.isConnected) window.__pressed.click(); }, 30); }, { capture: true, once: true }); true");
     let at = row_point(&tab, "job-02");
-    fingers(&tab, "down", &[at]);
+    finger(&tab, "down", at);
     hand_over_under_the_press(&tab, Duration::from_millis(100), "a finger");
-    fingers(&tab, "up", &[]);
+    finger(&tab, "up", at);
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
 
     // A second finger that comes and goes: the first is still down, so the rows still stay.
@@ -1009,29 +1006,17 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
     hold_a_newer_job(&tab, &stores, 42, "job-second", 35);
-    let (one, two) = (row_point(&tab, "job-02"), row_point(&tab, "job-04"));
-    eval(&tab, "window.__ends = []; true");
-    fingers(&tab, "down", &[one]);
-    fingers(&tab, "down", &[one, two]);
-    fingers(&tab, "move", &[one]);
-    until(
-        &tab,
-        "window.__ends.length > 0",
-        "the second finger lifted",
-        Duration::from_secs(5),
-        "window.__ends.length",
-    );
-    assert_eq!(
-        eval(&tab, "window.__ends.join()").as_str(),
-        Some("1"),
-        "one end, with the first finger still down"
-    );
+    let at = row_point(&tab, "job-02");
+    finger(&tab, "down", at);
+    // The other's end is made in the page, as a browser words it (CDP lifts no one finger of two):
+    // on its own row, where no touch is left, with the first still in `touches`.
+    eval(&tab, "(function () { var rows = document.querySelectorAll('#searchResults .search-result'), one = new Touch({ identifier: 0, target: rows[2] }), two = new Touch({ identifier: 1, target: rows[4] }); rows[4].dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [one], targetTouches: [], changedTouches: [two] })); return true; })()");
     hand_over_under_the_press(
         &tab,
         Duration::from_millis(900),
         "a finger left on the results",
     );
-    fingers(&tab, "up", &[]);
+    finger(&tab, "up", at);
     let after = drawn_after_the_press(&tab);
     assert!(
         after < 4900.0,
@@ -1043,9 +1028,9 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     hold_a_newer_job(&tab, &stores, 43, "job-newer", 30);
     eval(&tab, "window.__cancels = 0; true");
     let at = row_point(&tab, "job-06");
-    fingers(&tab, "down", &[at]);
+    finger(&tab, "down", at);
     for step in 1..=5 {
-        fingers(&tab, "move", &[(at.0, at.1 - 20.0 * f64::from(step))]);
+        finger(&tab, "move", (at.0, at.1 - 20.0 * f64::from(step)));
     }
     until(
         &tab,
@@ -1056,7 +1041,7 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     );
     eval(&tab, "window.__stop = true; true");
     hand_over_under_the_press(&tab, Duration::from_millis(900), "a panning finger");
-    fingers(&tab, "up", &[]);
+    finger(&tab, "up", (at.0, at.1 - 100.0));
     until_dialog(
         &tab,
         |d| rows(d).first().is_some_and(|r| r == "job-newer"),
