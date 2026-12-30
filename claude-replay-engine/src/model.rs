@@ -100,6 +100,26 @@ pub struct ToolExecution {
     /// one as `wait_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<ToolDuration>,
+    /// A hook, not the person, said yes to the permission prompt this call raised (#s1398, Hong's
+    /// choice on #s1400): Claude Code 2.1.358 records it in the result's `permissionDecision`. The
+    /// pages and the TUI say so beside the time (`present::tool_notes`); `--json` carries it as
+    /// `allowed_by: "hook"`. A yes the person gave says nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed_by_hook: bool,
+}
+
+impl ToolExecution {
+    /// A call of which nothing is known yet: what a fact that comes before any other is put on.
+    pub const NONE: Self = Self {
+        status: None,
+        exit_code: None,
+        duration: None,
+        outside_sandbox: false,
+        hidden_failure: None,
+        stop_timing_unknown: false,
+        wait: None,
+        allowed_by_hook: false,
+    };
 }
 
 /// What a command's output reported that its exit code hid (`ToolExecution::hidden_failure`,
@@ -643,6 +663,13 @@ pub enum Block {
         /// file; this is the path a page offers as a file. `None` for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_copy: Option<String>,
+        /// The warning the permission prompt showed on a call the person then refused (#s1397:
+        /// Claude Code's `toolDenialNote`), without the client's opening line. The prompt's words,
+        /// never the person's: the reason they gave, when they gave one, is `output`. Every card of
+        /// such a call draws it under `present::PROMPT_WARNING_LABEL`. Not in `--json`. `None` for
+        /// every other call, and for a refusal whose record carries no warning.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_warning: Option<String>,
         /// The sub-agent this call put back to work after it had reported (#s912): Claude Code's
         /// `SendMessage` to a stopped agent, whose result names it (`resumedAgentId`), and an
         /// Antigravity `send_message` that reached a child the conversation launched. The agent
@@ -1640,6 +1667,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1782,6 +1810,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1865,6 +1894,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1961,6 +1991,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2009,6 +2040,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2091,6 +2123,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2139,6 +2172,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2256,6 +2290,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2343,6 +2378,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

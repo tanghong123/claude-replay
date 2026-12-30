@@ -169,8 +169,10 @@ pub const CLAIMS: &[KindClaim] = &[
     },
     KindClaim {
         kind: "bash",
-        parts: &["pre"],
-        why: "`Bash` takes the `ToolUse` generic output arm — `pre_part(output)`",
+        parts: &["note", "pre"],
+        why:
+            "`Bash` takes the `ToolUse` generic output arm — `pre_part(output)`; a refused call's \
+              body leads with the warning its permission prompt showed, a `note` (#s1397)",
     },
     KindClaim {
         kind: "edit",
@@ -186,14 +188,16 @@ pub const CLAIMS: &[KindClaim] = &[
     },
     KindClaim {
         kind: "read",
-        parts: &["num", "pre"],
+        parts: &["note", "num", "pre"],
         why: "`Read`/`NotebookRead` return file bytes as `num`; the search tools that share \
-              this kind (Grep/Glob/LS) take the generic `pre` arm — #173's rule",
+              this kind (Grep/Glob/LS) take the generic `pre` arm — #173's rule; a refused \
+              call's prompt warning is a `note`, as for `bash`",
     },
     KindClaim {
         kind: "skill",
-        parts: &["pre"],
-        why: "`Skill` takes the `ToolUse` generic output arm — `pre_part(output)`",
+        parts: &["note", "pre"],
+        why: "`Skill` takes the `ToolUse` generic output arm — `pre_part(output)`; a refused \
+              call's prompt warning is a `note`, as for `bash`",
     },
     KindClaim {
         kind: "tool",
@@ -318,6 +322,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 output: Some("nest 41: empty\nnest 42: could not be read".into()),
                 cut: true,
@@ -423,6 +428,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         hidden_failure: None,
                         stop_timing_unknown: false,
                         wait: None,
+                        allowed_by_hook: false,
                     });
                 }
                 b
@@ -447,10 +453,12 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         hidden_failure: Some(crate::model::HiddenFailure::Tests),
                         stop_timing_unknown: false,
                         wait: None,
+                        allowed_by_hook: false,
                     });
                 }
                 b
             },
+            refused_with_a_warning("Bash", "count-nests --all"),
         ],
         Edit => vec![
             // With rows to diff: the summary `note` and the `diff` body.
@@ -529,15 +537,19 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                 None,
                 None,
             ),
+            refused_with_a_warning("Read", "nests/closed.txt"),
         ],
-        Skill => vec![tool_use(
-            "Skill",
-            "taskq",
-            Some("#174 pending — the equivalence matrix"),
-            vec![],
-            None,
-            None,
-        )],
+        Skill => vec![
+            tool_use(
+                "Skill",
+                "taskq",
+                Some("#174 pending — the equivalence matrix"),
+                vec![],
+                None,
+                None,
+            ),
+            refused_with_a_warning("Skill", "nest-count"),
+        ],
         Tool => vec![tool_use(
             "WebFetch",
             "https://example.invalid/spec",
@@ -580,6 +592,30 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
     }
 }
 
+/// #s1397: a call the person refused at a permission prompt that showed a warning.
+fn refused_with_a_warning(name: &str, target: &str) -> Block {
+    let mut b = tool_use(name, target, None, vec![], None, None);
+    if let Block::ToolUse {
+        execution,
+        prompt_warning,
+        ..
+    } = &mut b
+    {
+        *execution = Some(crate::model::ToolExecution {
+            status: Some(crate::model::ToolStatus::Declined),
+            exit_code: None,
+            duration: None,
+            outside_sandbox: false,
+            hidden_failure: None,
+            stop_timing_unknown: false,
+            wait: None,
+            allowed_by_hook: false,
+        });
+        *prompt_warning = Some("This opens every nest.\nThe closed ones too.".into());
+    }
+    b
+}
+
 /// A `ToolUse` with the fields this corpus varies and defaults for the rest.
 fn tool_use(
     name: &str,
@@ -606,6 +642,7 @@ fn tool_use(
         saved_output: None,
         background_output: None,
         saved_copy: None,
+        prompt_warning: None,
         resumes: None,
         own_file: None,
     }
@@ -884,6 +921,35 @@ pub fn audit_jsonl() -> String {
         json!({"type":"user","timestamp":stamp(),"toolUseResult":{"stdout":"test result: FAILED. 41 passed; 1 failed","stderr":"","interrupted":false,"hiddenRunFailure":"tests"},
         "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":hidden,"content":"test result: FAILED. 41 passed; 1 failed","is_error":false}]}}),
     );
+    // bash / note, read / note, skill / note — calls the person refused at a permission prompt that
+    // showed a warning (#s1397): the warning is the whole body.
+    let refusal = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    for (id, name, input) in [
+        (
+            "call-refused-bash",
+            "Bash",
+            json!({"command":"count-nests --all"}),
+        ),
+        (
+            "call-refused-read",
+            "Read",
+            json!({"file_path":"/w/nests/closed.txt"}),
+        ),
+        (
+            "call-refused-skill",
+            "Skill",
+            json!({"command":"nest-count"}),
+        ),
+    ] {
+        push(json!({"type":"assistant","timestamp":stamp(),
+            "message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}));
+        push(
+            json!({"type":"user","timestamp":stamp(),"toolUseResult":"User rejected tool use",
+            "toolDenialKind":"user-rejected","toolDenialBeforeRun":true,"toolDenialByPerson":true,
+            "toolDenialNote":{"rejection":refusal,"text":"Note: The permission prompt had this warning, which the user may refer to:\nThis opens every nest.\nThe closed ones too."},
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"is_error":true,"content":refusal}]}}),
+        );
+    }
 
     out
 }

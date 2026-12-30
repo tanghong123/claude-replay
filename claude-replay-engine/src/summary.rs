@@ -336,6 +336,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -370,6 +371,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
             }
             b
@@ -404,6 +406,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
             }
             b
@@ -449,6 +452,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
             }
             b

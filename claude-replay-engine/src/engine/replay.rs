@@ -130,6 +130,18 @@ pub fn record_wait(block: &mut Block, called: Option<EpochSeconds>, started: Opt
     }
 }
 
+/// #s1398 (Hong's choice on #s1400): mark a call that a hook, not the person, allowed at its
+/// permission prompt; whether it changed anything. Shared with the full parse, so the two paths
+/// cannot disagree.
+#[doc(hidden)]
+pub fn mark_allowed_by_hook(block: &mut Block) -> bool {
+    let Block::ToolUse { execution, .. } = block else {
+        return false;
+    };
+    let e = execution.get_or_insert(ToolExecution::NONE);
+    !std::mem::replace(&mut e.allowed_by_hook, true)
+}
+
 /// The most `call-started` times the fold holds for calls it has not yet joined a result to
 /// (#s1107). Each is taken when its call's result joins; one whose call never gets a result (a
 /// session killed mid-call) would otherwise stay for the rest of the fold.
@@ -375,15 +387,17 @@ pub fn withdrawable(b: &Block) -> bool {
 }
 
 /// #s594: mark a call the client refused before it ran ([`Message::ToolDeclined`]): Declined in
-/// place of the Failed its error made it, its output the person's own reason or none. A question
-/// (`asked`) is left to its own reading (#281). Whether it changed the block. Shared with the full
-/// parse, so the two paths cannot disagree on what a refused call shows.
+/// place of the Failed its error made it, its output the person's own reason or none, and the
+/// `warning` its permission prompt showed (#s1397) in a field of its own. A question (`asked`) is
+/// left to its own reading (#281). Whether it changed the block. Shared with the full parse, so the
+/// two paths cannot disagree on what a refused call shows.
 #[doc(hidden)]
-pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
+pub fn decline(block: &mut Block, words: Option<&str>, warning: Option<&str>) -> bool {
     let Block::ToolUse {
         output,
         execution,
         asked,
+        prompt_warning,
         ..
     } = block
     else {
@@ -401,9 +415,11 @@ pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         })
         .status = Some(crate::model::ToolStatus::Declined);
     *output = words.map(str::to_string);
+    *prompt_warning = warning.map(str::to_string);
     true
 }
 
@@ -436,6 +452,7 @@ pub fn mark_blocked(block: &mut Block, reason: Option<&str>) -> bool {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         })
         .status = Some(crate::model::ToolStatus::Blocked);
     if let Some(reason) = reason {
@@ -469,6 +486,7 @@ pub fn mark_stopped(block: &mut Block, timing_unknown: bool) -> bool {
         hidden_failure: None,
         stop_timing_unknown: false,
         wait: None,
+        allowed_by_hook: false,
     });
     e.status = Some(crate::model::ToolStatus::Cancelled);
     if timing_unknown {
@@ -859,6 +877,7 @@ impl<'a> Replayer<'a> {
                                         hidden_failure: None,
                                         stop_timing_unknown: false,
                                         wait: None,
+                                        allowed_by_hook: false,
                                     })
                                     .outside_sandbox = true;
                                 note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
@@ -866,10 +885,22 @@ impl<'a> Replayer<'a> {
                         }
                     }
                 }
-                // #s594: a call refused before it ran reads Declined, not Failed.
-                Message::ToolDeclined { tool_use_id, words } => {
+                // #s1398: a hook said yes to the prompt this call raised.
+                Message::AllowedByHook { tool_use_id } => {
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
-                        if decline(&mut self.out[rel], words.as_deref()) {
+                        if mark_allowed_by_hook(&mut self.out[rel]) {
+                            note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
+                        }
+                    }
+                }
+                // #s594: a call refused before it ran reads Declined, not Failed.
+                Message::ToolDeclined {
+                    tool_use_id,
+                    words,
+                    warning,
+                } => {
+                    if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
+                        if decline(&mut self.out[rel], words.as_deref(), warning.as_deref()) {
                             note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         }
                     }

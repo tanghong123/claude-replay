@@ -499,8 +499,12 @@ fn main() -> Result<()> {
         pairing.clone(),
     );
     // #s422: the relay clock of a monitor started unpaired runs until it is paired (#s619).
-    let (tailnet_hosts, tailnet_relay) =
-        claude_monitor::pair_phone::tailnet_checks(port, token.is_none().then_some(&pairing));
+    // They read what relays to the port served, which `--port 0` leaves to the bind below (#s1409).
+    let served = claude_monitor::pair_phone::ServedPort::from(port);
+    let (tailnet_hosts, tailnet_relay) = claude_monitor::pair_phone::tailnet_checks(
+        served.clone(),
+        token.is_none().then_some(&pairing),
+    );
     let gate = gate
         // #320: the icons and the manifest, which a phone reads to put the page on its Home Screen.
         .with_public(public_assets)
@@ -523,6 +527,7 @@ fn main() -> Result<()> {
     #[cfg(not(feature = "codex-native"))]
     let bound = claude_replay_html::spawn_listener_gated(port, handler, gate)
         .with_context(|| format!("bind 127.0.0.1:{port} (is another monitor running?)"))?;
+    served.bound(bound);
     service.set_port(bound);
     // Now the root lock can say where we serve, so the next invocation's refusal names a URL
     // instead of just a pid (#160). Only reachable once bound — the same reason the html

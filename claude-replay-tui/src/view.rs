@@ -2872,11 +2872,14 @@ fn block_occurrences(b: &Block, needle: &str, whole: bool) -> usize {
             target,
             diffs,
             output,
+            prompt_warning,
             ..
         } => {
             count(name, needle)
                 + count(target, needle)
                 + output.as_deref().map(|o| count(o, needle)).unwrap_or(0)
+                // #s1397: what the permission prompt warned of, drawn on a refused call's card.
+                + prompt_warning.as_deref().map_or(0, |w| count(w, needle))
                 + diffs
                     .iter()
                     .map(|(a, b)| count(a, needle) + count(b, needle))
@@ -2954,6 +2957,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -2973,7 +2977,31 @@ mod tests {
         // A diff row is `INSET? + gutter + ' ' + marker + code`, so sweeping widths across the
         // code lengths below walks the fits/overflows boundary one column at a time.
         let long = "x".repeat(200);
-        let cases = vec![
+        // #s1397: a refused call whose permission prompt showed a warning, some lines of it wide.
+        let warned = |mut b: Block, tool: &str| {
+            if let Block::ToolUse {
+                name,
+                execution,
+                prompt_warning,
+                ..
+            } = &mut b
+            {
+                *name = tool.into();
+                *prompt_warning = Some(format!("counts every nest\n\n  - {long}\nclosed ones too"));
+                *execution = Some(crate::model::ToolExecution {
+                    status: Some(crate::model::ToolStatus::Declined),
+                    exit_code: None,
+                    duration: None,
+                    outside_sandbox: false,
+                    hidden_failure: None,
+                    stop_timing_unknown: false,
+                    wait: None,
+                    allowed_by_hook: false,
+                });
+            }
+            b
+        };
+        let mut cases = vec![
             edit("a\nb\nc", "a\nB\nc"),                       // short rows, never wrap
             edit(&long, &format!("{long}!")),                 // rows far wider than any width
             edit("fn main() {}", "fn main() { let x = 1; }"), // real code, real tokens
@@ -2985,6 +3013,11 @@ mod tests {
             Block::UserText("a user turn".into()),
             Block::ToolResult("result text".into()),
         ];
+        cases.extend([
+            warned(edit("a\nb\nc", "a\nB\nc"), "Edit"),
+            warned(edit("", "added\nlines"), "Write"),
+            warned(edit("", ""), "Bash"),
+        ]);
         for (i, b) in cases.iter().enumerate() {
             for width in [1usize, 2, 10, 20, 21, 22, 23, 24, 40, 80, 120, 400] {
                 for collapsed in [false, true] {
@@ -3182,6 +3215,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -3471,6 +3505,161 @@ mod tests {
                 .iter()
                 .any(|r| r.contains("waited") && !r.contains("--north")),
             "one note: {open:#?}"
+        );
+    }
+
+    /// #s1397: a call the person refused at a permission prompt that showed a warning shows that
+    /// warning when its card is open: under the head of a Bash card and before the person's own
+    /// words, and right under the note that an Edit or a Write was rejected. A search finds its
+    /// words. Parsed through the public path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn a_refused_call_shows_the_warning_its_prompt_gave() {
+        const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+        const LABEL: &str = "The permission prompt showed this warning:";
+        let call = |id: &str, name: &str, input: serde_json::Value| {
+            serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let refused = |id: &str, warning: &str, words: Option<&str>| {
+            let mut record = serde_json::json!({"type": "user", "toolDenialKind": "user-rejected",
+                "toolDenialBeforeRun": true, "toolDenialByPerson": true,
+                "toolDenialNote": {"rejection": REFUSAL, "text": format!(
+                    "Note: The permission prompt had this warning, which the user may refer to:\n{warning}")},
+                "toolUseResult": "User rejected tool use", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": REFUSAL}]}});
+            if let Some(words) = words {
+                record["userFeedback"] = words.into();
+            }
+            record.to_string()
+        };
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"count the nests"}}"#.to_string(),
+            call(
+                "b1",
+                "Bash",
+                serde_json::json!({"command": "count-nests --all"}),
+            ),
+            refused("b1", "It walks every plot.\nThe closed ones too.", None),
+            call("b2", "Bash", serde_json::json!({"command": "open-nests"})),
+            refused("b2", "It wakes the puffins.", Some("only the north plots")),
+            call(
+                "e1",
+                "Edit",
+                serde_json::json!({"file_path": "/w/terns.rs", "old_string": "forty",
+                    "new_string": "forty_one"}),
+            ),
+            refused("e1", "The file is shared.", None),
+            call(
+                "w1",
+                "Write",
+                serde_json::json!({"file_path": "/w/skuas.rs", "content": "let skuas = 3;"}),
+            ),
+            refused("w1", "The file is new.", None),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Stopped."}]}}"#
+                .to_string(),
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1397-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+        let buf = draw(&mut v, 120, 80);
+        let rows: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        let at = |s: &str| {
+            rows.iter()
+                .position(|r| r.contains(s))
+                .unwrap_or_else(|| panic!("no {s:?}: {rows:#?}"))
+        };
+        assert_eq!(
+            rows.iter().filter(|r| r.contains(LABEL)).count(),
+            4,
+            "each refused call labels its warning: {rows:#?}"
+        );
+        let bash = at("count-nests --all");
+        assert!(
+            rows[bash + 1].contains(LABEL)
+                && rows[bash + 2].contains("It walks every plot.")
+                && rows[bash + 3].contains("The closed ones too."),
+            "a Bash card, every line: {rows:#?}"
+        );
+        let puffins = at("It wakes the puffins.");
+        assert!(
+            rows[puffins - 1].contains(LABEL)
+                && rows[puffins + 1].contains("⎿ only the north plots"),
+            "then the person's words, under a mark of their own: {rows:#?}"
+        );
+        for (note, warning, change) in [
+            (
+                "User rejected update to",
+                "The file is shared.",
+                "forty_one",
+            ),
+            (
+                "User rejected write to",
+                "The file is new.",
+                "let skuas = 3;",
+            ),
+        ] {
+            let note = at(note);
+            assert!(
+                rows[note + 1].contains(LABEL)
+                    && rows[note + 2].contains(warning)
+                    && at(change) > note + 2,
+                "{warning:?} under the note and above the change: {rows:#?}"
+            );
+        }
+        let hits: usize = v
+            .blocks
+            .iter()
+            .map(|b| parse_query("puffins").occurrences(b, "puffins"))
+            .sum();
+        assert_eq!(hits, 1, "a search finds the warning's words");
+    }
+
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt says so
+    /// beside its time, ahead of how long it waited; one the person allowed says nothing.
+    #[test]
+    fn a_call_a_hook_allowed_says_so_beside_its_time() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-29T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-29T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:05.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:08.250Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:11.000Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:12.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:13.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","reasonType":"other","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"1"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:14.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fifty."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1398-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+        let buf = draw(&mut v, 120, 40);
+        let open: Vec<String> = (0..buf.area.height)
+            .map(|y| row(&buf, y).trim_end().to_string())
+            .collect();
+        for (flag, end) in [
+            ("--north", "3.25s  allowed by a hook  waited 1.60s"),
+            ("--south", "2s  allowed by a hook"),
+            ("--west", "1s"),
+        ] {
+            let head = open
+                .iter()
+                .find(|r| r.contains(flag))
+                .unwrap_or_else(|| panic!("the {flag} call's head: {open:#?}"));
+            assert!(head.ends_with(end), "{flag} ends {end:?}: {open:#?}");
+        }
+        assert_eq!(
+            open.iter().filter(|r| r.contains("allowed by")).count(),
+            2,
+            "only the two a hook allowed: {open:#?}"
         );
     }
 
@@ -3768,6 +3957,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -3821,6 +4011,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -3877,6 +4068,7 @@ mod tests {
                 hidden_failure: Some(h),
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,
@@ -3886,6 +4078,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -3979,6 +4172,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -4041,6 +4235,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -4062,6 +4257,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -4201,6 +4397,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4222,6 +4419,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4286,6 +4484,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }];
@@ -4344,6 +4543,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             }]
@@ -4413,6 +4613,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4490,6 +4691,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4673,6 +4875,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4801,6 +5004,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4935,6 +5139,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5558,6 +5763,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -5579,6 +5785,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -5599,6 +5806,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -5664,6 +5872,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5725,6 +5934,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5987,6 +6197,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             });
@@ -6290,6 +6501,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6310,6 +6522,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6336,6 +6549,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             }],
@@ -6357,6 +6571,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6593,6 +6808,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6671,6 +6887,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             }],

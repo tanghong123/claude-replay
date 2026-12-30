@@ -1942,7 +1942,7 @@
 :where(#sessionView) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait){grid-template-columns:11px var(--title-col,max-content) minmax(0,max-content) minmax(max-content,1fr) max-content}
 :where(#sessionView) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait:only-child)>.renderer-target{margin-right:-9px}
 :where(#sessionView) .renderer-change>.wait:only-child{margin-left:0}
-:where(#sessionView) .renderer-change>.wait:only-child>span{padding-left:9px}
+:where(#sessionView) .renderer-change>.wait:only-child>span:first-child{padding-left:9px}
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head>.renderer-change:has(>.wait){justify-self:stretch}
 :where(#sessionView.pl-max-w-620) .renderer-change>.wait{display:none}
 :where(#sessionView.pl-max-w-620) .renderer-change:has(>.wait:only-child){display:none}

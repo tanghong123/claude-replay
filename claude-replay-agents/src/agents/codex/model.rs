@@ -1034,6 +1034,7 @@ fn command_execution_metadata(item: &Value) -> Option<ToolExecution> {
         hidden_failure: None,
         stop_timing_unknown: false,
         wait: None,
+        allowed_by_hook: false,
     })
 }
 
@@ -1349,6 +1350,7 @@ fn codex_build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block
         saved_output: None,
         background_output: None,
         saved_copy: None,
+        prompt_warning: None,
         resumes: None,
         own_file: None,
     }
@@ -2256,6 +2258,7 @@ fn parse_lines<S: AsRef<str>>(
                             saved_output: None,
                             background_output: None,
                             saved_copy: None,
+                            prompt_warning: None,
                             resumes: None,
                             own_file: None,
                         });
@@ -2623,6 +2626,7 @@ fn rejected_patch_messages(
         hidden_failure: None,
         stop_timing_unknown: false,
         wait: None,
+        allowed_by_hook: false,
     };
     let mut messages = vec![Message::LineStart(ts)];
     for (index, patch) in patches.iter().flat_map(|p| patch_files(p)).enumerate() {
@@ -2752,6 +2756,7 @@ fn apply_output(block: &mut Block, output: String) {
                     saved_output: None,
                     background_output: None,
                     saved_copy: None,
+                    prompt_warning: None,
                     resumes: None,
                     own_file: None,
                 };

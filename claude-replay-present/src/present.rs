@@ -219,6 +219,17 @@ pub fn removed_files_note(files: &[String]) -> String {
     }
 }
 
+/// What stands over the warning a refused call's permission prompt showed (#s1397,
+/// `ToolUse::prompt_warning`), on every surface that draws one: whose words they are, so they never
+/// read as the person's or as the call's output.
+pub const PROMPT_WARNING_LABEL: &str = "The permission prompt showed this warning:";
+
+/// The warning a refused call's permission prompt showed, whole, under [`PROMPT_WARNING_LABEL`]
+/// (#s1397): one text of several lines, for the terminal and the pages alike.
+pub fn prompt_warning_note(warning: &str) -> String {
+    format!("{PROMPT_WARNING_LABEL}\n{warning}")
+}
+
 /// #s182: what an Artifact edit's card says when its result applied FEWER edits than the call
 /// sent — `Applied 1 of 3 edits` — for the terminal and the pages alike. `None` when they agree,
 /// when nothing was sent, or when the result gave no count: the card then says nothing extra, and
@@ -367,6 +378,20 @@ pub fn tool_wait_note(execution: &ToolExecution) -> Option<String> {
         .wait
         .filter(|w| w.secs >= 1)
         .map(|w| format!("waited {}", format_tool_duration(w)))
+}
+
+/// Said beside the time of a call that a hook allowed at its permission prompt, in place of the
+/// person (#s1398, Hong's choice on #s1400).
+pub const ALLOWED_BY_HOOK: &str = "allowed by a hook";
+
+/// The muted notes beside a call's time, in the order a narrow head keeps them: that a hook allowed
+/// it (#s1398), the rarer, then how long it waited ([`tool_wait_note`]). Shared by the pages and
+/// the TUI, so the words and their order are one.
+pub fn tool_notes(execution: &ToolExecution) -> Vec<String> {
+    let hook = execution
+        .allowed_by_hook
+        .then(|| ALLOWED_BY_HOOK.to_string());
+    hook.into_iter().chain(tool_wait_note(execution)).collect()
 }
 
 /// Whether the structural outcome should use failure presentation.
@@ -695,6 +720,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -725,6 +751,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
         }
         assert_eq!(change_counts(&failed), None, "an edit that changed nothing");
@@ -746,6 +773,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let failed = ran(ToolStatus::Failed);
         assert_eq!(
@@ -801,6 +829,7 @@ mod tests {
                 let unknown = ToolExecution {
                     stop_timing_unknown: true,
                     wait: None,
+                    allowed_by_hook: false,
                     ..ran(ToolStatus::Cancelled)
                 };
                 assert_eq!(
@@ -867,6 +896,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         assert_eq!(tool_execution_summary(&blocked), "blocked");
         assert!(tool_execution_failed(&blocked));
@@ -885,6 +915,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         assert_eq!(tool_execution_summary(&execution), "exit 7 · 1.23s");
         assert!(tool_execution_failed(&execution));
@@ -903,6 +934,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let interpreted = ran(Some(ToolStatus::Completed), Some(1));
         assert!(!tool_execution_failed(&interpreted));

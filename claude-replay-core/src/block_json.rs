@@ -13,7 +13,8 @@
 //!   granularity is impossible to misread as per-block. Blocks before the first turn
 //!   carry `turn: null`.
 //! - [`crate::model::ToolExecution`] facts ride along where the source recorded them (`status`,
-//!   `exit`, `ms`, and `wait_ms`, how long a Claude call waited before it ran, #s1107) — failure
+//!   `exit`, `ms`, `wait_ms`, how long a Claude call waited before it ran, #s1107, and
+//!   `allowed_by`, "hook" where a hook answered its permission prompt with yes, #s1398) — failure
 //!   detection without re-inferring it from output text.
 //! - This is a SECOND emission of the stream, not a re-render: the text `--dump` bytes
 //!   are untouched (the byte gate holds).
@@ -304,6 +305,11 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
                         "wait_ms".into(),
                         json!(w.secs * 1000 + u64::from(w.nanos) / 1_000_000),
                     );
+                }
+                // #s1398 (Hong's choice on #s1400): a hook, not the person, allowed the call at
+                // its permission prompt; absent otherwise, a yes the person gave included.
+                if e.allowed_by_hook {
+                    o.insert("allowed_by".into(), json!("hook"));
                 }
             }
         }
@@ -1258,6 +1264,54 @@ mod tests {
         assert_only_wait_ms_differs(&with, &without);
     }
 
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt carries
+    /// `allowed_by`, "hook"; one the person allowed carries nothing, and apart from that field the
+    /// stream is byte for byte the same.
+    #[test]
+    fn a_call_a_hook_allowed_says_so_in_the_stream() {
+        let stream = |name: &str, source: &str| -> String {
+            let p = tmp(name);
+            let lines = [
+                r#"{"type":"user","cwd":"/w","timestamp":"2026-12-29T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#.to_string(),
+                r#"{"type":"assistant","timestamp":"2026-12-29T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns"}}]}}"#.to_string(),
+                format!(r#"{{"type":"user","timestamp":"2026-12-29T01:00:08.000Z","permissionDecision":{{"decision":"accept","source":"{source}","reasonType":"hook","reasonCode":"safetyCheck"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"b1","content":"42"}}]}}}}"#),
+                r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Forty-two."}]}}"#.to_string(),
+            ];
+            std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+            let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+            let mut buf = Vec::new();
+            write_block_stream(&s, &mut buf).unwrap();
+            let _ = std::fs::remove_file(&p);
+            String::from_utf8(buf).unwrap()
+        };
+        let (hook, person) = (
+            stream("allowed-hook.jsonl", "hook"),
+            stream("allowed-person.jsonl", "user_temporary"),
+        );
+        assert_eq!(hook.matches(r#""allowed_by":"hook""#).count(), 1, "{hook}");
+        assert!(!person.contains("allowed_by"), "{person}");
+        fn drop_it(v: &mut Value) {
+            match v {
+                Value::Object(o) => {
+                    o.remove("allowed_by");
+                    o.values_mut().for_each(drop_it);
+                }
+                Value::Array(a) => a.iter_mut().for_each(drop_it),
+                _ => {}
+            }
+        }
+        let read = |s: &str| -> Vec<Value> {
+            s.lines()
+                .map(|l| {
+                    let mut v = serde_json::from_str(l).unwrap();
+                    drop_it(&mut v);
+                    v
+                })
+                .collect()
+        };
+        assert_eq!(read(&hook), read(&person), "nothing else moves");
+    }
+
     /// The execution facts: `status`/`exit`/`ms` from [`ToolExecution`], names stable and
     /// lowercase, `ms` a plain integer — nothing re-inferred from output text.
     #[test]
@@ -1281,6 +1335,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,
@@ -1290,6 +1345,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1315,6 +1371,19 @@ mod tests {
         let mut with_own = Map::new();
         block_fields(&own, &mut with_own);
         assert_eq!(Value::Object(with_own), v, "the stream carries no own_file");
+        // #s1397: the warning a refused call's permission prompt showed is drawn on the pages and in
+        // the TUI only: the stream writes the call as it writes one without it.
+        let mut warned = b.clone();
+        if let Block::ToolUse { prompt_warning, .. } = &mut warned {
+            *prompt_warning = Some("This counts every nest.".into());
+        }
+        let mut with_warning = Map::new();
+        block_fields(&warned, &mut with_warning);
+        assert_eq!(
+            Value::Object(with_warning),
+            v,
+            "the stream carries no prompt_warning"
+        );
         // #s600: the word for a call a hook or a permission rule stopped before it ran.
         let mut blocked = b.clone();
         if let Block::ToolUse {
@@ -1346,6 +1415,7 @@ mod tests {
                 hidden_failure: Some(crate::model::HiddenFailure::Tests),
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             })),
             with(None),
             "--json does not carry it"
@@ -1372,6 +1442,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1406,6 +1477,7 @@ mod tests {
             saved_output: Some("/w/tool-results/b1.txt".into()),
             background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
             saved_copy: Some("/private/tmp/claude-502/-w/s1/scratchpad/c1/page.html".into()),
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

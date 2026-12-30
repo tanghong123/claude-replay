@@ -22,7 +22,7 @@ use crate::model::{
 };
 use crate::present::{
     compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, write_content,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes, write_content,
     NotApplied, WRITE_PREVIEW,
 };
 use crate::{discover, Agent, Transcript};
@@ -1972,6 +1972,7 @@ impl Emitter<'_> {
                 saved_output,
                 background_output,
                 saved_copy,
+                prompt_warning,
                 own_file,
                 ..
             } => {
@@ -2098,6 +2099,16 @@ impl Emitter<'_> {
                         head.insert("files".into(), json!(files));
                     }
                 }
+                // #s1397: the warning the permission prompt showed on a call the person refused. It
+                // leads the body, before their own words, since they answered it: a note, so it
+                // never reads as the call's output. An edit's or a write's body leads with the note
+                // that it was rejected, so there it goes right under that.
+                let warning = prompt_warning
+                    .as_deref()
+                    .map(|w| json!({ "p": "note", "x": crate::present::prompt_warning_note(w) }));
+                if !matches!(kind, "edit" | "write") {
+                    body.extend(warning.clone());
+                }
                 // An artifact this call published (its URL, name and description). Two jobs:
                 // the header's label becomes a real link, and the page can group every
                 // republish back into the handful of artifacts they address — twenty calls
@@ -2161,6 +2172,7 @@ impl Emitter<'_> {
                         Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
                         Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                             body.push(json!({ "p": "note", "x": said }));
+                            body.extend(warning);
                             body.extend(diff_part(b).map(|(part, _, _)| part));
                         }
                         None => {
@@ -2197,6 +2209,7 @@ impl Emitter<'_> {
                             Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
                             Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                                 body.push(json!({ "p": "note", "x": said }));
+                                body.extend(warning);
                                 if overwrite {
                                     body.extend(diff_part(b).map(|(part, _, _)| part));
                                 } else {
@@ -2457,8 +2470,10 @@ impl Emitter<'_> {
                     // #s1107 (Hong's choice on #s1102): a wait of a second or more before the call
                     // ran, right after its time, muted. Classed, so the app shell draws it in its
                     // badge column, which a phone keeps while it hides the state pill; its word
-                    // keeps it from reading as the call's time (`tool-head.js`).
-                    if let Some(note) = tool_wait_note(execution) {
+                    // keeps it from reading as the call's time (`tool-head.js`). That a hook allowed
+                    // the call (#s1398, Hong's choice on #s1400) is a note of the same class before it:
+                    // the pages draw the two in one box.
+                    for note in tool_notes(execution) {
                         push_chip(&mut head, chip_class("wait", note));
                     }
                     // #s827: what the command's output reported that its exit code hid. Classed
@@ -4334,6 +4349,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -4451,6 +4467,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4610,6 +4627,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5309,6 +5327,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5409,6 +5428,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5442,6 +5462,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5498,6 +5519,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5575,6 +5597,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
         let out = stream(&[block], &FoldPolicy::default());
         assert!(out[0]["head"]["chips"]
@@ -5722,6 +5745,50 @@ mod tests {
         );
     }
 
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt wears a note
+    /// of the `wait` class right after its time chip, ahead of how long it waited; a call without
+    /// the mark wears none.
+    #[test]
+    fn a_call_a_hook_allowed_wears_a_note_before_its_wait() {
+        use crate::model::{ToolDuration, ToolExecution, ToolStatus};
+        let chips = |hook: bool, wait: Option<ToolDuration>| -> Vec<Value> {
+            let mut block = bash("count-terns --north", "42");
+            let Block::ToolUse { execution, .. } = &mut block else {
+                unreachable!()
+            };
+            *execution = Some(ToolExecution {
+                status: Some(ToolStatus::Completed),
+                duration: Some(ToolDuration { secs: 3, nanos: 0 }),
+                wait,
+                allowed_by_hook: hook,
+                ..ToolExecution::NONE
+            });
+            let records = stream(&[block], &FoldPolicy::default());
+            let text = serde_json::to_string(&records).unwrap();
+            assert_eq!(text.contains("allowed by a hook"), hook, "{text}");
+            fn waits(v: &Value, out: &mut Vec<Value>) {
+                match v {
+                    Value::Object(o) if o.get("c") == Some(&json!("wait")) => out.push(v.clone()),
+                    Value::Object(o) => o.values().for_each(|x| waits(x, out)),
+                    Value::Array(a) => a.iter().for_each(|x| waits(x, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            records.iter().for_each(|r| waits(r, &mut out));
+            out
+        };
+        let (hook, waited) = (
+            json!({"c": "wait", "x": "allowed by a hook"}),
+            json!({"c": "wait", "x": "waited 12s"}),
+        );
+        let wait = Some(ToolDuration { secs: 12, nanos: 0 });
+        assert_eq!(chips(true, wait), [hook.clone(), waited.clone()], "both");
+        assert_eq!(chips(true, None), [hook], "the hook's alone");
+        assert_eq!(chips(false, wait), [waited], "the wait's alone");
+        assert!(chips(false, None).is_empty(), "neither");
+    }
+
     /// #s381: a Bash call that ran outside the sandbox its session ran with carries a classed chip
     /// after its execution summary, which the app shell draws as a badge and the classic page in
     /// its own colour; one that did not carries none.
@@ -5741,6 +5808,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
             stream(&[block], &FoldPolicy::default())[0]["head"]["chips"].clone()
         };
@@ -5770,6 +5838,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
         }
         let run = Block::Thinking {
@@ -5801,6 +5870,7 @@ mod tests {
             hidden_failure: hidden,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let call = |e: Option<ToolExecution>| {
             let mut block = bash("cargo test 2>&1 | tail -5", "test result: FAILED");
@@ -6510,6 +6580,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6612,6 +6683,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             };
@@ -6718,6 +6790,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6757,6 +6830,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6826,6 +6900,7 @@ mod tests {
             saved_output: saved.map(String::from),
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6998,6 +7073,7 @@ mod tests {
             saved_output: None,
             background_output: background.map(String::from),
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7070,6 +7146,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: copy.map(String::from),
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7138,6 +7215,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7216,6 +7294,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 published: None,
                 asked: None,
@@ -7225,6 +7304,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -7288,6 +7368,111 @@ mod tests {
         );
     }
 
+    /// #s1397: the warning a refused call's permission prompt showed is a note under its own label
+    /// on every card such a call draws: ahead of the person's words, and apart from them; right
+    /// under the note that an edit or a write was rejected, and above the change. A call without
+    /// one draws what it did.
+    #[test]
+    fn a_refused_call_draws_the_warning_its_prompt_showed() {
+        const WARNING: &str = "This counts every nest.\n  - the closed ones too";
+        let refused = |mut b: Block, words: Option<&str>, warning: Option<&str>| {
+            let Block::ToolUse {
+                output,
+                execution,
+                prompt_warning,
+                ..
+            } = &mut b
+            else {
+                unreachable!()
+            };
+            *output = words.map(str::to_string);
+            *prompt_warning = warning.map(str::to_string);
+            *execution = Some(ToolExecution {
+                status: Some(ToolStatus::Declined),
+                exit_code: None,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: None,
+                stop_timing_unknown: false,
+                wait: None,
+                allowed_by_hook: false,
+            });
+            stream(&[b], &FoldPolicy::none())[0]["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let x = p["x"].as_str().unwrap_or("").to_string();
+                    (p["p"].as_str().unwrap_or("").to_string(), x)
+                })
+                .collect::<Vec<(String, String)>>()
+        };
+        let part = |p: &str, x: &str| (p.to_string(), x.to_string());
+        let said = part(
+            "note",
+            &format!("The permission prompt showed this warning:\n{WARNING}"),
+        );
+        let bash = || tool("Bash", "count-nests --all");
+        assert_eq!(
+            refused(bash(), None, Some(WARNING)),
+            std::slice::from_ref(&said)
+        );
+        assert_eq!(
+            refused(bash(), Some("the north plots only"), Some(WARNING)),
+            [said.clone(), part("pre", "the north plots only")],
+            "before the person's words, and apart from them"
+        );
+        assert!(refused(bash(), None, None).is_empty(), "none without one");
+        for name in ["Read", "Grep", "Skill", "WebFetch"] {
+            assert_eq!(
+                refused(tool(name, "nests"), None, Some(WARNING)),
+                std::slice::from_ref(&said),
+                "{name}"
+            );
+        }
+        let mut send = tool("SendMessage", "Reply to skua-HD");
+        if let Block::ToolUse { sent, .. } = &mut send {
+            *sent = Some("both are counted".into());
+        }
+        assert_eq!(
+            refused(send, None, Some(WARNING)),
+            [said.clone(), part("md", "")],
+            "above the message it would have sent"
+        );
+        assert_eq!(
+            refused(edit_with_patch(), None, Some(WARNING)),
+            [
+                part("note", "User rejected update to src/x.rs"),
+                said.clone(),
+                part("diff", ""),
+            ]
+        );
+        let mut write = tool("Write", "src/new.rs");
+        if let Block::ToolUse { diffs, .. } = &mut write {
+            *diffs = vec![(String::new(), "fn nests() {}\n".into())];
+        }
+        assert_eq!(
+            refused(write, None, Some(WARNING)),
+            [
+                part("note", "User rejected write to src/new.rs"),
+                said.clone(),
+                part("num", ""),
+            ]
+        );
+        let mut overwrite = edit_with_patch();
+        if let Block::ToolUse { name, .. } = &mut overwrite {
+            *name = "Write".into();
+        }
+        assert_eq!(
+            refused(overwrite, None, Some(WARNING)),
+            [
+                part("note", "User rejected update to src/x.rs"),
+                said,
+                part("diff", ""),
+            ]
+        );
+    }
+
     /// #s954: an edit the person stopped WHILE it ran (Cancelled, #s949) may have run in part, so
     /// it keeps its diff under a note saying so, never the "Error: not applied" that claims the
     /// change never happened, whatever result text it kept; it claims no `+N`/`−N` either. A
@@ -7317,6 +7502,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 published: None,
                 asked: None,
@@ -7326,6 +7512,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -7562,6 +7749,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7838,6 +8026,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7905,6 +8094,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             };
@@ -8044,6 +8234,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -8173,6 +8364,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }];
@@ -8206,6 +8398,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }];
@@ -8237,6 +8430,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8281,6 +8475,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8343,6 +8538,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8402,6 +8598,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,
@@ -8411,6 +8608,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8467,6 +8665,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8503,6 +8702,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: own.map(String::from),
         };
@@ -8633,6 +8833,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -8670,6 +8871,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
