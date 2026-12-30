@@ -2913,14 +2913,16 @@ fn set_cookie_line(token: &str) -> String {
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// The largest body a request to one of the session service's routes may carry (#s426): mdrev's
-/// `hold` takes a whole document, every other route 64 KiB. A body over it is refused with 413,
-/// never cut. A host that mounts the route table enforces it before the route reads the body, as
-/// the monitor's listener does; the monitor's own routes add theirs (`routes::body_limit`).
+/// `hold` takes a whole document, its `resolve` as much as the viewer puts in one call (#s1428),
+/// every other route 64 KiB. A body over it is refused with 413, never cut. A host that mounts the
+/// route table enforces it before the route reads the body, as the monitor's listener does; the
+/// monitor's own routes add theirs (`routes::body_limit`).
 pub fn service_body_limit(route: &str) -> usize {
-    if route == "api/mdrev/hold" {
-        super::mdrev::HOLD_BODY_LIMIT
-    } else {
-        MAX_BODY_BYTES
+    match route {
+        "api/mdrev/hold" => super::mdrev::HOLD_BODY_LIMIT,
+        // The pane's address, and the one a tab of its own and a phone's review sheet mount on.
+        "api/mdrev/resolve" | "api/mdrev-review/resolve" => super::mdrev::RESOLVE_BODY_LIMIT,
+        _ => MAX_BODY_BYTES,
     }
 }
 
@@ -4704,7 +4706,7 @@ mod tests {
             s.write_all(head.as_bytes()).unwrap();
             // Only a body the server will read is sent in full; an oversized one is declared and
             // not sent, since the answer must not depend on reading it.
-            if len <= MAX_BODY_BYTES {
+            if len <= service_body_limit(&path[1..]) {
                 s.write_all(&vec![b'x'; len]).unwrap();
             }
             let mut raw = String::new();
@@ -4727,6 +4729,17 @@ mod tests {
             held.starts_with("HTTP/1.1 413"),
             "hold has its own, larger bound: {held}"
         );
+        // #s1428: 256 KiB is what mdrev's viewer puts in one `resolve`; a 413 there is final to it.
+        for resolve in ["/api/mdrev/resolve", "/api/mdrev-review/resolve"] {
+            let asked = send(resolve, 256 * 1024);
+            assert!(asked.starts_with("HTTP/1.1 200"), "{resolve}: {asked}");
+            assert!(
+                asked.ends_with(&(256 * 1024).to_string()),
+                "{resolve}: {asked}"
+            );
+            let refused = send(resolve, super::super::mdrev::RESOLVE_BODY_LIMIT + 1);
+            assert!(refused.starts_with("HTTP/1.1 413"), "{resolve}: {refused}");
+        }
     }
 
     /// A connection that sends nothing must be closed by the read timeout: a browser
@@ -5034,6 +5047,14 @@ mod tests {
             ("/api/large-upload", MAX_BODY_BYTES + 1),
             ("/api/large-upload", TEST_ROUTE_BODY_LIMIT),
             ("/api/mdrev/hold", super::super::mdrev::HOLD_BODY_LIMIT),
+            (
+                "/api/mdrev/resolve",
+                super::super::mdrev::RESOLVE_BODY_LIMIT,
+            ),
+            (
+                "/api/mdrev-review/resolve",
+                super::super::mdrev::RESOLVE_BODY_LIMIT,
+            ),
         ] {
             for authorization in ["", "Authorization: Bearer wrong-token\r\n"] {
                 let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
