@@ -144,6 +144,13 @@ Waiting on the outline's drawers is `harness::until_drawers_settle` — the app'
 signal (each open body painted at the height it declared), because `drawers-animating` clears
 260 ms after a toggle while the paint can land a second later, which reads exactly like a
 drawer that never opened.
+**A phone search case waits until the page has heard a move, never for a fixed time** (#s1425): after a
+typing, a step or a wheel with `until_moves_land`, after bringing the transcript up or down with
+`put_output_at` or `bring_transcript`. A loaded box can deliver a move's scroll event 0.7 s after it.
+Till then the page has not marked its process groups anew, and a turn draws a marked group anew and
+keeps any other; and a case that counts the scroll events of its next phase counts that one too.
+`scrolls_come_late` plays such a box.
+
 **A case that narrows the window past 1180px waits for `harness::until_preview_parked`** before
 it hit-tests anything: below that width the preview panel stops being a grid column and becomes
 a fixed overlay at z-index 50 that parks itself off-screen over a .22s transition, and a resize
