@@ -20,6 +20,10 @@ function displayProject(thread, projects) {
 export function nativeSessionGroups(legacy, threads, projects) {
   const rows = new Map((legacy.groups || []).flatMap(group => (group.rows || []).map(row => [row.id, row])));
   const hiddenProjects = new Map((legacy.groups || []).map(group => [group.ignoreKey, !!group.hidden]));
+  // #s1414: a native group goes by its thread's own folder, and a native thread may have no row in the
+  // server's answer, so what the reader hid of either comes as an entry no server row carries.
+  const unlisted = Array.isArray(legacy.hiddenUnlisted) ? legacy.hiddenUnlisted : [];
+  const hiddenKeys = new Set(unlisted.map(entry => entry?.ignoreKey));
   const resolved = threads.map(thread => ({ thread, project: displayProject(thread, projects) }));
   const projectScopes = new Map();
   for (const { thread, project } of resolved) {
@@ -38,7 +42,7 @@ export function nativeSessionGroups(legacy, threads, projects) {
     const project = thread.projectId || scope?.assigned.has(thread.cwd) || scope?.directories.size === 1 ? candidate : undefined;
     const projectDirectory = project && splitProjects.has(project.id) ? thread.cwd : null;
     const key = projectDirectory !== null ? JSON.stringify([project.id, projectDirectory]) : project?.id || thread.cwd;
-    if (!groups.has(key)) groups.set(key, { kind: "project", projectId: project?.id || null, ...(projectDirectory !== null ? { projectDirectory, projectPrimaryDirectory: project.roots?.[0]?.path } : {}), label: project?.name || thread.cwd?.split("/").at(-1) || "Codex", secondary: thread.cwd, ignoreKey: `p:${thread.cwd}`, hidden: hiddenProjects.get(`p:${thread.cwd}`) || false, rows: [] });
+    if (!groups.has(key)) groups.set(key, { kind: "project", projectId: project?.id || null, ...(projectDirectory !== null ? { projectDirectory, projectPrimaryDirectory: project.roots?.[0]?.path } : {}), label: project?.name || thread.cwd?.split("/").at(-1) || "Codex", secondary: thread.cwd, ignoreKey: `p:${thread.cwd}`, hidden: hiddenProjects.get(`p:${thread.cwd}`) || hiddenKeys.has(`p:${thread.cwd}`), rows: [] });
     const status = thread.status?.type;
     const flags = thread.status?.activeFlags || [];
     const running = status === "active" || status === "running";
@@ -58,6 +62,8 @@ export function nativeSessionGroups(legacy, threads, projects) {
     const row = { ...previous, id, nativeThreadId: thread.id, cwd: thread.cwd, projectId: thread.projectId, name: thread.name || thread.preview || "New session", agent: "codex", activityTs: thread.updatedAt || 0, startTs: thread.createdAt || 0,
       state: previous?.state || "idle", agentState: previous?.agentState || "idle", ...verdict, nativeStatus: thread.status,
       ignoreKey: previous?.ignoreKey || `s:${id}`, family: previous?.family || id };
+    // Hidden with its group or by its own key, as the server marks a row.
+    if (groups.get(key).hidden || hiddenKeys.has(row.ignoreKey)) row.hidden = true;
     groups.get(key).rows.push(row);
   }
   // Native history only replaces Codex membership; other agents keep every original row and group field.
@@ -65,7 +71,12 @@ export function nativeSessionGroups(legacy, threads, projects) {
   const ordinaryGroups = (legacy.groups || []).map(group => ({ ...group,
     rows: (group.rows || []).filter(row => !nativeIds.has(row.id) && String(row.agent || "").toLowerCase() !== "codex")
   })).filter(group => group.rows.length);
-  return { ...legacy, groups: [...ordinaryGroups, ...groups.values()] };
+  // The threads may file a hidden project's sessions under other folders, or leave a hidden session out
+  // (an archived one). So each hide the server gave a row is named too, once: the page leaves out every
+  // one that a row of its list carries (`unlistedHides`).
+  const hides = (legacy.groups || []).flatMap(group => group.hidden ? [group] : (group.rows || []).filter(row => row.hidden).map(row => ({ ignoreKey: row.ignoreKey, kind: "session", label: row.name || row.id, secondary: group.secondary || "" })))
+    .filter(hide => !hiddenKeys.has(hide.ignoreKey)).map(({ ignoreKey, kind, label, secondary }) => ({ ignoreKey, kind, label, secondary }));
+  return { ...legacy, groups: [...ordinaryGroups, ...groups.values()], ...(hides.length ? { hiddenUnlisted: [...unlisted, ...hides] } : {}) };
 }
 
 /** Only advertised model tiers can be chosen; null is explicit normal speed. */

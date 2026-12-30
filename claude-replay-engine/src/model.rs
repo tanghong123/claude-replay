@@ -663,6 +663,13 @@ pub enum Block {
         /// file; this is the path a page offers as a file. `None` for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_copy: Option<String>,
+        /// The warning the permission prompt showed on a call the person then refused (#s1397:
+        /// Claude Code's `toolDenialNote`), without the client's opening line. The prompt's words,
+        /// never the person's: the reason they gave, when they gave one, is `output`. Every card of
+        /// such a call draws it under `present::PROMPT_WARNING_LABEL`. Not in `--json`. `None` for
+        /// every other call, and for a refusal whose record carries no warning.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_warning: Option<String>,
         /// The sub-agent this call put back to work after it had reported (#s912): Claude Code's
         /// `SendMessage` to a stopped agent, whose result names it (`resumedAgentId`), and an
         /// Antigravity `send_message` that reached a child the conversation launched. The agent
@@ -1660,6 +1667,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1802,6 +1810,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1885,6 +1894,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1981,6 +1991,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2029,6 +2040,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2111,6 +2123,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2159,6 +2172,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2276,6 +2290,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -2363,6 +2378,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

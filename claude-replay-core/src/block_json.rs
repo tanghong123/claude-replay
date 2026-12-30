@@ -1266,15 +1266,15 @@ mod tests {
 
     /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt carries
     /// `allowed_by`, "hook"; one the person allowed carries nothing, and apart from that field the
-    /// stream is byte for byte the same.
+    /// two streams hold the same values.
     #[test]
     fn a_call_a_hook_allowed_says_so_in_the_stream() {
-        let stream = |name: &str, source: &str| -> String {
+        let stream = |name: &str, by: &str| -> String {
             let p = tmp(name);
             let lines = [
                 r#"{"type":"user","cwd":"/w","timestamp":"2026-12-29T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#.to_string(),
                 r#"{"type":"assistant","timestamp":"2026-12-29T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns"}}]}}"#.to_string(),
-                format!(r#"{{"type":"user","timestamp":"2026-12-29T01:00:08.000Z","permissionDecision":{{"decision":"accept","source":"{source}","reasonType":"hook","reasonCode":"safetyCheck"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"b1","content":"42"}}]}}}}"#),
+                format!(r#"{{"type":"user","timestamp":"2026-12-29T01:00:08.000Z","permissionDecision":{{"decision":"accept",{by},"reasonCode":"safetyCheck"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"b1","content":"42"}}]}}}}"#),
                 r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Forty-two."}]}}"#.to_string(),
             ];
             std::fs::write(&p, lines.join("\n") + "\n").unwrap();
@@ -1285,8 +1285,12 @@ mod tests {
             String::from_utf8(buf).unwrap()
         };
         let (hook, person) = (
-            stream("allowed-hook.jsonl", "hook"),
-            stream("allowed-person.jsonl", "user_temporary"),
+            stream(
+                "allowed-hook.jsonl",
+                r#""source":"hook","reasonType":"hook""#,
+            ),
+            // The person's yes has no `reasonType` in any record measured.
+            stream("allowed-person.jsonl", r#""source":"user_temporary""#),
         );
         assert_eq!(hook.matches(r#""allowed_by":"hook""#).count(), 1, "{hook}");
         assert!(!person.contains("allowed_by"), "{person}");
@@ -1345,6 +1349,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1370,6 +1375,19 @@ mod tests {
         let mut with_own = Map::new();
         block_fields(&own, &mut with_own);
         assert_eq!(Value::Object(with_own), v, "the stream carries no own_file");
+        // #s1397: the warning a refused call's permission prompt showed is drawn on the pages and in
+        // the TUI only: the stream writes the call as it writes one without it.
+        let mut warned = b.clone();
+        if let Block::ToolUse { prompt_warning, .. } = &mut warned {
+            *prompt_warning = Some("This counts every nest.".into());
+        }
+        let mut with_warning = Map::new();
+        block_fields(&warned, &mut with_warning);
+        assert_eq!(
+            Value::Object(with_warning),
+            v,
+            "the stream carries no prompt_warning"
+        );
         // #s600: the word for a call a hook or a permission rule stopped before it ran.
         let mut blocked = b.clone();
         if let Block::ToolUse {
@@ -1428,6 +1446,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -1462,6 +1481,7 @@ mod tests {
             saved_output: Some("/w/tool-results/b1.txt".into()),
             background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
             saved_copy: Some("/private/tmp/claude-502/-w/s1/scratchpad/c1/page.html".into()),
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

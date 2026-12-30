@@ -75,7 +75,7 @@ function groupVisible(group, { showHidden = false } = {}) {
 
 /** What the row action does for a session or a project, and how it is labelled. */
 function hideAction(target, kind = "session") {
-  const noun = kind === "agent" ? "agent" : kind === "project" ? "project" : "session";
+  const noun = ["agent", "project"].includes(kind) ? kind : kind === "other" ? "entry" : "session";
   return target.hidden
     ? { op: "remove", key: target.ignoreKey, title: `Restore this ${noun}`, icon: "back" }
     : { op: "add", key: target.ignoreKey, title: `Hide this ${noun}`, icon: "x" };

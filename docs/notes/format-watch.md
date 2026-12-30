@@ -252,16 +252,17 @@ theirs. The call's result says it: `permissionDecision` with `decision` "accept"
 (`hook_allowed_call`), read only from a record holding one result. The decoder makes it a message
 (`Message::AllowedByHook`) and the fold marks the call (`ToolExecution::allowed_by_hook`,
 `mark_allowed_by_hook`, shared with the golden reference; FOLD_VERSION 160). The pages and the TUI
-draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited
+draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited, a dot between the two
 (`present::tool_notes`; a second `wait` chip, RECORD_SCHEMA 47; `app-shell.md` says where), and
 `--json` adds `allowed_by: "hook"`, absent otherwise. A yes the person gave says nothing, by the same
 choice. Measured on 2026-12-29 over 14 days on maunakea and denali: 8 accepts, all of 2.1.358 on
-denali, each with `reasonCode` "safetyCheck". One with `hook:PreToolUse` is left out: none has been
-seen, and such a hook answers before the person would be asked. Held by
+denali, each with `reasonCode` "safetyCheck". One whose code begins `hook:PreToolUse` is left out: none
+has been seen, and such a hook answers before the person would be asked. So is one whose code is missing,
+empty or no text (#s1410, FOLD_VERSION 163). Held by
 `a_hooks_yes_to_a_permission_prompt_marks_its_call`, `a_call_a_hook_allowed_says_so_in_the_stream`,
 `a_call_a_hook_allowed_wears_a_note_before_its_wait`, `a_call_a_hook_allowed_says_so_beside_its_time`
 (the TUI) and the browser cases `classic_page_notes_a_call_a_hook_allowed` and
-`app_shell_notes_a_call_a_hook_allowed`.
+`app_shell_notes_a_call_a_hook_allowed`, each also as `…_outside_the_sandbox`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
@@ -435,6 +436,33 @@ change that: a `message` that differs from the result (words the person typed wi
 question for the owner), a non-empty `markers`, a call made elsewhere, a tool other than Bash, a
 decline with no result after it, or one in a sub-agent's or a headless transcript, none of which
 has been seen.
+
+**A refused call may carry the warning its permission prompt showed** (#s1397). The record with the
+call's error result can have `toolDenialNote: {rejection, text}`: `rejection` repeats the client's
+refusal sentence, and `text` is one opening line of the client's and then the warning. The first six
+records were met on 2.1.358; clients 2.1.356 and 2.1.357 already name the key. The call keeps the
+warning in a field of its own (`ToolUse::prompt_warning`, read by `prompt_warning`; FOLD_VERSION 161,
+RECORD_SCHEMA 48). Both pages and the TUI draw it under "The permission prompt showed this warning:",
+before the person's own words and never as them, and right under the "rejected" note of an edit or a
+write. `--json` does not carry it. The key is known in the one shape that is read: another shape, or
+a call not read as refused before it ran, reports (`a_refused_call_carries_the_warning_its_prompt_showed`).
+The census sees the record and not its call, so the key is known and the warning drawn nowhere on
+three more kinds of record, none met yet: a refused question, which keeps its own reading; a refused
+`Agent` or `Task` call, which has a card of its own (#s1412); and a result whose call is not in the
+transcript. `toolDenialByPerson` (#s1399), beside
+it, is known and unread, only as `true` on one failed result the person rejected; a record without it
+does not say that somebody else refused.
+
+**The errored `Agent` calls measured started no agent** (#s1412). Such a result carries no agent id
+and no status word, only `is_error` and the client's text, so the fold marks the call Failed: its head
+says "failed" (with a blank error too), its error stands where the report would, and `--json` says
+`failed`. It read "launched" and `running` for good, and the TUI's `a active` counted it. Measured on
+one machine, 2026-12-29: 6 of 2,168 calls, each naming an agent type the session lacks, 3 with
+`toolUseResult` a string and 3 with none (`an_agent_call_that_errored_reads_failed`). A refused, blocked or stopped `Agent` call was met in
+none of its 2,400 transcripts, where the same sweep found over 1,000 refusals of other tools; such a
+call would read failed too, with the client's sentence, and so would one the person stopped while it ran
+(#s949) or whose session ended under it (#s1114), which any other call reads as cancelled. REVISIT: one
+met. `AgentStatus` has no word for declined, blocked or cancelled, so `--json` would need one.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving

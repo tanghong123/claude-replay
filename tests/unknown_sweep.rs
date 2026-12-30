@@ -471,6 +471,10 @@ fn the_corrections_note_is_known_by_its_whole_text() {
 fn the_corrections_notes_second_wording_is_known_by_its_whole_text() {
     let (first, second) = CORRECTIONS_NOTE_2.split_once(" This ").unwrap();
     let changed = [
+        // The same words with other spaces: around them, and between the two sentences.
+        format!(" {CORRECTIONS_NOTE_2}"),
+        format!("{CORRECTIONS_NOTE_2}\n"),
+        format!("{first}  This {second}"),
         // Each sentence alone, and the first wording with the new sentence after it.
         first.to_string(),
         format!("This {second}"),

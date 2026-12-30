@@ -15233,6 +15233,204 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a refused call shows the warning its permission prompt gave (#s1397) ───────────
+
+/// What stands over the warning on both pages.
+const PROMPT_WARNING: &str = "The permission prompt showed this warning:";
+
+/// A Claude session whose last turn holds four calls the person refused at a permission prompt that
+/// showed a warning (`toolDenialNote`): a Bash call with nothing said, another with their words, an
+/// Edit and a Write.
+fn fixture_prompt_warning(name: &str) -> Fixture {
+    const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &harness::user_at("Count the nests.", &harness::at("59:01"));
+    for (id, tool, input, warning, words) in [
+        (
+            "w-bash",
+            "Bash",
+            r#"{"command":"count-nests --all"}"#,
+            "This walks every plot:\n  - the north ones\n  - the closed ones",
+            None,
+        ),
+        (
+            "w-said",
+            "Bash",
+            r#"{"command":"open-nests"}"#,
+            "This wakes the shearwaters.",
+            Some("only the north plots"),
+        ),
+        (
+            "w-edit",
+            "Edit",
+            r#"{"file_path":"/w/terns.rs","old_string":"forty","new_string":"forty_one"}"#,
+            "This file is shared.",
+            None,
+        ),
+        (
+            "w-write",
+            "Write",
+            r#"{"file_path":"/w/skuas.rs","content":"let skuas = 3;"}"#,
+            "This file is new.",
+            None,
+        ),
+    ] {
+        t += &harness::pending_call_at(id, tool, input, &harness::at("59:02"));
+        let mut refused = serde_json::json!({"type": "user", "timestamp": harness::at("59:03"),
+            "toolUseResult": "User rejected tool use", "toolDenialKind": "user-rejected",
+            "toolDenialBeforeRun": true, "toolDenialByPerson": true,
+            "toolDenialNote": {"rejection": REFUSAL, "text": format!(
+                "Note: The permission prompt had this warning, which the user may refer to:\n{warning}")},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+                "is_error": true, "content": REFUSAL}]}});
+        if let Some(words) = words {
+            refused["userFeedback"] = words.into();
+        }
+        t += &format!("{refused}\n");
+    }
+    t += &assistant_at("The count needs you.", &harness::at("59:06"));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1397: each refused call opens on the warning its prompt showed, a note of its own under its
+/// label with its lines kept: before the person's words where they gave some, and between the note
+/// that an Edit or a Write was rejected and the change. The page's search finds its words.
+fn scenario_a_refused_call_shows_its_prompts_warning(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Opens the call whose head ends with `target`, one press at a time from the outermost shut
+    // thing around it, then reads its notes and its body as the page shows them.
+    let read = |target: &str| {
+        let row = match surface {
+            Surface::Classic => format!(
+                "var all = [...document.querySelectorAll('#stream .fold')].filter(f => ((f.querySelector(':scope > .fold-h .tool-target, :scope > .fold-h .tool-path') || {{}}).textContent || '').endsWith('{target}')), row = all.pop(), \
+                 shut = e => e.dataset.open === '0', head = ':scope > .fold-h', inner = ':scope > .fold-b', out = '.fold', note = ':scope > .note';"
+            ),
+            Surface::AppShell => format!(
+                "var all = [...document.querySelectorAll('.renderer[data-renderer-kind]')].filter(r => ((r.querySelector(':scope > .renderer-head > .renderer-target') || {{}}).textContent || '').endsWith('{target}')), row = all.pop(), \
+                 shut = e => e.classList.contains('closed'), head = ':scope > .renderer-head', inner = ':scope > .renderer-body', out = '.renderer', note = '.renderer-note';"
+            ),
+        };
+        for _ in 0..8 {
+            let left = eval(
+                tab,
+                &format!(
+                    "(function(){{ var more = [...document.querySelectorAll('.process-surface.closed [data-process-toggle], [data-process-more][aria-expanded=\"false\"]')].pop(); if (more) {{ more.click(); return 1; }} \
+                       {row} var around = []; for (var e = row; e; e = e.parentElement && e.parentElement.closest(out)) around.unshift(e); \
+                       var first = around.find(shut); if (first) first.querySelector(head).click(); return first ? 1 : 0; }})()"
+                ),
+            );
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        probe(
+            tab,
+            &format!(
+                "(function(){{ {row} if (!row) return {{ missing: true }}; var b = row.querySelector(inner); if (!b) return {{ bodyless: true }}; \
+                   return {{ open: !shut(row), body: b.innerText, notes: [...b.querySelectorAll(note)].map(n => {{ var x = n.lastElementChild, r = x.getBoundingClientRect(); return {{ text: x.innerText.trim(), drawn: r.width > 0 && r.height > 0 }}; }}) }}; }})()"
+            ),
+        )
+    };
+    let notes = |seen: &serde_json::Value| -> Vec<String> {
+        let all = seen["notes"].as_array().cloned().unwrap_or_default();
+        assert!(
+            seen["open"] == true && all.iter().all(|n| n["drawn"] == true),
+            "the card is open and its notes have a box: {seen}"
+        );
+        all.iter()
+            .map(|n| n["text"].as_str().unwrap_or("?").to_string())
+            .collect()
+    };
+    let at = |seen: &serde_json::Value, words: &str| {
+        seen["body"]
+            .as_str()
+            .and_then(|b| b.find(words))
+            .unwrap_or_else(|| panic!("{words:?} is not in the body: {seen}"))
+    };
+    let bash = read("count-nests --all");
+    assert_eq!(
+        notes(&bash),
+        [format!(
+            "{PROMPT_WARNING}\nThis walks every plot:\n  - the north ones\n  - the closed ones"
+        )],
+        "a call with nothing said opens on the warning, its lines kept: {bash}"
+    );
+    let said = read("open-nests");
+    assert_eq!(
+        notes(&said),
+        [format!("{PROMPT_WARNING}\nThis wakes the shearwaters.")],
+        "the warning is a note of its own, without the person's words: {said}"
+    );
+    assert!(
+        at(&said, "shearwaters") < at(&said, "only the north plots"),
+        "the person's words come after it: {said}"
+    );
+    for (target, rejected, warning, change) in [
+        (
+            "terns.rs",
+            "User rejected update to",
+            "This file is shared.",
+            "forty_one",
+        ),
+        (
+            "skuas.rs",
+            "User rejected write to",
+            "This file is new.",
+            "let skuas = 3;",
+        ),
+    ] {
+        let seen = read(target);
+        let notes = notes(&seen);
+        assert!(
+            notes.len() == 2
+                && notes[0].starts_with(rejected)
+                && notes[1] == format!("{PROMPT_WARNING}\n{warning}"),
+            "{target}: the warning is right under the note that it was rejected: {seen}"
+        );
+        assert!(
+            at(&seen, warning) < at(&seen, change),
+            "{target}: and above the change: {seen}"
+        );
+    }
+    assert_eq!(
+        harness::search(tab, surface, "shearwaters"),
+        1,
+        "the page's search finds the warning's words"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_refused_call_shows_its_prompts_warning() {
+    let _serial = serial();
+    let fx = fixture_prompt_warning("scenario-prompt-warning-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_refused_call_shows_its_prompts_warning(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_refused_call_shows_its_prompts_warning() {
+    let _serial = serial();
+    let fx = fixture_prompt_warning("scenario-prompt-warning-app");
+    let page = open(Surface::AppShell, &fx, 9651);
+    scenario_a_refused_call_shows_its_prompts_warning(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: an Antigravity command is read by its exit_code key (#s1274) ───────────────────
 
 /// An Antigravity conversation whose last turn runs two commands, their results as agy 1.6.4 writes
@@ -35995,9 +36193,14 @@ fn app_shell_notes_a_call_that_waited() {
 /// card says "allowed by a hook", muted, beside its time and ahead of how long it waited; a yes the
 /// person gave says nothing. Three calls of one length and one time: the first allowed by a hook
 /// after 1.2 s, the second by a hook with no wait known, the third by the person. The two notes share
-/// one box, and as the head narrows each shows whole or not at all, the wait's going first, never
-/// taking the command's room. On a phone the app shell hides them with the time they stand beside.
-fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: Surface) {
+/// one box, a dot before the second (#s1410), and as the head narrows each shows whole or not at all,
+/// the wait's going first, never taking the command's room. On a phone the app shell hides them with
+/// the time they stand beside. The same holds where all three calls wear the sandbox badge too.
+fn scenario_a_call_a_hook_allowed_says_so(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    outside: bool,
+) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     harness::resize(tab, 1600.0, 900.0);
@@ -36032,8 +36235,10 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
                  var each = !box ? [] : box.children.length ? [...box.children] : [box]; \
                  heads[needle] = {{ \
                    target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                   box: box ? getComputedStyle(box, '::before').content : 'none', \
                    whole: t.scrollWidth <= t.clientWidth + 1, \
                    time: /(^|[^0-9.])3s/.test(h.textContent), \
+                   badge: /outside the sandbox/.test(h.textContent), \
                    notes: each.map(function(n){{ \
                      var r = document.createRange(); r.selectNodeContents(n); \
                      var x = r.getBoundingClientRect(); \
@@ -36041,6 +36246,7 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
                      var ih = Math.min(x.bottom, br.bottom) - Math.max(x.top, br.top); \
                      var shown = x.width > 0 && iw > 0.5 && ih > 0.5; \
                      return {{ text: n.textContent.trim(), shown: shown, left: x.left, \
+                              before: getComputedStyle(n, '::before').content, \
                               whole: shown && iw >= x.width - 1 && ih >= x.height - 1, \
                               bg: getComputedStyle(n).backgroundColor }}; }}) }}; \
                }}); \
@@ -36078,7 +36284,12 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
         let wide = |h: &serde_json::Value| h["target"].as_f64().unwrap_or(-1.0);
         for needle in HOOKED {
             let h = &v["heads"][needle];
-            assert!(wide(h) > 0.0, "{surface:?} {at} {needle}: a command: {v}");
+            // With the badge a narrow head leaves the command no room at all, note or none
+            // (`docs/notes/app-shell.md`): only beside a twin that has none either.
+            assert!(
+                wide(h) > 0.0 || (outside && wide(h) == 0.0 && wide(plain) == 0.0),
+                "{surface:?} {at} {needle}: a command: {v}"
+            );
             assert!(
                 h["whole"] == plain["whole"]
                     && (h["whole"] == true || (wide(h) - wide(plain)).abs() <= 0.5),
@@ -36126,6 +36337,15 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
             desk["heads"][needle]["time"], true,
             "{surface:?} {needle}: its time as it was: {desk}"
         );
+        let own = &desk["heads"][needle]["box"];
+        assert!(
+            own == "none" || own == "\"\"",
+            "{surface:?} {needle}: the notes' box draws no dot of its own: {desk}"
+        );
+        assert_eq!(
+            desk["heads"][needle]["badge"], outside,
+            "{surface:?} {needle}: the sandbox badge where all three ran outside it: {desk}"
+        );
         for n in desk["heads"][needle]["notes"].as_array().unwrap() {
             assert_eq!(
                 n["bg"], "rgba(0, 0, 0, 0)",
@@ -36138,6 +36358,20 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
         notes[0]["left"].as_f64() < notes[1]["left"].as_f64(),
         "{surface:?}: the hook's note stands first: {desk}"
     );
+    assert_eq!(
+        notes[1]["before"], "\"· \"",
+        "{surface:?}: the dot is the second note's own: {desk}"
+    );
+    for (what, note) in [
+        ("the first of two", &notes[0]),
+        ("one alone", &desk["heads"][HOOKED[1]]["notes"][0]),
+    ] {
+        // The classic chip's own mark is empty: it is what drops a note that doesn't fit.
+        assert!(
+            note["before"] == "none" || note["before"] == "\"\"",
+            "{surface:?}: no dot before {what}: {desk}"
+        );
+    }
     // Narrower and narrower: both, then the hook's alone, then neither.
     let counts: Vec<usize> = (12..=40)
         .rev()
@@ -36182,32 +36416,52 @@ const HOOKED: [&str; 3] = [
 ];
 
 /// Twelve turns, then a turn of three Bash calls of 3 s each ([`HOOKED`]), whose results say who
-/// answered the permission prompt (`permissionDecision`, Claude Code 2.1.358).
-fn hook_fixture(name: &str) -> Fixture {
+/// answered the permission prompt (`permissionDecision`, Claude Code 2.1.358). `outside`: the session
+/// ran with a sandbox and all three calls outside it, so each head wears that badge as well.
+fn hook_fixture(name: &str, outside: bool) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let line = |v: serde_json::Value| format!("{v}\n");
     let t0 = std::time::SystemTime::now();
     let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
-    let mut transcript = long_session(12, Shape::default());
+    let mut transcript = String::new();
+    if outside {
+        transcript += &line(serde_json::json!({
+            "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.358",
+            "attachment": {"type": "sandbox_instructions",
+                           "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+        }));
+    }
+    transcript += &long_session(12, Shape::default());
     transcript += &user_at("Count the terns.", &at(60_000));
     for (i, cmd) in HOOKED.iter().enumerate() {
+        let mut input = serde_json::json!({"command": cmd});
+        if outside {
+            input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+        }
         let (id, called) = (format!("toolu_hook{i}"), 50_000 - 5_000 * i as u64);
         if i == 0 {
             transcript += &line(serde_json::json!({
                 "type": "call-started", "sessionId": SID, "timestamp": at(called - 1_200), "toolUseId": id,
-                "name": "Bash", "input": {"command": cmd}, "promptUuid": "u-hook", "lastRowUuid": "u-hook"
+                "name": "Bash", "input": input, "promptUuid": "u-hook", "lastRowUuid": "u-hook"
             }));
         }
         transcript += &line(serde_json::json!({
             "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.358",
             "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
-                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}
         }));
-        let source = if i == 2 { "user_temporary" } else { "hook" };
+        // The person's yes has no `reasonType` in any record measured.
+        let decision = if i == 2 {
+            serde_json::json!({"decision": "accept", "source": "user_temporary", "reasonCode": "safetyCheck"})
+        } else {
+            serde_json::json!({"decision": "accept", "source": "hook", "reasonType": "hook", "reasonCode": "safetyCheck"})
+        };
         transcript += &line(serde_json::json!({
             "type": "user", "cwd": "/r", "timestamp": at(called - 3_000), "version": "2.1.358",
-            "permissionDecision": {"decision": "accept", "source": source, "reasonType": "hook", "reasonCode": "safetyCheck"},
+            "permissionDecision": decision,
+            // On every Bash result: outside a sandbox that was on, or on a machine with none.
+            "sandboxed": false,
             "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
         }));
@@ -36225,18 +36479,37 @@ fn hook_fixture(name: &str) -> Fixture {
 #[ignore = "needs a local Chrome"]
 fn classic_page_notes_a_call_a_hook_allowed() {
     let _serial = serial();
-    let fx = hook_fixture("scenario-hook-classic");
+    let fx = hook_fixture("scenario-hook-classic", false);
     let page = open(Surface::Classic, &fx, 0);
-    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic, false);
 }
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_notes_a_call_a_hook_allowed() {
     let _serial = serial();
-    let fx = hook_fixture("scenario-hook-app");
+    let fx = hook_fixture("scenario-hook-app", false);
     let page = open(Surface::AppShell, &fx, 9551);
-    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell, false);
+}
+
+/// #s1410: the likely call, as one outside the sandbox usually asks: both notes beside its badge.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_notes_a_call_a_hook_allowed_outside_the_sandbox() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-box-classic", true);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_notes_a_call_a_hook_allowed_outside_the_sandbox() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-box-app", true);
+    let page = open(Surface::AppShell, &fx, 9552);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell, true);
 }
 
 // ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)

@@ -10,7 +10,8 @@
 //   every id and key the list matches on written `<machine>/<id>`, so the same path on two machines
 //   is two groups and nothing nests across machines; and `machines`, how each machine answered: its
 //   label, `live`, `stale` (its last answer, kept), `waiting` (no answer yet) or `failed` (none, and
-//   why), and since when its rows are from.
+//   why), and since when its rows are from. What was hidden on a machine and has no row there
+//   (`hiddenUnlisted`, #s1414) comes with its machine and key the same way.
 // - `/api/ignore`: a hide or a restore, sent to the row's machine with the machine taken off the key.
 // - `/api/layout`: no other app's arrangement. Each machine has its own apps, and N apps' orders make
 //   no one list; they come with the arrangement by machine (D7, phase 2). Each source is answered as
@@ -123,14 +124,16 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     await Promise.race([Promise.all(asks), new Promise(resolve => { timer = setTimeout(resolve, timeout); })]);
     clearTimeout(timer);
     for (const part of parts.values()) if (part.out) part.overdue = true;
-    const groups = [];
+    const groups = [], hiddenUnlisted = [];
     let ignoredCount = 0;
     for (const part of parts.values()) {
       if (!part.data) continue;
       ignoredCount += Number(part.data.ignoredCount) || 0;
       for (const group of part.data.groups || []) groups.push(mergeGroup(part.machine, group));
+      // #s1414: what was hidden there and has no row, its key and its machine written as a group's are.
+      for (const entry of Array.isArray(part.data.hiddenUnlisted) ? part.data.hiddenUnlisted : []) if (typeof entry?.ignoreKey === "string" && entry.ignoreKey) hiddenUnlisted.push({ ...entry, machine: part.machine, ignoreKey: tagged(part.machine, entry.ignoreKey) });
     }
-    return answer({ groups, ignoredCount, machines: [...parts.values()].map(state) });
+    return answer({ groups, ignoredCount, ...(hiddenUnlisted.length ? { hiddenUnlisted } : {}), machines: [...parts.values()].map(state) });
   };
 
   const ignore = async query => {

@@ -117,7 +117,17 @@ The session routes answer for the ids this list shows. A reader need not ask for
 a session route asked for an id the server has not seen scans as this route does (at most every
 5 seconds) and then answers. An id the list would never show stays unknown.
 
-Reply: `{groups: Group[], ignoredCount: number, emptyAgents?: string[]}`.
+Reply: `{groups: Group[], ignoredCount: number, hiddenUnlisted?: Hide[], emptyAgents?: string[]}`.
+
+`ignoredCount` is how many of the answer's rows are hidden, headless workers (a row with
+`startedBy`) among them. The page draws those in their starter's Agents pane, never in the list, so it
+counts the hidden rows itself. `hiddenUnlisted`, present only when there are any, names what was
+hidden and has no row in the list (#s1414): a project whose sessions are filed under another folder
+now or that holds only workers, a session whose transcript is gone, a worker. A `Hide` is
+`{ignoreKey, kind, label, secondary}`: the key `/api/ignore?remove=` takes, `"project"`, `"agent"`,
+`"session"` or `"other"` (a key of no known kind), and the words a group would have. The page counts
+them with the hidden sessions and lists them at the list's foot while Include hidden is on, each
+with its Restore.
 
 `emptyAgents`, present only when there are any, names the agents this scan read and listed no
 session for, by the names `--agents` takes (`antigravity`, `qoder`, …). The page names them in one
@@ -127,7 +137,8 @@ A server answers for its own machine. The kit's merged source (`mergedBackend`),
 gives the list to show several machines' sessions in one, answers this route in the page from each
 machine's reply: it adds `machine` to each group and row, writes each id and key `<machine>/<the
 machine's own>`, and adds `machines`, how each machine answered. No server writes those, and
-nothing here changes for one. It leaves out `emptyAgents`, so a list of several machines draws no
+nothing here changes for one. It names each machine's `hiddenUnlisted` with its `machine` and key
+written the same way. It leaves out `emptyAgents`, so a list of several machines draws no
 line about agents without a session.
 
 A `Group`:
@@ -591,7 +602,7 @@ An open set: the page draws a kind it does not know as "Unknown".
 | `compaction` | the context was compacted | `summary`, `compact_trigger` (`auto` or `manual`), `compact_pre?`, `compact_post?` | `md` |
 | `think` | thinking with no tool calls | `summary`, `chips?` | `think` |
 | `act` | thinking with the tool calls it made | `summary`, `chips?` | `blocks` (the calls, as records), then `think` |
-| `bash`, `read`, `write`, `edit`, `skill`, `tool` | a tool call, by family: `bash` for Bash; `edit` for Edit and MultiEdit; `write` for Write and NotebookEdit; `read` for Read, Grep, Glob, LS and NotebookRead; `skill` for Skill; `tool` for any other | `name`, `target`, `dot` (a bool the parts do not read), `chips?`, `interaction?`, `artifact?`, the offered path flattened (`path`, `sig`, `fsig`), `files?` for more than one delivered file | by tool: `edit` a `note` and a `diff` (with any output as `pre`), or its failure as `pre`; `write` a `note` and numbered lines (a new file) or a `diff`; Read and NotebookRead numbered lines; a message sent to another session `md` then a `note`; anything else its output as `pre`, with a `note` naming any file it saved, and a `note` and a `diff` per file a command edited |
+| `bash`, `read`, `write`, `edit`, `skill`, `tool` | a tool call, by family: `bash` for Bash; `edit` for Edit and MultiEdit; `write` for Write and NotebookEdit; `read` for Read, Grep, Glob, LS and NotebookRead; `skill` for Skill; `tool` for any other | `name`, `target`, `dot` (a bool the parts do not read), `chips?`, `interaction?`, `artifact?`, the offered path flattened (`path`, `sig`, `fsig`), `files?` for more than one delivered file | by tool: `edit` a `note` and a `diff` (with any output as `pre`), or its failure as `pre`; `write` a `note` and numbered lines (a new file) or a `diff`; Read and NotebookRead numbered lines; a message sent to another session `md` then a `note`; anything else its output as `pre`, with a `note` naming any file it saved, and a `note` and a `diff` per file a command edited. A call the person refused, but for a question, also has a `note` of the warning its permission prompt showed, when it showed one |
 | `tool` with no `tool` field | a result with no call, or a safety stop | `name`, `target` | `pre` |
 
 `pending` is the page's own placeholder for records still owed; a server never sends it.
@@ -613,7 +624,7 @@ Each part is `{p, ...}`; an open set.
 | `pre` | `x`, `cap` | output; `cap` lines are shown before an expander |
 | `num` | `rows: [[line, html]]`, `cap` | numbered, highlighted lines |
 | `diff` | `rows: [[kind, line or null, text]]`, `cap` | a diff; `kind` is `ctx`, `add` or `del` |
-| `note` | `x`, `file?` | a short line; `file` is an offered path with `name` |
+| `note` | `x`, `file?` | a short text, its line breaks kept; `file` is an offered path with `name` |
 | `ctx` | `model`, `totals`, `rows: [{label, tokens, percent}]`, `extras: [{label, value}]` | `/context`'s table |
 | `blocks` | `items` | nested records, only inside `act` |
 
