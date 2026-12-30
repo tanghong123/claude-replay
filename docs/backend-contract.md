@@ -271,8 +271,8 @@ merged source (`mergedBackend`) answers it 404, so a list over several machines 
 Hide or restore. The key is `s:<id>`, `p:<path>` or `a:<label>`, percent-encoded. Reply:
 `{ok: true, ignored: <count>}`, or `{ok: false}` with no key. When the server's hide list can't be
 read, or the change can't be saved, it changes nothing and replies `{ok: false, error: <words for a
-person, naming the file>}`. Always 200. The page takes `ok: false` as a failure and shows `error`; a
-reply with no body, or one that is not JSON, counts as done.
+person, naming the file or its folder>}`. Always 200. The page takes `ok: false` as a failure and
+shows `error`; a reply with no body, or one that is not JSON, counts as done.
 
 It is a GET because hiding is the reader's own preference kept beside the list, not a change to any
 session. **Without it:** the hide and restore controls do nothing.

@@ -8885,8 +8885,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 }
 
 // #s1423: a hide or a restore the monitor did not make is said as a failure, in its words, though it
-// answers 200. An answer with no body, or none that is JSON, is done, as before. The list over several
-// machines passes a machine's answer on, body and all.
+// answers 200. An answer with no body, or none that is JSON, is done, as before, over one machine and
+// over several; over several, a refusal names the machine (#s1426).
 {
   const source = /^async function applyIgnore\(op, keys\) \{\n[\s\S]*?\n\}\n/m.exec(listSource);
   assert.ok(source, "the list hides and restores in one function");
@@ -8909,7 +8909,18 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(await press(answers('{"ok":true}', no), "add", ["p:/a", "p:/b"]), { toasts: [`Could not hide it on every machine: ${why}`], refreshed: 1 }, "one machine of two");
   const { mergedBackend } = await import("../../claude-monitor/src/codex-ui/merged-source.js");
   const merged = mergedBackend([{ machine: "a", handle: answers(no) }]);
-  assert.deepEqual(await press(merged, "add", "a/s:a"), { toasts: [`Could not hide: ${why}`], refreshed: 0 }, "a machine's own words, through the merged list");
+  assert.deepEqual(await press(merged, "add", "a/s:a"), { toasts: [`Could not hide: on a, ${why}`], refreshed: 0 }, "a machine's own words, through the merged list, after its key where it has no label");
+  // #s1426: over two machines, one of which refuses, the words say which, by the name the list shows.
+  const over = (tern, skua = answers('{"ok":true}')) => mergedBackend([{ machine: "a", label: "tern.tail1.ts.net", handle: tern }, { machine: "b", label: "Skua Mac", handle: skua }]);
+  const both = ["a/p:/w", "b/p:/w"];
+  assert.deepEqual(await press(over(answers(no)), "add", both), { toasts: [`Could not hide it on every machine: on tern, ${why}`], refreshed: 1 }, "the first of two refuses, a host name shown by its first part");
+  assert.deepEqual(await press(over(answers('{"ok":true}'), answers('{"ok":false}')), "remove", both), { toasts: ["Could not restore it on every machine: on Skua Mac, the monitor changed nothing"], refreshed: 1 }, "the second, with no reason");
+  assert.deepEqual(await press(over({ fetch: async () => new Response("bad gateway", { status: 502 }) }), "add", "a/s:a"), { toasts: ["Could not hide: on tern, HTTP 502"], refreshed: 0 }, "a status that is not 200");
+  assert.deepEqual(await press(over({ fetch: async () => { throw new TypeError("Failed to fetch"); } }), "add", both), { toasts: ["Could not hide it on every machine: on tern, Failed to fetch"], refreshed: 1 }, "a machine that can't be reached, and the other one still hides it");
+  const alike = mergedBackend([{ machine: "a", label: "tern.x.net", handle: answers(no) }, { machine: "b", label: "tern.y.net", handle: answers(no) }]);
+  assert.deepEqual(await press(alike, "add", "b/s:a"), { toasts: [`Could not hide: on tern.y.net, ${why}`], refreshed: 0 }, "two machines with one short name are named whole");
+  for (const body of [null, "", "<p>done</p>", "null"]) assert.deepEqual(await press(over(answers(body)), "add", "a/s:a"), done, `done through the merged list: ${JSON.stringify(body)}`);
+  assert.deepEqual(await press(over({ fetch: async () => ({ ok: true }) }), "add", "a/s:a"), done, "and a host's answer that has no body to read");
   console.log("#s1423 hide refused cases passed");
 }
 

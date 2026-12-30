@@ -248,7 +248,7 @@ What the list then shows:
   reader's choice is remembered like the filter's others, through the `persist` you pass. It is
   part of the `filter` control: with `show: { filter: false }` the list is not grouped.
 - The list's ids are `<machine>/<that machine's own id>`; `splitMachineId(id)` takes one apart.
-- A hide or a restore goes to the row's own machine.
+- A hide or a restore goes to the row's own machine. One that machine refuses is said with its name.
 - Each read asks every machine that is not still answering the last one, and waits at most
   `timeout` (4 seconds unless you pass `{ timeout }` in ms) for those that answered in time before.
   A machine that does not answer in time, or fails, keeps its last rows, greyed, under a head over
