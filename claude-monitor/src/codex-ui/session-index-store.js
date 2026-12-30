@@ -1,6 +1,6 @@
 import { indexState } from "./state.js";
 import { backend } from "./backend.js";
-import { groupAcrossMachines } from "./session-list.js";
+import { groupAcrossMachines, unlistedHides } from "./session-list.js";
 
 export class SessionIndexStore {
   constructor(handlers, options = {}) { this.handlers = handlers; this.backend = options.backend || backend; this.load = options.load; this.group = options.group; this.timer = 0; this.loading = null; this.revision = 0; this.stopped = false; this.generation = 0; }
@@ -45,7 +45,8 @@ export class SessionIndexStore {
             return Object.assign(stable, incoming);
           })
         }));
-        indexState.ignoredCount = data.ignoredCount || 0;
+        // #s1414: what the reader hid that no group and no row stands for.
+        indexState.hiddenUnlisted = unlistedHides(data.hiddenUnlisted, indexState.groups);
         // #s1059: the agents this monitor read and found no session for (their ids).
         indexState.emptyAgents = Array.isArray(data.emptyAgents) ? data.emptyAgents : [];
         // #s541: how each machine of a merged source answered (none from one monitor).

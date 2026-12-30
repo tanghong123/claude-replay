@@ -3631,7 +3631,7 @@ mod tests {
             r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
             r#"{"type":"user","timestamp":"2026-12-29T01:00:11.000Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
             r#"{"type":"assistant","timestamp":"2026-12-29T01:00:12.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
-            r#"{"type":"user","timestamp":"2026-12-29T01:00:13.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","reasonType":"other","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"1"}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:13.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"1"}]}}"#,
             r#"{"type":"assistant","timestamp":"2026-12-29T01:00:14.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fifty."}]}}"#,
         ];
         let path = std::env::temp_dir().join(format!("cr-s1398-{}.jsonl", std::process::id()));
@@ -3646,7 +3646,7 @@ mod tests {
             .map(|y| row(&buf, y).trim_end().to_string())
             .collect();
         for (flag, end) in [
-            ("--north", "3.25s  allowed by a hook  waited 1.60s"),
+            ("--north", "3.25s  allowed by a hook · waited 1.60s"),
             ("--south", "2s  allowed by a hook"),
             ("--west", "1s"),
         ] {

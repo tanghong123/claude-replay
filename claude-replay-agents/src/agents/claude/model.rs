@@ -1767,7 +1767,7 @@ fn hook_answered_prompt(a: &Value) -> bool {
         && a.get("toolUseID").is_some_and(Value::is_string)
 }
 
-/// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
+/// #s1208 (2.1.354, 2.1.355 and 2.1.357): the fourth content a `critical_system_reminder` carries,
 /// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
 /// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
 /// `renderedRole: system` as for the marker. Measured on hong-devserver, 2026-12-22: 17 records in
@@ -1777,11 +1777,11 @@ fn hook_answered_prompt(a: &Value) -> bool {
 /// anything else of the session, and the prompt it follows is on the page, so nothing is drawn, as
 /// for the slow-command note.
 ///
-/// The words are not in the 2.1.355 program, which does hold the slow-command note's and both
-/// time-gap wordings (read on maunakea, 2026-12-22). So they reach the client some other way, and
-/// can change with no new version. Known by the WHOLE text, so a reworded note still reaches the
-/// sweep. REVISIT (a RENDER question for the owner): a wording that names a correction, or anything
-/// else of the session.
+/// Clients 2.1.354, 2.1.355 and 2.1.357 wrote it (`docs/notes/format-watch.md`). The words are not
+/// in the 2.1.355 program, which does hold the slow-command note's and both time-gap wordings (read
+/// on maunakea, 2026-12-22). So they reach the client some other way, and can change with no new
+/// version. Known by the WHOLE text, so a reworded note still reaches the sweep. REVISIT (a RENDER
+/// question for the owner): a wording that names a correction, or anything else of the session.
 const CORRECTIONS_REMINDER: &str = "\
     Before your next step, check it against what the user corrected or asked for earlier in this \
     session, and keep to it.";
@@ -9295,10 +9295,11 @@ fn prompt_warning(record: &Value) -> Option<&str> {
 /// to the permission prompt the call raised: `permissionDecision` `decision` "accept" with `source`
 /// "hook". Measured over 14 days to 2026-12-29 on maunakea and denali: 8 accepts, all of 2.1.358 on
 /// denali, each with `reasonCode` "safetyCheck", why the client asked; of the rejects, 1,354 carry
-/// `hook:PreToolUse` and 3 `hook:PermissionRequest`. An accept with `hook:PreToolUse` is left out:
-/// none has been seen, and by the event's place such a hook answers before the person would be
-/// asked, so the call may have raised no prompt at all. Only a record holding one result says it of
-/// that one (`results`, the record's count).
+/// `hook:PreToolUse` and 3 `hook:PermissionRequest`. An accept whose code begins `hook:PreToolUse`
+/// is left out: none has been seen, and by the event's place such a hook answers before the person
+/// would be asked, so the call may have raised no prompt at all. So is one whose code is missing,
+/// empty or no text (#s1410): nothing then says that a prompt was raised. Only a record holding one
+/// result says it of that one (`results`, the record's count).
 fn hook_allowed_call(v: &Value, results: usize) -> bool {
     let of = |key: &str| {
         v.get("permissionDecision")
@@ -9308,7 +9309,8 @@ fn hook_allowed_call(v: &Value, results: usize) -> bool {
     results == 1
         && of("decision") == Some("accept")
         && of("source") == Some("hook")
-        && of("reasonCode") != Some("hook:PreToolUse")
+        && of("reasonCode")
+            .is_some_and(|code| !code.is_empty() && !code.starts_with("hook:PreToolUse"))
 }
 
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
@@ -18757,7 +18759,7 @@ mod tests {
 
     /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt is marked,
     /// from its own result's `permissionDecision`. A yes the person gave, one from the
-    /// configuration, a hook's no, a `PreToolUse` hook's yes and a record holding two results mark
+    /// configuration, a hook's no, a `PreToolUse` hook's yes, one whose code is no text and a record holding two results mark
     /// nothing. The fold and the golden reference agree, line by line too.
     #[test]
     fn a_hooks_yes_to_a_permission_prompt_marks_its_call() {
@@ -18802,7 +18804,7 @@ mod tests {
             ),
             (
                 "the person's yes",
-                r#""permissionDecision":{"decision":"accept","source":"user_temporary","reasonType":"other","reasonCode":"safetyCheck"},"#,
+                r#""permissionDecision":{"decision":"accept","source":"user_temporary","reasonCode":"safetyCheck"},"#,
                 false,
                 vec![false],
             ),
@@ -18821,6 +18823,42 @@ mod tests {
             (
                 "a PreToolUse hook's yes, before any prompt",
                 r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"hook:PreToolUse"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a PreToolUse hook's yes that names its tool",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"hook:PreToolUse:Bash"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a PermissionRequest hook's yes",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"hook:PermissionRequest"},"#,
+                false,
+                vec![true],
+            ),
+            (
+                "a hook's yes with no code",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a hook's yes whose code is empty",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":""},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a hook's yes whose code is null",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":null},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a hook's yes whose code is a number",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":7},"#,
                 false,
                 vec![false],
             ),

@@ -1179,10 +1179,12 @@ fn with_execution(
         line.spans.push(Span::styled(summary, patch(style)));
     }
     // #s1107, #s1398: that a hook allowed the call, and a wait of a second or more before it ran,
-    // dim, right after its time.
-    for note in tool_notes(execution) {
+    // dim, right after its time, with the time's own dot between the two (#s1410).
+    let notes = tool_notes(execution);
+    if !notes.is_empty() {
         line.spans.push(Span::styled("  ", patch(Style::default())));
-        line.spans.push(Span::styled(note, patch(theme::dim())));
+        line.spans
+            .push(Span::styled(notes.join(" · "), patch(theme::dim())));
     }
     // #s827: what the command's output reported that its exit code hid, in the failure style.
     if let Some(hidden) = execution.hidden_failure {

@@ -3188,7 +3188,11 @@ impl Index {
                 out
             })
             .collect();
+        let unlisted = hidden_unlisted(&st.ignored, &out);
         let mut answer = json!({ "groups": out, "ignoredCount": hidden_count });
+        if !unlisted.is_empty() {
+            answer["hiddenUnlisted"] = json!(unlisted);
+        }
         if !st.empty_agents.is_empty() {
             answer["emptyAgents"] = json!(st
                 .empty_agents
@@ -5234,6 +5238,47 @@ fn stem_of(path: &Path) -> String {
         .to_string()
 }
 
+/// #s1414: the entries of the hide list that no group and no row of the list carries, so the page
+/// can offer each its Restore. A hide outlives what it hid: a repository inside another one loses its
+/// `.git` and its sessions are filed under the outer one, a session's transcript is deleted, or a
+/// project keeps only headless workers, which the list draws no row for (#s53). The entry stays, since
+/// hiding is the person's to undo, and had no row left to be taken off by. The words are a group's: a
+/// project's folder name over its path, an agent's label, a session's id.
+fn hidden_unlisted(ignored: &BTreeSet<String>, groups: &[Value]) -> Vec<Value> {
+    if ignored.is_empty() {
+        return Vec::new();
+    }
+    let mut carried: HashSet<&str> = HashSet::new();
+    for group in groups {
+        for row in group["rows"].as_array().into_iter().flatten() {
+            if row["startedBy"].is_null() {
+                carried.extend(row["ignoreKey"].as_str());
+                carried.extend(group["ignoreKey"].as_str());
+            }
+        }
+    }
+    ignored
+        .iter()
+        .filter(|key| !carried.contains(key.as_str()))
+        .map(|key| {
+            let (kind, label, secondary) = match key.split_once(':') {
+                Some(("p", path)) => (
+                    "project",
+                    Path::new(path)
+                        .file_name()
+                        .map_or_else(|| path.to_string(), |leaf| leaf.to_string_lossy().into()),
+                    tilde(path),
+                ),
+                Some(("a", label)) => ("agent", label.to_string(), String::new()),
+                Some(("s", sid)) => ("session", sid.to_string(), String::new()),
+                // `api/ignore` takes any key, so one of no known kind is named as it is written.
+                _ => ("other", key.clone(), String::new()),
+            };
+            json!({ "ignoreKey": key, "kind": kind, "label": label, "secondary": secondary })
+        })
+        .collect()
+}
+
 /// `~`-abbreviate a home-rooted path for the group's secondary line.
 fn tilde(p: &str) -> String {
     match std::env::var("HOME") {
@@ -6507,6 +6552,67 @@ mod tests {
         assert_eq!(first_event_ts(&path, Agent::CLAUDE), None);
         assert_eq!(last_event_ts(&path, Agent::CODEX), None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// #s1414: a hide outlives what it hid. A repository inside another one is hidden, then loses its
+    /// `.git`: its session is filed under the outer one, and the entry has no row left to be taken off
+    /// by. The index names each such entry, and no entry a group or a row carries.
+    #[test]
+    fn the_index_names_each_hide_that_no_row_stands_for() {
+        let base = std::env::temp_dir().join(format!("cm-index-unlisted-{}", std::process::id()));
+        let _env = StateEnv::set(base.join("state"));
+        let _ = std::fs::remove_dir_all(&base);
+        let inner = base.join("outer").join("inner");
+        std::fs::create_dir_all(base.join("outer").join(".git")).unwrap();
+        std::fs::create_dir_all(inner.join(".git")).unwrap();
+        let store = base.join("claude").join("-outer-inner");
+        std::fs::create_dir_all(&store).unwrap();
+        let sid = "cccccccc-0000-4000-8000-000000001414";
+        let ts = iso_utc(SystemTime::now() - Duration::from_secs(600));
+        let line = json!({
+            "sessionId": sid, "type": "user", "cwd": inner, "timestamp": ts,
+            "message": { "role": "user", "content": "hello" },
+        });
+        std::fs::write(store.join(format!("{sid}.jsonl")), format!("{line}\n")).unwrap();
+        // A fresh cache each time: what a restarted monitor reads of the folders as they are now.
+        let read = |cache: &str, hide: &[&str]| -> Value {
+            let idx = Index::new(base.join(cache), base.join("state"), Vec::new())
+                .with_stores(vec![(Agent::CLAUDE, base.join("claude"))])
+                .without_process_probes();
+            idx.sessions_json(|_| {});
+            for key in hide {
+                idx.set_ignore(key, true);
+            }
+            serde_json::from_str(&idx.sessions_json(|_| {})).unwrap()
+        };
+        let project = format!("p:{}", inner.display());
+        let row = format!("s:{sid}");
+
+        let json = read("cache-1", &[&project, &row]);
+        assert_eq!(json["groups"][0]["ignoreKey"], json!(project), "{json}");
+        assert_eq!(json["ignoredCount"], 1);
+        assert!(
+            json.get("hiddenUnlisted").is_none(),
+            "the group and the row each carry their own entry: {json}"
+        );
+
+        std::fs::remove_dir_all(inner.join(".git")).unwrap();
+        let json = read("cache-2", &["a:Qoder", "s:gone", "odd"]);
+        let outer = format!("p:{}", base.join("outer").display());
+        assert_eq!(json["groups"][0]["ignoreKey"], json!(outer), "{json}");
+        assert_eq!(
+            json["hiddenUnlisted"],
+            json!([
+                { "ignoreKey": "a:Qoder", "kind": "agent", "label": "Qoder", "secondary": "" },
+                { "ignoreKey": "odd", "kind": "other", "label": "odd", "secondary": "" },
+                { "ignoreKey": project, "kind": "project", "label": "inner",
+                  "secondary": tilde(&inner.display().to_string()) },
+                { "ignoreKey": "s:gone", "kind": "session", "label": "gone", "secondary": "" },
+            ]),
+            "each entry with no row, and not the session's own, which has one: {json}"
+        );
+        assert_eq!(json["ignoredCount"], 1, "it counts sessions, as it did");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// #s1059: an agent the monitor reads and finds no session for is named in the index, so the
@@ -12444,6 +12550,33 @@ n/Users/x/proj
             |sid: &str| rows.iter().find(|r| r["id"] == sid).unwrap()["startedBy"].clone();
         assert_eq!(started(worker), json!(coord));
         assert_eq!(started(coord), Value::Null);
+        // #s1414: the list draws no worker, and no project that holds only workers. Hidden, each is
+        // named with the hides no row stands for.
+        let hidden = |st: &mut State, project: &str, keys: &[&str]| {
+            let mut lone = row(299, true);
+            lone.cwd = Some(project.into());
+            st.rows.insert(worker.into(), lone);
+            st.ignored = keys.iter().map(|k| k.to_string()).collect();
+            let v = idx.assemble(st, &mut Vec::new());
+            v["hiddenUnlisted"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e["ignoreKey"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let own = format!("s:{worker}");
+        assert_eq!(
+            hidden(&mut st, "/w/alone", &["p:/w/alone", &own]),
+            ["p:/w/alone", own.as_str()],
+            "a project of one worker, and the worker itself"
+        );
+        assert_eq!(
+            hidden(&mut st, "/w/knack", &["p:/w/knack", &own]),
+            [own.as_str()],
+            "the project its starter is listed in has its own row"
+        );
+        st.ignored.clear();
         // The coordinator's own live worker is part of it; an unrelated live session is not.
         let links: HashMap<String, SendLink> =
             [(coord, Some(100)), (worker, Some(201)), ("other", None)]

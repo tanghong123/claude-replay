@@ -758,7 +758,10 @@ pub const COMPACT_AFTER: usize = 256;
 ///
 /// v162: #s1412 — a Claude `Agent` call whose result is an error, with no status word, is Failed,
 /// where a v161 fold holds it Running for good.
-pub const FOLD_VERSION: u16 = 162;
+///
+/// v163: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing, empty
+/// or no text marks no call. A v162 fold may hold such a mark, though no such record has been seen.
+pub const FOLD_VERSION: u16 = 163;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
