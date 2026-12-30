@@ -36241,6 +36241,8 @@ fn hook_fixture(name: &str, outside: bool) -> Fixture {
         transcript += &line(serde_json::json!({
             "type": "user", "cwd": "/r", "timestamp": at(called - 3_000), "version": "2.1.358",
             "permissionDecision": decision,
+            // On every Bash result: outside a sandbox that was on, or on a machine with none.
+            "sandboxed": false,
             "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
         }));
