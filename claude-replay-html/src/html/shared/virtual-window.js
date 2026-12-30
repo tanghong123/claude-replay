@@ -650,6 +650,7 @@ class VirtualWindow {
     const noteIntent = event => {
       if (event.type === "keydown" && event.target && (/^(INPUT|TEXTAREA)$/.test(event.target.tagName) || event.target.isContentEditable)) return;
       if (event.type === "pointermove" && !event.buttons) return;
+      this.stopFlight(event);
       // A first finger down, a key or a wheel up starts a new gesture: a stretch past the end before it
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
@@ -1619,7 +1620,7 @@ class VirtualWindow {
    *  writes, and a late or merged event says nothing) would otherwise leave the belief at the last
    *  event's offset, below which a move up from the new end reads as a move down. It counts only
    *  where the engine keeps no position (a follower): `topBelief` reads a kept position first. While
-   *  a smooth write travels, it is where the write was last seen on its path, which the input stops.
+   *  a smooth write travels, it is where the write was last seen on its path, or where `stopFlight` ended it.
    *  And while the browser may still report an earlier instant write (#s568), the writes it may
    *  report are kept with the time they may come by (`echoAfterInput`): the input made the engine
    *  forget them, so `echoOf` no longer knows the echo, and read against the latest write it would be
@@ -1653,6 +1654,17 @@ class VirtualWindow {
    *  the offset the hold was read at and the next growth would undo the wheel). */
   releaseHold() {
     if (this.position && this.position.commanded) this.position.commanded = false;
+  }
+
+  /** The reader's wheel meets a smooth write on its way: they interrupt it, so it ends where it is (#s1411). Chrome
+   *  doesn't end it for them: its compositor goes on with the animation over their wheel, which then moved nothing, and
+   *  the view ran on to the step's end. For a key that scrolls Chrome ends it itself. Under a wheel in WebKit a write is
+   *  lost (#s1131), so there the step keeps its way. Ending it moves the view nowhere, so it is no write of `P`
+   *  (framework I2), and where it stopped is what their move is read against (`keepBelief`). */
+  stopFlight(event) {
+    if (event.type !== "wheel" || this.wheelGlides || !this.inFlight()) return;
+    this.wrote.last = this.frame.stopScroll();
+    this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
   }
 
   /** Is a smooth write still travelling? */
@@ -1871,8 +1883,8 @@ class VirtualWindow {
 
   /** Is a scroll event at `top` the engine's own? An instant write is one offset; a smooth one is
    *  the path from where it started to where it goes, walked monotonically — an event that leaves
-   *  the path, or moves away from `to`, is the reader's (the browser cancels the animation on
-   *  their input) and ends the range. Arriving collapses the range to the offset and does what an
+   *  the path, or moves away from `to`, is the reader's (`stopFlight` ends the animation on their
+   *  wheel, #s1411, the browser on their key) and ends the range. Arriving collapses the range to the offset and does what an
    *  instant placement's transaction already did: the window around it, and the memory. */
   ownScroll(top) {
     const wrote = this.wrote;
@@ -3778,6 +3790,9 @@ class VirtualWindow {
 /** How a scrolling element stands sideways (#s1186), for the export. */
 const sidewaysOf = el => ({ scrollLeft: Math.round(el.scrollLeft), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
 
+/** End a scroller's own smooth scroll where it is, and say where (#s1411): a write of the offset it stands at. */
+const stopScrollOf = el => { const top = el.scrollTop; el.scrollTop = top; return top; };
+
 /** The element-scroller frame: a div that scrolls its own content. */
 /** The same contract over the DOCUMENT scroller (#140 step 4). The classic page scrolls the page
  *  itself, not a box inside it, and the differences are all real ones rather than aliases:
@@ -3792,6 +3807,7 @@ function documentFrame() {
     // The frame's ONE write (framework I2, §4.10): an assignment, or the browser's own animation
     // toward the same offset when the engine asks for a smooth move.
     scrollTo: (y, smooth) => { if (smooth) window.scrollTo({ top: y, behavior: "smooth" }); else el().scrollTop = y; },
+    stopScroll: () => stopScrollOf(el()),
     clientHeight: () => el().clientHeight,
     sideways: () => sidewaysOf(el()),
     scrollHeight: () => el().scrollHeight,
@@ -3851,6 +3867,7 @@ function elementFrame(scroller) {
   return {
     scrollTop: () => scroller.scrollTop,
     scrollTo: (y, smooth) => { if (smooth) scroller.scrollTo({ top: y, behavior: "smooth" }); else scroller.scrollTop = y; },
+    stopScroll: () => stopScrollOf(scroller),
     clientHeight: () => scroller.clientHeight,
     sideways: () => sidewaysOf(scroller),
     maxTop: () => Math.max(0, scroller.scrollHeight - scroller.clientHeight),

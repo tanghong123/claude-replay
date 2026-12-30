@@ -18,7 +18,8 @@ started from, whether and how it placed, the range it mounted and how it chose i
 seams inside them: each `reconciled` mount, every `place` (the source it wrote from, the offset,
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
-back as an event — every event of a smooth write until `arrived`), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
+that ended it on its way, #s1411), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the

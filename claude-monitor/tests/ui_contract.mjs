@@ -5982,11 +5982,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // offset from before the clamp first, while the browser still reports that offset. `readTop` took
     // the engine's write in its place, and a smooth write is a range, so it returned an object.
     {
-      let top = 8501;
+      let top = 8501, stops = 0;
       const H = 400, height = 8485 + H;
       const frame = {
         scrollTop: () => top, scrollHeight: () => height, clientHeight: () => H, viewportTop: () => 0,
-        scrollTo: (y, smooth) => { if (!smooth) top = Math.max(0, Math.min(y, height - H)); },
+        scrollTo: (y, smooth) => { if (!smooth) top = Math.max(0, Math.min(y, height - H)); }, stopScroll: () => { stops++; return top; },
       };
       const at = (fields = {}) => Object.assign(engineAt(), { frame, lastWrite: null, padDebt: 0, offsetOf: () => 5000 }, fields);
       const glide = at();
@@ -5996,6 +5996,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.ok(glide.inFlight(), "setup: the engine's own smooth write is under way inside the echo window");
       assert.equal(typeof glide.readTop(), "number", "the offset is a number while the engine's smooth write travels, never the write's range (#s1020)");
       assert.equal(glide.clampEcho(8501), false, "…and a smooth write forgets the offset from before the clamp, as it forgets the instant writes before it (#s1020)");
+      // #s1411: Chrome runs a smooth scroll on over a real wheel, so the engine ends it for the reader's wheel.
+      const heard = engine.slice(engine.indexOf("const noteIntent = event => {"), engine.indexOf("frame.on(type, noteIntent"));
+      assert.match(heard, /\n      this\.stopFlight\(event\);\n[\s\S]*\n      this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);\n/, "every input the engine hears may end its smooth write, before the write is forgotten (#s1411)");
+      const text = { tagName: "DIV" }, met = (event, fields = {}) => {
+        const step = at({ wrote: { from: 8501, to: 5000, last: 8501 }, ...fields });
+        [top, stops] = [8100, 0];
+        step.stopFlight(event);
+        return [stops, step.wrote && step.wrote.last];
+      };
+      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }), [1, 8100], "the reader's wheel ends the engine's smooth write where it is, once, and that is what their move is read against (#s1411)");
+      for (const event of [{ type: "keydown", key: "PageUp", target: text }, { type: "keydown", key: "j", target: text }, { type: "pointerdown", target: text }, { type: "touchstart", touches: [{}], target: text }, { type: "touchmove", touches: [{}], target: text }]) {
+        assert.deepEqual(met(event), [0, 8501], `…a ${event.type} leaves it as it was: for a key that scrolls the browser ends it itself (#s1411)`);
+      }
+      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wheelGlides: true }), [0, 8501], "…and so does a wheel where the browser loses a write under it, WebKit's (#s1411)");
+      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wrote: 8485 }), [0, undefined], "…and an instant write has nothing to end (#s1411)");
       glide.wrote = { from: 8501, to: 5000, last: 8501 };
       glide.clampedFrom = { top: 8501, at: performance.now() };
       assert.equal(glide.clampEcho(8501), false, "an echo of the clamp is matched only against an instant write (#s1020)");
