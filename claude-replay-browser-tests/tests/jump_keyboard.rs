@@ -12,7 +12,7 @@ mod harness;
 
 use harness::{
     assistant_at, base, chrome_tab, eval, phone, rfc3339_secs_ago, serial, until, user_at, Kind,
-    Monitor, Stores,
+    Monitor, Stores, TWO_FRAMES,
 };
 use std::time::Duration;
 
@@ -346,15 +346,8 @@ fn a_row_pressed_over_the_keyboard_stays_under_the_press_and_opens() {
         .expect("a mouse event");
     };
     mouse(Input::DispatchMouseEventTypeOption::MousePressed);
-    // Two frames: a layout the press asked for would have been drawn.
-    eval(&tab, "(function(){ window.__drawn = 0; requestAnimationFrame(function () { requestAnimationFrame(function () { window.__drawn = 1; }); }); return true; })()");
-    until(
-        &tab,
-        "window.__drawn === 1",
-        "two frames",
-        Duration::from_secs(5),
-        "String(window.__drawn)",
-    );
+    // A layout the press asked for would have been drawn by then.
+    eval(&tab, TWO_FRAMES);
     let held = read(&tab);
     assert_eq!(
         (&held["typing"], &held["second"]),
