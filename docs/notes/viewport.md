@@ -336,8 +336,8 @@ follow until their next move. And a move down from there moves nothing, since th
 scroll event says it, and at first they could push at the end and never follow (found in review). So a push
 down on the end a widening left them on (`leftOnEnd`: by such a pull, or by a scroll that took nothing there)
 is heard from the input itself (`takeEnd`: a key, or a wheel or a finger by `pushedDown`; `follow:pushed` in
-the trace), until a scroll of their own on a page not laid out anew ends that. A jump or a search's step leaves
-it: where that lands off the end nothing can be pushed there, and at the end a push is a push.
+the trace), until a scroll of their own that leaves the end, on a page not laid out anew, ends that. A jump or
+a search's step leaves it: where that lands off the end nothing can be pushed there, and at the end a push is a push.
 What scrolls something else is no push at the page (found in the second review: the next turn then carried off
 what they were reading). So the whole gesture is asked, and what it does first decides it. One that goes as far
 sideways as down scrolls a code block, and carries a little down with it. One over a box with more below
