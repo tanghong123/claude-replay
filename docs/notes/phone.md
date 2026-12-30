@@ -206,6 +206,10 @@ right half was under the pane. There the title and the decisions' labels take a 
 `phone_approval_controls` and `cards_held_sideways` (`native_mode.rs`) hold the command or the permissions, the title and the
 decisions in sight with nothing scrolled, the pane shut and open.
 
+Upright, a head shows no word for a call that failed (#s628): its red name says it, a helper agent's too (#s1419). The
+design demo's red is for a tool call alone, so an agent that never started looked as if it had run.
+`app_shell_a_failed_agent_has_a_failed_calls_red_name` compares the two, upright and in a wide window.
+
 Folded, a failed call beside the open pane shows the start of its target too (#s1272): its state took its whole width
 first, so a name of 17 characters with "2 lines · failed" left the target 4px on an iPhone 17 Pro. The state now gives
 way down to its word until the target has 64px, about eight letters. Where a row can't hold that (an iPhone SE's, or a nested
