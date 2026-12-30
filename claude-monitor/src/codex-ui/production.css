@@ -1156,6 +1156,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    output, so the hierarchy that colour was carrying is still there, in weight rather than hue. */
 .renderer-terminal .output{color:var(--sub)}
 .renderer-terminal.error .output{color:var(--red)}
+/* The demo drew the command in this box and a line under it, over the output. Here the command is in
+   the card's head and the output comes first, so the line and its room stood over nothing (#s1422).
+   The output's own `pre` kept the browser's 1em margins, inside the box's padding, and between the lines
+   shown at once and the rest once "more lines" is pressed. */
+.renderer-terminal>.output:first-child{margin-top:0;padding-top:0;border-top:0}
+.renderer-terminal>.output:first-child>pre:first-child{margin-top:0}
+.renderer-terminal>.output>:is(pre:last-child,pre:has(+.cap-more.shown)),.renderer-terminal>.output>.cap-more:last-child>pre{margin-bottom:0}
 
 /* #142 — the reading control. Reading preferences are not search options, so they get their
    own header button instead of a third section inside the filter funnel. The cluster is the

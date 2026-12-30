@@ -1824,6 +1824,9 @@
 :where(#sessionView) .renderer-terminal .command{color:var(--ink)}
 :where(#sessionView) .renderer-terminal .output{color:var(--sub)}
 :where(#sessionView) .renderer-terminal.error .output{color:var(--red)}
+:where(#sessionView) .renderer-terminal>.output:first-child{margin-top:0;padding-top:0;border-top:0}
+:where(#sessionView) .renderer-terminal>.output:first-child>pre:first-child{margin-top:0}
+:where(#sessionView) .renderer-terminal>.output>:is(pre:last-child,pre:has(+.cap-more.shown)),:where(#sessionView) .renderer-terminal>.output>.cap-more:last-child>pre{margin-bottom:0}
 :where(#sessionView) .reading-cluster{position: relative; display: flex; align-items: center; flex: none;}
 :where(#sessionView) .outline-caption{position: relative;}
 :where(#sessionView) .outline-card.pane-off{display: none;}
