@@ -2033,6 +2033,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-suggest-row.on .scope-check:after{opacity:1}
 .search-suggest-empty{padding:8px;color:var(--faint);font-size:11px}
 
+/* #s1423: a toast is as wide as its words, up to the window less 16px at each side and at most
+   560px. A long path breaks where it must, and the corners suit several lines as well as one. */
+.toast{width:max-content;max-width:min(560px,calc(100% - 32px));overflow-wrap:anywhere;border-radius:18px}
+
 /* #313 — the phone shell (the owner: "it does not feel native at all"), one breakpoint: `PHONE_QUERY`
    (760px, or a phone held sideways, #s32; every `min-width` rule says "not a phone" the same way, #s33).
    - The session list is a DRAWER over part of the session view, never all of it, with a scrim over

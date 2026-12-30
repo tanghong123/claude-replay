@@ -16,6 +16,7 @@ import { controlState, indexState, persist as persistIndex, searchState, selecte
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
 import { parseJumpQuery } from "./jump-query.js";
+import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
 import { mountSessionView, OPTIONAL_CONTROLS as VIEW_CONTROLS } from "./session-view.js";
@@ -210,7 +211,7 @@ page.$(".brand small").textContent = `v${options.version || "dev"}`;
 // shortcut, and the extracted shell — the hand-written demo, kept byte-identical — declares none.
 function toast(message) {
   const element = page.byId("toast"); element.textContent = message; element.classList.add("show");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => element.classList.remove("show"), 1900);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => element.classList.remove("show"), toastTime(message));
 }
 
 // The session list (session-list-view.js, #s430): its element is `#sessionList`, which the page's shell

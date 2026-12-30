@@ -1,4 +1,5 @@
 import { parseJumpQuery } from "../../claude-monitor/src/codex-ui/jump-query.js";
+import { toastTime } from "../../claude-monitor/src/codex-ui/toast-time.js";
 import assert from "node:assert/strict";
 import "./quoted_replies.mjs";
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -8910,4 +8911,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const merged = mergedBackend([{ machine: "a", handle: answers(no) }]);
   assert.deepEqual(await press(merged, "add", "a/s:a"), { toasts: [`Could not hide: ${why}`], refreshed: 0 }, "a machine's own words, through the merged list");
   console.log("#s1423 hide refused cases passed");
+}
+
+// #s1423: a toast stays as long as its words take to read.
+{
+  for (const [length, ms] of [[0, 1900], [27, 1900], [40, 1900], [41, 1960], [140, 7900], [208, 11980], [209, 12000], [2000, 12000]]) assert.equal(toastTime("x".repeat(length)), ms, `${length} characters`);
+  assert.match(mountSource, /toastTimer = setTimeout\(\(\) => element\.classList\.remove\("show"\), toastTime\(message\)\);/, "and the app's toast stays that long");
+  console.log("#s1423 toast time cases passed");
 }

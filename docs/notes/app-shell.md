@@ -81,6 +81,9 @@ the view finds its elements by id and a remount in the same element reuses the i
 unmount every handle member is a no-op (`fenced`). The native frontend tests
 (`codex_*.test.mjs`) run module SOURCE with imports stripped, so a new import needs the real module
 in their context (`VIEW_ROOT` there) and only the workspace `cargo test` runs them.
+**The app's toast is there to be read** (#s1423): it stays 1.9 s, then 60 ms more for each character
+past 40, 12 s at most (`toast-time.js`), and is as wide as its words, up to the window less 16px a
+side and 560px (`production.css`).
 **The sidebar head is TWO LINES by construction** (#223): the brand takes the first, the controls
 take the second and wrap within it. They never share a row, at any width. Below `SIDEBAR_TIGHT`
 (272px) the shell wears `sidebar-tight`, which squeezes the head's padding, the gaps and the glyphs
