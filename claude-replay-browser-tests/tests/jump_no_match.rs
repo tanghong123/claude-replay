@@ -950,6 +950,20 @@ fn finger(tab: &headless_chrome::Tab, kind: &str, at: (f64, f64)) {
     .expect("the finger's touch");
 }
 
+/// Two fingers down, each on a row of its own, and `window.__lift(n)` to end one as a browser words
+/// it: `touches` are those still down, and none of them is left on the row that ends.
+const TWO_FINGERS: &str = r#"(function () {
+  var all = document.querySelectorAll('#searchResults .search-result'), on = [all[2], all[4]];
+  var down = on.map(function (row, id) { return new Touch({ identifier: id, target: row }); });
+  on.forEach(function (row) { row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })); });
+  window.__lift = function (id) {
+    var gone = down[id];
+    down[id] = null;
+    on[id].dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: down.filter(Boolean), targetTouches: [], changedTouches: [gone] }));
+  };
+  return 1;
+})()"#;
+
 fn jobs_world(
     port: u16,
     case: &str,
@@ -1001,22 +1015,20 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     finger(&tab, "up", at);
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
 
-    // A second finger that comes and goes: the first is still down, so the rows still stay.
+    // A second finger that comes and goes: the first is still down, so the rows still stay. Both
+    // fingers are made in the page, since CDP lifts no one finger of two.
     open_dialog_on_a_phone(&tab);
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
     hold_a_newer_job(&tab, &stores, 42, "job-second", 35);
-    let at = row_point(&tab, "job-02");
-    finger(&tab, "down", at);
-    // The other's end is made in the page, as a browser words it (CDP lifts no one finger of two):
-    // on its own row, where no touch is left, with the first still in `touches`.
-    eval(&tab, "(function () { var rows = document.querySelectorAll('#searchResults .search-result'), one = new Touch({ identifier: 0, target: rows[2] }), two = new Touch({ identifier: 1, target: rows[4] }); rows[4].dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [one], targetTouches: [], changedTouches: [two] })); return true; })()");
+    eval(&tab, TWO_FINGERS);
+    eval(&tab, "window.__lift(1); true");
     hand_over_under_the_press(
         &tab,
         Duration::from_millis(900),
         "a finger left on the results",
     );
-    finger(&tab, "up", at);
+    eval(&tab, "window.__lift(0); true");
     let after = drawn_after_the_press(&tab);
     assert!(
         after < 4900.0,
@@ -1086,11 +1098,12 @@ fn a_held_mouse_button_keeps_its_row_until_its_click() {
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
 
     // A press the page never hears end (a window switched away under the button): what waited is
-    // drawn 5 s after it, no sooner.
+    // drawn 5 s after it, no sooner. No later reading comes to draw it instead.
     open_dialog(&tab);
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
     hold_a_newer_job(&tab, &stores, 42, "job-newer", 30);
+    eval(&tab, "window.__stop = true; true");
     eval(&tab, "document.querySelector('#searchResults .search-result').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })); true");
     hand_over_under_the_press(&tab, Duration::from_millis(200), "a press with no end");
     let after = drawn_after_the_press(&tab);
