@@ -6011,6 +6011,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       }
       assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wheelGlides: true }), [0, 8501], "…and so does a wheel where the browser loses a write under it, WebKit's (#s1411)");
       assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wrote: 8485 }), [0, undefined], "…and an instant write has nothing to end (#s1411)");
+      for (const [say, more, fields] of [["zooms", { ctrlKey: true }], ["goes sideways", { deltaY: 0, deltaX: 120 }], ["is over a box the page doesn't scroll", {}, { glides: true, glidesFrom: () => false }]]) {
+        assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text, ...more }, fields), [0, 8501], `…nor does a wheel that ${say} end the step: it asks the page for no move (#s1411)`);
+      }
+      assert.deepEqual(met({ type: "wheel", deltaY: 120, target: text }, { glides: true, glidesFrom: target => target === text }), [1, 8100], "…while one down, over what the page scrolls, does (#s1411)");
       glide.wrote = { from: 8501, to: 5000, last: 8501 };
       glide.clampedFrom = { top: 8501, at: performance.now() };
       assert.equal(glide.clampEcho(8501), false, "an echo of the clamp is matched only against an instant write (#s1020)");
