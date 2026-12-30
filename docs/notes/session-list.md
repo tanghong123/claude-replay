@@ -330,8 +330,8 @@ it into place, through a link where there is one. Cases:
 9555–9556); a phone's reader has no Hide to press (#s644), so there it is the Restore. A list kept
 in the cache folder by an older version is moved to the state folder at the start; a move that fails
 is tried again at each scan and before each hide or restore, and until it goes through the list
-counts as not read (#s1426). When nothing needed moving, the older place is never looked at again,
-so a list that was moved away does not come back.
+counts as not read (#s1426). When nothing needed moving, the older place is not looked at again until
+the next start, so a list that is moved away while the monitor runs does not come back.
 
 **An agent read with no session is named at the list's foot** (#s1059): an agent with nothing
 listed has no group in the tree, which reads the same as an agent the monitor does not read, and a

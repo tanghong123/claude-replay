@@ -144,10 +144,12 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     const where = op ? splitMachineId(query.get(op)) : null;
     const part = where && parts.get(where.machine);
     if (!part || !where.id) return answer({ ok: false, error: "no machine of this list holds that key" }, 404);
-    const response = await part.handle.fetch(`${IGNORE}?${op}=${encodeURIComponent(where.id)}`, { cache: "no-store" });
     // #s1426: a refusal says which machine it is from, by the name the list shows for it. It
     // answers 200, since the list reads the words of no other answer.
     const refusal = why => answer({ ok: false, error: `on ${machineShortLabel(part.label, [...parts.values()].map(other => other.label))}, ${why}` });
+    let response;
+    try { response = await part.handle.fetch(`${IGNORE}?${op}=${encodeURIComponent(where.id)}`, { cache: "no-store" }); }
+    catch (error) { return refusal(String(error?.message || error || "no answer")); }
     if (!response.ok) return refusal(`HTTP ${response.status}`);
     // No body, or none that is JSON, is done, as over one machine.
     let said = null;

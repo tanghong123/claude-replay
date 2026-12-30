@@ -3705,6 +3705,8 @@ fn move_hide_list(state: &Path, candidates: &[PathBuf]) -> Result<(), HideListTr
                     .map_err(|e| HideListTrouble::Unsaved(state.to_path_buf(), e));
             }
             Ok(_) => {}
+            // Its folder is a file, so there is no list there to mend.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
             // No later candidate is taken in its place (#s1426): once the state dir had a file,
             // this one's entries would never be read.
             Err(e) => return Err(HideListTrouble::Unreadable(candidate.clone(), e)),
@@ -6958,6 +6960,16 @@ mod tests {
             let added = ignore_said(&idx, "p:/b", true);
             assert_eq!(added["ok"], true, "{added}");
             assert_eq!(hide_set(&idx), ["p:/b", "p:/theirs"]);
+            let _ = std::fs::remove_dir_all(&base);
+        }
+
+        // An older place that can't exist, its folder being a file, owes nothing either.
+        {
+            let (base, _env, older) = older_list_scratch("older-nowhere", r#"["p:/old"]"#);
+            let nowhere = older.join("ignored.json");
+            let idx = started(&base, &[nowhere, older]);
+            assert_eq!(hide_set(&idx), ["p:/old"], "the next place is taken");
+            assert_eq!(ignore_said(&idx, "p:/b", true)["ok"], true);
             let _ = std::fs::remove_dir_all(&base);
         }
 
