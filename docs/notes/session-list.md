@@ -319,6 +319,12 @@ by itself: a folder that is missing today may be a disk that is not mounted. Hel
 `the_app_shell_restores_a_hide_that_no_row_stands_for` and
 `a_phone_restores_a_hide_that_no_row_stands_for` (`browser_follow.rs`, ports 9553–9554).
 
+**A hide never saves over a list the monitor couldn't read** (#s1423). The hide list is a person's
+own choices, so a hide or a restore reads `ignored.json` again first and, when it can't, changes
+nothing and says why; a save also keeps what another monitor or a person put there. A list that was
+unreadable at the start is tried at each scan until it reads, and a save writes a new file and moves
+it into place, through a link where there is one.
+
 **An agent read with no session is named at the list's foot** (#s1059): an agent with nothing
 listed has no group in the tree, which reads the same as an agent the monitor does not read, and a
 tester whose help listed Antigravity took its absence as "not supported". Each scan records the
