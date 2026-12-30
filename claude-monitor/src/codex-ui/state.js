@@ -19,6 +19,8 @@ export const indexState = {
   // #s541: a merged source's machines, as its last answer said each answered (`{ machine, label,
   // state, since, error }`); empty for one monitor.
   machines: [],
+  // #s1424: whether the last reading of the index failed.
+  scanFailed: false,
   collapsed: new Set(json("am-demo-collapsed", [])), hiddenUnlisted: [], emptyAgents: [], showHidden: false,
   // The session filter (#202): which of the three buckets — recent (active in the last 6 hours) /
   // blocked / idle — the tree shows. The owner's default is Active recently and Blocked (a new

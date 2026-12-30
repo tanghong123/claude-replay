@@ -53,8 +53,15 @@ export class SessionIndexStore {
         indexState.machines = Array.isArray(data.machines) ? data.machines : [];
         indexState.rows = new Map();
         for (const group of indexState.groups) for (const row of group.rows || []) { row._group = group; indexState.rows.set(row.id, row); }
+        indexState.scanFailed = false;
         this.handlers.update?.();
-      } catch (error) { if (generation === this.generation && !this.stopped && revision === this.revision) this.handlers.error?.(error); }
+      } catch (error) {
+        if (generation === this.generation && !this.stopped && revision === this.revision) {
+          // ⌘K says so while no list has come (#s1424).
+          indexState.scanFailed = true;
+          this.handlers.error?.(error);
+        }
+      }
     } while (generation === this.generation && !this.stopped && revision !== this.revision);
   }
   grouped() { return this.group ? this.group(indexState.groups, groupAcrossMachines) : groupAcrossMachines(indexState.groups); }
