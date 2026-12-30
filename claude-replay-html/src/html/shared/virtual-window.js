@@ -1660,11 +1660,12 @@ class VirtualWindow {
    *  doesn't end it for them: its compositor goes on with the animation over their wheel, which then moved nothing, and
    *  the view ran on to the step's end. For a key that scrolls Chrome ends it itself. Under a wheel in WebKit a write is
    *  lost (#s1131), so there the step keeps its way. So it does under a wheel that asks the page for no move: one that
-   *  zooms (`ctrlKey`, as a trackpad's pinch comes), goes sideways, or is over what the frame doesn't scroll, where the
-   *  page can tell (`glidesFrom`). Ending it moves the view nowhere, so it is no write of `P` (framework I2), and where
-   *  it stopped is what their move is read against (`keepBelief`). */
+   *  zooms (`ctrlKey`, as a trackpad's pinch comes), goes further sideways than up or down (a code block scrolled, with
+   *  a little of the other way in it), or is over what the frame doesn't scroll, where the page can tell (`glidesFrom`).
+   *  Ending it moves the view nowhere, so it is no write of `P` (framework I2), and where it stopped is what their move
+   *  is read against (`keepBelief`). */
   stopFlight(event) {
-    if (event.type !== "wheel" || !event.deltaY || event.ctrlKey || this.wheelGlides || !this.inFlight()) return;
+    if (event.type !== "wheel" || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || event.ctrlKey || this.wheelGlides || !this.inFlight()) return;
     if (this.glides && !this.glidesFrom(event.target)) return;
     this.wrote.last = this.frame.stopScroll();
     this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
