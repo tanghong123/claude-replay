@@ -65,7 +65,7 @@ is what the Transcript tab was.
   sidebar and `sidebarMiniSearch` to the collapsed 64px rail (`.app.sidebar-off`), so they are one
   control in two sidebar states, not a duplicate.
 - **No-match wording names the scope**: when the reader has typed a query and no agent, project or
-  session matches, the empty state reads `No agent, project or session has this name.` rather than
+  session matches, the empty state reads `No agent, project or session name matches.` rather than
   `No matches` (which stays when the input is empty, e.g. on a fresh install with no sessions).
 
 ## 5. Implementation (filed as a task)

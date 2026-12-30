@@ -1,13 +1,15 @@
 //! ⌘K jump-to no-match wording on the app shell (desktop and 390px phone).
 //!
 //! When the sidebar jump-to dialog finds no matching agent, project, or session name:
-//! - non-empty words (e.g. `RETRY-274`) draw "No agent, project or session has this name."
+//! - non-empty words (e.g. `RETRY-274`) draw "No agent, project or session name matches."
 //!   and pressing Enter does nothing (keeps the dialog open and leaves in-session search empty);
 //! - qualifiers-only queries (e.g. `agent:nonexistent`, `project:nonexistent`) draw
-//!   "No agent, project or session has this name.";
+//!   "No agent, project or session name matches.";
+//! - a name that exists, but outside the `agent:` or `project:` asked for, draws the same words,
+//!   which stay true there;
 //! - empty input (e.g. a fresh install with zero sessions) still draws "No matches".
 //!
-//! Ports 3225, 3226 and 3227.
+//! Ports 3225, 3226, 3227 and 3228.
 
 mod harness;
 
@@ -120,7 +122,7 @@ fn unmatched_words_draw_name_only_message_and_enter_is_noop() {
     open_jump_and_type(&tab, "RETRY-274", false);
     assert_eq!(
         drawn_no_results(&tab),
-        "No agent, project or session has this name.",
+        "No agent, project or session name matches.",
         "desktop: non-empty unmatched query names the scope"
     );
     assert_eq!(
@@ -182,21 +184,21 @@ fn unmatched_qualifiers_only_draw_name_only_message_on_desktop_and_phone() {
     open_jump_and_type(&tab, "agent:nonexistent", true);
     assert_eq!(
         drawn_no_results(&tab),
-        "No agent, project or session has this name.",
+        "No agent, project or session name matches.",
         "390px phone: agent qualifier with no match names the scope"
     );
 
     open_jump_and_type(&tab, "project:nonexistent", false);
     assert_eq!(
         drawn_no_results(&tab),
-        "No agent, project or session has this name.",
+        "No agent, project or session name matches.",
         "390px phone: project qualifier with no match names the scope"
     );
 
     open_jump_and_type(&tab, "RETRY-274", false);
     assert_eq!(
         drawn_no_results(&tab),
-        "No agent, project or session has this name.",
+        "No agent, project or session name matches.",
         "390px phone: words with no match name the scope"
     );
 }
@@ -236,7 +238,85 @@ fn empty_input_with_zero_sessions_draws_neutral_no_matches() {
     open_jump_and_type(&tab, "RETRY-274", false);
     assert_eq!(
         drawn_no_results(&tab),
-        "No agent, project or session has this name.",
+        "No agent, project or session name matches.",
         "typed unmatched query on zero sessions names the scope"
     );
+}
+
+/// Two agents with one session each: "invoices" under Claude Code in /r, "payments" under Codex in
+/// /cx. Each has just been written, so neither is hidden as idle.
+fn two_agents(stores: &Stores) {
+    let ts = harness::rfc3339_secs_ago(60);
+    stores.claude_session(
+        SID,
+        &format!(
+            "{{\"type\":\"ai-title\",\"aiTitle\":\"invoices\",\"sessionId\":\"{SID}\"}}\n{}{}",
+            user_at("invoices", &ts),
+            assistant_at("Done.", &ts)
+        ),
+    );
+    let id = "5e5510a1-0000-4000-8000-000000003228";
+    stores.codex_session(
+        id,
+        &format!(
+            "{{\"timestamp\":\"{ts}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/cx\",\"originator\":\"codex-tui\",\"cli_version\":\"0.147.0\"}}}}\n\
+             {{\"timestamp\":\"{ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"payments\"}}]}}}}\n\
+             {{\"timestamp\":\"{ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{{\"type\":\"output_text\",\"text\":\"Done.\"}}]}}}}\n"
+        ),
+    );
+}
+
+/// Type `query` until ⌘K lists a session called `name`. Typed again on every look: the dialog does
+/// not redraw by itself when the list arrives after it was opened.
+fn until_listed(tab: &headless_chrome::Tab, query: &str, name: &str) {
+    let (query, name) = (
+        serde_json::to_string(query).unwrap(),
+        serde_json::to_string(name).unwrap(),
+    );
+    until(
+        tab,
+        &format!(
+            "(function(){{ var el = document.getElementById('searchInput'); el.value = {query}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); return [...document.querySelectorAll('#searchResults .search-result')].some(function (r) {{ return r.querySelector('.result-kind').textContent === 'session' && r.querySelector('b').textContent === {name}; }}); }})()"
+        ),
+        &format!("{query} to list the session {name}"),
+        Duration::from_secs(30),
+        "document.getElementById('searchResults').innerHTML",
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_name_outside_the_qualifier_is_not_said_to_be_missing() {
+    let _serial = serial();
+    let dir = base("jump-no-match-other-agent");
+    let stores = Stores::new(&dir);
+    two_agents(&stores);
+    let m = Monitor::spawn(Kind::V1, 3228, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, "?ui=app");
+    until(
+        &tab,
+        "!!document.getElementById('searchBtn')",
+        "app shell mounted",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    eval(
+        &tab,
+        "(function(){ document.getElementById('searchBtn').click(); return true; })()",
+    );
+
+    // Both sessions are there, each found under its own agent.
+    until_listed(&tab, "agent:claude invoices", "invoices");
+    until_listed(&tab, "agent:codex payments", "payments");
+
+    for query in ["agent:claude payments", "project:r payments"] {
+        open_jump_and_type(&tab, query, false);
+        assert_eq!(
+            drawn_no_results(&tab),
+            "No agent, project or session name matches.",
+            "{query}: a session called payments exists outside it"
+        );
+    }
 }
