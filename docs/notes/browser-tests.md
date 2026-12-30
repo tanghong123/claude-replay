@@ -79,7 +79,8 @@ tab rendering lazily, #204, gives no frames and so waits the full 700 ms as befo
 two-surface vocabulary (`Surface::{Classic, AppShell}`, `turn_at_top`, `at_tail`, `scroll_by`,
 `jump_to_end`, `open_last_fold`, `LiveGrowth`). `tests/browser_follow.rs` holds the
 structural cases (the html server's viewport contract; `the_app_shell_*` on ports 2831–2836). `tests/files.rs` holds #272's file affordances on the app shell (2811–2814) and #374's handed
-files on a phone (2933), and
+files on a phone (2933), `tests/jump_no_match.rs` the ⌘K jump-to's empty line and how the open
+dialog follows the session list (3225–3232 and 3238), and
 `tests/unsigned.rs` the unstamped-path case on both pages (2815) — its own binary, because the
 signing key is read once per process and that case needs none; a case
 that clicks a reveal wraps the page's `fetch` so `/__reveal` is recorded, never sent — `open -R`

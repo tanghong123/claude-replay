@@ -67,6 +67,10 @@ is what the Transcript tab was.
 - **No-match wording names the scope**: when the reader has typed a query and no agent, project or
   session matches, the empty state reads `No agent, project or session name matches.` rather than
   `No matches` (which stays when the input is empty, e.g. on a fresh install with no sessions).
+- **Before the list has come the dialog says so** (#s1424): until the first list is read the empty
+  state reads `Reading the session list…`, typed or not, and `Session scan failed — retrying` (the
+  list's own toast) when the last reading failed. The open dialog is drawn again as the list
+  changes: a row chosen with the arrows stays chosen, else the choice is the first row.
 
 ## 5. Implementation (filed as a task)
 
