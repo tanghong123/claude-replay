@@ -512,15 +512,16 @@ impl View {
     /// no terminal status) — the `a` popup's rows, node-scoped.
     fn active_agent_indices(&self) -> Vec<crate::model::BlockIndex> {
         // Terminal-ness from the sub-agent index (derived from the spawn + finish events),
-        // not the spawn block's status — the step off reading a back-patched block. Equivalent:
-        // an empty-id / running spawn has no terminal map entry, so it stays "active".
+        // not the spawn block's status — the step off reading a back-patched block. A spawn with
+        // no map entry (its agent never got an id) is over only when its own result says so
+        // (#s1412: a call that failed started no agent).
         let agents = crate::engine::build_sub_agents(&self.blocks);
         self.blocks
             .iter()
             .enumerate()
             .filter(|(_, b)| {
                 matches!(&***b, Block::SubAgent(sa)
-                    if !agents.get(&sa.agent_id).map(|m| m.status.is_terminal()).unwrap_or(false))
+                    if !agents.get(&sa.agent_id).map_or(sa.status, |m| m.status).is_terminal())
             })
             .map(|(i, _)| i)
             .collect()
@@ -535,11 +536,13 @@ impl View {
             .iter()
             .enumerate()
             .filter_map(|(i, b)| match &**b {
-                Block::SubAgent(sa) => match agents.get(&sa.agent_id).map(|m| m.status) {
-                    Some(crate::model::AgentStatus::Waiting) => Some((i, true)),
-                    Some(s) if s.is_terminal() => None,
-                    _ => Some((i, false)),
-                },
+                Block::SubAgent(sa) => {
+                    match agents.get(&sa.agent_id).map_or(sa.status, |m| m.status) {
+                        crate::model::AgentStatus::Waiting => Some((i, true)),
+                        s if s.is_terminal() => None,
+                        _ => Some((i, false)),
+                    }
+                }
                 _ => None,
             })
             .collect()
@@ -5182,6 +5185,14 @@ mod tests {
         // Confirm descends into the running child (block index 1), and closes the popup.
         assert_eq!(v.agents_popup_confirm(), Some(1));
         assert!(!v.agents_popup_open());
+
+        // #s1412: a call that failed started no agent and never got an id: nothing is active. One
+        // still waiting for its result has no id either, and is.
+        for (status, active) in [(AgentStatus::Failed, 0), (AgentStatus::Running, 1)] {
+            let v = View::new(vec![mk("", status)], "t", true, FoldPolicy::default());
+            assert_eq!(v.active_children(), active, "{status:?} with no id");
+            assert_eq!(v.can_open_agents(), active == 1, "{status:?} with no id");
+        }
 
         // A finished replay (no running children) can't open the popup.
         let mut done = View::new(

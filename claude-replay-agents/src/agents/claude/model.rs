@@ -7373,6 +7373,11 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                 .and_then(|v| v.as_str())
             {
                 sa.status = status_from_str(word).unwrap_or(AgentStatus::Unknown);
+            } else if is_error == Some(true) {
+                // #s1412: an error with no status word. Measured on diablo, 2026-12-29: 6 of 2,168
+                // calls, each naming an agent type the session lacks, so no agent began; the call
+                // read "launched" and stayed running for good. The error is its report below.
+                sa.status = AgentStatus::Failed;
             }
             if let Some(of) = tur.get("outputFile").and_then(|v| v.as_str()) {
                 if !of.is_empty() {
@@ -17021,6 +17026,60 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s5"))
             .collect();
         assert!(seen.is_empty(), "the harness keys are known: {seen:?}");
+    }
+
+    /// #s1412: an `Agent` call whose result is an error, with no word on an agent, failed: no
+    /// agent is left running, and the error is what the card says. Measured with `toolUseResult`
+    /// the error as a string and with none. A result that is no error reads as before, with none
+    /// too (a sub-agent's own transcript keeps none), and a status word of the client's wins over
+    /// `is_error`. Both parse paths.
+    #[test]
+    fn an_agent_call_that_errored_reads_failed() {
+        const ERROR: &str =
+            "Agent type 'tern-counter' not found. Available agents: general-purpose";
+        let string = format!("Error: {ERROR}");
+        let cases = [
+            (Some(true), serde_json::json!(string), AgentStatus::Failed),
+            (Some(true), Value::Null, AgentStatus::Failed),
+            (Some(false), Value::Null, AgentStatus::Running),
+            (None, Value::Null, AgentStatus::Running),
+            (
+                None,
+                serde_json::json!({"agentId": "a1", "status": "async_launched"}),
+                AgentStatus::AsyncLaunched,
+            ),
+            (
+                Some(true),
+                serde_json::json!({"agentId": "a1", "status": "killed"}),
+                AgentStatus::Killed,
+            ),
+        ];
+        for (is_error, tur, want) in cases {
+            let call = serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": "t1", "name": "Agent", "input": {
+                    "description": "count the terns", "prompt": "Count every tern.",
+                    "subagent_type": "tern-counter"}}]}});
+            let mut result = serde_json::json!({"type": "user", "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "t1", "content": ERROR}]}});
+            if let Some(e) = is_error {
+                result["message"]["content"][0]["is_error"] = e.into();
+            }
+            if !tur.is_null() {
+                result["toolUseResult"] = tur.clone();
+            }
+            let jsonl = format!("{call}\n{result}");
+            let blocks = parse(&jsonl);
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "the two parse paths agree"
+            );
+            let [Block::SubAgent(sa)] = &blocks[..] else {
+                panic!("one agent call: {blocks:?}");
+            };
+            assert_eq!(sa.status, want, "is_error {is_error:?}, {tur}");
+            assert_eq!(sa.result.as_deref(), Some(ERROR), "the error is kept");
+        }
     }
 
     /// #s5: a framed result that carries no clean copy has the frame cut from its own text, and

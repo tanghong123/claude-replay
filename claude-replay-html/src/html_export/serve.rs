@@ -194,7 +194,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // rendered again.
     // v46: a file the person attached to a Qoder prompt draws as a card with a `Handed` stamp,
     // where its path was words in the prompt, so every record of such a session is rendered again.
-    const RECORD_SCHEMA: u16 = 46;
+    // v49: #s1412 — an `Agent` call whose result is an error says "failed" on its head, where it
+    // said "launched", so every record holding one is rendered again. (47 and 48 are #s1397's and
+    // #s1393's.)
+    const RECORD_SCHEMA: u16 = 49;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

@@ -48,7 +48,8 @@ pub fn tool_count(sa: &SubAgent) -> usize {
 /// spawn is the *launch* event and always reads "launched" — its terminal status shows
 /// on the separate `AgentDone` completion event. A SYNCHRONOUS spawn (the inline
 /// `result` is right here, and no completion event will ever follow — QoderWork's
-/// `agent-result` shape, #95) shows its terminal verb instead: `<N> tools · done`.
+/// `agent-result` shape, #95) shows its terminal verb instead: `<N> tools · done`. So does a call
+/// that failed before any agent began (#s1412): `failed`, its `result` the client's error.
 pub fn spawn_chip(sa: &SubAgent) -> String {
     use crate::model::AgentStatus;
     let state = if sa.result.is_some() {

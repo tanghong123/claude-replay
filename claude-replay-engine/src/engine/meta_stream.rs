@@ -747,7 +747,10 @@ pub const COMPACT_AFTER: usize = 256;
 /// are attachments marked as given, and that list leaves the prompt's words. A `file` record whose
 /// text is its `content` itself, as the Qoder client writes one, is an attachment where it was
 /// nothing, and a file a compaction restored is never given. A v158 fold holds the old of each.
-pub const FOLD_VERSION: u16 = 159;
+///
+/// v162: #s1412 — a Claude `Agent` call whose result is an error, with no status word, is Failed,
+/// where a v161 fold holds it Running for good. (160 and 161 are #s1397's and #s1393's.)
+pub const FOLD_VERSION: u16 = 162;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
