@@ -36037,6 +36037,7 @@ fn scenario_a_call_a_hook_allowed_says_so(
                  var each = !box ? [] : box.children.length ? [...box.children] : [box]; \
                  heads[needle] = {{ \
                    target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                   box: box ? getComputedStyle(box, '::before').content : 'none', \
                    whole: t.scrollWidth <= t.clientWidth + 1, \
                    time: /(^|[^0-9.])3s/.test(h.textContent), \
                    badge: /outside the sandbox/.test(h.textContent), \
@@ -36137,6 +36138,11 @@ fn scenario_a_call_a_hook_allowed_says_so(
         assert_eq!(
             desk["heads"][needle]["time"], true,
             "{surface:?} {needle}: its time as it was: {desk}"
+        );
+        let own = &desk["heads"][needle]["box"];
+        assert!(
+            own == "none" || own == "\"\"",
+            "{surface:?} {needle}: the notes' box draws no dot of its own: {desk}"
         );
         assert_eq!(
             desk["heads"][needle]["badge"], outside,

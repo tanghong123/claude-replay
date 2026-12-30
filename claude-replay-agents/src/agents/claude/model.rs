@@ -1767,7 +1767,7 @@ fn hook_answered_prompt(a: &Value) -> bool {
         && a.get("toolUseID").is_some_and(Value::is_string)
 }
 
-/// #s1208 (clients 2.1.354 to 2.1.357): the fourth content a `critical_system_reminder` carries,
+/// #s1208 (2.1.354, 2.1.355 and 2.1.357): the fourth content a `critical_system_reminder` carries,
 /// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
 /// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
 /// `renderedRole: system` as for the marker. Measured on hong-devserver, 2026-12-22: 17 records in
