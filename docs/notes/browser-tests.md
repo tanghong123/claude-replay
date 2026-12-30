@@ -156,7 +156,9 @@ answered after 1,013ms, twice in a row, while the page's timers ran on, never 16
 task. A case that plays a glide frame by frame is then no glide, and says nothing about one.
 `scenarios.rs`'s flick cases run in `on_whole_flicks`, which starts such a try over from a fresh page,
 three at most. A pause the page's own timers stood still in too is no such pause and fails at once, and
-so does one that comes after something was already wrong: the next try might not show it.
+so does one that comes after something was already wrong: the next try might not show it. A scroll event
+comes with a frame too: a case that scrolls in steps and counts what the engine heard waits for each
+step to be heard, not for a time (#s1434: 16 steps 90 ms apart made two events).
 
 **A CDP key press the page does not `preventDefault` never comes back up** (#270): with this
 headless Chrome one unhandled `x` became 2,177 trusted keydowns in 300 ms and kept repeating into
