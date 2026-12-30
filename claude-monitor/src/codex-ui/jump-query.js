@@ -5,8 +5,10 @@
 // the session box's filters can never change what this box finds.
 
 /** `raw` → `{agents, projects, text}`: the values of every `agent:`/`project:` token (lowercased,
- *  deduplicated, in the order typed) and the rest of the box, lowercased and trimmed, for matching
- *  names. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
+ *  deduplicated, in the order typed) and the rest of the box, lowercased and trimmed. The dialog
+ *  matches a `project:` value against a project's name and path, an `agent:` value against an
+ *  agent's name and id, and the rest against what a row says: its name, and its agent, project and
+ *  machine. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
  *  searching nothing; a token's own leading space goes with it. */
 function parseJumpQuery(raw) {
   const out = { agents: [], projects: [] };
