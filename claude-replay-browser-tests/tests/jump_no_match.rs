@@ -10,11 +10,11 @@
 //! - empty input (e.g. a fresh install with zero sessions) still draws "No matches".
 //!
 //! And the open dialog follows the list (#s1424): before the first list it says it is reading, or
-//! that the reading failed; each new list is drawn with the chosen row and the scroll kept, an
-//! unchanged one writes nothing, and none is drawn under a finger or a held button.
+//! that the reading failed; each new list is drawn with the chosen row, the focused row and the
+//! scroll kept, an unchanged one writes nothing, and none is drawn under a finger or a held button.
 //! `CR_SHOTS=<folder>` keeps pictures of the reading state.
 //!
-//! Ports 3225 to 3232 and 3238.
+//! Ports 3225 to 3232, 3238 and 3239.
 
 mod harness;
 
@@ -710,6 +710,78 @@ fn the_chosen_row_and_the_scroll_stay_as_the_list_changes() {
     assert_eq!(chosen(&d).2, "project", "still the project's row: {d}");
     tab.press_key("Enter").unwrap();
     until_opened(&tab, &sid_of(33), "the project's newest session");
+
+    // Typing again: the choice is the first row, whatever arrows had chosen, and it is in sight.
+    open_dialog(&tab);
+    type_in(&tab, "job");
+    for _ in 0..10 {
+        tab.press_key("ArrowDown").unwrap();
+    }
+    let d = dialog(&tab);
+    assert!(
+        chosen(&d).0 == 10 && d["top"].as_i64() > Some(0),
+        "ten rows down, the results scrolled after it: {d}"
+    );
+    type_in(&tab, "job-");
+    let d = dialog(&tab);
+    assert_eq!(
+        (chosen(&d).0, d["top"].as_i64()),
+        (0, Some(0)),
+        "typed again: the first row is chosen, at the top: {d}"
+    );
+}
+
+/// What holds the focus: a result row's name, else an element's id or tag.
+const FOCUSED: &str = "(function(){ var a = document.activeElement; return a.matches('#searchResults .search-result') ? a.querySelector('b').textContent : a.id || a.tagName; })()";
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_focused_row_keeps_the_focus_as_the_list_changes() {
+    let _serial = serial();
+    let dir = base("jump-follow-focus");
+    let stores = Stores::new(&dir);
+    let job: Vec<_> = (1..=5)
+        .map(|n| titled(&stores, n, &format!("job-{n:02}"), 100 + 10 * u64::from(n)))
+        .collect();
+    let m = Monitor::spawn(Kind::V1, 3239, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    desktop(&tab);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={}", sid_of(1)));
+    open_dialog(&tab);
+    type_in(&tab, "job");
+    until_dialog(&tab, |d| rows(d).len() == 5, "the five jobs");
+    let tab_to_the_second_row = |name: &str| {
+        tab.press_key("Tab").unwrap();
+        tab.press_key("Tab").unwrap();
+        assert_eq!(
+            eval(&tab, FOCUSED).as_str(),
+            Some(name),
+            "Tab, twice from the box, reaches the second row"
+        );
+    };
+
+    // The focused row gone: the focus goes to the box.
+    tab_to_the_second_row("job-02");
+    std::fs::remove_file(&job[1]).unwrap();
+    until_dialog(
+        &tab,
+        |d| !rows(d).iter().any(|r| r == "job-02"),
+        "the focused job gone",
+    );
+    assert_eq!(eval(&tab, FOCUSED).as_str(), Some("searchInput"));
+
+    // The focused row moved: it keeps the focus, and Enter opens it.
+    tab_to_the_second_row("job-03");
+    titled(&stores, 31, "job-new", 40);
+    until_dialog(
+        &tab,
+        |d| rows(d).first().is_some_and(|r| r == "job-new"),
+        "a newer job at the top",
+    );
+    assert_eq!(eval(&tab, FOCUSED).as_str(), Some("job-03"));
+    tab.press_key("Enter").unwrap();
+    until_opened(&tab, &sid_of(3), "Enter opens the focused row");
 }
 
 /// Count the answers to the list's asks the page has read, and every write to the dialog's results.
@@ -758,10 +830,11 @@ fn a_reading_that_changes_nothing_writes_nothing_in_the_dialog() {
 /// every later ask unanswered, so only what waited can be drawn.
 const PRESS_PROBE: &str = r#"(function () {
   window.__writes = []; window.__held = []; window.__marker = null; window.__stop = false;
-  window.__read = null; window.__pressed = null; window.__cancels = 0;
+  window.__read = null; window.__pressed = null; window.__cancels = 0; window.__pressedAt = null; window.__ends = [];
   new MutationObserver(function () { window.__writes.push(performance.now()); }).observe(document.getElementById('searchResults'), { subtree: true, childList: true, attributes: true, characterData: true });
-  addEventListener('pointerdown', function (e) { window.__pressed = e.target.closest('.search-result'); }, true);
+  addEventListener('pointerdown', function (e) { window.__pressed = e.target.closest('.search-result'); window.__pressedAt = performance.now(); }, true);
   addEventListener('pointercancel', function () { window.__cancels++; }, true);
+  addEventListener('touchend', function (e) { window.__ends.push(e.touches.length); }, true);
   var real = window.fetch;
   window.fetch = function (input) {
     if (!/\/api\/sessions(\?|$)/.test(String(input && input.url || input))) return real.apply(this, arguments);
@@ -817,23 +890,48 @@ fn hand_over_under_the_press(tab: &headless_chrome::Tab, wait: Duration, how: &s
         "window.__held.length",
     );
     std::thread::sleep(wait);
+    // By the page's own clock: 5 s after a press the page draws whatever it holds, so a check made
+    // that late says nothing of the hold either way.
+    let seen = harness::probe(
+        tab,
+        "({ since: performance.now() - window.__pressedAt, early: window.__writes.filter(function (w) { return w - window.__pressedAt < 4900; }).length })",
+    );
     assert_eq!(
-        eval(tab, "window.__writes.length").as_i64(),
-        Some(0),
+        seen["early"], 0,
         "a list that arrives under {how} writes nothing in the dialog"
+    );
+    assert!(
+        seen["since"].as_f64() < Some(4900.0),
+        "a fault of the run, not of the page: too slow to check the hold ({seen})"
     );
 }
 
-fn finger(tab: &headless_chrome::Tab, kind: &str, at: (f64, f64)) {
+/// Wait for what a press held to be drawn, and how long after the press that was, by the page's clock.
+fn drawn_after_the_press(tab: &headless_chrome::Tab) -> f64 {
+    until(
+        tab,
+        "window.__writes.length > 0",
+        "what the press held, drawn",
+        Duration::from_secs(15),
+        "window.__writes.length",
+    );
+    eval(tab, "window.__writes[0] - window.__pressedAt")
+        .as_f64()
+        .unwrap()
+}
+
+/// What the fingers do: `down` and `move` name every finger on the glass by its place in `at`, and
+/// one left out of a later `move` is lifted; `up` lifts them all.
+fn fingers(tab: &headless_chrome::Tab, kind: &str, at: &[(f64, f64)]) {
     use headless_chrome::protocol::cdp::Input::{
         DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
     };
-    let (kind, points) = match kind {
-        "down" => (Touch::TouchStart, true),
-        "move" => (Touch::TouchMove, true),
-        _ => (Touch::TouchEnd, false),
+    let kind = match kind {
+        "down" => Touch::TouchStart,
+        "move" => Touch::TouchMove,
+        _ => Touch::TouchEnd,
     };
-    let point = TouchPoint {
+    let points = at.iter().zip(0u8..).map(|(at, id)| TouchPoint {
         x: at.0,
         y: at.1,
         radius_x: None,
@@ -844,15 +942,15 @@ fn finger(tab: &headless_chrome::Tab, kind: &str, at: (f64, f64)) {
         tilt_x: None,
         tilt_y: None,
         twist: None,
-        id: Some(0.0),
-    };
+        id: Some(f64::from(id)),
+    });
     tab.call_method(DispatchTouchEvent {
         Type: kind,
-        touch_points: if points { vec![point] } else { Vec::new() },
+        touch_points: points.collect(),
         modifiers: None,
         timestamp: None,
     })
-    .expect("the finger's touch");
+    .expect("the fingers' touch");
 }
 
 fn jobs_world(
@@ -901,21 +999,53 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     hold_a_newer_job(&tab, &stores, 41, "job-new", 40);
     eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function () { setTimeout(function () { if (window.__pressed && window.__pressed.isConnected) window.__pressed.click(); }, 30); }, { capture: true, once: true }); true");
     let at = row_point(&tab, "job-02");
-    finger(&tab, "down", at);
+    fingers(&tab, "down", &[at]);
     hand_over_under_the_press(&tab, Duration::from_millis(100), "a finger");
-    finger(&tab, "up", at);
+    fingers(&tab, "up", &[]);
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
 
-    // A finger that pans: no click, and the pointer is cancelled while it is still down.
+    // A second finger that comes and goes: the first is still down, so the rows still stay.
     open_dialog_on_a_phone(&tab);
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
-    hold_a_newer_job(&tab, &stores, 42, "job-newer", 30);
+    hold_a_newer_job(&tab, &stores, 42, "job-second", 35);
+    let (one, two) = (row_point(&tab, "job-02"), row_point(&tab, "job-04"));
+    eval(&tab, "window.__ends = []; true");
+    fingers(&tab, "down", &[one]);
+    fingers(&tab, "down", &[one, two]);
+    fingers(&tab, "move", &[one]);
+    until(
+        &tab,
+        "window.__ends.length > 0",
+        "the second finger lifted",
+        Duration::from_secs(5),
+        "window.__ends.length",
+    );
+    assert_eq!(
+        eval(&tab, "window.__ends.join()").as_str(),
+        Some("1"),
+        "one end, with the first finger still down"
+    );
+    hand_over_under_the_press(
+        &tab,
+        Duration::from_millis(900),
+        "a finger left on the results",
+    );
+    fingers(&tab, "up", &[]);
+    let after = drawn_after_the_press(&tab);
+    assert!(
+        after < 4900.0,
+        "drawn as the last finger lifted, not by the 5 s cap: {after} ms after the press"
+    );
+
+    // A finger that pans: no click, and the pointer is cancelled while it is still down.
+    until_dialog(&tab, |d| rows(d).len() == 16, "the list with both new jobs");
+    hold_a_newer_job(&tab, &stores, 43, "job-newer", 30);
     eval(&tab, "window.__cancels = 0; true");
     let at = row_point(&tab, "job-06");
-    finger(&tab, "down", at);
+    fingers(&tab, "down", &[at]);
     for step in 1..=5 {
-        finger(&tab, "move", (at.0, at.1 - 20.0 * f64::from(step)));
+        fingers(&tab, "move", &[(at.0, at.1 - 20.0 * f64::from(step))]);
     }
     until(
         &tab,
@@ -926,7 +1056,7 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     );
     eval(&tab, "window.__stop = true; true");
     hand_over_under_the_press(&tab, Duration::from_millis(900), "a panning finger");
-    finger(&tab, "up", (at.0, at.1 - 100.0));
+    fingers(&tab, "up", &[]);
     until_dialog(
         &tab,
         |d| rows(d).first().is_some_and(|r| r == "job-newer"),
@@ -969,4 +1099,18 @@ fn a_held_mouse_button_keeps_its_row_until_its_click() {
     hand_over_under_the_press(&tab, Duration::from_millis(200), "a held button");
     mouse(Mouse::MouseReleased);
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
+
+    // A press the page never hears end (a window switched away under the button): what waited is
+    // drawn 5 s after it, no sooner.
+    open_dialog(&tab);
+    type_in(&tab, "job");
+    until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
+    hold_a_newer_job(&tab, &stores, 42, "job-newer", 30);
+    eval(&tab, "document.querySelector('#searchResults .search-result').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })); true");
+    hand_over_under_the_press(&tab, Duration::from_millis(200), "a press with no end");
+    let after = drawn_after_the_press(&tab);
+    assert!(
+        after >= 4990.0,
+        "held for the 5 s cap: drawn {after} ms after the press"
+    );
 }
