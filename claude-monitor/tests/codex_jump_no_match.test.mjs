@@ -26,6 +26,20 @@ test("words under a qualifier read the same, since the name may exist outside it
   }
 });
 
+test("before a list has come it says it is reading, typed or not", () => {
+  for (const query of ["", "   ", "payments", "agent:claude"]) {
+    assert.equal(jumpQuery.emptyJumpMessage(query, false), "Reading the session list…");
+  }
+});
+
+test("a first reading that failed reads as the list's own toast does, not as still reading", () => {
+  for (const query of ["", "payments"]) {
+    assert.equal(jumpQuery.emptyJumpMessage(query, false, true), "Session scan failed — retrying");
+  }
+  // Once a list has come, a later failed reading changes nothing: the rows are still matched.
+  assert.equal(jumpQuery.emptyJumpMessage("payments", true, true), "No agent, project or session name matches.");
+});
+
 test("empty or whitespace input keeps neutral No matches", () => {
   assert.equal(jumpQuery.emptyJumpMessage(""), "No matches");
   assert.equal(jumpQuery.emptyJumpMessage("   "), "No matches");

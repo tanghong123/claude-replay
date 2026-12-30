@@ -25,8 +25,11 @@ function parseJumpQuery(raw) {
 /** Empty-state wording for the ⌘K jump-to dialog when no row matches: keeps neutral "No matches"
  *  for an empty input (e.g. a fresh install with no sessions), otherwise explains that ⌘K matches
  *  agent, project and session names only. It does not say that nothing has the name: `agent:` or
- *  `project:` may have left out the session that does. */
-function emptyJumpMessage(raw) {
+ *  `project:` may have left out the session that does. Until a list has come (`read` false) there
+ *  is nothing to match, typed or not: it says the list is being read, or, when the last reading
+ *  failed, what the list's own toast says (#s1424). */
+function emptyJumpMessage(raw, read = true, failed = false) {
+  if (!read) return failed ? "Session scan failed — retrying" : "Reading the session list…";
   return String(raw ?? "").trim()
     ? "No agent, project or session name matches."
     : "No matches";

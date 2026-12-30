@@ -38,6 +38,11 @@ export const themeToStart = (stored, start) => (stored === "dark" ? "dark" : sto
 // cannot be open yet; the list's options read it as the list draws.
 let viewHandle = null;
 let listHandle = null;
+// ⌘K over a list that changes while it is open (#s1424): whether a list has come, the markup last
+// written into the results, whether an arrow moved the choice since the box was last typed in, and
+// the press the results wait for. Module-wide, since the list's options reach them.
+let listCame = false, resultsWritten = null, jumpMoved = false;
+let jumpHeld = false, jumpWanted = false, jumpRelease = 0;
 // Whether the page holds the web app already: it is drawn once per page and never taken away.
 let appMounted = false;
 
@@ -234,7 +239,8 @@ listHandle = mountSessionList(page.byId("sessionList"), {
   // the view.
   show: showFor(LIST_CONTROLS),
   keyboard: "page",
-  onToast: toast,
+  // A first reading that failed comes as a toast alone, and ⌘K says it too (#s1424).
+  onToast: message => { toast(message); redrawJump(); },
   persist,
   onOpen: ({ id, push }) => selectSession(id, push),
   onIndex: () => indexArrived(),
@@ -300,6 +306,11 @@ function placeListPart(part, node) {
 /** The index has new rows (the list draws them next): the app's half. Before #s430 the tree was drawn
  *  between a gone selection and the view told; nothing here reads the drawn tree. */
 function indexArrived() {
+  // Over several machines an answer in which no machine has answered yet and one still may is no
+  // list (#s1424).
+  const machines = indexState.machines;
+  listCame ||= machines.some(entry => entry.state === "live" || entry.state === "stale") || !machines.some(entry => entry.state === "waiting");
+  redrawJump();
   if (indexState.selected && indexState.selectedWasRow && !selectedRow()) sessionGone();
   // The view follows the index: its top bar, its compose box, and the open session's workers.
   viewHandle.indexChanged();
@@ -374,7 +385,11 @@ function parentShown(parentId) {
   try { const child = location.href; history.replaceState({}, "", sessionUrl(parentId)); history.pushState({}, "", child); } catch (_) {}
   synthesizedFor = indexState.selected;
 }
-function openGlobalSearch() { page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; renderGlobalSearch(); page.byId("searchInput").focus(); }
+function openGlobalSearch() {
+  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; jumpMoved = false; renderGlobalSearch(); page.byId("searchInput").focus();
+  // It opens on its first row, the chosen one.
+  const list = page.byId("searchResults"); if (list.scrollTop) list.scrollTop = 0;
+}
 /** ⌘K is a JUMP-TO (#294, design/global-search.md): agents, projects and sessions by name, ranked
  *  by recency. Finding text inside the open session is the top bar's job — the Transcript tab that
  *  used to do it here, badly (plain substring, no scopes, no stepping, and it had to apologise for
@@ -437,7 +452,7 @@ function globalRows(raw) {
     // to it — listing it would put a row above the rows the reader narrowed to.
     if (agentAsked && !projectQ.values.length) {
       const top = newest(agentSessions);
-      if (top) rows.push({ kind: "agent", label: agent.name, meta: `${agent.projects.length} project${agent.projects.length === 1 ? "" : "s"}`, sid: top.id, ts: ts(top), why: concealed(top, projectOf.get(top.id)) });
+      if (top) rows.push({ key: `agent ${agent.id}`, kind: "agent", label: agent.name, meta: `${agent.projects.length} project${agent.projects.length === 1 ? "" : "s"}`, sid: top.id, ts: ts(top), why: concealed(top, projectOf.get(top.id)) });
     }
     for (const project of agent.projects) {
       if (projectQ.values.length && !projectQ.values.some(v => project.name.toLowerCase().includes(v) || (project.path || "").toLowerCase().includes(v))) continue;
@@ -445,9 +460,9 @@ function globalRows(raw) {
       // A project row lands on its OWN most recent session (owner, 2026-09-26): the project is the
       // address, its newest session is where the reader means to be.
       const top = newest(project.sessions);
-      if (top) rows.push({ kind: "project", label: project.name, meta: `${agent.name}${on(top)}`, sid: top.id, ts: ts(top), why: concealed(top, project), trouble: trouble(top) });
+      if (top) rows.push({ key: `project ${agent.id} ${project.id}`, kind: "project", label: project.name, meta: `${agent.name}${on(top)}`, sid: top.id, ts: ts(top), why: concealed(top, project), trouble: trouble(top) });
       for (const session of project.sessions) {
-        rows.push({ kind: "session", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: ts(session), why: concealed(session, project), trouble: trouble(session) });
+        rows.push({ key: `session ${session.id}`, kind: "session", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: ts(session), why: concealed(session, project), trouble: trouble(session) });
       }
     }
   }
@@ -459,17 +474,50 @@ function globalRows(raw) {
 function renderGlobalSearch() {
   const query = page.byId("searchInput").value.trim();
   const rows = globalRows(query).slice(0, 80);
-  searchState.globalResults = rows; searchState.globalIndex = Math.min(searchState.globalIndex, Math.max(0, rows.length - 1));
-  page.byId("searchResults").innerHTML = rows.map((row, index) => {
+  // The list can change under an open dialog (#s1424). A reader who moved the choice chose a ROW, so
+  // it stays on that row wherever it now is (by its key: two rows can open one session), or on the
+  // nearest number when it is gone. One who has only typed chose nothing: the choice stays on the
+  // FIRST row, not on the row that was first, so Enter goes to the best match of what is shown.
+  let at = 0;
+  if (jumpMoved) {
+    const chosen = searchState.globalResults[searchState.globalIndex]?.key;
+    at = rows.findIndex(row => row.key === chosen);
+    if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
+  }
+  searchState.globalResults = rows; searchState.globalIndex = at;
+  const html = rows.map((row, index) => {
     // A machine not answering (#s603) is said first, then what hides the row in the sidebar.
     const title = [row.trouble?.words, row.why.length ? `The sidebar is not showing this (${row.why.join(", ")}) — opening it shows it there again` : ""].filter(Boolean).join(" · ");
     // The machine's note in the list's amber, the sidebar's words beside it kept faint.
     const why = [row.trouble ? `<span class="result-machine-note">${escapeText(row.trouble.note)}</span>` : "", escapeText(row.why.join(" · "))].filter(Boolean).join(" · ");
     return `<button class="search-result ${index === searchState.globalIndex ? "active" : ""}${row.why.length ? " search-result-stale" : ""}${row.trouble ? " search-result-machine-stale" : ""}" data-global-index="${index}"${title ? ` title="${escapeText(title)}"` : ""}><span class="result-copy"><b>${escapeText(row.label)}</b><small>${escapeText(row.meta)}</small></span>${why ? `<span class="result-why">${why}</span>` : ""}<span class="result-kind">${escapeText(row.kind)}</span></button>`;
-  }).join("") || `<div class="no-results">${emptyJumpMessage(query)}</div>`;
+  }).join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed)}</div>`;
+  // Written only when it reads differently: the list is read every few seconds, and a write replaces
+  // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
+  // since nothing is laid out between the old rows and the new.
+  if (html === resultsWritten) return;
+  page.byId("searchResults").innerHTML = html; resultsWritten = html;
 }
+/** Draw ⌘K again for what the list now holds (#s1424). Closed, nothing is computed. Under a press it
+ *  is only wanted: a row replaced between a finger's touch, or a button's press, and its click gets
+ *  none, and the click would land on whatever had moved there. */
+function redrawJump() {
+  if (!page.byId("searchLayer").classList.contains("production-open")) return;
+  if (jumpHeld) { jumpWanted = true; return; }
+  jumpWanted = false;
+  renderGlobalSearch();
+}
+// The press on the results, held as the session list holds one (#s1105): until 400 ms after it ends,
+// which is after its click, and 5 s at most for one the page never hears end. A finger's end is its
+// touch's: a finger that pans gets `pointercancel` while it is still down.
+function holdJump() { jumpHeld = true; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 5000); }
+function liftJump() { if (!jumpHeld) return; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 400); }
+function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
+page.byId("searchResults").addEventListener("pointerdown", holdJump);
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
+for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (!event.targetTouches.length) liftJump(); }, { passive: true });
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
-page.byId("searchInput").oninput = () => { searchState.globalIndex = 0; renderGlobalSearch(); };
+page.byId("searchInput").oninput = () => { jumpMoved = false; renderGlobalSearch(); };
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {
   const row = searchState.globalResults[index]; if (!row) return;
@@ -489,6 +537,7 @@ page.byId("searchInput").onkeydown = event => {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault(); if (!n) return;
     searchState.globalIndex = (searchState.globalIndex + (event.key === "ArrowDown" ? 1 : n - 1)) % n;
+    jumpMoved = true;
     renderGlobalSearch();
     // Keep the highlight in view by moving the LIST's own offset — never scrollIntoView, which the
     // contract bans from this file because the browser may move the transcript with it.
