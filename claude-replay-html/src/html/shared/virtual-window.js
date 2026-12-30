@@ -312,6 +312,9 @@ const SCROLLBAR_ROOM = 24;
  *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
 const GLIDE_STILL_READ_MS = 50;
+/** #s1411, `oldWheel`: a wheel that comes this long after the one before starts a run of its own, by the stamps of the
+ *  events, which a busy page does not move (a trackpad's momentum sends one a frame); and what says nothing in a run. */
+const WHEEL_RUN_MS = 200, WHEEL_JITTER = 3;
 /** #s1361: within how many overscans of the window's first row the session's top is near enough for its
  *  rows to be measured ahead of a glide (`topRowsFrom`). An iPhone's flick carried the view 1,300 to
  *  2,100px in the walk that found this, and an overscan is 1,500. */
@@ -519,6 +522,9 @@ class VirtualWindow {
     // reader moving, and unpin a fresh page (#89).
     this.lastUserInput = -1e9;
     this.lastInputStamp = -1e9;
+    // The run of wheels under way, and when the last smooth step was asked for (`oldWheel`, #s1411).
+    this.wheelRun = null;
+    this.stepAt = -Infinity;
     // The last input that can MOVE the view (a wheel, a finger, a key, a drag, a page moving it on the
     // reader's behalf), never a press or a pointer's drag over the text: what `movedByReader` asks
     // (#s886), since a click on a control that relays the page is no move of theirs.
@@ -650,13 +656,13 @@ class VirtualWindow {
     const noteIntent = event => {
       if (event.type === "keydown" && event.target && (/^(INPUT|TEXTAREA)$/.test(event.target.tagName) || event.target.isContentEditable)) return;
       if (event.type === "pointermove" && !event.buttons) return;
-      this.stopFlight(event);
+      const stepGoesOn = this.stopFlight(event);
       // A first finger down, a key or a wheel up starts a new gesture: a stretch past the end before it
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
       if ((event.type === "touchstart" && event.touches && event.touches.length === 1) || event.type === "keydown" || (event.type === "wheel" && event.deltaY < 0)) this.springEnd = this.springPeak = null;
       this.pinching = pinchAfter(this.pinching, event);
-      this.markIntent(event.timeStamp, inputMovesView(event));
+      this.markIntent(event.timeStamp, inputMovesView(event), stepGoesOn);
       this.noteInput(event);
     };
     for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove", "keydown"]) {
@@ -1602,10 +1608,13 @@ class VirtualWindow {
    *  (a key's own scroll, a page's handler) is stamped then: read from the input's own stamp, a touch
    *  heard more than 300ms late made a scroll up from the followed end that read as no move of the
    *  reader's, and it was healed back to the end once they rested. */
-  markIntent(stamp, moves = true) {
+  markIntent(stamp, moves = true, stepGoesOn = false) {
     this.lastUserInput = performance.now();
     this.lastInputStamp = Math.max(stamp || 0, this.lastUserInput);
     if (moves) this.lastMoveInput = this.lastUserInput;
+    // A wheel that leaves a smooth step alone (`stopFlight`, #s1411): the write travels on. Where a browser moves the
+    // view for it all the same, that move leaves the write's path, and the time kept above says whose it is.
+    if (stepGoesOn) return;
     // The reader touched something: whatever the engine last wrote, the next scroll event is theirs,
     // and a landing they asked for is theirs to leave (§4.10). Where it last put the offset stays its
     // belief, which that event is read against (`keepBelief`).
@@ -1656,19 +1665,51 @@ class VirtualWindow {
     if (this.position && this.position.commanded) this.position.commanded = false;
   }
 
-  /** The reader's wheel meets a smooth write on its way: they interrupt it, so it ends where it is (#s1411). Chrome
+  /** A wheel meets a smooth write on its way (#s1411). The reader's own interrupts it, so it ends where it is. Chrome
    *  doesn't end it for them: its compositor goes on with the animation over their wheel, which then moved nothing, and
    *  the view ran on to the step's end. For a key that scrolls Chrome ends it itself. Under a wheel in WebKit a write is
-   *  lost (#s1131), so there the step keeps its way. So it does under a wheel that asks the page for no move: one that
-   *  zooms (`ctrlKey`, as a trackpad's pinch comes), goes further sideways than up or down (a code block scrolled, with
-   *  a little of the other way in it), or is over what the frame doesn't scroll, where the page can tell (`glidesFrom`).
-   *  Ending it moves the view nowhere, so it is no write of `P` (framework I2), and where it stopped is what their move
-   *  is read against (`keepBelief`). */
+   *  lost (#s1131), so there the step keeps its way, as it does under one that zooms (`ctrlKey`, as a trackpad's pinch
+   *  comes); both are heard as before.
+   *  Answers whether the step goes on under a wheel that asks the page for nothing, which then lets go of nothing
+   *  (`markIntent`): without the engine's write the reader's own wheel after it would find no step to end. Such is one
+   *  that goes as far sideways as up or down (a code block scrolled, and the first pixel of many a trackpad's swipe),
+   *  one over what the frame doesn't scroll, where the page can tell (`glidesFrom`), and one of a flick made before the
+   *  step was asked for (`oldWheel`).
+   *  Ending it moves the view nowhere, so it is no write of `P` (framework I2). Where it stopped is what a follower's
+   *  next move is read against (`keepBelief`). A step to the end took following as it was asked for (`command`):
+   *  stopped short of the end it has none to keep, or the next growth would take the reader there after all. */
   stopFlight(event) {
-    if (event.type !== "wheel" || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || event.ctrlKey || this.wheelGlides || !this.inFlight()) return;
-    if (this.glides && !this.glidesFrom(event.target)) return;
+    if (event.type !== "wheel") return false;
+    const old = this.oldWheel(event);
+    if (!this.inFlight() || this.wheelGlides || event.ctrlKey) return false;
+    if (old || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || (this.glides && !this.glidesFrom(event.target))) return true;
     this.wrote.last = this.frame.stopScroll();
     this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
+    if (this.following && this.endTop() - this.wrote.last > this.slacks.acquire) {
+      this.following = false;
+      this.followChanged();
+      this.scheduleRemember();
+    }
+    return false;
+  }
+
+  /** Does this wheel go on with a run of wheels that began before the last step was asked for (#s1411)? A trackpad's
+   *  momentum goes on for a second or so after the fingers lift. Its wheels would end a step the reader asked for in it,
+   *  and nothing tells them from fresh ones but that they only slow down. So a run goes on until a pause
+   *  (`WHEEL_RUN_MS`), a turn the other way, or a wheel both larger and more than twice as fast as the run's least since
+   *  the step: larger alone, it may be several that a busy page gets as one, and faster alone, one that came early.
+   *  Before the step the last wheel is what counts, as a flick gathers first. Up to `WHEEL_JITTER` px says nothing. */
+  oldWheel(event) {
+    const run = this.wheelRun, since = run ? event.timeStamp - run.last : NaN, dt = since > 8 ? since : 8;
+    const way = Math.sign(event.deltaY), along = event.deltaY * (run && run.way || way), size = Math.max(0, along);
+    if (since < WHEEL_RUN_MS && along >= -WHEEL_JITTER && (size <= run.size + WHEEL_JITTER || size <= 2 * run.pace * dt + WHEEL_JITTER)) {
+      const old = run.began < this.stepAt;
+      run.last = event.timeStamp;
+      run.size = old ? Math.min(run.size, size) : size;
+      run.pace = old ? Math.min(run.pace, size / dt) : size / dt;
+      run.way = run.way || way;
+    } else this.wheelRun = { began: event.timeStamp, last: event.timeStamp, way, size, pace: size / dt };
+    return this.wheelRun.began < this.stepAt;
   }
 
   /** Is a smooth write still travelling? */
@@ -3584,6 +3625,7 @@ class VirtualWindow {
     if (options.intent) this.markIntent();
     // The history (design/viewport-history.md §2.1): the move the page asked for, with its target.
     this.record("actions", { kind: cause, index: position.index == null ? null : position.index, key: position.key == null ? null : position.key, top: position.top == null ? null : Math.round(position.top), offset: position.offset == null ? null : Math.round(position.offset), intent: !!options.intent, smooth: !!options.smooth });
+    if (options.smooth) this.stepAt = performance.now();
     const wasFollowing = this.following;
     // A jump is the reader choosing a place (I1); `positionFor` would answer the tail otherwise.
     if (wasFollowing) this.following = false;

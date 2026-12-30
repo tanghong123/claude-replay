@@ -929,8 +929,9 @@ smooth write fires many scroll events, and `wrote` recognises one value; so for 
 transaction did — a window check (`viewportMounted() || updateWindow()`) and `scheduleRemember`.
 `markIntent` clears it (stage 3), which is the right meaning: a wheel mid-flight is the reader
 interrupting the animation, the engine ends it where it is (`stopFlight`, #s1411: this said the
-browser cancels it on that input, and Chrome goes on with it over a real wheel), and the events
-after it are theirs; so does an own-range event moving AWAY from `to` (a cancelled animation must
+browser cancels it on that input, and Chrome goes on with it over a real wheel; stopped short of the
+end it was going to, it drops the following it took as it was asked for, and the last wheels of a flick
+made before it leave it alone), and the events after it are theirs; so does an own-range event moving AWAY from `to` (a cancelled animation must
 not leave drift suspended and re-reads off until the next input). While a range is in flight the transaction rules bend two ways: the drift is
 0 (the offset is moving because of the engine, not the reader) and the re-read before an engine-made
 transaction is suspended (`P` is the destination, and it is kept); a placement that runs then is
@@ -1033,8 +1034,8 @@ and the record under the reader stays where they put it, the head is not re-land
 holds it). Both cases say what the reader can see and never assert on `scrollTop`: an estimate
 applied above the reader moves the offset while the content stays, which is what the first drafts
 measured (18,833 → 19,565 for a 300px wheel and a 250px growth). (Since #s1411 the second case sends
-a real wheel, over CDP, and compares where it was heard with where the view rests: Chrome runs the
-animation on over a real wheel, which the made-up one had hidden.)
+a real wheel, over CDP, and compares where the record at the top of the view stood as it was heard with
+where it stands at rest: Chrome runs the animation on over a real wheel, which the made-up one had hidden.)
 
 The full suite on the final build: 235 cases in twelve chunks, at most two Chromes at a time, all
 green (one connection-refused start and one 2.7px hold both clean on a rerun alone), after two

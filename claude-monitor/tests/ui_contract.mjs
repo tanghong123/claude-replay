@@ -19,7 +19,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, documentFrame, wheelKeepsWrites } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, elementFrame, documentFrame, wheelKeepsWrites } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -3291,7 +3291,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // a column of another width says so for a position that recorded one. A move is the reader's only
   // after an input of theirs that can move the view: a press on a control that relays the page is not.
   assert.match(src, /this\.transact\("remeasure", \{\n(?:.*\n){0,8}?\s*relaid: true,/, "a remeasure tells the transaction the page was laid out anew (#s886)");
-  assert.match(src, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "…and every input marks intent, counted as a move of the view only where it can make one (#s886)");
+  assert.match(src, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);/, "…and every input marks intent, counted as a move of the view only where it can make one (#s886)");
   {
     const control = { closest: selector => (/button/.test(selector) ? {} : null) }, text = { closest: () => null };
     const link = { closest: selector => (selector.split(",").includes("a") ? {} : null) };
@@ -4486,7 +4486,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(1300, 1475);
       assert.equal(vw.following, false, "…and the drag back up to reread stays the reader's");
     }
-    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.pinching = pinchAfter\(this\.pinching, event\);\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524), and every input says whether the gesture is a pinch (#s989)");
+    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.pinching = pinchAfter\(this\.pinching, event\);\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524), and every input says whether the gesture is a pinch (#s989)");
     // A transaction that meets the spring-back before its event (the turn under the finger rendering
     // as the band settles) reads it as the scroll handler does: no move of the reader's.
     {
@@ -5998,23 +5998,80 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.equal(glide.clampEcho(8501), false, "…and a smooth write forgets the offset from before the clamp, as it forgets the instant writes before it (#s1020)");
       // #s1411: Chrome runs a smooth scroll on over a real wheel, so the engine ends it for the reader's wheel.
       const heard = engine.slice(engine.indexOf("const noteIntent = event => {"), engine.indexOf("frame.on(type, noteIntent"));
-      assert.match(heard, /\n      this\.stopFlight\(event\);\n[\s\S]*\n      this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);\n/, "every input the engine hears may end its smooth write, before the write is forgotten (#s1411)");
+      assert.match(heard, /\n      const stepGoesOn = this\.stopFlight\(event\);\n[\s\S]*\n      this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);\n/, "every input the engine hears may end its smooth write, before the write is forgotten, and a wheel that leaves the step alone lets go of nothing (#s1411)");
+      for (const goesOn of [true, false]) {
+        const step = at({ wrote: { from: 8501, to: 5000, last: 8501 }, position: { at: 5000 }, held: 0, releaseHold() { this.held++; }, lastUserInput: -1e9, lastInputStamp: -1e9, lastMoveInput: -1e9 });
+        step.markIntent(performance.now(), true, goesOn);
+        assert.deepEqual([step.inFlight(), step.held], goesOn ? [true, 0] : [false, 1], `a wheel that ${goesOn ? "leaves the step alone keeps its write and its landing" : "is the reader's own lets go of both"} (#s1411)`);
+        // Long after the step was asked for, its time is what tells a move off the write's path as the reader's.
+        assert.ok(performance.now() - Math.min(step.lastUserInput, step.lastInputStamp, step.lastMoveInput) < 300 && !step.ownScroll(8600), "…and a move the browser makes for it, off the step's path, is the reader's (#s1411)");
+      }
       const text = { tagName: "DIV" }, met = (event, fields = {}) => {
         const step = at({ wrote: { from: 8501, to: 5000, last: 8501 }, ...fields });
         [top, stops] = [8100, 0];
-        step.stopFlight(event);
-        return [stops, step.wrote && step.wrote.last];
+        const passed = step.stopFlight(event);
+        return [stops, step.wrote && step.wrote.last, passed];
       };
-      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }), [1, 8100], "the reader's wheel ends the engine's smooth write where it is, once, and that is what their move is read against (#s1411)");
+      const wheel = (deltaY, more = {}) => ({ type: "wheel", deltaY, target: text, ...more });
+      assert.deepEqual(met(wheel(-120)), [1, 8100, false], "the reader's wheel ends the engine's smooth write where it is, once, and is heard as theirs (#s1411)");
       for (const event of [{ type: "keydown", key: "PageUp", target: text }, { type: "keydown", key: "j", target: text }, { type: "pointerdown", target: text }, { type: "touchstart", touches: [{}], target: text }, { type: "touchmove", touches: [{}], target: text }]) {
-        assert.deepEqual(met(event), [0, 8501], `…a ${event.type} leaves it as it was: for a key that scrolls the browser ends it itself (#s1411)`);
+        assert.deepEqual(met(event), [0, 8501, false], `…a ${event.type} leaves it as it was: for a key that scrolls the browser ends it itself (#s1411)`);
       }
-      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wheelGlides: true }), [0, 8501], "…and so does a wheel where the browser loses a write under it, WebKit's (#s1411)");
-      assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text }, { wrote: 8485 }), [0, undefined], "…and an instant write has nothing to end (#s1411)");
-      for (const [say, more, fields] of [["zooms", { ctrlKey: true }], ["goes sideways", { deltaY: 0, deltaX: 120 }], ["goes sideways with a little up in it", { deltaY: -20, deltaX: 90 }], ["is over a box the page doesn't scroll", {}, { glides: true, glidesFrom: () => false }]]) {
-        assert.deepEqual(met({ type: "wheel", deltaY: -120, target: text, ...more }, fields), [0, 8501], `…nor does a wheel that ${say} end the step: it asks the page for no move (#s1411)`);
+      assert.deepEqual(met(wheel(-120), { wheelGlides: true }), [0, 8501, false], "…and so does a wheel where the browser loses a write under it, WebKit's (#s1411)");
+      assert.deepEqual(met(wheel(-120, { ctrlKey: true })), [0, 8501, false], "…and one that zooms: it asks the page for no move (#s1411)");
+      assert.deepEqual(met(wheel(-120), { wrote: 8485 }), [0, undefined, false], "…and an instant write has nothing to end (#s1411)");
+      for (const [say, event, fields] of [["goes sideways", wheel(0, { deltaX: 120 })], ["goes sideways with a little up in it", wheel(-20, { deltaX: 90 })], ["goes as far sideways as up", wheel(-30, { deltaX: 30 })], ["is over a box the page doesn't scroll", wheel(-120), { glides: true, glidesFrom: () => false }]]) {
+        assert.deepEqual(met(event, fields), [0, 8501, true], `…while a wheel that ${say} leaves the step alone: it asks the page for no move (#s1411)`);
       }
-      assert.deepEqual(met({ type: "wheel", deltaY: 120, deltaX: 30, target: text }, { glides: true, glidesFrom: target => target === text }), [1, 8100], "…while one down, over what the page scrolls, does (#s1411)");
+      assert.deepEqual(met(wheel(120, { deltaX: 30 }), { glides: true, glidesFrom: target => target === text }), [1, 8100, false], "…and one down, over what the page scrolls, ends it (#s1411)");
+      // A step to the end took following as it was asked for. Ended short of it, it has none to keep.
+      for (const [say, stood, told] of [["short of the end", 8100, 1], ["on the end", 8484, 0]]) {
+        const step = at({ wrote: { from: 8000, to: 8485, last: 8000 }, following: true, slacks: { acquire: 2, hold: 80, heal: 80 }, endTop: () => 8485, told: 0, followChanged() { this.told++; }, scheduleRemember() {} });
+        top = stood;
+        step.stopFlight(wheel(-120));
+        assert.deepEqual([step.following, step.told], [!told, told], `a step to the end that a wheel ends ${say} ${told ? "leaves the reader there, not following" : "keeps following"} (#s1411)`);
+      }
+      // A trackpad's momentum goes on after a flick, only ever slower: its wheels belong to what came before the step.
+      // Each wheel is [its stamp, its size]; the step was asked for at 1000.
+      const flick = [[900, -40], [916, -90], [932, -84], [948, -78], [964, -70], [980, -66], [996, -60]];
+      for (const [say, wheels, ends] of [
+        ["the wheels a flick leaves", [...flick, [1012, -55], [1028, -50], [1044, -46], [1060, -40]], 0],
+        ["the same, several of them heard as one on a busy page", [...flick, [1060, -190], [1124, -160]], 0],
+        ["the same, one of them late and the next early", [...flick, [1012, -55], [1040, -50], [1044, -48], [1072, -44], [1076, -43]], 0],
+        ["the last pixels of it", [...flick, [1012, -30], [1028, -8], [1044, -2], [1060, -1], [1076, -2], [1092, 1], [1108, -1]], 0],
+        ["one of the reader's own after a pause", [...flick, [1012, -55], [1213, -20]], 1],
+        ["one of theirs just short of a pause", [...flick, [1012, -20], [1211, -20]], 0],
+        ["one the other way", [...flick, [1012, -55], [1028, 20]], 1],
+        ["one much faster than the flick has got", [...flick, [1012, -8], [1028, -4], [1044, -30]], 1],
+        ["a notch of a wheel in the flick's last pixels", [...flick, [1012, -4], [1028, -2], [1100, -120]], 1],
+        ["a swipe of theirs that gathers in the flick's last pixels", [...flick, [1012, -2], [1028, -1], [1044, -2], [1060, -4], [1076, -7]], 1],
+        ["one run begun after the step", [[1010, -4], [1026, -6]], 1],
+        ["a swipe that begins sideways", [[1010, 0, -2], [1026, -9, -3]], 1],
+      ]) {
+        const step = at({ stepAt: -Infinity });
+        [top, stops] = [8100, 0];
+        for (const [timeStamp, deltaY, deltaX = 0] of wheels) {
+          if (timeStamp < 1000) { step.stopFlight(wheel(deltaY, { timeStamp, deltaX })); continue; }
+          if (step.stepAt < 0) Object.assign(step, { stepAt: 1000, wrote: { from: 8501, to: 5000, last: 8501 } });
+          // As the page does: a wheel heard as an input lets go of the write.
+          if (!step.stopFlight(wheel(deltaY, { timeStamp, deltaX }))) step.wrote = null;
+        }
+        assert.equal(stops, ends, `${say} ${ends ? "ends the step" : "leaves the step alone"} (#s1411)`);
+      }
+      assert.match(engine, /if \(options\.smooth\) this\.stepAt = performance\.now\(\);/, "…and the step's time is when it was asked for, not when a growth placed it again (#s1411)");
+      // The two frames' own word for it: a write of the offset they stand at, and that offset.
+      {
+        const savedDocument = globalThis.document, writes = [];
+        const scroller = { get scrollTop() { return 1234.5; }, set scrollTop(y) { writes.push(y); }, addEventListener() {} };
+        try {
+          globalThis.document = { scrollingElement: scroller };
+          for (const [say, frame] of [["an element's", elementFrame(scroller)], ["the document's", documentFrame()]]) {
+            writes.length = 0;
+            assert.equal(frame.stopScroll(), 1234.5, `${say} frame says where it stopped (#s1411)`);
+            assert.deepEqual(writes, [1234.5], "…and it stopped by a write of that offset, which is what ends the browser's animation");
+          }
+        } finally { globalThis.document = savedDocument; }
+      }
       glide.wrote = { from: 8501, to: 5000, last: 8501 };
       glide.clampedFrom = { top: 8501, at: performance.now() };
       assert.equal(glide.clampEcho(8501), false, "an echo of the clamp is matched only against an instant write (#s1020)");
@@ -6546,7 +6603,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   for (const name of ["noteInput(", "noteAction(", "topBelief(", "stateEntry(", "tailSnapshot(", "closeDelta("]) assert.ok(pushPath.includes(name), `${name} is on the push path`);
   assert.doesNotMatch(pushPath, /scrollTop\(\)|scrollHeight\(\)|clientHeight\(\)|getBoundingClientRect|getComputedStyle|offsetHeight|offsetTop/, "the history's push path makes no layout read (the #192 lesson)");
   assert.match(engine, /this\.trace\(cause, summary\);\n(?:\s*\/\/.*\n)*\s*this\.record\("states", this\.stateEntry\(cause, summary\)\);\n\s*if \(this\.pendingDelta\) this\.closeDelta\(\);/, "the state after every transaction is one entry, and a records change closes its delta there");
-  assert.match(engine, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
+  assert.match(engine, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\), stepGoesOn\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
   assert.match(engine, /if \(last && last\.until != null && last\.kind === kind && \(last\.key == null \? null : last\.key\) === key && t - last\.until <= HISTORY_COALESCE_MS\) \{/, "…coalesced per gesture");
   assert.match(engine, /const key = kind === "key" \? \(event\.key === " " \? "Space" : String\(event\.key\)\.length > 1 \? String\(event\.key\) : "char"\) : null;/, "a key is named only when it is not a character — the history carries no content");
   assert.match(engine, /if \(event\.type === "keydown" && event\.target && \(\/\^\(INPUT\|TEXTAREA\)\$\/\.test\(event\.target\.tagName\) \|\| event\.target\.isContentEditable\)\) return;/, "…and a key in a field or an editable element is not the reader's input at all");
