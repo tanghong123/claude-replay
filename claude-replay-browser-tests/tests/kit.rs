@@ -1671,6 +1671,11 @@ fn cmdk_over_two_machines_says_none_has_answered_until_one_does() {
                 "const pageFetch = window.fetch.bind(window);",
                 "const real = window.fetch.bind(window), late = new Promise(go => window.__answerNow = go);\nconst pageFetch = (input, init) => /\\/api\\/sessions(\\?|$)/.test(String(input && input.url || input)) ? late.then(() => real(input, init)) : real(input, init);",
             )
+            // ⌘K opened in the mount's own turn, before any wait for a machine can have run out.
+            .replace(
+                "host.mounted = true;",
+                "document.getElementById('searchBtn').click(); window.__first = document.getElementById('searchResults').textContent; host.mounted = true;",
+            )
             .replace("{{MDREV}}", claude_monitor::kit::MDREV)
             .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path()),
     });
@@ -1701,7 +1706,7 @@ fn cmdk_over_two_machines_says_none_has_answered_until_one_does() {
         now,
     );
     assert_eq!(
-        eval(&tab, "document.getElementById('searchBtn').click(); document.getElementById('searchResults').textContent").as_str(),
+        eval(&tab, "window.__first").as_str(),
         Some("Reading the session list…"),
         "while both are still waited for"
     );
