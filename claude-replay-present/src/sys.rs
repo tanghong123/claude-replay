@@ -247,12 +247,13 @@ mod tests {
     fn reclaim_takes_dead_runs_and_spares_live_ones() {
         let _env = CACHE_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let d = home("reclaim");
-        // 999_999 is not a running process (the same stand-in `admit`'s gc tests use); our own
-        // pid always is.
-        assert!(!crate::cache::lock::pid_alive(999_999));
-        let dead = d.join("throwaway").join("999999");
+        // A number no process can have (the same stand-in `admit`'s gc tests use); our own pid always
+        // is one.
+        let gone = crate::cache::lock::NO_PROCESS;
+        assert!(!crate::cache::lock::pid_alive(gone));
+        let dead = d.join("throwaway").join(gone.to_string());
         let mine = throwaway_root();
-        let bundle_dead = d.join("runs").join("999999");
+        let bundle_dead = d.join("runs").join(gone.to_string());
         let named = d.join("runs").join("not-a-pid"); // nothing we may judge
         for p in [&dead, &mine, &bundle_dead, &named] {
             std::fs::create_dir_all(p).unwrap();
