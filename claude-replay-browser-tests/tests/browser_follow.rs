@@ -1700,6 +1700,174 @@ fn a_phone_restores_a_hide_that_no_row_stands_for() {
     unlisted_hides_world(9554, "unlisted-hides-phone", true);
 }
 
+/// #s1423: a hide over a hide list the monitor can't read says why, in a toast a reader can take in,
+/// and changes nothing; the file mended, the same press is made. A phone's reader has no Hide to
+/// press (#s644), so there the press is the Restore of a hidden row. Ports 9555–9556.
+fn unreadable_hide_list_world(port: u16, case: &str, phone: bool) {
+    let _serial = serial();
+    let base = base(case);
+    let stores = Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000142301";
+    stores.claude_session(sid, &harness::long_session(2, harness::Shape::default()));
+    let monitor = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let list = base.join(format!("state-{port}")).join("ignored.json");
+    let (_browser, tab) = harness::chrome_tab();
+    if phone {
+        harness::phone(&tab, 390, 844);
+    } else {
+        harness::mouse_window(&tab, 1200, 800);
+    }
+    monitor.pair(&tab);
+    harness::show_every_session(&tab, &format!("http://127.0.0.1:{}/", monitor.port));
+    let wait = |js: &str, what: &str| {
+        harness::until(
+            &tab,
+            js,
+            what,
+            Duration::from_secs(30),
+            "JSON.stringify({ toast: document.getElementById('toast')?.textContent, list: document.getElementById('tree')?.innerText.slice(0, 400) })",
+        )
+    };
+    let row = format!(".tree-row.session[data-session=\"{sid}\"]");
+    let there = |sel: &str| format!("!!document.querySelector('{sel}')");
+    wait(&there(&row), "the list to show its session");
+    if phone {
+        harness::click_when_settled(&tab, "#drawerHandle", "the drawer's handle");
+        wait(
+            "!document.getElementById('app').classList.contains('mobile-detail')",
+            "the drawer to open",
+        );
+        harness::eval(
+            &tab,
+            &format!("fetch('/api/ignore?add=' + encodeURIComponent('s:{sid}')); 1"),
+        );
+        wait(
+            &format!("!document.querySelector('{row}')"),
+            "the hidden session to leave the list",
+        );
+        harness::eval(
+            &tab,
+            "document.querySelector('#sessionFilter [data-include-hidden]').click(); 1",
+        );
+        wait(&there(&format!("{row}.is-hidden")), "it drawn as hidden");
+    }
+    let (op, verb, done) = if phone {
+        ("remove", "restore", "Restored")
+    } else {
+        ("add", "hide", "Hidden — find it under Hidden")
+    };
+    let action = format!("{row} .tree-action[data-ignore-op=\"{op}\"]");
+    // A finger on a phone, the mouse on a desktop, once the control has stopped moving.
+    let press = || {
+        if !phone {
+            harness::click_when_settled(&tab, &action, "the row's Hide");
+            return;
+        }
+        harness::eval(&tab, "delete window.__pressAt; 1");
+        wait(
+            &format!("(function () {{ var b = document.querySelector('{action}'); if (!b) return false; var r = b.getBoundingClientRect(), at = r.left + ',' + r.top, still = window.__pressAt === at; window.__pressAt = at; var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return still && !!hit && b.contains(hit); }})()"),
+            "the row's Restore to be still under a finger",
+        );
+        let at = harness::probe(
+            &tab,
+            &format!("(function () {{ var r = document.querySelector('{action}').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"),
+        );
+        harness::finger_tap(&tab, at[0].as_f64().unwrap(), at[1].as_f64().unwrap());
+    };
+
+    let broken = "{ not a list";
+    std::fs::write(&list, broken).unwrap();
+    press();
+    let why = format!(
+        "Could not {verb}: the list of hidden sessions can't be read, so nothing was changed. Mend the file {}, or remove it to start a new list, then try again.",
+        list.display()
+    );
+    let why = serde_json::to_string(&why).unwrap();
+    let toast = "document.getElementById('toast')";
+    let shown = format!("{toast}.classList.contains('show') && {toast}.textContent === {why}");
+    wait(
+        &format!("{shown} && getComputedStyle({toast}).opacity === '1' && {toast}.getAnimations().length === 0"),
+        "the toast to say why",
+    );
+    let at = harness::probe(
+        &tab,
+        &format!("(function () {{ var t = {toast}, r = t.getBoundingClientRect(); return {{ window: innerWidth, width: r.width, height: r.height, left: r.left, right: innerWidth - r.right, top: r.top, bottom: innerHeight - r.bottom, over: t.scrollWidth - t.clientWidth, under: t.scrollHeight - t.clientHeight }}; }})()"),
+    );
+    // `CR_SHOTS=<folder>` keeps a picture of the toast, for a look at it.
+    if let Some(dir) = std::env::var_os("CR_SHOTS") {
+        use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption::Png;
+        let png = tab.capture_screenshot(Png, None, None, true).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{case}.png")), png).unwrap();
+    }
+    let px = |key: &str| at[key].as_f64().unwrap_or_else(|| panic!("{key} in {at}"));
+    assert_eq!(px("window"), if phone { 390.0 } else { 1200.0 }, "{at}");
+    assert!(
+        px("left") >= 15.5 && px("right") >= 15.5 && px("top") >= 0.0 && px("bottom") >= 0.0,
+        "the toast lies whole inside the window: {at}"
+    );
+    assert!(
+        (px("width") - (px("window") - 32.0).min(560.0)).abs() <= 1.0,
+        "long words take the window less 16px a side, 560px at most: {at}"
+    );
+    assert!(
+        px("over") <= 0.0 && px("under") <= 0.0,
+        "none of its words is cut: {at}"
+    );
+    assert!(
+        !phone || px("bottom") >= 73.0,
+        "a phone's toast stays above the dock: {at}"
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(
+        harness::probe(&tab, &shown),
+        true,
+        "4 s later it is still there to be read"
+    );
+    let still = if phone {
+        format!("{row}.is-hidden")
+    } else {
+        format!("{row}:not(.is-hidden)")
+    };
+    assert_eq!(
+        harness::probe(&tab, &there(&still)),
+        true,
+        "the row is as it was"
+    );
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), broken);
+
+    let entry = format!("[\"s:{sid}\"]");
+    let (mended, saved) = if phone {
+        (entry.as_str(), "[]")
+    } else {
+        ("[]", entry.as_str())
+    };
+    std::fs::write(&list, mended).unwrap();
+    press();
+    wait(
+        &format!("{toast}.textContent === '{done}'"),
+        "the same press to be made",
+    );
+    let after = if phone {
+        there(&format!("{row}:not(.is-hidden)"))
+    } else {
+        format!("!document.querySelector('{row}')")
+    };
+    wait(&after, "the list to show it");
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), saved);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_says_why_a_hide_over_an_unreadable_list_was_not_made() {
+    unreadable_hide_list_world(9555, "unreadable-list-desktop", false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_says_why_a_restore_over_an_unreadable_list_was_not_made() {
+    unreadable_hide_list_world(9556, "unreadable-list-phone", true);
+}
+
 /// A sub-agent child opened directly has a way back up, and stays open (parity #3). The
 /// child is never a list row, so the first app shell declared it "gone" on the next index
 /// poll — a child could be looked at for at most five seconds. Now the parent control goes
