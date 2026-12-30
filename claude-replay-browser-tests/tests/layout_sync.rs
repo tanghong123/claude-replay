@@ -820,6 +820,14 @@ fn a_phone_sorts_an_arranged_section_from_a_sheet() {
     );
     // The filter sheet's Arrange rows hold their reason (the Codex app is absent here).
     click(&tab, "#filterBtn");
+    // The sheet asks for it as it opens, so it can come after the sheet.
+    until(
+        &tab,
+        "!!document.querySelector('#sessionFilter [data-arrange=\"codex-app\"] .arrange-note').innerText",
+        "the reason arrives",
+        Duration::from_secs(20),
+        "document.querySelector('#sessionFilter [data-arrange=\"codex-app\"]').innerText",
+    );
     let fits = eval(
         &tab,
         "(function () { var o = document.querySelector('#sessionFilter [data-arrange=\"codex-app\"]'); var n = o.querySelector('.arrange-note'); var r = o.getBoundingClientRect(), q = n.getBoundingClientRect(); return JSON.stringify([n.innerText.length > 0, r.height >= 44, q.bottom <= r.bottom + 0.5]); })()",
