@@ -13,6 +13,7 @@
 //   why), and since when its rows are from. What was hidden on a machine and has no row there
 //   (`hiddenUnlisted`, #s1414) comes with its machine and key the same way.
 // - `/api/ignore`: a hide or a restore, sent to the row's machine with the machine taken off the key.
+//   One the machine refuses names that machine in its words (#s1426).
 // - `/api/layout`: no other app's arrangement. Each machine has its own apps, and N apps' orders make
 //   no one list; they come with the arrangement by machine (D7, phase 2). Each source is answered as
 //   one that cannot be read, so the list offers it with the reason and lets nobody choose it.
@@ -23,6 +24,8 @@
 // good answer, so one slow machine never holds the list (R6): a machine already late is not waited
 // for again, and its answer is kept for the next ask when it comes. An ask still out after eight
 // times `timeout` is given up (its fetch aborted), so a machine gone quiet is asked afresh.
+
+import { machineShortLabel } from "./session-list.js";
 
 /** The routes the merged source answers in the page, and asks each machine's handle for. */
 const SESSIONS = "/api/sessions", LAYOUT = "/api/layout", IGNORE = "/api/ignore";
@@ -142,8 +145,15 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     const part = where && parts.get(where.machine);
     if (!part || !where.id) return answer({ ok: false, error: "no machine of this list holds that key" }, 404);
     const response = await part.handle.fetch(`${IGNORE}?${op}=${encodeURIComponent(where.id)}`, { cache: "no-store" });
-    if (!response.ok) return answer({ ok: false, error: `HTTP ${response.status}` }, response.status);
-    return answer(await response.json());
+    // #s1426: a refusal says which machine it is from, by the name the list shows for it. It
+    // answers 200, since the list reads the words of no other answer.
+    const refusal = why => answer({ ok: false, error: `on ${machineShortLabel(part.label, [...parts.values()].map(other => other.label))}, ${why}` });
+    if (!response.ok) return refusal(`HTTP ${response.status}`);
+    // No body, or none that is JSON, is done, as over one machine.
+    let said = null;
+    try { said = await response.json(); } catch (_) {}
+    if (said?.ok === false) return refusal(said.error || "the monitor changed nothing");
+    return answer(said ?? { ok: true });
   };
 
   const route = async path => {
