@@ -1005,8 +1005,8 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     let _serial = serial();
     let (_m, _b, tab, stores) = jobs_world(3232, "jump-follow-finger", true);
 
-    // A tap. The page sends its click itself, 30ms after the lift and only to the node the finger
-    // came down on: Linux's Chrome makes none of a CDP touch, and a row replaced gets none.
+    // A tap. The page sends the click itself, 30ms after the lift as a phone's comes late (Chrome's
+    // own is turned off), and only to the node the finger came down on: a row replaced gets none.
     hold_a_newer_job(&tab, &stores, 41, "job-new", 40);
     eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function () { setTimeout(function () { if (window.__pressed && window.__pressed.isConnected) window.__pressed.click(); }, 30); }, { capture: true, once: true }); true");
     let at = row_point(&tab, "job-02");
