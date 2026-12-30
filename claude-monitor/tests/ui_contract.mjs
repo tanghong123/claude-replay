@@ -3364,7 +3364,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;\n\s*if \(pulled\) this\.leftOnEnd = true;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -4382,6 +4382,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       top.at = follows ? 1000 : 700; gap.at = 0;
       vw.onScroll({ timeStamp: performance.now() });
       assert.equal(vw.following, follows, follows ? "a reader's own scroll to the end follows, as before" : "…and the end a wider column pulled them onto is not their asking for it (#s1387)");
+      assert.equal(!!vw.leftOnEnd, !follows, "…and what they were refused there is kept for their next push (#s1387)");
     }
     // Nor is it while the page settles after that pull, on a page as wide as they were read on by then and still
     // within the window of the input before it: only a move of theirs that comes after the pull asks for the end.
@@ -4397,6 +4398,28 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       top.at = 1000; gap.at = 0;
       vw.onScroll({ timeStamp: performance.now() });
       assert.equal(vw.following, follows, `the end reached in ${say} ${follows ? "is their asking for it" : "is not their asking for it"} (#s1387)`);
+    }
+    // Left on the end by such a pull, a push down moves nothing, so no scroll event says it: the input does.
+    {
+      const wheel = (deltaY, more = {}) => ({ type: "wheel", deltaY, ...more }), key = (name, more = {}) => ({ type: "keydown", key: name, ...more });
+      const finger = (y, n = 1) => ({ type: "touchmove", touches: Array.from({ length: n }, () => ({ clientY: y })) });
+      const pushed = (event, fields = {}, short = 0) => {
+        let told = 0;
+        const vw = following({ at: 1000 - short }, { at: short }, { following: false, leftOnEnd: true, touchFrom: 400, dragging: false, pinching: false, glides: false, ...fields });
+        vw.furthestTop = () => 1000; vw.laidOut = () => true; vw.followChanged = () => told++; vw.scheduleRemember = () => {};
+        vw.takeEnd(event);
+        assert.equal(told, vw.following && !fields.following ? 1 : 0, "the page is told once, and only of a change");
+        return vw.following;
+      };
+      for (const [say, event] of [["a wheel down", wheel(60)], ["Arrow Down", key("ArrowDown")], ["Page Down", key("PageDown")], ["End", key("End")], ["Space", key(" ")], ["a finger pushing up the glass", finger(380)]])
+        assert.equal(pushed(event), true, `${say} on the end the pull left them on asks for it (#s1387)`);
+      for (const [say, event] of [["a wheel up", wheel(-60)], ["a wheel that zooms", wheel(60, { ctrlKey: true })], ["Arrow Up", key("ArrowUp")], ["Shift and Space", key(" ", { shiftKey: true })], ["another key", key("j")],
+        ["Space on a button", key(" ", { target: { closest: () => ({}) } })], ["a finger's tremble", finger(395)], ["a finger pulling down", finger(450)], ["two fingers", finger(300, 2)], ["a press", { type: "pointerdown" }]])
+        assert.equal(pushed(event), false, `…and ${say} does not`);
+      assert.equal(pushed(wheel(60), { leftOnEnd: false }), false, "with no widening before it a push at the end is what it was: nothing");
+      assert.equal(pushed(wheel(60), {}, 40), false, "…nor does one from 40px above the end take it: its own scroll event says where it went");
+      assert.equal(pushed(wheel(60), { glides: true, glidesFrom: () => false }), false, "…nor one over a box that scrolls for itself");
+      assert.equal(pushed(wheel(60), { dragging: true }), false, "…nor one under a held thumb");
     }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new

@@ -7733,7 +7733,6 @@ fn scenario_a_wheel_beside_the_transcript_keeps_a_turn_steps_hold(
 /// A real CDP wheel DOWN at the middle of the element `element` (a JS expression) names, which must
 /// be the element there, not one drawn over it.
 fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json::Value]) {
-    use headless_chrome::protocol::cdp::Input::{DispatchMouseEvent, DispatchMouseEventTypeOption};
     let at: Vec<f64> = serde_json::from_str(
         eval(tab, &format!("(function(){{ var p = {element}; if (!p) return '[]'; var b = p.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; var hit = document.elementFromPoint(x, y); if (!hit || !p.contains(hit)) return '[]'; return JSON.stringify([x, y]); }})()"))
             .as_str()
@@ -7745,10 +7744,16 @@ fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json:
         2,
         "the premise: {element} is drawn, on top where the wheel goes: {readings:?}"
     );
+    wheel_at(tab, at[0], at[1], 240.0);
+}
+
+/// A real CDP wheel of `by` px, down where it is above zero, at that point of the window.
+fn wheel_at(tab: &headless_chrome::Tab, x: f64, y: f64, by: f64) {
+    use headless_chrome::protocol::cdp::Input::{DispatchMouseEvent, DispatchMouseEventTypeOption};
     tab.call_method(DispatchMouseEvent {
         Type: DispatchMouseEventTypeOption::MouseWheel,
-        x: at[0],
-        y: at[1],
+        x,
+        y,
         modifiers: None,
         timestamp: None,
         button: None,
@@ -7760,10 +7765,10 @@ fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json:
         tilt_y: None,
         twist: None,
         delta_x: Some(0.0),
-        delta_y: Some(240.0),
+        delta_y: Some(by),
         pointer_Type: None,
     })
-    .expect("a wheel over the element");
+    .expect("a wheel");
 }
 
 #[test]
@@ -39066,6 +39071,120 @@ fn app_shell_a_column_that_widens_just_after_a_move_keeps_the_readers_row() {
         &page.tab,
         Surface::AppShell,
     );
+}
+
+/// #s1387, its other side. A reader 40px above the session's end wheels down, and the column widens in that
+/// wheel's own frame. The scroll takes nothing, since the browser's pull looks the same, and they stand on
+/// the end. Their next push down moves no offset, so no scroll event says it: it asks for the end all the
+/// same, and the page follows. A push up from there does not. The classic page widens by its own wide button:
+/// by a style alone the review of #s1387 never met the fault there.
+fn scenario_a_push_at_the_end_after_a_widening_follows(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (column, narrow, widen) = match surface {
+        Surface::Classic => (
+            "document.getElementById('stream')",
+            "if (document.getElementById('main').style.maxWidth === 'none') document.getElementById('btn-wide').click(); document.getElementById('main').style.maxWidth = '480px';",
+            "document.getElementById('btn-wide').click();",
+        ),
+        Surface::AppShell => (
+            "document.getElementById('sessionView')",
+            "document.getElementById('sessionView').style.width = 'calc(100% - 300px)';",
+            "document.getElementById('sessionView').style.width = '';",
+        ),
+    };
+    let s = surface.scroller();
+    let wheel = |by: f64| {
+        let at = eval(
+            tab,
+            &format!("(function () {{ var b = {column}.getBoundingClientRect(); return JSON.stringify([b.left + b.width / 2, innerHeight / 2]); }})()"),
+        );
+        let at: Vec<f64> =
+            serde_json::from_str(at.as_str().unwrap_or("")).expect("a point over the column");
+        wheel_at(tab, at[0], at[1], by);
+    };
+    let mut wrong = Vec::new();
+    for (what, follows) in [("a wheel down", true), ("End", true), ("a wheel up", false)] {
+        eval(tab, &format!("(function () {{ {narrow} return 1; }})()"));
+        settle();
+        std::thread::sleep(Duration::from_millis(700));
+        jump_to_end(tab, surface);
+        settle();
+        scroll_by(tab, surface, -40);
+        settle();
+        // Past the 300ms in which a scroll is the reader's.
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            !is_following(tab, surface),
+            "{surface:?}, {what}: premise, a reader 40px above the end doesn't follow"
+        );
+        eval(
+            tab,
+            &format!(
+                "(function () {{ window.__was = {column}.getBoundingClientRect().width; window.addEventListener('wheel', function () {{ {widen} }}, {{ once: true, capture: true, passive: true }}); return 1; }})()"
+            ),
+        );
+        wheel(120.0);
+        settle();
+        std::thread::sleep(Duration::from_millis(900));
+        let at = eval(
+            tab,
+            &format!("(function () {{ var s = {s}; return JSON.stringify([Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), Math.round({column}.getBoundingClientRect().width - window.__was)]); }})()"),
+        );
+        let at: Vec<i64> = serde_json::from_str(at.as_str().unwrap_or("")).expect("two readings");
+        let before = is_following(tab, surface);
+        match what {
+            "End" => {
+                let target = match surface {
+                    Surface::Classic => "document.body",
+                    Surface::AppShell => "document.querySelector('.transcript')",
+                };
+                eval(tab, &format!("{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'End', bubbles: true, cancelable: true }})); 1"));
+            }
+            "a wheel up" => wheel(-120.0),
+            _ => wheel(120.0),
+        }
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        let after = is_following(tab, surface);
+        eprintln!("{surface:?} {what}: [px above the end, wider by] {at:?} after the widening, following {before}, then {after}");
+        assert!(
+            at[0] <= 1 && at[1] > 40,
+            "{surface:?}, {what}: premise, the column widened and left them on the end: {at:?}"
+        );
+        assert!(
+            !before,
+            "{surface:?}, {what}: premise, the scroll in the widening's own frame takes nothing"
+        );
+        if after != follows {
+            wrong.push(format!("{what}: following {after} after it"));
+        }
+        assert_eq!(violations(tab), Vec::<serde_json::Value>::new(), "{what}");
+    }
+    assert!(
+        wrong.is_empty(),
+        "{surface:?}: a push at the end after a widening (#s1387):\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_push_at_the_end_after_a_widening_follows() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1387-push-classic", 60);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_push_at_the_end_after_a_widening_follows(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_push_at_the_end_after_a_widening_follows() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-s1387-push-app", 60);
+    let page = open_with(Surface::AppShell, &fx, 4169, "trace=viewport");
+    scenario_a_push_at_the_end_after_a_widening_follows(&page.tab, Surface::AppShell);
 }
 
 /// Forty turns, each reply a code block of 18 to 34 lines, one of them long, so that wrapping long lines

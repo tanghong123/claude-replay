@@ -218,6 +218,17 @@ function inputMovesView(event) {
   return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
 
+/** Does this input push the view down (#s1387, the engine's `takeEnd`)? A wheel down, unless it zooms
+ *  (`ctrlKey`, as a trackpad's pinch comes), a key the browser scrolls down with, and a finger that has
+ *  gone up the glass by more than a tap's tremble from `from`, where it landed. Pure, so the contract can
+ *  ask it without a browser. */
+function inputPushesDown(event, from = null) {
+  if (event.type === "wheel") return event.deltaY > 0 && !event.ctrlKey;
+  if (event.type === "touchmove") return from != null && !!event.touches && event.touches.length === 1 && event.touches[0].clientY < from - 8;
+  if (event.type !== "keydown" || !inputMovesView(event)) return false;
+  return ["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey);
+}
+
 /** Is the reader's gesture a pinch once this input is heard (#s989, the engine's `pinching`)? Two
  *  fingers on the glass make it one: a `touchstart` or `touchmove` that carries two or more touches,
  *  or WebKit's `gesturestart`, which iOS fires as the second finger lands. It stays one until the
@@ -597,6 +608,11 @@ class VirtualWindow {
     this.pulledAt = -Infinity;
     // Did the transaction under way start on such a pull? `place` asks it.
     this.pulledNow = false;
+    // Does a reader not following stand on the page's end by such a pull, or by a scroll of theirs that took
+    // nothing because the page was laid out anew under it (`onScroll`)? Then a push down asks for it (`takeEnd`).
+    this.leftOnEnd = false;
+    // Where on the glass the finger under way landed, for `inputPushesDown`.
+    this.touchFrom = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -662,6 +678,8 @@ class VirtualWindow {
       this.pinching = pinchAfter(this.pinching, event);
       this.markIntent(event.timeStamp, inputMovesView(event));
       this.noteInput(event);
+      if (event.type === "touchstart") this.touchFrom = event.touches && event.touches.length === 1 ? event.touches[0].clientY : null;
+      this.takeEnd(event);
     };
     for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove", "keydown"]) {
       if (type === "keydown" && frame.onKey) frame.onKey(noteIntent, { passive: true, capture: true });
@@ -1995,6 +2013,22 @@ class VirtualWindow {
     this.trace("estimates:applied", { estimate: this.count ? Math.round(this.estimateAt(0)) : null, late: true });
   }
 
+  /** A reader left on the page's end by a widening (#s1387, `leftOnEnd`) can go no further down: a push that way moves
+   *  no offset, so no scroll event says it, and `onScroll` never hears them ask for the end. The input itself says it.
+   *  Without this, one who scrolled down onto the end in the very frame of the widening, which takes nothing there,
+   *  could push at the end for as long as they liked and never follow. Only there, and only over what the frame
+   *  scrolls, where the page can tell (`glidesFrom`). */
+  takeEnd(event) {
+    if (this.following || this.dragging || this.pinching || !this.leftOnEnd || !inputPushesDown(event, this.touchFrom)) return;
+    if (this.glides && event.type !== "keydown" && !this.glidesFrom(event.target)) return;
+    if (!this.laidOut() || this.furthestTop() - this.frame.scrollTop() > this.slacks.acquire) return;
+    this.trace("follow:pushed", { input: event.type });
+    this.leftOnEnd = false;
+    this.following = true;
+    this.followChanged();
+    this.scheduleRemember();
+  }
+
   beginDrag() {
     if (this.dragging) return;
     this.dragging = true;
@@ -2812,6 +2846,7 @@ class VirtualWindow {
       this.pulledNow = pulled;
       if (pulled) this.pulledAt = performance.now();
       let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
+      if (pulled) this.leftOnEnd = true;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -3529,9 +3564,13 @@ class VirtualWindow {
     // went. The transaction that takes the new layout says where they are; their next move decides. Nor
     // from there on by what the page does as it settles, inside the window of the input before it: held at
     // their row, they still stand on the end, and each height that comes in moves the offset once more. An
-    // input after the pull that moves the view, a Tab too (`readerLeft`), is their own again.
+    // input after the pull that moves the view, a Tab too (`readerLeft`), is their own again; one that pushes
+    // at the end moves nothing and comes through no scroll event (`takeEnd`).
     const relaid = !this.following && ((!!this.position && this.relaidSince(this.position)) || (!this.dragging && Math.max(this.lastMoveInput, this.lastMovedInput) <= this.pulledAt));
     const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    // What they were refused here a push down may still ask for (`takeEnd`); a move of their own ends that.
+    if (relaid && reach <= this.slacks.acquire) this.leftOnEnd = true;
+    else if (user && !relaid) this.leftOnEnd = false;
     this.trace("scroll", { user, up, spring, pinch: this.pinching, relaid, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
