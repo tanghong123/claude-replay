@@ -7813,7 +7813,6 @@ fn scenario_a_wheel_beside_the_transcript_keeps_a_turn_steps_hold(
 /// A real CDP wheel DOWN at the middle of the element `element` (a JS expression) names, which must
 /// be the element there, not one drawn over it.
 fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json::Value]) {
-    use headless_chrome::protocol::cdp::Input::{DispatchMouseEvent, DispatchMouseEventTypeOption};
     let at: Vec<f64> = serde_json::from_str(
         eval(tab, &format!("(function(){{ var p = {element}; if (!p) return '[]'; var b = p.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; var hit = document.elementFromPoint(x, y); if (!hit || !p.contains(hit)) return '[]'; return JSON.stringify([x, y]); }})()"))
             .as_str()
@@ -7825,10 +7824,16 @@ fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json:
         2,
         "the premise: {element} is drawn, on top where the wheel goes: {readings:?}"
     );
+    wheel_at(tab, at[0], at[1], 240.0);
+}
+
+/// A real CDP wheel of `by` px, down where it is above zero, at that point of the window.
+fn wheel_at(tab: &headless_chrome::Tab, x: f64, y: f64, by: f64) {
+    use headless_chrome::protocol::cdp::Input::{DispatchMouseEvent, DispatchMouseEventTypeOption};
     tab.call_method(DispatchMouseEvent {
         Type: DispatchMouseEventTypeOption::MouseWheel,
-        x: at[0],
-        y: at[1],
+        x,
+        y,
         modifiers: None,
         timestamp: None,
         button: None,
@@ -7840,10 +7845,10 @@ fn wheel_over(tab: &headless_chrome::Tab, element: &str, readings: &[serde_json:
         tilt_y: None,
         twist: None,
         delta_x: Some(0.0),
-        delta_y: Some(240.0),
+        delta_y: Some(by),
         pointer_Type: None,
     })
-    .expect("a wheel over the element");
+    .expect("a wheel");
 }
 
 #[test]
@@ -17523,15 +17528,19 @@ fn roots_near_top(tab: &headless_chrome::Tab, surface: Surface) -> String {
 /// itself is no measure of the reader's position, because an estimate applied above them moves
 /// `scrollTop` by the sums' shift while the content under them stays put.
 fn root_at_top(tab: &headless_chrome::Tab, surface: Surface) -> (String, f64) {
-    let js = match surface {
-        Surface::Classic => "(function(){ var k = [...document.querySelectorAll('#vwin > [data-idx]')]; var e = k.find(function (x) { var r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > 1; }); return e ? { key: e.id, top: e.getBoundingClientRect().top } : null; })()",
-        Surface::AppShell => "(function(){ var vt = document.querySelector('.transcript').getBoundingClientRect().top; var k = [...document.querySelectorAll('.virtual-window > [data-unit-key]')]; var e = k.find(function (x) { var r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > vt + 1; }); return e ? { key: e.dataset.unitKey, top: e.getBoundingClientRect().top - vt } : null; })()",
-    };
-    let v = harness::probe(tab, js);
+    let v = harness::probe(tab, root_at_top_js(surface));
     (
         v["key"].as_str().unwrap_or("").to_string(),
         v["top"].as_f64().unwrap_or(f64::NAN),
     )
+}
+
+/// `root_at_top`'s reading, for a listener in the page to take.
+fn root_at_top_js(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Classic => "(function(){ var k = [...document.querySelectorAll('#vwin > [data-idx]')]; var e = k.find(function (x) { var r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > 1; }); return e ? { key: e.id, top: e.getBoundingClientRect().top } : null; })()",
+        Surface::AppShell => "(function(){ var vt = document.querySelector('.transcript').getBoundingClientRect().top; var k = [...document.querySelectorAll('.virtual-window > [data-unit-key]')]; var e = k.find(function (x) { var r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > vt + 1; }); return e ? { key: e.dataset.unitKey, top: e.getBoundingClientRect().top - vt } : null; })()",
+    }
 }
 
 /// Where the record root `key` sits now (px below the viewport's top), or NaN if it is gone.
@@ -21952,81 +21961,99 @@ fn app_shell_a_held_landing_yields_to_the_readers_wheel() {
 
 // ── scenario: a smooth step yields to the reader's wheel (#196 stage 4) ──────────────────────
 
-/// The engine owns smooth motion since #196 stage 4: a stepped head is revealed with the
-/// browser's own animation, the engine walks its scroll events as its own, and the reader's wheel
-/// mid-flight is the reader interrupting it — the browser cancels the animation on their input,
-/// the engine drops its record of the write and the hold on the head, and the events after it are
-/// theirs. From the tail, `j` steps to the first mounted head, far above; before the animation can
-/// arrive the reader scrolls back to where they were. They win: the offset is theirs to the pixel,
-/// the head is not re-landed, and a growth above afterwards holds the record under them, not the
-/// head. (Headless Chrome may finish the animation before the wheel lands; the case then still
-/// holds the same contract — no re-landing after the reader moves — and prints what it saw.)
+/// The middle of the transcript on screen, where a wheel of the reader's goes.
+fn over_the_transcript(tab: &headless_chrome::Tab, surface: Surface) -> (f64, f64) {
+    let root = surface.turns_root();
+    let at = harness::probe(
+        tab,
+        &format!("(function(){{ var b = {root}.getBoundingClientRect(); return [b.left + b.width / 2, innerHeight / 2]; }})()"),
+    );
+    (
+        at[0].as_f64().expect("the transcript's middle"),
+        at[1].as_f64().expect("the window's middle"),
+    )
+}
+
+/// The engine owns smooth motion since #196 stage 4: a stepped head is revealed with the browser's
+/// own animation, the engine walks its scroll events as its own, and the reader's wheel mid-flight
+/// is the reader interrupting it: the engine ends the animation where it is (`stopFlight`, #s1411),
+/// drops its record of the write and the hold on the head, and what comes after is theirs. From the
+/// tail, `j` steps to the first mounted head, far above, and a wheel meets the step on its way. The
+/// view rests by where the wheel was heard, the head is not landed, and a growth above afterwards
+/// holds the record under the reader, not the head.
+///
+/// The wheel is a REAL one, over CDP, which Chrome's compositor takes as it takes a person's. Chrome
+/// doesn't end a page's smooth scroll for it: the compositor goes on over the wheel, which then moves
+/// nothing, and the view ran on to the step's end, 1,100px past where the reader was, on both pages.
+/// The case before this one sent the page a made-up wheel event and wrote the offset itself, twice,
+/// as the reader's scroll. It saw none of that. And a script's write that meets a smooth scroll before
+/// a frame of it is drawn has the rest of the scroll added to it (shown on a bare page, its frames
+/// drawn by hand), so on a loaded box it ended 1,730px from what it wrote, and failed.
 fn scenario_a_smooth_step_yields_to_the_readers_wheel(
     tab: &headless_chrome::Tab,
     surface: Surface,
-    _fx: &Fixture,
 ) {
     trace_on(tab, surface);
-    harness::jump_to_end(tab, surface);
-    settle();
-    settle();
-    let start = harness::scroll_top(tab, surface);
-    let scroller = match surface {
-        Surface::Classic => "document.scrollingElement",
-        Surface::AppShell => "document.querySelector('.transcript')",
+    let s = surface.scroller();
+    let vt = match surface {
+        Surface::Classic => "0",
+        Surface::AppShell => "document.querySelector('.transcript').getBoundingClientRect().top",
     };
-    // `j`: the next fold head, which from the tail is the first mounted one, well above.
-    harness::key(tab, "j", false);
-    let mid = harness::scroll_top(tab, surface);
-    // The reader's wheel: 400px up from where they were — not the tail, not the head's landing.
-    // Twice, a frame apart: a synthetic wheel never reaches the compositor, which applies one more
-    // frame of its animation after the first instant scroll (measured: 56px) before the
-    // cancellation lands; a real wheel cancels it there at once. The second scroll is the reader
-    // still moving, and the record at the top of their view is read in the same task as it.
-    let interrupt = format!(
-        "(function(){{ var s = {scroller}; s.dispatchEvent(new WheelEvent('wheel', {{deltaY: -1, bubbles: true}})); s.scrollTop = {start} - 400; var vt = {vt}; var k = [...document.querySelectorAll({roots:?})]; var e = k.find(function (x) {{ var r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > vt + 1; }}); return e ? {{ key: {ident}, top: e.getBoundingClientRect().top - vt }} : null; }})()",
-        vt = match surface { Surface::Classic => "0", Surface::AppShell => "document.querySelector('.transcript').getBoundingClientRect().top" },
-        roots = match surface { Surface::Classic => "#vwin > [data-idx]", Surface::AppShell => ".virtual-window > [data-unit-key]" },
-        ident = match surface { Surface::Classic => "e.id", Surface::AppShell => "e.dataset.unitKey" },
+    let head_js = format!("(function(){{ var h = document.activeElement; return h && h !== document.body && h.getBoundingClientRect ? h.getBoundingClientRect().top - {vt} : null; }})()");
+    let under = root_at_top_js(surface);
+    let mut tries = Vec::new();
+    // A busy box may run the whole step before the wheel gets there, which tells nothing: again.
+    let met = (0..8).any(|_| {
+        // A step goes on from the head in focus: with none, each try's `j` takes the same long step.
+        eval(tab, "(function(){ if (document.activeElement) document.activeElement.blur(); return 1; })()");
+        harness::jump_to_end(tab, surface);
+        settle();
+        settle();
+        until_engine_quiet(tab);
+        let (x, y) = over_the_transcript(tab, surface);
+        eval(tab, &format!("(function(){{ window.__heardAt = window.__under = null; window.addEventListener('wheel', function () {{ window.__heardAt = {s}.scrollTop; window.__under = {under}; }}, {{ once: true, capture: true, passive: true }}); return 1; }})()"));
+        let start = scroll_now(tab, surface);
+        // `j`: the next fold head, which from the tail is the first mounted one, well above.
+        harness::key(tab, "j", false);
+        wheel_at(tab, x, y, -120.0);
+        settle();
+        settle();
+        // A view that has stopped MOVING is not one that has FINISHED (#227): until the engine is at
+        // rest the reads below are a stale spy (#209), and the growth lands mid-transition.
+        until_engine_quiet(tab);
+        let rest = scroll_now(tab, surface);
+        let head = eval(tab, &head_js).as_f64().unwrap_or(f64::NAN);
+        let heard = eval(tab, "window.__heardAt").as_f64().unwrap_or(f64::NAN);
+        // Where the step was going: the offset that puts its head at 160.
+        let to = rest + head - 160.0;
+        // What stood at the top of the view as the wheel was heard, and where it stands now: an estimate applied above
+        // moves the offset while the content stays (172px once, in the review of #s1411).
+        let seen = harness::probe(tab, "window.__under");
+        let was = seen["top"].as_f64().unwrap_or(f64::NAN);
+        let moved = top_of(tab, surface, seen["key"].as_str().unwrap_or("")) - was;
+        tries.push(format!("from {start}, the wheel heard at {heard}, at rest {rest}, what stood at the top moved by {moved}, the stepped head at {head}, the step's end {to}"));
+        // Before its end, with clearly more left than the wheel's own 120px: on a loaded box as little as 188px of
+        // the classic page's 1,076 was left as the wheel was heard. Heard before the step's first frame, it counts.
+        if !(heard <= start + 1.0 && heard - to > 170.0) {
+            return false;
+        }
+        trace_tail(tab, "smooth step, after the reader's wheel", 60);
+        assert!(
+            moved.abs() <= 130.0,
+            "{surface:?}: the reader's wheel ends the step where it was, and the view doesn't run on to the step's end: {tries:?}"
+        );
+        true
+    });
+    eprintln!("{surface:?}: {tries:?}");
+    assert!(
+        met,
+        "{surface:?}: the premise: the wheel meets the step on its way, in one of the tries: {tries:?}"
     );
-    harness::probe(tab, &interrupt);
-    std::thread::sleep(Duration::from_millis(50));
-    let seen = harness::probe(tab, &interrupt);
-    let key = seen["key"].as_str().unwrap_or("").to_string();
-    let top0 = seen["top"].as_f64().unwrap_or(f64::NAN);
+    let (key, top1) = root_at_top(tab, surface);
     assert!(
         !key.is_empty(),
-        "{surface:?}: a record root at the top after the reader's scroll"
+        "{surface:?}: a record root at the top after the reader's wheel"
     );
-    settle();
-    settle();
-    // The wheel interrupted a smooth step, and a view that has stopped MOVING is not one that
-    // has FINISHED (#227). Until the engine is at rest both reads below are a stale spy (#209)
-    // and the growth lands mid-transition, where its compensation is lost — which is the whole
-    // of this case's flakiness: it failed 11 of 12 runs without this wait and passed 6 of 6 when
-    // an unrelated probe happened to delay the same spot. Additive, never a replacement for the
-    // settles above.
-    until_engine_quiet(tab);
-    let top1 = top_of(tab, surface, &key);
-    let head = eval(
-        tab,
-        &format!(
-            "(function(){{ var h = document.activeElement; if (!h || !h.getBoundingClientRect) return null; return h.getBoundingClientRect().top - {vt}; }})()",
-            vt = match surface { Surface::Classic => "0", Surface::AppShell => "document.querySelector('.transcript').getBoundingClientRect().top" },
-        ),
-    );
-    eprintln!("{surface:?}: start {start}, mid-flight read {mid}, the reader's record at {top0} then {top1}, the stepped head at {head}");
-    trace_tail(tab, "smooth step, after the reader's wheel", 60);
-    assert!(
-        (top1 - top0).abs() <= 1.0,
-        "{surface:?}: the reader's wheel wins over the step's animation — the record under them stays where they put it: {top0} -> {top1} (mid-flight {mid})"
-    );
-    if let Some(h) = head.as_f64() {
-        assert!(
-            (h - 160.0).abs() > 2.0,
-            "{surface:?}: the stepped head was not re-landed at 160 after the reader moved: {h}"
-        );
-    }
     assert!(
         grow_above(tab, surface, 200),
         "{surface:?}: a record above to grow"
@@ -22046,7 +22073,7 @@ fn scenario_a_smooth_step_yields_to_the_readers_wheel(
     }
     // Four pixels: measured 1.7px and 2.7px across runs — a placement writes an integer offset
     // against fractional rects, once for the measure that heard the growth and once for the
-    // estimates it moved — against a failure of 200px (the growth lost) or 400px (re-landed).
+    // estimates it moved — against a failure of 200px (the growth lost) or more (re-landed).
     assert!(
         (top2 - top1).abs() <= 4.0,
         "{surface:?}: after a growth above, the record under the reader sits where the wheel left it, not the stepped head: {top1} -> {top2}"
@@ -22059,7 +22086,7 @@ fn classic_page_a_smooth_step_yields_to_the_readers_wheel() {
     let _serial = serial();
     let fx = fixture("scenario-smoothstep-classic", 40);
     let page = open(Surface::Classic, &fx, 0);
-    scenario_a_smooth_step_yields_to_the_readers_wheel(&page.tab, Surface::Classic, &fx);
+    scenario_a_smooth_step_yields_to_the_readers_wheel(&page.tab, Surface::Classic);
 }
 
 #[test]
@@ -22068,7 +22095,198 @@ fn app_shell_a_smooth_step_yields_to_the_readers_wheel() {
     let _serial = serial();
     let fx = fixture("scenario-smoothstep-app", 40);
     let page = open(Surface::AppShell, &fx, 2977);
-    scenario_a_smooth_step_yields_to_the_readers_wheel(&page.tab, Surface::AppShell, &fx);
+    scenario_a_smooth_step_yields_to_the_readers_wheel(&page.tab, Surface::AppShell);
+}
+
+/// #s1411, a step whose place is the session's end. It takes following as it is asked for, as the end is where it
+/// goes. A reader whose wheel ends it on its way stands short of the end, where they met it: they don't follow, and
+/// the turn that comes next doesn't take them to the end after all. From some way above the end `k`, with no head in
+/// focus, steps to the last mounted head, which stands too near the end for its landing line.
+fn scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    let s = surface.scroller();
+    let end = |tab: &headless_chrome::Tab| -> f64 {
+        eval(
+            tab,
+            &format!("(function () {{ var s = {s}; return s.scrollHeight - s.clientHeight; }})()"),
+        )
+        .as_f64()
+        .expect("the session's end")
+    };
+    let mut tries = Vec::new();
+    let rest = [1500, 1100, 1300, 900, 1500, 1100, 1300, 900]
+        .into_iter()
+        .find_map(|above| {
+            eval(tab, "(function(){ if (document.activeElement) document.activeElement.blur(); return 1; })()");
+            harness::jump_to_end(tab, surface);
+            settle();
+            scroll_by(tab, surface, -above);
+            settle();
+            until_engine_quiet(tab);
+            // Past the time in which a wheel belongs to the run before it, and a scroll to the reader.
+            std::thread::sleep(Duration::from_millis(700));
+            let (x, y) = over_the_transcript(tab, surface);
+            eval(tab, &format!("(function(){{ window.__heardAt = null; window.__asked = null; window.addEventListener('wheel', function () {{ window.__heardAt = {s}.scrollTop; }}, {{ once: true, capture: true, passive: true }}); return 1; }})()"));
+            let (start, before) = (scroll_now(tab, surface), is_following(tab, surface));
+            harness::key(tab, "k", false);
+            let asked = is_following(tab, surface);
+            wheel_at(tab, x, y, -120.0);
+            settle();
+            settle();
+            until_engine_quiet(tab);
+            let (rest, heard) = (
+                scroll_now(tab, surface),
+                eval(tab, "window.__heardAt").as_f64().unwrap_or(f64::NAN),
+            );
+            let far = end(tab);
+            tries.push(format!("{above} above: from {start}, following {before} then {asked} as the step was asked for, the wheel heard at {heard}, at rest {rest}, the end {far}"));
+            // On its way, with more of it left than a follower's slack and the wheel's own 120px.
+            (!before && asked && heard >= start - 1.0 && far - heard > 250.0).then_some(rest)
+        });
+    eprintln!("{surface:?}: {tries:?}");
+    let rest = rest.unwrap_or_else(|| {
+        panic!("{surface:?}: the premise: the wheel meets a step to the end on its way, in one of the tries: {tries:?}")
+    });
+    let after = is_following(tab, surface);
+    // Their row, not the offset: a turn that comes may teach the heights above them, and the offset goes with those.
+    let (row, top) = root_at_top(tab, surface);
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("one more turn", &now_minus(8)),
+            assistant_at("and its answer.", &now_minus(7))
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(4000));
+    until_engine_quiet(tab);
+    let (then, now, far) = (
+        scroll_now(tab, surface),
+        top_of(tab, surface, &row),
+        end(tab),
+    );
+    let seen = format!("following {after} after the wheel, their row {row} {top}px below the top; once a turn has come it is at {now}px, the offset {rest} then {then}, the end {far}");
+    eprintln!("{surface:?}: {seen}");
+    assert!(
+        !after && !is_following(tab, surface) && (now - top).abs() <= 4.0 && far - then > 250.0,
+        "{surface:?}: a reader whose wheel ended a step short of the end stays there (#s1411): {seen}; {tries:?}"
+    );
+}
+
+/// #s1411, a flick's last wheels. A trackpad's momentum goes on after the fingers have lifted, each wheel smaller than
+/// the last. A reader who steps with a key in it has asked for the step last: the wheels still coming don't end it, and
+/// its head lands. One much larger is their own again, and ends the step where it meets it. The key is pressed in a
+/// wheel's own event, so that the run goes on after it however slow the box is.
+fn scenario_a_flicks_last_wheels_leave_a_step_alone(tab: &headless_chrome::Tab, surface: Surface) {
+    let s = surface.scroller();
+    let vt = match surface {
+        Surface::Classic => "0",
+        Surface::AppShell => "document.querySelector('.transcript').getBoundingClientRect().top",
+    };
+    let head_js = format!("(function(){{ var h = document.activeElement; return h && h !== document.body && h.getBoundingClientRect ? h.getBoundingClientRect().top - {vt} : null; }})()");
+    eval(
+        tab,
+        &format!(
+            "(function(){{ window.addEventListener('wheel', function (e) {{
+                var w = window.__run || (window.__run = []);
+                w.push([Math.round(e.timeStamp), e.deltaY, {s}.scrollTop]);
+                if (w.length === 4) document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'j', bubbles: true, cancelable: true }}));
+            }}, {{ capture: true, passive: true }}); return 1; }})()"
+        ),
+    );
+    for own in [false, true] {
+        let mut tries = Vec::new();
+        let seen = (0..8).find_map(|_| {
+            eval(tab, "(function(){ if (document.activeElement) document.activeElement.blur(); window.__run = []; return 1; })()");
+            harness::jump_to_end(tab, surface);
+            settle();
+            settle();
+            until_engine_quiet(tab);
+            let (x, y) = over_the_transcript(tab, surface);
+            let start = scroll_now(tab, surface);
+            // Anew: `jump_to_end` sends the classic page a wheel of its own, which is none of the run.
+            eval(tab, "window.__run = []; 1");
+            // The reader's own comes right after the key's, while most of the step is still to go.
+            let run: &[f64] = if own {
+                &[-9.0, -8.0, -7.0, -6.0, -120.0]
+            } else {
+                &[-9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0]
+            };
+            for by in run {
+                wheel_at(tab, x, y, *by);
+            }
+            settle();
+            settle();
+            until_engine_quiet(tab);
+            let heard = harness::probe(tab, "window.__run");
+            let heard = heard.as_array().cloned().unwrap_or_default();
+            let stamp = |i: usize| heard[i][0].as_f64().unwrap_or(f64::NAN);
+            // Several wheels may be heard as one. One run of them, and some after the key, is what tells something.
+            let gap = (1..heard.len()).map(|i| stamp(i) - stamp(i - 1)).fold(0.0, f64::max);
+            let (rest, head) = (
+                scroll_now(tab, surface),
+                eval(tab, &head_js).as_f64().unwrap_or(f64::NAN),
+            );
+            let to = rest + head - 160.0;
+            let at = heard.last().and_then(|w| w[2].as_f64()).unwrap_or(f64::NAN);
+            tries.push(format!("from {start}, wheels {heard:?}, the longest gap {gap}ms, at rest {rest}, the stepped head at {head}, the step's end {to}"));
+            (heard.len() > 4 && gap < 180.0 && (!own || at - to > 170.0)).then_some((head, at, rest))
+        });
+        eprintln!("{surface:?}, own {own}: {tries:?}");
+        let (head, at, rest) = seen.unwrap_or_else(|| {
+            panic!("{surface:?}, own {own}: the premise: one run of wheels that goes on after the key, in one of the tries: {tries:?}")
+        });
+        if own {
+            assert!(
+                (at - rest).abs() <= 130.0,
+                "{surface:?}: a much larger wheel in a flick's momentum is the reader's own, and ends the step (#s1411): {tries:?}"
+            );
+        } else {
+            assert!(
+                (head - 160.0).abs() <= 40.0,
+                "{surface:?}: a step asked for in a flick's momentum lands, its head at 160 (#s1411): {tries:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_wheel_that_ends_a_step_to_the_end_ends_following() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepend-classic", 40);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_wheel_that_ends_a_step_to_the_end_ends_following() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepend-app", 40);
+    let page = open(Surface::AppShell, &fx, 4171);
+    scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(&page.tab, Surface::AppShell, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_flicks_last_wheels_leave_a_step_alone() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepflick-classic", 40);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_flicks_last_wheels_leave_a_step_alone(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_flicks_last_wheels_leave_a_step_alone() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepflick-app", 40);
+    let page = open(Surface::AppShell, &fx, 4172);
+    scenario_a_flicks_last_wheels_leave_a_step_alone(&page.tab, Surface::AppShell);
 }
 
 // ── scenario: a mounted unit's height does not depend on the window's edge (#201) ─────────────

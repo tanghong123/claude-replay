@@ -18,7 +18,8 @@ started from, whether and how it placed, the range it mounted and how it chose i
 seams inside them: each `reconciled` mount, every `place` (the source it wrote from, the offset,
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
-back as an event — every event of a smooth write until `arrived`), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
+that ended it on its way, #s1411), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
@@ -202,6 +203,25 @@ its view waits for its own layout to settle (`paneLayoutChanged`).
 `…_a_column_that_changes_its_width_raises_no_loop_notice` (both pages) holds it, and that the first whole
 row in view stays where it stood in every frame drawn. It finds that row by its key each frame: the
 scaling draws every mounted record again.
+**The reader's wheel ends a smooth step where it meets it (#s1411).** `j` and `k` scroll smoothly to the next head.
+Chrome goes on with such a scroll over a real wheel: the wheel moved nothing and the view ran on to the step's end, by
+1,006 to 1,727px of 1,730 on a bare page. So the engine writes the offset the view stands at (`stopFlight`;
+`flight:stopped` in the trace), and the reader's next tick moves it. A key that scrolls ends it in Chrome by itself. In
+WebKit a write under a wheel is lost, so there the step keeps its way. A finger is another gesture (#s1415).
+Not every wheel is the reader asking the page to move. One that goes as far sideways as up or down, one over what the
+page doesn't scroll (`glidesFrom`), and what is left of a flick made before the key leave the step alone, and the
+engine keeps its write, or the reader's own wheel after them would find no step to end. A trackpad's momentum goes on for
+a second or so, and nothing tells its wheels from fresh ones but that they only slow down (`oldWheel`): a run goes on
+until 200ms without a wheel, a turn the other way, or a wheel both larger and more than twice as fast as the run has got
+since the step. So a mouse wheel turned on without a pause through the key counts as the old run too, until it rests.
+The time of such a wheel is kept all the same: a browser that moves the view for it takes it off the step's path, and
+that move is the reader's.
+A step to the session's end takes following as it is asked for. Ended short of the end it drops it, or the next turn
+would take the reader there after all.
+`…_a_smooth_step_yields_to_the_readers_wheel` compares the record at the top of the view, as the offset moves by itself
+where an estimate is applied above; `…_a_wheel_that_ends_a_step_to_the_end_ends_following` and
+`…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. No real trackpad was played, nor Chrome on a Mac.
+
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
 176px under its estimate, the engine wrote the offset up by that, and two updates later the browser
