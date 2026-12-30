@@ -35995,9 +35995,14 @@ fn app_shell_notes_a_call_that_waited() {
 /// card says "allowed by a hook", muted, beside its time and ahead of how long it waited; a yes the
 /// person gave says nothing. Three calls of one length and one time: the first allowed by a hook
 /// after 1.2 s, the second by a hook with no wait known, the third by the person. The two notes share
-/// one box, and as the head narrows each shows whole or not at all, the wait's going first, never
-/// taking the command's room. On a phone the app shell hides them with the time they stand beside.
-fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: Surface) {
+/// one box, a dot before the second (#s1410), and as the head narrows each shows whole or not at all,
+/// the wait's going first, never taking the command's room. On a phone the app shell hides them with
+/// the time they stand beside. The same holds where all three calls wear the sandbox badge too.
+fn scenario_a_call_a_hook_allowed_says_so(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    outside: bool,
+) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     harness::resize(tab, 1600.0, 900.0);
@@ -36034,6 +36039,7 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
                    target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
                    whole: t.scrollWidth <= t.clientWidth + 1, \
                    time: /(^|[^0-9.])3s/.test(h.textContent), \
+                   badge: /outside the sandbox/.test(h.textContent), \
                    notes: each.map(function(n){{ \
                      var r = document.createRange(); r.selectNodeContents(n); \
                      var x = r.getBoundingClientRect(); \
@@ -36041,6 +36047,7 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
                      var ih = Math.min(x.bottom, br.bottom) - Math.max(x.top, br.top); \
                      var shown = x.width > 0 && iw > 0.5 && ih > 0.5; \
                      return {{ text: n.textContent.trim(), shown: shown, left: x.left, \
+                              before: getComputedStyle(n, '::before').content, \
                               whole: shown && iw >= x.width - 1 && ih >= x.height - 1, \
                               bg: getComputedStyle(n).backgroundColor }}; }}) }}; \
                }}); \
@@ -36126,6 +36133,10 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
             desk["heads"][needle]["time"], true,
             "{surface:?} {needle}: its time as it was: {desk}"
         );
+        assert_eq!(
+            desk["heads"][needle]["badge"], outside,
+            "{surface:?} {needle}: the sandbox badge where all three ran outside it: {desk}"
+        );
         for n in desk["heads"][needle]["notes"].as_array().unwrap() {
             assert_eq!(
                 n["bg"], "rgba(0, 0, 0, 0)",
@@ -36137,6 +36148,10 @@ fn scenario_a_call_a_hook_allowed_says_so(tab: &headless_chrome::Tab, surface: S
     assert!(
         notes[0]["left"].as_f64() < notes[1]["left"].as_f64(),
         "{surface:?}: the hook's note stands first: {desk}"
+    );
+    assert_eq!(
+        notes[1]["before"], "\"· \"",
+        "{surface:?}: the dot is the second note's own: {desk}"
     );
     // Narrower and narrower: both, then the hook's alone, then neither.
     let counts: Vec<usize> = (12..=40)
@@ -36182,32 +36197,50 @@ const HOOKED: [&str; 3] = [
 ];
 
 /// Twelve turns, then a turn of three Bash calls of 3 s each ([`HOOKED`]), whose results say who
-/// answered the permission prompt (`permissionDecision`, Claude Code 2.1.358).
-fn hook_fixture(name: &str) -> Fixture {
+/// answered the permission prompt (`permissionDecision`, Claude Code 2.1.358). `outside`: the session
+/// ran with a sandbox and all three calls outside it, so each head wears that badge as well.
+fn hook_fixture(name: &str, outside: bool) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let line = |v: serde_json::Value| format!("{v}\n");
     let t0 = std::time::SystemTime::now();
     let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
-    let mut transcript = long_session(12, Shape::default());
+    let mut transcript = String::new();
+    if outside {
+        transcript += &line(serde_json::json!({
+            "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.358",
+            "attachment": {"type": "sandbox_instructions",
+                           "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+        }));
+    }
+    transcript += &long_session(12, Shape::default());
     transcript += &user_at("Count the terns.", &at(60_000));
     for (i, cmd) in HOOKED.iter().enumerate() {
+        let mut input = serde_json::json!({"command": cmd});
+        if outside {
+            input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+        }
         let (id, called) = (format!("toolu_hook{i}"), 50_000 - 5_000 * i as u64);
         if i == 0 {
             transcript += &line(serde_json::json!({
                 "type": "call-started", "sessionId": SID, "timestamp": at(called - 1_200), "toolUseId": id,
-                "name": "Bash", "input": {"command": cmd}, "promptUuid": "u-hook", "lastRowUuid": "u-hook"
+                "name": "Bash", "input": input, "promptUuid": "u-hook", "lastRowUuid": "u-hook"
             }));
         }
         transcript += &line(serde_json::json!({
             "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.358",
             "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
-                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}
         }));
-        let source = if i == 2 { "user_temporary" } else { "hook" };
+        // The person's yes has no `reasonType` in any record measured.
+        let decision = if i == 2 {
+            serde_json::json!({"decision": "accept", "source": "user_temporary", "reasonCode": "safetyCheck"})
+        } else {
+            serde_json::json!({"decision": "accept", "source": "hook", "reasonType": "hook", "reasonCode": "safetyCheck"})
+        };
         transcript += &line(serde_json::json!({
             "type": "user", "cwd": "/r", "timestamp": at(called - 3_000), "version": "2.1.358",
-            "permissionDecision": {"decision": "accept", "source": source, "reasonType": "hook", "reasonCode": "safetyCheck"},
+            "permissionDecision": decision,
             "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
         }));
@@ -36225,18 +36258,37 @@ fn hook_fixture(name: &str) -> Fixture {
 #[ignore = "needs a local Chrome"]
 fn classic_page_notes_a_call_a_hook_allowed() {
     let _serial = serial();
-    let fx = hook_fixture("scenario-hook-classic");
+    let fx = hook_fixture("scenario-hook-classic", false);
     let page = open(Surface::Classic, &fx, 0);
-    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic, false);
 }
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_notes_a_call_a_hook_allowed() {
     let _serial = serial();
-    let fx = hook_fixture("scenario-hook-app");
+    let fx = hook_fixture("scenario-hook-app", false);
     let page = open(Surface::AppShell, &fx, 9551);
-    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell, false);
+}
+
+/// #s1410: the likely call, as one outside the sandbox usually asks: both notes beside its badge.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_notes_a_call_a_hook_allowed_outside_the_sandbox() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-box-classic", true);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::Classic, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_notes_a_call_a_hook_allowed_outside_the_sandbox() {
+    let _serial = serial();
+    let fx = hook_fixture("scenario-hook-box-app", true);
+    let page = open(Surface::AppShell, &fx, 9552);
+    scenario_a_call_a_hook_allowed_says_so(&page.tab, Surface::AppShell, true);
 }
 
 // ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)

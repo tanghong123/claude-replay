@@ -841,7 +841,9 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .chip.wait::before { content: ""; flex: none; width: 10px; height: 16px; }
 /* #s1398: two notes in the one box, each dropped whole where the row's room ends before it. */
 .chip.wait > span { flex: none; }
-.chip.wait > span + span { padding-left: 8px; }
+/* #s1410: the dot between them is the second's, so it goes out of sight with it. */
+.chip.wait > span + span { padding-left: 3px; }
+.chip.wait > span + span::before { content: "· "; }
 
 .think-body { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--border); padding-left: 12px; }
 

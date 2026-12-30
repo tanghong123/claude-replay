@@ -751,7 +751,10 @@ pub const COMPACT_AFTER: usize = 256;
 /// v160: #s1398 — a call a hook allowed at its permission prompt, in place of the person, says so
 /// (`ToolExecution::allowed_by_hook`), which the pages and the TUI note beside its time and `--json`
 /// carries as `allowed_by`. A v159 fold holds no such mark, so it is folded again.
-pub const FOLD_VERSION: u16 = 160;
+///
+/// v161: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing or is no text
+/// marks no call. A v160 fold may hold such a mark, though no such record has been seen.
+pub const FOLD_VERSION: u16 = 161;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

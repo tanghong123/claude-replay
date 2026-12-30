@@ -252,12 +252,13 @@ theirs. The call's result says it: `permissionDecision` with `decision` "accept"
 (`hook_allowed_call`), read only from a record holding one result. The decoder makes it a message
 (`Message::AllowedByHook`) and the fold marks the call (`ToolExecution::allowed_by_hook`,
 `mark_allowed_by_hook`, shared with the golden reference; FOLD_VERSION 160). The pages and the TUI
-draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited
+draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited, a dot between the two
 (`present::tool_notes`; a second `wait` chip, RECORD_SCHEMA 47; `app-shell.md` says where), and
 `--json` adds `allowed_by: "hook"`, absent otherwise. A yes the person gave says nothing, by the same
 choice. Measured on 2026-12-29 over 14 days on maunakea and denali: 8 accepts, all of 2.1.358 on
-denali, each with `reasonCode` "safetyCheck". One with `hook:PreToolUse` is left out: none has been
-seen, and such a hook answers before the person would be asked. Held by
+denali, each with `reasonCode` "safetyCheck". One whose code begins `hook:PreToolUse` is left out: none
+has been seen, and such a hook answers before the person would be asked. So is one whose code is missing
+or no text (#s1410, FOLD_VERSION 161). Held by
 `a_hooks_yes_to_a_permission_prompt_marks_its_call`, `a_call_a_hook_allowed_says_so_in_the_stream`,
 `a_call_a_hook_allowed_wears_a_note_before_its_wait`, `a_call_a_hook_allowed_says_so_beside_its_time`
 (the TUI) and the browser cases `classic_page_notes_a_call_a_hook_allowed` and
