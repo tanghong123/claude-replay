@@ -12,6 +12,7 @@ import { mergedBackend } from "./merged-source.js";
 import { machineNote, machineShortLabel } from "./session-list.js";
 import { APP_SHELL_MARKUP } from "./app-shell-markup.js";
 import { WIDE_PHONE_QUERY } from "./shared/capabilities.js";
+import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { controlState, indexState, persist as persistIndex, searchState, selectedRow } from "./state.js";
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
@@ -376,6 +377,30 @@ function parentShown(parentId) {
   synthesizedFor = indexState.selected;
 }
 function openGlobalSearch() { page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; renderGlobalSearch(); page.byId("searchInput").focus(); }
+/** Under these heights of what a touch keyboard leaves of the page, the jump-to is laid out small at its
+ *  top, and its rows stand beside its field (`fitJumpTo`; the rules are production.css's). */
+const JUMP_SMALL = 200, JUMP_BESIDE = 100, JUMP_ROW = 44;
+/** How much of the page a touch keyboard leaves the jump-to: 0 with no keyboard, or none for its field. */
+let jumpRoom = 0;
+/** Keep the jump-to in what a touch keyboard leaves of the page (#s1427, docs/notes/phone.md). iOS lays
+ *  its keyboard over the page without shortening it, and lifts the focused field by moving the visual
+ *  viewport down the page, which carries a fixed layer off the top. The session view's ride moves `#app`
+ *  back over that; this layer stands beside `#app`, so it is moved back here. A short viewport is a
+ *  keyboard only while the field has the focus (#s451), and a pinch is none (`sharedKeyboardFrame`). */
+function fitJumpTo() {
+  // The focus is asked first: the height is a layout read, and this runs at every scroll of the viewport.
+  const layer = page.byId("searchLayer"), view = window.visualViewport;
+  const height = view && page.active() === page.byId("searchInput") ? layer.clientHeight : 0;
+  const frame = height
+    ? sharedKeyboardFrame(height, { height: view.height, scale: view.scale, pageTop: view.offsetTop }) : null;
+  jumpRoom = frame?.keyboardOpen ? Math.floor(view.height) : 0;
+  const size = !jumpRoom ? "" : jumpRoom < JUMP_BESIDE ? "beside" : jumpRoom < JUMP_SMALL ? "small" : "tall";
+  if ((layer.dataset.keyboard || "") !== size) { if (size) layer.dataset.keyboard = size; else delete layer.dataset.keyboard; }
+  for (const [name, value] of [["--jump-room", jumpRoom], ["--jump-top", frame ? Math.round(frame.shift) : 0]]) {
+    const said = jumpRoom ? `${value}px` : "";
+    if (layer.style.getPropertyValue(name) !== said) layer.style.setProperty(name, said);
+  }
+}
 /** ⌘K is a JUMP-TO (#294, design/global-search.md): agents, projects and sessions by name, ranked
  *  by recency. Finding text inside the open session is the top bar's job — the Transcript tab that
  *  used to do it here, badly (plain substring, no scopes, no stepping, and it had to apologise for
@@ -483,9 +508,15 @@ function chooseGlobal(index) {
   if (row.sid) selectSession(row.sid, true);
 }
 page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
+// A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
+// and the rows would move from under the press before its release made it a click.
+page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index]")) event.preventDefault(); };
 // A jump-to is done from the keyboard: ↑/↓ move the highlight, Enter goes. The demo's own handler
 // never runs here, so without this Enter did nothing (#294's gap, found by #296's case).
 page.byId("searchInput").onkeydown = event => {
+  // A key that belongs to an input method's composition is its own: an Enter there commits the words
+  // (WebKit sends it with `isComposing` false and keyCode 229), an arrow moves among the candidates.
+  if (event.isComposing || event.keyCode === 229) return;
   const n = searchState.globalResults.length;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault(); if (!n) return;
@@ -499,8 +530,16 @@ page.byId("searchInput").onkeydown = event => {
       if (r.top < l.top) list.scrollTop -= l.top - r.top;
       else if (r.bottom > l.bottom) list.scrollTop += r.bottom - l.bottom;
     }
-  } else if (event.key === "Enter") { event.preventDefault(); chooseGlobal(searchState.globalIndex); }
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    // Where the keyboard leaves no room for a row (Safari held sideways, its tab bar and a keyboard's
+    // candidates shown: 16px), Return puts it down and the rows show, as the find pill's does (#s287).
+    if (jumpRoom && jumpRoom < JUMP_ROW) page.byId("searchInput").blur(); else chooseGlobal(searchState.globalIndex);
+  }
 };
+for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener(type, fitJumpTo);
+// Focus may come or go with no resize: the dialog opened with the keyboard up, a viewport that stays short.
+for (const type of ["focusin", "focusout"]) page.byId("searchLayer").addEventListener(type, fitJumpTo);
 page.byId("searchLayer").onclick = event => { if (event.target === page.byId("searchLayer")) page.byId("searchLayer").classList.remove("production-open"); };
 // The theme is the app's: its chrome reads it on the page's root, and the list and the view, which
 // each carry their own on their element (#s430 stage 3, #s429 stage 5b), are told together, one value.

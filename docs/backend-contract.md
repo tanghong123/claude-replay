@@ -100,9 +100,11 @@ The tiers say what a host must serve:
 - **A host serves a ceiling.** A route of an optional tier that a host does not serve answers 404
   (the monitor's table says `not served by this host`); reading the sessions and their records is
   always served. The monitor serves every route.
-- **Bodies** are at most 64 KiB, except `/api/send` (12 MiB) and mdrev's `hold` (8 MiB plus 64
-  KiB, one limit). A larger body gets 413, except from a client that is not paired, which gets
-  401: the listener reads no more of it.
+- **Bodies** are at most 64 KiB, except `/api/send` (12 MiB), mdrev's `hold` (8 MiB plus 64
+  KiB, one limit) and mdrev's `resolve`, under `/api/mdrev/` and `/api/mdrev-review/` alike (320
+  KiB: the viewer puts up to 256 KiB in one call, and takes a 413 as a refusal of all it asked
+  about). A larger body gets 413, except from a client that
+  is not paired, which gets 401: the listener reads no more of it.
 - **Compression and masking are transparent.** A client across a network may get a gzipped reply;
   `fetch` decodes it. A masked reply replaces each secret with `*` of the same length, so byte
   offsets and record boundaries do not move.
@@ -271,8 +273,8 @@ merged source (`mergedBackend`) answers it 404, so a list over several machines 
 Hide or restore. The key is `s:<id>`, `p:<path>` or `a:<label>`, percent-encoded. Reply:
 `{ok: true, ignored: <count>}`, or `{ok: false}` with no key. When the server's hide list can't be
 read, or the change can't be saved, it changes nothing and replies `{ok: false, error: <words for a
-person, naming the file>}`. Always 200. The page takes `ok: false` as a failure and shows `error`; a
-reply with no body, or one that is not JSON, counts as done.
+person, naming the file or its folder>}`. Always 200. The page takes `ok: false` as a failure and
+shows `error`; a reply with no body, or one that is not JSON, counts as done.
 
 It is a GET because hiding is the reader's own preference kept beside the list, not a change to any
 session. **Without it:** the hide and restore controls do nothing.
@@ -467,7 +469,8 @@ monitor's:
 - `GET open?path=&sig=`: opens an offered file, answering `{root, path, cap, isGit, name, review,
   annotate}`. 401 when not paired, 404 for a path the page was not offered, and 415 when the file
   is not text (a Markdown path is taken whatever its bytes).
-- `POST resolve?root=` with `{from: {path, cap}, targets}`: answers `{caps}`.
+- `POST resolve?root=` with `{from: {path, cap}, targets}`: answers `{caps}`. Since mdrev 1.1.108
+  the viewer also sends `images`, those of the targets that are pictures; it may be left unread.
 
 Every route needs the page's own origin (403). A file's routes also need pairing (401); held text
 does not. Shared review answers 404 here. **Without it:** the pane shows text plainly.

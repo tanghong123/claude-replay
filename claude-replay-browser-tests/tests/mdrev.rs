@@ -4314,6 +4314,85 @@ fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
     assert_eq!(refused(&file[2]), "../../outside.png");
 }
 
+/// #s1428: a document that names many pictures by long paths is asked about in one call of the
+/// viewer's, up to 500 targets and 256 KiB, each picture's path twice since mdrev 1.1.108. The monitor
+/// takes such a call whole. Over its limit it answers 413, which the viewer takes as its answer: every
+/// picture and link of the document read as refused. In the pane and in a tab of its own, which asks
+/// under the other prefix.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_document_with_hundreds_of_pictures_keeps_them_and_its_links() {
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-many-pictures");
+    let folder = "a-folder-whose-name-is-long-enough-that-the-paths-of-its-pictures-add-up";
+    const COUNT: usize = 360;
+    std::fs::create_dir_all(repo.join("docs").join(folder)).unwrap();
+    std::fs::write(repo.join("docs/next.md"), "# Next\n").unwrap();
+    let mut text = "# Many pictures\n\n[the next one](next.md)\n".to_string();
+    let mut named = 0;
+    for i in 0..COUNT {
+        let picture = format!("{folder}/a-picture-of-the-series-number-{i:03}.png");
+        std::fs::write(repo.join("docs").join(&picture), PNG_1X1).unwrap();
+        named += "docs/".len() + picture.len();
+        text += &format!("\n![{i}]({picture})\n");
+    }
+    assert!(
+        named < 64 * 1024 && 2 * named > 64 * 1024,
+        "over 64 KiB only as each path is sent twice: {named}"
+    );
+    std::fs::write(repo.join("docs/many.md"), text).unwrap();
+    let many = repo.join("docs/many.md").display().to_string();
+    let jsonl = [
+        user_at("read the pictures", &at("00:01")),
+        read_tool_at("t1", &many, &at("00:02")),
+        tool_result_at("t1", &at("00:03")),
+    ]
+    .concat()
+    .replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
+    stores.claude_session(SID, &jsonl);
+    let m = Monitor::spawn(Kind::V1, 4160, &base, Some(&stores), true);
+    let (browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    until(
+        &tab,
+        "!!document.querySelector('[data-reference-path]')",
+        "the document's stamped path",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    open_path(&tab, &many);
+    // Refused is what the viewer marks once it has its answer, a link and a picture alike.
+    let whole = |tab: &headless_chrome::Tab, host: &str| {
+        let seen = format!("(function(){{ var h = document.querySelector({host:?}); if (!h) return '{{}}'; var i = [...h.querySelectorAll('.doc img')]; return JSON.stringify({{ pictures: i.length, first: !!i[0] && i[0].naturalWidth > 0, refused: h.querySelectorAll('.doc [data-mdv-refused]').length, said: h.querySelectorAll('.doc [data-mdv-missing]').length }}); }})()");
+        until(
+            tab,
+            &format!("(function(s){{ return s.pictures === {COUNT} && (s.first || s.refused > 0); }})(JSON.parse({seen}))"),
+            "the pictures' document to have its answer",
+            Duration::from_secs(60),
+            &seen,
+        );
+        let seen: serde_json::Value =
+            serde_json::from_str(eval(tab, &seen).as_str().unwrap()).unwrap();
+        assert_eq!(
+            (
+                seen["first"].as_bool(),
+                seen["refused"].as_u64(),
+                seen["said"].as_u64()
+            ),
+            (Some(true), Some(0), Some(0)),
+            "{host}: no picture and no link is refused: {seen}"
+        );
+    };
+    whole(&tab, "#previewBody .mdrev-host");
+    open_in_a_tab(&tab);
+    whole(
+        &opened_tab(&browser),
+        "#detachedView > .detached-doc.mdrev-host",
+    );
+}
+
 /// #s352: a page outlives the monitor that served it. After an upgrade that moved the mdrev pin, a
 /// page loaded before it names a bundle the monitor no longer serves (a 404), and the pane showed a
 /// Markdown file as raw text (Hong's screenshot, 2026-11-03). The page here names a release this

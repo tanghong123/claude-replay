@@ -343,6 +343,11 @@ fn notes_key_in(state_dir: PathBuf) -> Option<Viewer> {
 /// The largest body `hold` takes: a document at the artifact cap, plus its JSON framing.
 pub(super) const HOLD_BODY_LIMIT: usize = MAX_ARTIFACT_BYTES as usize + 64 * 1024;
 
+/// The largest body `resolve` takes (#s1428): one call of the viewer's names at most 500 targets and
+/// at most 256 KiB, a picture's path twice since mdrev 1.1.108 (in `targets` and in `images`). A 413
+/// is final to the viewer, so a call over the limit would lose every picture and link it names.
+pub(super) const RESOLVE_BODY_LIMIT: usize = 256 * 1024 + 64 * 1024;
+
 /// The collection name for Markdown the transcript carries. Not a path, so it can never be
 /// mistaken for a directory.
 const HELD_ROOT: &str = "held";
