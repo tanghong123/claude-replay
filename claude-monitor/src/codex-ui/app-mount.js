@@ -486,6 +486,9 @@ function renderGlobalSearch() {
   }
   searchState.globalResults = rows; searchState.globalIndex = at;
   const html = rows.map((row, index) => {
+  // A row may hold the focus: which one is read by its key, before the rows are replaced.
+  const results = page.byId("searchResults"), focused = page.active();
+  const held = focused?.parentElement === results ? searchState.globalResults[focused.dataset.globalIndex].key : null;
     // A machine not answering (#s603) is said first, then what hides the row in the sidebar.
     const title = [row.trouble?.words, row.why.length ? `The sidebar is not showing this (${row.why.join(", ")}) — opening it shows it there again` : ""].filter(Boolean).join(" · ");
     // The machine's note in the list's amber, the sidebar's words beside it kept faint.
@@ -496,7 +499,9 @@ function renderGlobalSearch() {
   // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
   // since nothing is laid out between the old rows and the new.
   if (html === resultsWritten) return;
-  page.byId("searchResults").innerHTML = html; resultsWritten = html;
+  results.innerHTML = html; resultsWritten = html;
+  // The same row gets the focus back, or the box when that row is gone.
+  if (held !== null) (results.children[rows.findIndex(row => row.key === held)] || page.byId("searchInput")).focus({ preventScroll: true });
 }
 /** Draw ⌘K again for what the list now holds (#s1424). Closed, nothing is computed. Under a press it
  *  is only wanted: a row replaced between a finger's touch, or a button's press, and its click gets
