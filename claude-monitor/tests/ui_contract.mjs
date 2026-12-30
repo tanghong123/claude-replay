@@ -4414,6 +4414,20 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       vw.onScroll({ timeStamp: performance.now() });
       assert.equal(vw.following, follows, `the end reached in ${say} ${follows ? "is their asking for it" : "is not their asking for it"} (#s1387)`);
     }
+    // The pull may leave a pixel below them. What moves the page down that alone doesn't ask for the end: their
+    // push does (`takeEnd`, below), a scroll to it from further up, or the scrollbar's thumb.
+    for (const [say, from, to, fields, follows] of [
+      ["the last pixel", 999, 1000, {}, false], ["a pixel up from it", 1000, 999, {}, false], ["the way there from 40px above", 960, 1000, {}, true],
+      ["the last pixel under a held thumb", 999, 1000, { dragging: true }, true], ["the last pixel with no pull before it", 999, 1000, { leftOnEnd: false }, true],
+    ]) {
+      const top = { at: from }, gap = { at: 1000 - from };
+      const vw = following(top, gap, { following: false, leftOnEnd: true, wrote: null, recentWrites: [], topSeen: from, position: { source: "anchor", at: from, width: 600, seen: now }, mount: { getBoundingClientRect: () => ({ width: 600 }) }, releaseHold: () => {}, ...fields });
+      vw.markIntent(performance.now());
+      top.at = to; gap.at = 1000 - to;
+      vw.onScroll({ timeStamp: performance.now() });
+      assert.equal(vw.following, follows, `left on the end, ${say} ${follows ? "is their asking for it" : "is not their asking for it"} (#s1387)`);
+      if (!follows) assert.equal(vw.leftOnEnd, true, `…and after ${say} a push down there still is`);
+    }
     // Left on the end by such a pull, a push down moves nothing, so no scroll event says it: the input does.
     {
       const wheel = (deltaY, more = {}) => ({ type: "wheel", deltaY, ...more }), key = (name, more = {}) => ({ type: "keydown", key: name, ...more });

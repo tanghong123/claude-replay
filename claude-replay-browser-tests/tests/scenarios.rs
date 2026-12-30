@@ -39291,6 +39291,17 @@ fn scenario_a_push_at_the_end_after_a_widening_follows(
         ("a wheel sideways", true, false),
     ] {
         left_on_the_end_by_a_widening(tab, surface, what, at_rest);
+        if what == "a wheel sideways" {
+            // A pixel left below them, as the widening leaves it on some pages (CI's): the wheels take the page down it.
+            let s = surface.scroller();
+            let left = eval(tab, &format!("(function () {{ var s = {s}, left = function () {{ return s.scrollHeight - s.clientHeight - s.scrollTop; }}; if (left() < 0.5) s.scrollTop -= 1; return left(); }})()"));
+            settle();
+            std::thread::sleep(Duration::from_millis(400));
+            eprintln!(
+                "{surface:?} {what}: {left}px left below them, following {}",
+                is_following(tab, surface)
+            );
+        }
         let heard = pushes_heard(tab);
         let (x, y) = over_the_column(tab, surface);
         match what {
@@ -39401,7 +39412,7 @@ fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
         "document.body.innerText.slice(0, 120)",
     );
     left_on_the_end_by_a_widening(tab, surface, "a wheel in a raw turn", true);
-    // A point where the box takes the pointer: the page's own bars and menus lie over parts of it.
+    // A point where the box takes the pointer: a long question stands folded, and shows the box's upper lines alone.
     let read = || -> Vec<f64> {
         let at = eval(
             tab,

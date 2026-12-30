@@ -3615,8 +3615,11 @@ class VirtualWindow {
     // from there on by what the page does as it settles, inside the window of the input before it: held at
     // their row, they still stand on the end, and each height that comes in moves the offset once more. An
     // input after the pull that moves the view, a Tab too (`readerLeft`), is their own again; one that pushes
-    // at the end moves nothing and comes through no scroll event (`takeEnd`).
-    const relaid = !this.following && ((!!this.position && this.relaidSince(this.position)) || (!this.dragging && Math.max(this.lastMoveInput, this.lastMovedInput) <= this.pulledAt));
+    // at the end moves nothing and comes through no scroll event (`takeEnd`). Nor by the last pixel there: the
+    // pull may leave one below them, and a wheel sideways over a code block, or the rest of a flick through a
+    // box, takes the page down it. Who stood on the end before a scroll and does after it asks by the push alone.
+    const stays = this.leftOnEnd && !this.dragging && before != null && Math.max(reach, reach + top - before) <= this.slacks.acquire;
+    const relaid = !this.following && (stays || (!!this.position && this.relaidSince(this.position)) || (!this.dragging && Math.max(this.lastMoveInput, this.lastMovedInput) <= this.pulledAt));
     const verdict = this.following && spring ? "none" : !this.following && (this.pinching || relaid) ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     // What they were refused here a push down may still ask for (`takeEnd`); a move of their own ends that.
     if (relaid && reach <= this.slacks.acquire) this.leaveOnEnd();

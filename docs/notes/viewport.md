@@ -345,7 +345,9 @@ sideways as down scrolls a code block, and carries a little down with it. One ov
 or another finger: they asked for the text in it. Whether the browser gives the rest of a real flick to the box or
 to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
 the page. A finger on the glass at the widening starts anew from there. Neither a real trackpad nor a finger on
-glass was measured. Arrow Down that pans a zoomed image on the offline page still
+glass was measured. The pull may also leave a pixel below them, and such a gesture then takes the page down it:
+seen on CI, where the page followed after a sideways wheel. So a reader who stood on the end before a scroll and
+does after it asks for it by a push alone. Arrow Down that pans a zoomed image on the offline page still
 counts as a push; it was only read, not played.
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
