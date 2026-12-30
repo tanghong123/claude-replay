@@ -854,7 +854,8 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .result > .resultbox { flex: 1; min-width: 0; }
 .result pre { margin: 0; font: inherit; }
 .note { display: flex; gap: 8px; font: 11.5px var(--mono); color: var(--muted); margin: 2px 0 6px; }
-/* #s1397: a note of several lines keeps them (a permission prompt's warning), as the app shell's does. */
+/* #s1397: a note keeps its line breaks (a permission prompt's warning has several) and its runs of
+   spaces, and a long word wraps, as the app shell's does. */
 .note > span + span { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── an agent's question to the reader (#121, shared/interaction.js) ─────── */

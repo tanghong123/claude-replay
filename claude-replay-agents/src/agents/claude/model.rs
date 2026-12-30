@@ -2418,12 +2418,15 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // 2.1.358 clients all name the key and hold that opening, so it is not new in 2.1.358;
             // when it is written was not read, as the shipped file keeps its texts apart from its
             // code. READ (`prompt_warning`): the call's card shows the warning as the prompt's words,
-            // never the person's. Known only where it is read, on a record of one result that
-            // `refused_before_run` reads as refused, so any other shape reports. REVISIT: (1) another
-            // shape; (2) the note on a refused question (`AskUserQuestion`), which keeps its own
-            // reading (#281) and draws no warning, though the key is known there: the census sees
-            // the record, not the tool; (3) a second note behind the warning that is not
-            // [`CLIENT_NOTE`], which would be drawn as part of it.
+            // never the person's. Known in the shape that is read, on a record of one result that
+            // `refused_before_run` reads as refused, so any other shape reports. The census sees the
+            // record and not its call, so the key is known, and its warning drawn nowhere, on three
+            // kinds of record: a refused question (`AskUserQuestion`), which keeps its own reading
+            // (#281); a refused `Agent` or `Task` call, whose card is no tool call's and which
+            // `decline` leaves as it is (#s1412); and a result whose call is not in the transcript.
+            // None has been met with this key. REVISIT: (1) another shape; (2) one of those three met
+            // in a transcript; (3) a second note behind the warning that is not [`CLIENT_NOTE`],
+            // which would be drawn as part of it.
             TOOL_DENIAL_NOTE,
             // #s949 (client 2.1.340): a string on the user record carrying a tool result, just
             // before `sourceToolAssistantUUID`, saying how a call the person stopped ended.
@@ -3537,7 +3540,8 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         TOOL_REFUSAL => refusal_as_measured(x, record),
         TOOL_DENIAL_BY_PERSON => denied_by_person_as_measured(x, record),
-        // #s1397: only where the card draws it.
+        // #s1397: in the one shape that is read. The call is not seen here: a refused question's or
+        // `Agent` call's, or one the transcript lacks, is known too, and draws no warning.
         TOOL_DENIAL_NOTE => {
             let content = record.pointer("/message/content").and_then(Value::as_array);
             content.is_some_and(|c| refused_before_run(record, tool_results(c)))
@@ -9200,7 +9204,8 @@ const PROMPT_WARNING_OPENING: &str =
 /// #s1397: the warning a refused call's permission prompt showed, from the record's
 /// `toolDenialNote`, in the one shape measured: exactly two strings, `rejection`, found in the text
 /// of the record's result, and `text`, [`PROMPT_WARNING_OPENING`] and a line break before the
-/// warning. The client's note to the model ([`CLIENT_NOTE`]) is cut off where one trails it.
+/// warning, whose lines keep their indent. The client's note to the model ([`CLIENT_NOTE`]) is cut
+/// off where one trails it, and is never taken for the warning where there is none.
 /// `None` for any other shape, which is not drawn and reports (`record_value_known`).
 fn prompt_warning(record: &Value) -> Option<&str> {
     let note = record.get(TOOL_DENIAL_NOTE)?.as_object()?;
@@ -9216,10 +9221,12 @@ fn prompt_warning(record: &Value) -> Option<&str> {
     if rejection.trim().is_empty() || !result_text(result.get("content")?).contains(rejection) {
         return None;
     }
-    let warning = text
+    let warning = without_client_note(text)
         .strip_prefix(PROMPT_WARNING_OPENING)?
-        .strip_prefix('\n')?;
-    Some(without_client_note(warning).trim()).filter(|w| !w.is_empty())
+        .strip_prefix('\n')?
+        .trim_end()
+        .trim_start_matches(['\r', '\n']);
+    Some(warning).filter(|w| !w.is_empty())
 }
 
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
@@ -23841,6 +23848,7 @@ mod tests {
         const OPENING: &str =
             "Note: The permission prompt had this warning, which the user may refer to:";
         const WARNING: &str = "This counts every nest.\n  - the closed ones too";
+        const INDENTED: &str = "    rm old-nests\n    rm new-nests";
         let note =
             |rejection: &str, text: &str| serde_json::json!({"rejection": rejection, "text": text});
         let good = || note(REFUSAL, &format!("{OPENING}\n{WARNING}"));
@@ -23884,6 +23892,20 @@ mod tests {
                 None,
                 read,
                 "the client's second note cut off",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, &format!("{OPENING}\n\n{INDENTED}\n"))}),
+                None,
+                Some(INDENTED),
+                "an indented warning keeps its first line's indent",
+            ),
+            (
+                "Bash",
+                serde_json::json!({"toolDenialNote": note(REFUSAL, &format!("{OPENING}{CLIENT_NOTE} It is the client's."))}),
+                None,
+                None,
+                "the client's second note alone, and no warning",
             ),
             ("Bash", serde_json::json!({}), None, None, "no note"),
             (

@@ -410,9 +410,12 @@ records were met on 2.1.358; clients 2.1.356 and 2.1.357 already name the key. T
 warning in a field of its own (`ToolUse::prompt_warning`, read by `prompt_warning`; FOLD_VERSION 160,
 RECORD_SCHEMA 47). Both pages and the TUI draw it under "The permission prompt showed this warning:",
 before the person's own words and never as them, and right under the "rejected" note of an edit or a
-write. `--json` does not carry it. The key is known only where the warning is read: another shape, or
+write. `--json` does not carry it. The key is known in the one shape that is read: another shape, or
 a call not read as refused before it ran, reports (`a_refused_call_carries_the_warning_its_prompt_showed`).
-A refused question keeps its own reading and draws no warning. `toolDenialByPerson` (#s1399), beside
+The census sees the record and not its call, so the key is known and the warning drawn nowhere on
+three more kinds of record, none met yet: a refused question, which keeps its own reading; a refused
+`Agent` or `Task` call, which has a card of its own (#s1412); and a result whose call is not in the
+transcript. `toolDenialByPerson` (#s1399), beside
 it, is known and unread, only as `true` on one failed result the person rejected; a record without it
 does not say that somebody else refused.
 
