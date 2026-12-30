@@ -20,4 +20,13 @@ function parseJumpQuery(raw) {
   return out;
 }
 
-export { parseJumpQuery };
+/** Empty-state wording for the ⌘K jump-to dialog when no row matches: keeps neutral "No matches"
+ *  for an empty input (e.g. a fresh install with no sessions), otherwise explains that ⌘K matches
+ *  agent, project and session names only. */
+function emptyJumpMessage(raw) {
+  return String(raw ?? "").trim()
+    ? "No agent, project or session has this name."
+    : "No matches";
+}
+
+export { parseJumpQuery, emptyJumpMessage };
