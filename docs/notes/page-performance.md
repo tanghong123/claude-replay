@@ -89,6 +89,12 @@ timer), and a mouse or a pen is never held
 (`a_finger_on_the_page_holds_the_session_list_until_its_click`,
 `a_finger_resting_on_the_page_holds_the_session_list_no_longer_than_its_cap`).
 
+**Nor are ⌘K's results** (#s1424, `holdJump` in `app-mount.js`): while a finger or a mouse button
+is down on them an answer of the index only notes that a drawing is wanted. It is made 400 ms after
+the press ends (a finger's, when no touch that began in the results is left), or 5 s after a press
+the page never hears end (`a_finger_on_the_results_keeps_its_row_until_its_click`,
+`a_held_mouse_button_keeps_its_row_until_its_click`). What the reader types is drawn at once.
+
 **The classic page's meta record** (`renderMeta` in `export.js`) comes whenever the session's usage
 moves, every few seconds on a live session, so what it draws is compared before it is written. The
 title, the session's bits and the duration line since #s966 (`phone.md` has the detail and its

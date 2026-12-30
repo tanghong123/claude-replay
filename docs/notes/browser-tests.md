@@ -79,7 +79,8 @@ tab rendering lazily, #204, gives no frames and so waits the full 700 ms as befo
 two-surface vocabulary (`Surface::{Classic, AppShell}`, `turn_at_top`, `at_tail`, `scroll_by`,
 `jump_to_end`, `open_last_fold`, `LiveGrowth`). `tests/browser_follow.rs` holds the
 structural cases (the html server's viewport contract; `the_app_shell_*` on ports 2831–2836). `tests/files.rs` holds #272's file affordances on the app shell (2811–2814) and #374's handed
-files on a phone (2933), and
+files on a phone (2933), `tests/jump_no_match.rs` the ⌘K jump-to's empty line and how the open
+dialog follows the session list (3225–3232, 3256 and 3257), and
 `tests/unsigned.rs` the unstamped-path case on both pages (2815) — its own binary, because the
 signing key is read once per process and that case needs none; a case
 that clicks a reveal wraps the page's `fetch` so `/__reveal` is recorded, never sent — `open -R`
@@ -143,6 +144,13 @@ Waiting on the outline's drawers is `harness::until_drawers_settle` — the app'
 signal (each open body painted at the height it declared), because `drawers-animating` clears
 260 ms after a toggle while the paint can land a second later, which reads exactly like a
 drawer that never opened.
+**A phone search case waits until the page has heard a move, never for a fixed time** (#s1425): after a
+typing, a step or a wheel with `until_moves_land`, after bringing the transcript up or down with
+`put_output_at` or `bring_transcript`. A loaded box can deliver a move's scroll event 0.7 s after it.
+Till then the page has not marked its process groups anew, and a turn draws a marked group anew and
+keeps any other; and a case that counts the scroll events of its next phase counts that one too.
+`scrolls_come_late` plays such a box.
+
 **A case that narrows the window past 1180px waits for `harness::until_preview_parked`** before
 it hit-tests anything: below that width the preview panel stops being a grid column and becomes
 a fixed overlay at z-index 50 that parks itself off-screen over a .22s transition, and a resize

@@ -81,6 +81,14 @@ the view finds its elements by id and a remount in the same element reuses the i
 unmount every handle member is a no-op (`fenced`). The native frontend tests
 (`codex_*.test.mjs`) run module SOURCE with imports stripped, so a new import needs the real module
 in their context (`VIEW_ROOT` there) and only the workspace `cargo test` runs them.
+**⌘K follows the list while it is open** (#s1424, `app-mount.js`): each answer of the index draws
+it again (`redrawJump`), the choice kept by the row's key (the first row until an arrow moves it),
+a focused row's focus too (the search box once that row is gone), and the scroll with them; typing
+takes the results to their top. A drawing that reads the same writes nothing, and none the list
+asks for is drawn under a finger or a held button, for up to 5 s (`page-performance.md`). Until a
+list has come (`listHasCome`: any answer of one monitor; over several machines, one of them has
+answered) it says it is reading, that no machine has answered, or that the reading failed
+(`tests/jump_no_match.rs`; over two machines, `tests/kit.rs`).
 **The app's toast is there to be read** (#s1423): it stays 1.9 s, then 60 ms more for each character
 past 40, 12 s at most (`toast-time.js`), and is as wide as its words, up to the window less 16px a
 side and 560px (`production.css`).
