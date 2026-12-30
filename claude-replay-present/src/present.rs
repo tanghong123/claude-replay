@@ -381,6 +381,20 @@ pub fn tool_wait_note(execution: &ToolExecution) -> Option<String> {
         .map(|w| format!("waited {}", format_tool_duration(w)))
 }
 
+/// Said beside the time of a call that a hook allowed at its permission prompt, in place of the
+/// person (#s1398, Hong's choice on #s1400).
+pub const ALLOWED_BY_HOOK: &str = "allowed by a hook";
+
+/// The muted notes beside a call's time, in the order a narrow head keeps them: that a hook allowed
+/// it (#s1398), the rarer, then how long it waited ([`tool_wait_note`]). Shared by the pages and
+/// the TUI, so the words and their order are one.
+pub fn tool_notes(execution: &ToolExecution) -> Vec<String> {
+    let hook = execution
+        .allowed_by_hook
+        .then(|| ALLOWED_BY_HOOK.to_string());
+    hook.into_iter().chain(tool_wait_note(execution)).collect()
+}
+
 /// Whether the structural outcome should use failure presentation.
 ///
 /// A recorded Completed wins over a non-zero exit (#s126): Qwenwork marks an exit it does not call
@@ -700,6 +714,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
         }
         assert_eq!(change_counts(&failed), None, "an edit that changed nothing");
@@ -721,6 +736,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let failed = ran(ToolStatus::Failed);
         assert_eq!(
@@ -776,6 +792,7 @@ mod tests {
                 let unknown = ToolExecution {
                     stop_timing_unknown: true,
                     wait: None,
+                    allowed_by_hook: false,
                     ..ran(ToolStatus::Cancelled)
                 };
                 assert_eq!(
@@ -842,6 +859,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         assert_eq!(tool_execution_summary(&blocked), "blocked");
         assert!(tool_execution_failed(&blocked));
@@ -860,6 +878,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         assert_eq!(tool_execution_summary(&execution), "exit 7 · 1.23s");
         assert!(tool_execution_failed(&execution));
@@ -878,6 +897,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let interpreted = ran(Some(ToolStatus::Completed), Some(1));
         assert!(!tool_execution_failed(&interpreted));

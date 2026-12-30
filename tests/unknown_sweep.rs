@@ -292,6 +292,11 @@ const CORRECTIONS_NOTE: &str = "\
     Before your next step, check it against what the user corrected or asked for earlier in this \
     session, and keep to it.";
 
+/// The same note as 2.1.358 words it (#s1405).
+const CORRECTIONS_NOTE_2: &str = "\
+    Before your next step, check it against what the user corrected or asked for about the work \
+    earlier in this session, and keep to it. This doesn't change how you judge the user's safety.";
+
 /// Where a client's `critical_system_reminder` sits, and which keys it carries there.
 #[derive(Clone, Copy, PartialEq)]
 enum Sits {
@@ -456,6 +461,40 @@ fn the_corrections_note_is_known_by_its_whole_text() {
         "corrections",
         Sits::AfterAPrompt,
         CORRECTIONS_NOTE,
+        &changed,
+    );
+}
+
+/// #s1405: the same note in 2.1.358's words. Dropping that text from the attachment arm turns the
+/// first half red; matching a prefix of it, or either sentence alone, turns the second.
+#[test]
+fn the_corrections_notes_second_wording_is_known_by_its_whole_text() {
+    let (first, second) = CORRECTIONS_NOTE_2.split_once(" This ").unwrap();
+    let changed = [
+        // Each sentence alone, and the first wording with the new sentence after it.
+        first.to_string(),
+        format!("This {second}"),
+        format!("{CORRECTIONS_NOTE} This {second}"),
+        // One short, and the whole with more after or before it.
+        CORRECTIONS_NOTE_2.strip_suffix('.').unwrap().to_string(),
+        format!("{CORRECTIONS_NOTE_2} And more."),
+        format!("First. {CORRECTIONS_NOTE_2}"),
+        // A text that names the correction, and one that says something of the person.
+        CORRECTIONS_NOTE_2.replacen(
+            "what the user corrected or asked for",
+            "\"count the plovers, not the terns\", as the user said",
+            1,
+        ),
+        CORRECTIONS_NOTE_2.replacen(
+            "This doesn't change",
+            "The terns alarmed them. This changes",
+            1,
+        ),
+    ];
+    assert_known_by_its_whole_text(
+        "corrections-2",
+        Sits::AfterAPrompt,
+        CORRECTIONS_NOTE_2,
         &changed,
     );
 }

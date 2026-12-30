@@ -748,10 +748,14 @@ pub const COMPACT_AFTER: usize = 256;
 /// text is its `content` itself, as the Qoder client writes one, is an attachment where it was
 /// nothing, and a file a compaction restored is never given. A v158 fold holds the old of each.
 ///
-/// v160: #s1397 — a Claude call the person refused at a permission prompt that showed a warning
-/// (`toolDenialNote`) carries that warning (`ToolUse::prompt_warning`). A v159 fold holds the call
+/// v160: #s1398 — a call a hook allowed at its permission prompt, in place of the person, says so
+/// (`ToolExecution::allowed_by_hook`), which the pages and the TUI note beside its time and `--json`
+/// carries as `allowed_by`. A v159 fold holds no such mark, so it is folded again.
+///
+/// v161: #s1397 — a Claude call the person refused at a permission prompt that showed a warning
+/// (`toolDenialNote`) carries that warning (`ToolUse::prompt_warning`). A v160 fold holds the call
 /// Declined and nothing of what the prompt said.
-pub const FOLD_VERSION: u16 = 160;
+pub const FOLD_VERSION: u16 = 161;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

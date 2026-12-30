@@ -194,10 +194,10 @@ beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
 **An attachment type that is a generic envelope is known by its content** (#s452, #s991, #s1127,
-#s1164, #s1208). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm
+#s1164, #s1208, #s1405). `critical_system_reminder` is not in `ATTACHMENT_TYPES_KNOWN`. The attachment arm
 claims a record only when its content is the marker #s452 measured, the client's slow-command note
-(`SLOW_COMMAND_REMINDER`), its note on corrections (`CORRECTIONS_REMINDER`) or its time-gap note
-(`is_time_gap_reminder`); any other content reports
+(`SLOW_COMMAND_REMINDER`), its note on corrections in either wording (`CORRECTIONS_REMINDER`,
+`CORRECTIONS_REMINDER_2`) or its time-gap note (`is_time_gap_reminder`); any other content reports
 under the type's name, so a row for that name can mean new content under a type already known.
 
 The slow-command note (#s1164, Claude Code 2.1.354) is one fixed text telling the model to make slow
@@ -209,13 +209,20 @@ with `slowTurn` false, or `slowTurn` on another known type, passes in silence. W
 that names a command, a duration or anything of the session is the owner's question, once one is met.
 The case, over the real binary: `the_slow_turn_note_is_known_by_its_whole_text`.
 
-The note on corrections (#s1208, 2.1.354 and 2.1.355) is one fixed sentence telling the model to
-check its next step against what the person corrected or asked for earlier. Measured on
-hong-devserver, 2026-12-22: 17 records in 14 sessions, one text; the 8 whose place was read each came
-after a prompt a person typed. It
-doesn't say what was corrected, so it draws nothing. Its words are not in the 2.1.355 program, where
-the other notes' are, so they can change with no new version: known by the whole text, a reworded
-one reports. The case: `the_corrections_note_is_known_by_its_whole_text`.
+The note on corrections has two wordings, each one fixed text telling the model to check its next
+step against what the person corrected or asked for earlier. Neither says what was corrected, so
+neither draws anything.
+- #s1208's, one sentence (2.1.354, 2.1.355, 2.1.357). Measured on hong-devserver, 2026-12-22: 17
+  records in 14 sessions; the 8 whose place was read each came after a prompt a person typed. Its
+  words are not in the 2.1.355 program, where the other notes' are, so they can change with no new
+  version.
+- #s1405's (2.1.358) says "about the work" and adds a sentence, that this doesn't change how the
+  model judges the person's safety. Measured there, 2026-12-29: 4 records in 4 sessions, each after
+  a prompt a person typed.
+
+Each is known by its whole text, so the next rewording reports, and so does either sentence of the
+second alone. The cases: `the_corrections_note_is_known_by_its_whole_text` and
+`the_corrections_notes_second_wording_is_known_by_its_whole_text`.
 
 The time-gap note has two wordings: #s991's
 "N minutes passed between your tool call and these results. The current time is N minutes later
@@ -229,6 +236,32 @@ all four boxes, 2026-12-19: every content under the type was the marker or one o
 wording still reports. #s993 shows each call's time from its timestamps, so the note draws
 nothing: census only, FOLD_VERSION unmoved. The cases:
 `a_critical_system_reminder_attachment_is_known` and `the_time_gap_sentence_is_matched_whole`.
+
+**A hook's answer to a permission prompt is known only as measured** (#s1398, Claude Code 2.1.358).
+`hook_permission_decision` is not in `ATTACHMENT_TYPES_KNOWN` either: the arm claims a record with
+exactly the four keys measured, `decision` "allow" or "deny" and `hookEvent` "PermissionRequest"
+(`hook_answered_prompt`). A third decision, another event, a reason or a hook's name reports. It
+draws nothing, since the call's own result says the same in `permissionDecision`: a no reads Blocked
+(#s600), and a yes says on the card that a hook gave it (next). Measured on 2026-12-29 over 14 days:
+11 records on denali, all in one scripted project, none on maunakea or hong-devserver. The case:
+`a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
+
+**A call a hook allowed says so** (#s1398, Hong's choice on #s1400: "Say "allowed by a hook" on that
+card"). A hook can answer a permission prompt in the person's place, and nothing told its yes from
+theirs. The call's result says it: `permissionDecision` with `decision` "accept" and `source` "hook"
+(`hook_allowed_call`), read only from a record holding one result. The decoder makes it a message
+(`Message::AllowedByHook`) and the fold marks the call (`ToolExecution::allowed_by_hook`,
+`mark_allowed_by_hook`, shared with the golden reference; FOLD_VERSION 160). The pages and the TUI
+draw a muted "allowed by a hook" beside the call's time, ahead of how long it waited
+(`present::tool_notes`; a second `wait` chip, RECORD_SCHEMA 47; `app-shell.md` says where), and
+`--json` adds `allowed_by: "hook"`, absent otherwise. A yes the person gave says nothing, by the same
+choice. Measured on 2026-12-29 over 14 days on maunakea and denali: 8 accepts, all of 2.1.358 on
+denali, each with `reasonCode` "safetyCheck". One with `hook:PreToolUse` is left out: none has been
+seen, and such a hook answers before the person would be asked. Held by
+`a_hooks_yes_to_a_permission_prompt_marks_its_call`, `a_call_a_hook_allowed_says_so_in_the_stream`,
+`a_call_a_hook_allowed_wears_a_note_before_its_wait`, `a_call_a_hook_allowed_says_so_beside_its_time`
+(the TUI) and the browser cases `classic_page_notes_a_call_a_hook_allowed` and
+`app_shell_notes_a_call_a_hook_allowed`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
@@ -407,8 +440,8 @@ has been seen.
 call's error result can have `toolDenialNote: {rejection, text}`: `rejection` repeats the client's
 refusal sentence, and `text` is one opening line of the client's and then the warning. The first six
 records were met on 2.1.358; clients 2.1.356 and 2.1.357 already name the key. The call keeps the
-warning in a field of its own (`ToolUse::prompt_warning`, read by `prompt_warning`; FOLD_VERSION 160,
-RECORD_SCHEMA 47). Both pages and the TUI draw it under "The permission prompt showed this warning:",
+warning in a field of its own (`ToolUse::prompt_warning`, read by `prompt_warning`; FOLD_VERSION 161,
+RECORD_SCHEMA 48). Both pages and the TUI draw it under "The permission prompt showed this warning:",
 before the person's own words and never as them, and right under the "rejected" note of an edit or a
 write. `--json` does not carry it. The key is known in the one shape that is read: another shape, or
 a call not read as refused before it ran, reports (`a_refused_call_carries_the_warning_its_prompt_showed`).

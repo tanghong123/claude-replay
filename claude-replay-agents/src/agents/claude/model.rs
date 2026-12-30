@@ -1709,10 +1709,11 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
 /// attachment arm claims a record only when its content is exactly this marker, the slow-command
-/// note (`SLOW_COMMAND_REMINDER`), the note on corrections (`CORRECTIONS_REMINDER`) or the time-gap
-/// sentence (`is_time_gap_reminder`) below, and any other content under the type still reaches the
-/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these four, or
-/// the record in a main transcript with something a reader would want named.
+/// note (`SLOW_COMMAND_REMINDER`), the note on corrections in either wording
+/// (`CORRECTIONS_REMINDER`, `CORRECTIONS_REMINDER_2`) or the time-gap sentence
+/// (`is_time_gap_reminder`) below, and any other content under the type still reaches the unknown
+/// sweep. REVISIT (a RENDER question for the owner): a content other than these, or the record in a
+/// main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 
 /// #s1164 (client 2.1.354): the third content a `critical_system_reminder` carries, one fixed
@@ -1743,6 +1744,29 @@ const SLOW_COMMAND_REMINDER: &str = "\
     mention. Still ask for authorization when you normally would, and keep working if the \
     user asked you to.";
 
+/// #s1398 (client 2.1.358): whether the attachment is a `hook_permission_decision` as measured: the
+/// four keys and no other, `decision` "allow" or "deny", `hookEvent` "PermissionRequest". The client
+/// writes one where a hook answered a permission prompt in place of the person, just before the
+/// call's result, which says the same in `permissionDecision` (11 of 11): a no reads Blocked there
+/// (#s600), a yes says nothing on the card. Measured on denali, 2026-12-29: 11 records, 8 allow and 3
+/// deny, all in one scripted test project; none on maunakea or hong-devserver in 14 days.
+///
+/// So the type is NOT in `ATTACHMENT_TYPES_KNOWN`: a third decision, another event, a reason or a
+/// hook's name still reaches the sweep. That a hook, not the person, let the call run is said on its
+/// card (Hong's choice on #s1400), read from the result ([`hook_allowed_call`]), never from here.
+fn hook_answered_prompt(a: &Value) -> bool {
+    let is = |key: &str, words: &[&str]| {
+        a.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|x| words.contains(&x))
+    };
+    a.as_object().is_some_and(|o| o.len() == 4)
+        && is("type", &["hook_permission_decision"])
+        && is("decision", &["allow", "deny"])
+        && is("hookEvent", &["PermissionRequest"])
+        && a.get("toolUseID").is_some_and(Value::is_string)
+}
+
 /// #s1208 (clients 2.1.354 and 2.1.355): the fourth content a `critical_system_reminder` carries,
 /// one fixed sentence telling the MODEL to keep to what the person corrected earlier. The record is
 /// `{type, onlyAsSystemMessage: true, content}`, with no `slowTurn`, and `rendered` and
@@ -1761,6 +1785,21 @@ const SLOW_COMMAND_REMINDER: &str = "\
 const CORRECTIONS_REMINDER: &str = "\
     Before your next step, check it against what the user corrected or asked for earlier in this \
     session, and keep to it.";
+
+/// #s1405 (client 2.1.358): `CORRECTIONS_REMINDER` in other words. It says "about the work" of what
+/// the person corrected or asked for, and adds a second sentence, a fixed caution to the MODEL that
+/// this changes nothing in how it judges the person's safety. The record is the same envelope, with
+/// no `slowTurn`. Measured on hong-devserver, 2026-12-29: 4 records in 4 sessions, one in each, all
+/// in main transcripts, the text the same in every one, each on the line after a prompt a person
+/// typed. At least three of the sessions hold the first wording too, earlier in the file, so that
+/// one stays known. Whether 2.1.358 still writes it was not measured. Like the first wording it names no
+/// correction and nothing else of the session, so nothing is drawn.
+///
+/// Known by the WHOLE text: its first sentence alone is neither wording, and reports. REVISIT as for
+/// the first wording, and where a note says something of the person.
+const CORRECTIONS_REMINDER_2: &str = "\
+    Before your next step, check it against what the user corrected or asked for about the work \
+    earlier in this session, and keep to it. This doesn't change how you judge the user's safety.";
 
 /// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
 /// one fixed client sentence, "N minutes passed between your tool call and these results. The
@@ -2843,6 +2882,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // "permission-rule" as Blocked, whatever its `source` (`blocked_before_run`), the
             // client's text, which names the hook or the rule, kept as its output; and auto
             // mode's kinds the same (Hong on #s610).
+            // FIRED again (#s1398, 2026-12-29, client 2.1.358): an ACCEPT from a hook, 8 records
+            // on denali (`hook_answered_prompt`), beside 42 the person allowed at the prompt
+            // (`source: "user_temporary"`) on denali and maunakea. Hong chose on #s1400: the card
+            // says "allowed by a hook" (`hook_allowed_call`), and nothing for the person's own yes.
             "permissionDecision",
             // #s215 (client 2.1.308): a boolean on the user record carrying a Bash tool_result —
             // whether the command ran inside Claude Code's sandbox. Every Bash result since 2.1.308
@@ -7252,6 +7295,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -7284,6 +7328,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -7328,6 +7373,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 });
                 if e.exit_code.is_none() {
                     e.exit_code = exit_code;
@@ -7356,6 +7402,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                             hidden_failure: None,
                             stop_timing_unknown: false,
                             wait: None,
+                            allowed_by_hook: false,
                         })
                         .hidden_failure = Some(hidden);
                 }
@@ -8181,6 +8228,12 @@ fn decode_record(
                                     inside,
                                 });
                             }
+                            // #s1398: a hook, not the person, said yes to the call's prompt.
+                            if hook_allowed_call(v, tool_results(arr)) {
+                                msgs.push(Message::AllowedByHook {
+                                    tool_use_id: tid.to_string(),
+                                });
+                            }
                             // #s594: a call the client refused before it ran reads Declined.
                             if let Some(Refused { words, warning }) = declined {
                                 msgs.push(Message::ToolDeclined {
@@ -8411,14 +8464,18 @@ fn decode_record(
                         c == CRITICAL_REMINDER_MARKER
                             || c == SLOW_COMMAND_REMINDER
                             || c == CORRECTIONS_REMINDER
+                            || c == CORRECTIONS_REMINDER_2
                             || is_time_gap_reminder(c)
                     })
             {
                 // #s452: the marker measured, addressed to the model; #s991: the client's note that
                 // a tool call's results came minutes after the call; #s1164: its note that a
-                // command was slow; #s1208: its note to keep to what the person corrected.
+                // command was slow; #s1208, #s1405: its note to keep to what the person corrected.
                 // Nothing drawn, nothing reported; another content under the type falls
                 // through to the sweep below.
+            } else if a.is_some_and(hook_answered_prompt) {
+                // #s1398: a hook answered the permission prompt. The call's own result says so
+                // too, so nothing is drawn from here; a record of another shape falls through.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
@@ -9229,6 +9286,26 @@ fn prompt_warning(record: &Value) -> Option<&str> {
     Some(warning).filter(|w| !w.is_empty())
 }
 
+/// #s1398: whether the record carrying a call's result says that a hook, not the person, said yes
+/// to the permission prompt the call raised: `permissionDecision` `decision` "accept" with `source`
+/// "hook". Measured over 14 days to 2026-12-29 on maunakea and denali: 8 accepts, all of 2.1.358 on
+/// denali, each with `reasonCode` "safetyCheck", why the client asked; of the rejects, 1,354 carry
+/// `hook:PreToolUse` and 3 `hook:PermissionRequest`. An accept with `hook:PreToolUse` is left out:
+/// none has been seen, and by the event's place such a hook answers before the person would be
+/// asked, so the call may have raised no prompt at all. Only a record holding one result says it of
+/// that one (`results`, the record's count).
+fn hook_allowed_call(v: &Value, results: usize) -> bool {
+    let of = |key: &str| {
+        v.get("permissionDecision")
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_str)
+    };
+    results == 1
+        && of("decision") == Some("accept")
+        && of("source") == Some("hook")
+        && of("reasonCode") != Some("hook:PreToolUse")
+}
+
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
 /// Code 2.1.340), and the words it was measured with (see its row in `RECORD_KEYS_BY_TYPE`).
 const TOOL_CALL_ENDED: &str = "toolCallEnded";
@@ -9698,6 +9775,7 @@ fn time_call(block: &mut Block, duration: ToolDuration) {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
         if e.duration.is_none() {
             e.duration = Some(duration);
@@ -9983,6 +10061,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             hidden_failure: None,
                                             stop_timing_unknown: false,
                                             wait: None,
+                                            allowed_by_hook: false,
                                         });
                                     }
                                 }
@@ -10455,6 +10534,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                         call_ts.get(tid).copied(),
                                         started.remove(tid),
                                     );
+                                    // #s1398 mirror: a hook said yes to the call's prompt.
+                                    if hook_allowed_call(&v, tool_results(arr)) {
+                                        mark_allowed_by_hook(&mut out[idx]);
+                                    }
                                     // #s594 mirror: a call refused before it ran.
                                     if let Some(Refused { words, warning }) =
                                         declined_before_run(&v, &txt, tool_results(arr))
@@ -10496,6 +10579,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                                     hidden_failure: None,
                                                     stop_timing_unknown: false,
                                                     wait: None,
+                                                    allowed_by_hook: false,
                                                 })
                                                 .outside_sandbox = true;
                                         }
@@ -12158,6 +12242,7 @@ impl<'a> Delivery<'a> {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             output: (!output.is_empty()).then(|| output.join("\n\n")),
             cut: kept.is_some(),
@@ -12763,6 +12848,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             "the recorded failure is a structural fact"
         );
@@ -12984,6 +13070,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
         let cases = [
             ("SendMessage", &sent, true, None, "a delivered send"),
@@ -18597,6 +18684,191 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s369"))
             .collect();
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
+    }
+
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt is marked,
+    /// from its own result's `permissionDecision`. A yes the person gave, one from the
+    /// configuration, a hook's no, a `PreToolUse` hook's yes and a record holding two results mark
+    /// nothing. The fold and the golden reference agree, line by line too.
+    #[test]
+    fn a_hooks_yes_to_a_permission_prompt_marks_its_call() {
+        let session = |decision: &str, second: bool| -> Vec<String> {
+            let call = |id: &str, cmd: &str| {
+                format!(
+                    r#"{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"{cmd}"}}}}"#
+                )
+            };
+            let result = |id: &str| {
+                format!(r#"{{"type":"tool_result","tool_use_id":"{id}","content":"42"}}"#)
+            };
+            let (mut calls, mut results) = (call("h1", "count-terns --north"), result("h1"));
+            if second {
+                calls = format!("{calls},{}", call("h2", "count-terns --south"));
+                results = format!("{results},{}", result("h2"));
+            }
+            vec![
+                r#"{"type":"user","cwd":"/w","timestamp":"2026-12-29T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#.to_string(),
+                format!(r#"{{"type":"assistant","timestamp":"2026-12-29T01:00:05.000Z","message":{{"id":"m1","role":"assistant","content":[{calls}]}}}}"#),
+                format!(r#"{{"type":"user","timestamp":"2026-12-29T01:00:08.000Z",{decision}"message":{{"role":"user","content":[{results}]}}}}"#),
+                r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Forty-two."}]}}"#.to_string(),
+            ]
+        };
+        fn marks(blocks: &[Block], out: &mut Vec<bool>) {
+            for b in blocks {
+                match b {
+                    Block::ToolUse { execution, .. } => {
+                        out.push(execution.as_ref().is_some_and(|e| e.allowed_by_hook))
+                    }
+                    Block::Thinking { tools, .. } => marks(tools, out),
+                    _ => {}
+                }
+            }
+        }
+        for (what, decision, second, want) in [
+            (
+                "a hook's yes, as measured",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck","circuitBreaker":false},"#,
+                false,
+                vec![true],
+            ),
+            (
+                "the person's yes",
+                r#""permissionDecision":{"decision":"accept","source":"user_temporary","reasonType":"other","reasonCode":"safetyCheck"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "the configuration's yes",
+                r#""permissionDecision":{"decision":"accept","source":"config"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a hook's no",
+                r#""permissionDecision":{"decision":"reject","source":"hook","reasonType":"hook","reasonCode":"hook:PermissionRequest"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a PreToolUse hook's yes, before any prompt",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"hook:PreToolUse"},"#,
+                false,
+                vec![false],
+            ),
+            (
+                "a record holding two results",
+                r#""permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"#,
+                true,
+                vec![false, false],
+            ),
+            ("no decision", "", false, vec![false]),
+        ] {
+            let lines = session(decision, second);
+            let joined = lines.join("\n");
+            for (blocks, label) in [
+                (parse(&joined), "the fold"),
+                (parse_main(joined.lines(), &mut Vec::new()), "the reference"),
+            ] {
+                let mut found = Vec::new();
+                marks(&blocks, &mut found);
+                assert_eq!(found, want, "{label}: {what}: {blocks:?}");
+            }
+            // Fed a line at a time, the fold reaches what a whole fold of those lines does.
+            let mut cwd = String::new();
+            let mut r = Replayer::new(&CLAUDE_SHAPING);
+            for i in 0..lines.len() {
+                let mut delta = Vec::new();
+                decode_line(&lines[i], &mut cwd, &mut delta);
+                r.apply(&delta);
+                let (inc, _) = r.snapshot();
+                let whole = parse(&lines[..=i].join("\n"));
+                assert_eq!(
+                    format!("{inc:?}"),
+                    format!("{whole:?}"),
+                    "{what}: after line {i}"
+                );
+            }
+        }
+    }
+
+    /// #s1398: the 2.1.358 attachment `hook_permission_decision`, a hook's answer to a permission
+    /// prompt, is known as measured, for a yes and a no: the session draws exactly what it draws
+    /// without the record, and nothing is reported. Any other shape is reported under the type's
+    /// name: a third decision, another event, a value that is no text, one more key, one fewer.
+    /// Removing the arm turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN`, or
+    /// leaving any one test out of `hook_answered_prompt`, the second.
+    ///
+    /// One case for the whole type, as for `critical_system_reminder`: only this one reports the
+    /// name, so its count tells whether a record was.
+    #[test]
+    fn a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured() {
+        let session = |id: &str, a: Option<&str>| {
+            let mut lines = vec![
+                format!(
+                    r#"{{"type":"user","version":"2.1.358","sessionId":"{id}","uuid":"u1","timestamp":"2026-12-29T01:00:00.000Z","message":{{"role":"user","content":"tidy the tern notes"}}}}"#
+                ),
+                format!(
+                    r#"{{"type":"assistant","version":"2.1.358","sessionId":"{id}","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-29T01:00:05.000Z","message":{{"role":"assistant","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"toolu_h1","name":"Bash","input":{{"command":"ls notes"}}}}]}}}}"#
+                ),
+            ];
+            if let Some(a) = a {
+                lines.push(format!(r#"{{"type":"attachment","version":"2.1.358","sessionId":"{id}","uuid":"m1","parentUuid":"a1","timestamp":"2026-12-29T01:00:06.000Z","attachment":{a}}}"#));
+            }
+            let parent = if a.is_some() { "m1" } else { "a1" };
+            lines.push(format!(r#"{{"type":"user","version":"2.1.358","sessionId":"{id}","uuid":"r1","parentUuid":"{parent}","timestamp":"2026-12-29T01:00:07.000Z","permissionDecision":{{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_h1","content":"terns.md"}}]}}}}"#));
+            format!("{:?}", parse(&lines.join("\n")))
+        };
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "hook_permission_decision")
+                .map_or(0, |s| s.count)
+        };
+        for (what, a, reported) in [
+            (
+                "a yes",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                0,
+            ),
+            (
+                "a no",
+                r#"{"type":"hook_permission_decision","decision":"deny","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                0,
+            ),
+            (
+                "a third decision",
+                r#"{"type":"hook_permission_decision","decision":"ask","toolUseID":"toolu_h1","hookEvent":"PermissionRequest"}"#,
+                1,
+            ),
+            (
+                "another event",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PreToolUse"}"#,
+                1,
+            ),
+            (
+                "an id that is no text",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":7,"hookEvent":"PermissionRequest"}"#,
+                1,
+            ),
+            (
+                "a reason beside it",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1","hookEvent":"PermissionRequest","reason":"on the list"}"#,
+                1,
+            ),
+            (
+                "no event",
+                r#"{"type":"hook_permission_decision","decision":"allow","toolUseID":"toolu_h1"}"#,
+                1,
+            ),
+        ] {
+            let before = count();
+            assert_eq!(
+                session("s-s1398", Some(a)),
+                session("s-s1398", None),
+                "{what}: draws nothing"
+            );
+            assert_eq!(count() - before, reported, "{what}: reported so often");
+        }
     }
 
     /// #s991: a session with one Bash call, its result, and, when given, a

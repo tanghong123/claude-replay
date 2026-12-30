@@ -3615,6 +3615,50 @@ mod tests {
         assert_eq!(hits, 1, "a search finds the warning's words");
     }
 
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt says so
+    /// beside its time, ahead of how long it waited; one the person allowed says nothing.
+    #[test]
+    fn a_call_a_hook_allowed_says_so_beside_its_time() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-29T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-29T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:05.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:08.250Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:11.000Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:12.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-29T01:00:13.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","reasonType":"other","reasonCode":"safetyCheck"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"1"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-29T01:00:14.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fifty."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1398-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+        let buf = draw(&mut v, 120, 40);
+        let open: Vec<String> = (0..buf.area.height)
+            .map(|y| row(&buf, y).trim_end().to_string())
+            .collect();
+        for (flag, end) in [
+            ("--north", "3.25s  allowed by a hook  waited 1.60s"),
+            ("--south", "2s  allowed by a hook"),
+            ("--west", "1s"),
+        ] {
+            let head = open
+                .iter()
+                .find(|r| r.contains(flag))
+                .unwrap_or_else(|| panic!("the {flag} call's head: {open:#?}"));
+            assert!(head.ends_with(end), "{flag} ends {end:?}: {open:#?}");
+        }
+        assert_eq!(
+            open.iter().filter(|r| r.contains("allowed by")).count(),
+            2,
+            "only the two a hook allowed: {open:#?}"
+        );
+    }
+
     /// #s954: an edit the person stopped WHILE it ran (`toolCallEnded` "stopped_during_run",
     /// Claude Code 2.1.340, Cancelled since #s949) may have run in part: it keeps its diff under a
     /// note saying so, never "Error: not applied", and claims no `Added N lines`. A fresh write
@@ -4020,6 +4064,7 @@ mod tests {
                 hidden_failure: Some(h),
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,

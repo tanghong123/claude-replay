@@ -266,6 +266,10 @@ pub enum Message {
     /// `inside` the sandbox or not. An inside run also says the sandbox was on. Draws nothing
     /// itself; in a fold that knows the sandbox was on, an outside run marks its call.
     SandboxRun { tool_use_id: String, inside: bool },
+    /// The client says a hook answered yes to the permission prompt this call raised, in place of
+    /// the person (#s1398), its result already joined. The fold marks the call
+    /// (`ToolExecution::allowed_by_hook`).
+    AllowedByHook { tool_use_id: String },
     /// The client says a call was refused before it ran (#s594; Claude Code's
     /// `toolDenialBeforeRun`, or the person's no at its permission prompt), its result already
     /// joined. The fold marks the call Declined in place of the Failed its error made it, its output

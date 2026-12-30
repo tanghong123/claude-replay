@@ -22,7 +22,7 @@ use crate::model::{
 };
 use crate::present::{
     compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, write_content,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes, write_content,
     NotApplied, WRITE_PREVIEW,
 };
 use crate::{discover, Agent, Transcript};
@@ -2470,8 +2470,10 @@ impl Emitter<'_> {
                     // #s1107 (Hong's choice on #s1102): a wait of a second or more before the call
                     // ran, right after its time, muted. Classed, so the app shell draws it in its
                     // badge column, which a phone keeps while it hides the state pill; its word
-                    // keeps it from reading as the call's time (`tool-head.js`).
-                    if let Some(note) = tool_wait_note(execution) {
+                    // keeps it from reading as the call's time (`tool-head.js`). That a hook allowed
+                    // the call (#s1398, Hong's choice on #s1400) is a note of the same class before it:
+                    // the pages draw the two in one box.
+                    for note in tool_notes(execution) {
                         push_chip(&mut head, chip_class("wait", note));
                     }
                     // #s827: what the command's output reported that its exit code hid. Classed
@@ -5595,6 +5597,7 @@ mod tests {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
         let out = stream(&[block], &FoldPolicy::default());
         assert!(out[0]["head"]["chips"]
@@ -5742,6 +5745,50 @@ mod tests {
         );
     }
 
+    /// #s1398 (Hong's choice on #s1400): a call a hook allowed at its permission prompt wears a note
+    /// of the `wait` class right after its time chip, ahead of how long it waited; a call without
+    /// the mark wears none.
+    #[test]
+    fn a_call_a_hook_allowed_wears_a_note_before_its_wait() {
+        use crate::model::{ToolDuration, ToolExecution, ToolStatus};
+        let chips = |hook: bool, wait: Option<ToolDuration>| -> Vec<Value> {
+            let mut block = bash("count-terns --north", "42");
+            let Block::ToolUse { execution, .. } = &mut block else {
+                unreachable!()
+            };
+            *execution = Some(ToolExecution {
+                status: Some(ToolStatus::Completed),
+                duration: Some(ToolDuration { secs: 3, nanos: 0 }),
+                wait,
+                allowed_by_hook: hook,
+                ..ToolExecution::NONE
+            });
+            let records = stream(&[block], &FoldPolicy::default());
+            let text = serde_json::to_string(&records).unwrap();
+            assert_eq!(text.contains("allowed by a hook"), hook, "{text}");
+            fn waits(v: &Value, out: &mut Vec<Value>) {
+                match v {
+                    Value::Object(o) if o.get("c") == Some(&json!("wait")) => out.push(v.clone()),
+                    Value::Object(o) => o.values().for_each(|x| waits(x, out)),
+                    Value::Array(a) => a.iter().for_each(|x| waits(x, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            records.iter().for_each(|r| waits(r, &mut out));
+            out
+        };
+        let (hook, waited) = (
+            json!({"c": "wait", "x": "allowed by a hook"}),
+            json!({"c": "wait", "x": "waited 12s"}),
+        );
+        let wait = Some(ToolDuration { secs: 12, nanos: 0 });
+        assert_eq!(chips(true, wait), [hook.clone(), waited.clone()], "both");
+        assert_eq!(chips(true, None), [hook], "the hook's alone");
+        assert_eq!(chips(false, wait), [waited], "the wait's alone");
+        assert!(chips(false, None).is_empty(), "neither");
+    }
+
     /// #s381: a Bash call that ran outside the sandbox its session ran with carries a classed chip
     /// after its execution summary, which the app shell draws as a badge and the classic page in
     /// its own colour; one that did not carries none.
@@ -5761,6 +5808,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
             stream(&[block], &FoldPolicy::default())[0]["head"]["chips"].clone()
         };
@@ -5790,6 +5838,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
         }
         let run = Block::Thinking {
@@ -5821,6 +5870,7 @@ mod tests {
             hidden_failure: hidden,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         };
         let call = |e: Option<ToolExecution>| {
             let mut block = bash("cargo test 2>&1 | tail -5", "test result: FAILED");
@@ -7244,6 +7294,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 published: None,
                 asked: None,
@@ -7450,6 +7501,7 @@ mod tests {
                     hidden_failure: None,
                     stop_timing_unknown: false,
                     wait: None,
+                    allowed_by_hook: false,
                 }),
                 published: None,
                 asked: None,
@@ -8545,6 +8597,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             }),
             published: None,
             asked: None,

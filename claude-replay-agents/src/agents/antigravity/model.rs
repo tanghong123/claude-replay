@@ -656,6 +656,7 @@ fn delivery(
         hidden_failure: None,
         stop_timing_unknown: false,
         wait: None,
+        allowed_by_hook: false,
     };
     TaskDelivery {
         line: line.into(),
@@ -1058,6 +1059,7 @@ fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool
                 // while it ran, so an edit's card claims neither.
                 stop_timing_unknown: status == ToolStatus::Cancelled,
                 wait: None,
+                allowed_by_hook: false,
             });
         }
         _ => {}

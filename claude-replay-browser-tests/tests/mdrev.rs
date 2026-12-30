@@ -10,7 +10,8 @@
 //! document in a tab of its own (`/markdown`). 3070–3071 are #s13:
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
 //! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
-//! 3876 is #s876, the same with the history check answering after the first poll.
+//! 3876 is #s876, the same with the history check answering after the first poll. 4159 is #s1393: a
+//! picture the pane can't show.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -4231,6 +4232,86 @@ fn source(tab: &headless_chrome::Tab) -> serde_json::Value {
         .as_str()
         .and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or(serde_json::Value::Null)
+}
+
+/// What each picture of the pane's document shows: the words in its place, whether they are drawn,
+/// whether the wait still runs, and whether the picture itself is there.
+const PICTURES: &str = "(function(){ var h = document.querySelector('#previewBody .mdrev-host'); if (!h) return '[]'; return JSON.stringify([...h.querySelectorAll('.mdv-canvas-image')].map(function(c){ var s = c.querySelector('.mdv-canvas-stage'), w = getComputedStyle(s, '::before'); return { says: s.getAttribute('data-mdv-missing') || '', shown: w.display === 'block' && w.content !== 'none' && w.content !== 'normal' && w.visibility === 'visible' && w.opacity !== '0' && s.getBoundingClientRect().height > 10, waits: getComputedStyle(s, '::after').animationName !== 'none', there: [...s.querySelectorAll('img')].some(function(i){ return i.naturalWidth > 0; }) }; })); })()";
+
+/// The pane's pictures once each is there or has its words drawn, and none waits any more.
+fn settled_pictures(tab: &headless_chrome::Tab, count: usize) -> Vec<serde_json::Value> {
+    until(
+        tab,
+        &format!("(function(p){{ return p.length === {count} && p.every(function(e){{ return !e.waits && (e.there || e.shown); }}); }})(JSON.parse({PICTURES}))"),
+        "every picture to be there or to say that it can't be shown, with no wait left running",
+        Duration::from_secs(30),
+        PICTURES,
+    );
+    serde_json::from_str(eval(tab, PICTURES).as_str().unwrap()).unwrap()
+}
+
+/// #s1393: a picture that can't be shown says so and names its file. Until mdrev 1.1.107 a wait ran
+/// in its place without end. In Markdown a transcript carries, no picture has a folder to be read
+/// from. In a file, one that is gone is refused, since the monitor offers none that isn't there, and
+/// so is one outside the checkout, there or not: mdrev never asks for a path that climbs out. The one
+/// that is there is drawn.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_picture_the_pane_cannot_show_says_so_and_names_its_file() {
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-pictures");
+    std::fs::write(repo.join("docs/here.png"), PNG_1X1).unwrap();
+    std::fs::write(repo.parent().unwrap().join("outside.png"), PNG_1X1).unwrap();
+    std::fs::write(
+        repo.join("docs/pictures.md"),
+        "# Pictures\n\n![here](here.png)\n\n![gone](gone.png)\n\n![outside](../../outside.png)\n",
+    )
+    .unwrap();
+    let pictures = repo.join("docs/pictures.md").display().to_string();
+    let notes = repo.join("NOTES.md").display().to_string();
+    let attachment = format!(
+        "{{\"type\":\"attachment\",\"timestamp\":\"{ts}\",\"attachment\":{{\"type\":\"file\",\"filename\":\"{notes}\",\"displayPath\":\"NOTES.md\",\"content\":{{\"type\":\"text\",\"file\":{{\"filePath\":\"{notes}\",\"content\":{text},\"numLines\":3,\"startLine\":1,\"totalLines\":3}}}}}}}}\n",
+        ts = at("00:04"),
+        text = serde_json::to_string("# Field notes\n\n![a plate](plates/held.png)\n").unwrap(),
+    );
+    let jsonl = [
+        user_at("read the pictures and the notes", &at("00:01")),
+        read_tool_at("t1", &pictures, &at("00:02")),
+        tool_result_at("t1", &at("00:03")),
+        attachment,
+    ]
+    .concat()
+    .replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
+    stores.claude_session(SID, &jsonl);
+    let m = Monitor::spawn(Kind::V1, 4159, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+
+    // The file it names, where it says so and that is drawn.
+    let refused = |picture: &serde_json::Value| -> String {
+        assert_eq!(picture["shown"].as_bool(), Some(true), "drawn: {picture}");
+        assert_eq!(picture["there"].as_bool(), Some(false), "{picture}");
+        let says = picture["says"].as_str().unwrap_or("");
+        says.strip_prefix("This picture cannot be shown here: ")
+            .unwrap_or_else(|| panic!("it says that it can't be shown: {picture}"))
+            .to_string()
+    };
+    open_notes(&tab);
+    let held = refused(&settled_pictures(&tab, 1)[0]);
+    // The monitor's own name for the document's folder stands before the path as it was written.
+    assert!(held.ends_with("/plates/held.png"), "{held}");
+
+    open_path(&tab, &pictures);
+    let file = settled_pictures(&tab, 3);
+    assert_eq!(
+        (file[0]["there"].as_bool(), file[0]["says"].as_str()),
+        (Some(true), Some("")),
+        "the picture that is there is drawn, with no words in its place: {}",
+        file[0]
+    );
+    assert_eq!(refused(&file[1]), "docs/gone.png");
+    assert_eq!(refused(&file[2]), "../../outside.png");
 }
 
 /// #s352: a page outlives the monitor that served it. After an upgrade that moved the mdrev pin, a
