@@ -609,6 +609,7 @@ fn refused_with_a_warning(name: &str, target: &str) -> Block {
             hidden_failure: None,
             stop_timing_unknown: false,
             wait: None,
+            allowed_by_hook: false,
         });
         *prompt_warning = Some("This opens every nest.\nThe closed ones too.".into());
     }

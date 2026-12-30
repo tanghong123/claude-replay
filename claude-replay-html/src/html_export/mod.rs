@@ -7395,6 +7395,7 @@ mod tests {
                 hidden_failure: None,
                 stop_timing_unknown: false,
                 wait: None,
+                allowed_by_hook: false,
             });
             stream(&[b], &FoldPolicy::none())[0]["body"]
                 .as_array()
