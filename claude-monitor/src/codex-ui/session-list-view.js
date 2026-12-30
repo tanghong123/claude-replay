@@ -611,6 +611,27 @@ function emptyAgentsHtml() {
   return line ? `<p class="tree-empty-agents" id="emptyAgents">${escapeText(line)}</p>` : "";
 }
 
+/** #s1414: what the reader hid that nothing in the list stands for (`unlistedHides`), under a head of
+ *  its own at the list's foot while Include hidden is on, each dimmed with the Restore a hidden row
+ *  has. Without it a hide that outlived its sessions could be undone only by editing the monitor's
+ *  file. Drawn in every arrangement, over several machines each with its machine's name; long, it
+ *  shows its first few and a "Show more", as a project does. */
+const UNLISTED = "hidden-unlisted";
+function unlistedHidesHtml() {
+  const entries = includeHidden() ? indexState.hiddenUnlisted : [];
+  if (!entries.length) return "";
+  const open = !indexState.collapsed.has(UNLISTED);
+  let html = `<div class="agent-label tree-unlisted-head" role="treeitem" tabindex="0" data-toggle="${UNLISTED}" aria-expanded="${open}" title="You hid these, and no session in the list belongs to them now"><span class="agent-label-name">Hidden, no sessions listed</span></div>`;
+  if (!open) return html;
+  const expanded = indexState.expandedProjects.has(UNLISTED);
+  for (const entry of expanded ? entries : entries.slice(0, SIDEBAR_SESSION_LIMIT)) {
+    const label = entry.label || entry.ignoreKey;
+    const under = entry.secondary || (entry.kind === "session" ? "Session" : entry.kind === "agent" ? "Desktop sessions" : "");
+    html += `<div class="tree-row tree-unlisted is-hidden" role="treeitem" title="${escapeText(entry.secondary || label)}"><span class="tree-main"><span class="tree-title">${escapeText(label)}</span><span class="tree-context"><span class="tree-project">${escapeText(under)}</span>${machineTag(entry.machine)}</span></span>${treeAction({ ignoreKey: entry.ignoreKey, hidden: true }, entry.kind)}</div>`;
+  }
+  if (entries.length > SIDEBAR_SESSION_LIMIT) html += `<button class="tree-project-more" type="button" data-project-more="${UNLISTED}" aria-expanded="${expanded}"><span>${expanded ? "Show fewer" : `Show ${entries.length - SIDEBAR_SESSION_LIMIT} more`}</span><span aria-hidden="true">${expanded ? "⌃" : "⌄"}</span></button>`;
+  return html;
+}
 function machineHeadsHtml(grouped) {
   if (grouped) return "";
   const heads = indexState.machines.filter(entry => entry.state !== "live");
@@ -898,7 +919,7 @@ function renderTree() {
   // usually reads the same; rewriting it anyway replaced every row under the reader, and a press
   // that straddled the write, down on a row and up on its replacement, made no click at all: the
   // session tapped just then was not chosen.
-  const treeHtml = machineHeadsHtml(grouped) + (html || `<div class="no-results">${filtered ? "No sessions in this filter — Everything, in the filter, shows them all" : "No sessions"}</div>`) + emptyAgentsHtml();
+  const treeHtml = machineHeadsHtml(grouped) + (html || `<div class="no-results">${filtered ? "No sessions in this filter — Everything, in the filter, shows them all" : "No sessions"}</div>`) + unlistedHidesHtml() + emptyAgentsHtml();
   // A rewrite drops the focus to <body>, where the next key is no longer the list's: a session row the
   // keyboard focused, a step's or Tab's, keeps it, across the host's select, the index's next read and a
   // fold (stage 4). A row a press focused does not: carried, it would keep every key of the page's in
@@ -1376,7 +1397,9 @@ function writeAttr(node, name, value) {
 }
 /** Paint the glyphs and the sheet from the one state. */
 function renderFilterControl(counts, shown, total) {
-  if (!indexState.ignoredCount) indexState.showHidden = false;
+  // What is hidden and has no row (#s1414) is counted with the hidden sessions, and opens the view alone.
+  const hiddenCount = indexState.ignoredCount + indexState.hiddenUnlisted.length;
+  if (!hiddenCount) indexState.showHidden = false;
   const filtered = bucketFilterActive();
   const chosen = FILTER_BUCKETS.filter(bucket => indexState.buckets.has(bucket)).map(bucket => FILTER_LABELS[bucket]);
   filterBtn.classList.toggle("on", filtered); filterMini.classList.toggle("on", filtered);
@@ -1408,7 +1431,7 @@ function renderFilterControl(counts, shown, total) {
   // the whole page.
   for (const el of filterSheet.querySelectorAll("[data-bucket-count]")) {
     const key = el.dataset.bucketCount;
-    const count = String(key === "hidden" ? indexState.ignoredCount : counts[key] || 0);
+    const count = String(key === "hidden" ? hiddenCount : counts[key] || 0);
     if (el.textContent !== count) el.textContent = count;
   }
 }
@@ -1492,6 +1515,7 @@ function paintMachinePart() {
   box.classList.toggle("on", indexState.byMachine); writeAttr(box, "aria-checked", String(indexState.byMachine));
 }
 collapseBtn.onclick = () => {
+  if (indexState.hiddenUnlisted.length) indexState.collapsed.add(UNLISTED);
   if (drawnGroupedFlat) { for (const entry of indexState.machines) indexState.collapsed.add(`m:${entry.machine}`); persist(); renderTree(); return; }
   for (const agent of groupedSessions()) {
     indexState.collapsed.add(`a:${agent.id}`);

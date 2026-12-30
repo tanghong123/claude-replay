@@ -2154,7 +2154,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    mouse in a narrow desktop window keeps the desktop's rows. An arranged section's glyph and the
    line's ✕ are 44px targets in the 44px head. */
 @media(pointer:coarse){
-  #sessionList .tree-row.session,#sessionList .tree-row.project,#sessionList .agent-label{min-height:44px}
+  #sessionList .tree-row.session,#sessionList .tree-row.project,#sessionList .tree-row.tree-unlisted,#sessionList .agent-label{min-height:44px}
   #sessionList .arranged-view{width:44px;height:44px;margin-top:-10px;margin-bottom:-10px}
   #sessionList .arranged-view .icon{width:18px;height:18px}
   #sessionList .arrange-strip-close{width:44px;height:44px;margin:-10px -6px -10px 0}
@@ -3008,3 +3008,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s1059: the line at the session list's foot naming the agents this monitor read and found no
    session for. Plain text, nothing to open; a long list of names wraps rather than widening the list. */
 .tree-empty-agents{margin:10px 12px 14px;color:var(--faint);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+/* #s1414: what the reader hid that no row stands for, at the list's foot under its own head while
+   Include hidden is on. It opens nothing, so only its Restore takes a press. */
+.tree-row.tree-unlisted{min-height:32px;margin:0;padding:5px 9px 5px 12px;cursor:default;font-size:12.5px;color:color-mix(in srgb,var(--ink) 70%,var(--sub))}
+.tree-row.tree-unlisted:hover{background:transparent}

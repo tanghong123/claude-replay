@@ -271,7 +271,7 @@
 :where(#sessionList) .rail-flyout{animation:none}
 }
 @media(pointer:coarse){
-#sessionList .tree-row.session,#sessionList .tree-row.project,#sessionList .agent-label{min-height:44px}
+#sessionList .tree-row.session,#sessionList .tree-row.project,#sessionList .tree-row.tree-unlisted,#sessionList .agent-label{min-height:44px}
 #sessionList .arranged-view{width:44px;height:44px;margin-top:-10px;margin-bottom:-10px}
 #sessionList .arranged-view .icon{width:18px;height:18px}
 #sessionList .arrange-strip-close{width:44px;height:44px;margin:-10px -6px -10px 0}
@@ -289,3 +289,5 @@
 :where(#sessionList).session-list[data-theme="dark"]{--primary-fill:color-mix(in srgb,var(--primary) 66%,#000);--primary-fill-hover:color-mix(in srgb,var(--primary-hover) 66%,#000)}
 :where(#sessionList) .scope-option.on .scope-check{border-color:var(--primary-fill);background:var(--primary-fill)}
 :where(#sessionList) .tree-empty-agents{margin:10px 12px 14px;color:var(--faint);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+:where(#sessionList) .tree-row.tree-unlisted{min-height:32px;margin:0;padding:5px 9px 5px 12px;cursor:default;font-size:12.5px;color:color-mix(in srgb,var(--ink) 70%,var(--sub))}
+:where(#sessionList) .tree-row.tree-unlisted:hover{background:transparent}

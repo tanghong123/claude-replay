@@ -570,3 +570,13 @@ export function viewSection(section, view, facts) {
   const labels = [...buckets.keys()].sort((a, b) => rank ? rank(a) - rank(b) : a.localeCompare(b));
   return { ...section, nodes: [], groups: labels.map(label => ({ id: `${v.group}:${label}`, label, collapsed: false, keep: false, nodes: order(buckets.get(label)) })) };
 }
+
+/** #s1414: the entries of the hide list that nothing in the list stands for, from the index's
+ *  `hiddenUnlisted`: a hidden project whose sessions are filed under another folder now, a hidden
+ *  session whose transcript is gone. An entry a group or a row does carry is left out, since that row
+ *  has the switch: a list may hold rows the server's answer did not (the native Codex threads). */
+export function unlistedHides(entries, groups = []) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const carried = new Set(groups.flatMap(group => [group.ignoreKey, ...(group.rows || []).map(row => row.ignoreKey)]));
+  return entries.filter(entry => typeof entry?.ignoreKey === "string" && entry.ignoreKey && !carried.has(entry.ignoreKey));
+}

@@ -293,6 +293,21 @@ looking, so `idle` there is not seen until the focus moves away (`HerdrPane::foc
 Measured on denali on 2026-12-12: 8 panes read `done` and 4 `idle` after a completion. herdr's own
 TUI keeps its Done badge per client, so its badge and the CLI's answer can differ.
 
+**A hide that no row stands for is restored from the list's foot** (#s1414). The switch that takes
+an entry off the hide list stands on the row of its project or session, and a hide can outlive both:
+a repository inside another one is hidden, then loses its `.git`, and its sessions are filed under
+the outer one; or a hidden session's transcript is deleted. The entry stays, since undoing a hide is
+the person's, and other tools that read the list go on leaving that work out. So the index names the
+entries no group and no row carries (`hidden_unlisted` in `index.rs`, `hiddenUnlisted` in
+`/api/sessions`); the page leaves out any that a row it holds does carry (`unlistedHides` in
+`session-list.js`: the native Codex threads add rows the server's answer has not), counts the rest in
+Include hidden, which they open alone, and draws them while it is on under the head "Hidden, no
+sessions listed", in every arrangement, the first five and a Show more. The merged source passes each
+machine's on with its key and its name. Nothing drops an entry by itself: a folder that is missing
+today may be a disk that is not mounted. Held by `the_index_names_each_hide_that_no_row_stands_for`
+(`index.rs`), `the_app_shell_restores_a_hide_that_no_row_stands_for` and
+`a_phone_restores_a_hide_that_no_row_stands_for` (`browser_follow.rs`, ports 9553–9554).
+
 **An agent read with no session is named at the list's foot** (#s1059): an agent with nothing
 listed has no group in the tree, which reads the same as an agent the monitor does not read, and a
 tester whose help listed Antigravity took its absence as "not supported". Each scan records the
