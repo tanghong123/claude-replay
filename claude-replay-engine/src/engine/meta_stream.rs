@@ -752,9 +752,16 @@ pub const COMPACT_AFTER: usize = 256;
 /// (`ToolExecution::allowed_by_hook`), which the pages and the TUI note beside its time and `--json`
 /// carries as `allowed_by`. A v159 fold holds no such mark, so it is folded again.
 ///
-/// v161: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing, empty
-/// or no text marks no call. A v160 fold may hold such a mark, though no such record has been seen.
-pub const FOLD_VERSION: u16 = 161;
+/// v161: #s1397 — a Claude call the person refused at a permission prompt that showed a warning
+/// (`toolDenialNote`) carries that warning (`ToolUse::prompt_warning`). A v160 fold holds the call
+/// Declined and nothing of what the prompt said.
+///
+/// v162: #s1412 — a Claude `Agent` call whose result is an error, with no status word, is Failed,
+/// where a v161 fold holds it Running for good.
+///
+/// v163: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing, empty
+/// or no text marks no call. A v162 fold may hold such a mark, though no such record has been seen.
+pub const FOLD_VERSION: u16 = 163;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

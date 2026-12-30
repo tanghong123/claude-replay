@@ -15233,6 +15233,204 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a refused call shows the warning its permission prompt gave (#s1397) ───────────
+
+/// What stands over the warning on both pages.
+const PROMPT_WARNING: &str = "The permission prompt showed this warning:";
+
+/// A Claude session whose last turn holds four calls the person refused at a permission prompt that
+/// showed a warning (`toolDenialNote`): a Bash call with nothing said, another with their words, an
+/// Edit and a Write.
+fn fixture_prompt_warning(name: &str) -> Fixture {
+    const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &harness::user_at("Count the nests.", &harness::at("59:01"));
+    for (id, tool, input, warning, words) in [
+        (
+            "w-bash",
+            "Bash",
+            r#"{"command":"count-nests --all"}"#,
+            "This walks every plot:\n  - the north ones\n  - the closed ones",
+            None,
+        ),
+        (
+            "w-said",
+            "Bash",
+            r#"{"command":"open-nests"}"#,
+            "This wakes the shearwaters.",
+            Some("only the north plots"),
+        ),
+        (
+            "w-edit",
+            "Edit",
+            r#"{"file_path":"/w/terns.rs","old_string":"forty","new_string":"forty_one"}"#,
+            "This file is shared.",
+            None,
+        ),
+        (
+            "w-write",
+            "Write",
+            r#"{"file_path":"/w/skuas.rs","content":"let skuas = 3;"}"#,
+            "This file is new.",
+            None,
+        ),
+    ] {
+        t += &harness::pending_call_at(id, tool, input, &harness::at("59:02"));
+        let mut refused = serde_json::json!({"type": "user", "timestamp": harness::at("59:03"),
+            "toolUseResult": "User rejected tool use", "toolDenialKind": "user-rejected",
+            "toolDenialBeforeRun": true, "toolDenialByPerson": true,
+            "toolDenialNote": {"rejection": REFUSAL, "text": format!(
+                "Note: The permission prompt had this warning, which the user may refer to:\n{warning}")},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+                "is_error": true, "content": REFUSAL}]}});
+        if let Some(words) = words {
+            refused["userFeedback"] = words.into();
+        }
+        t += &format!("{refused}\n");
+    }
+    t += &assistant_at("The count needs you.", &harness::at("59:06"));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1397: each refused call opens on the warning its prompt showed, a note of its own under its
+/// label with its lines kept: before the person's words where they gave some, and between the note
+/// that an Edit or a Write was rejected and the change. The page's search finds its words.
+fn scenario_a_refused_call_shows_its_prompts_warning(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Opens the call whose head ends with `target`, one press at a time from the outermost shut
+    // thing around it, then reads its notes and its body as the page shows them.
+    let read = |target: &str| {
+        let row = match surface {
+            Surface::Classic => format!(
+                "var all = [...document.querySelectorAll('#stream .fold')].filter(f => ((f.querySelector(':scope > .fold-h .tool-target, :scope > .fold-h .tool-path') || {{}}).textContent || '').endsWith('{target}')), row = all.pop(), \
+                 shut = e => e.dataset.open === '0', head = ':scope > .fold-h', inner = ':scope > .fold-b', out = '.fold', note = ':scope > .note';"
+            ),
+            Surface::AppShell => format!(
+                "var all = [...document.querySelectorAll('.renderer[data-renderer-kind]')].filter(r => ((r.querySelector(':scope > .renderer-head > .renderer-target') || {{}}).textContent || '').endsWith('{target}')), row = all.pop(), \
+                 shut = e => e.classList.contains('closed'), head = ':scope > .renderer-head', inner = ':scope > .renderer-body', out = '.renderer', note = '.renderer-note';"
+            ),
+        };
+        for _ in 0..8 {
+            let left = eval(
+                tab,
+                &format!(
+                    "(function(){{ var more = [...document.querySelectorAll('.process-surface.closed [data-process-toggle], [data-process-more][aria-expanded=\"false\"]')].pop(); if (more) {{ more.click(); return 1; }} \
+                       {row} var around = []; for (var e = row; e; e = e.parentElement && e.parentElement.closest(out)) around.unshift(e); \
+                       var first = around.find(shut); if (first) first.querySelector(head).click(); return first ? 1 : 0; }})()"
+                ),
+            );
+            if left == 0 {
+                break;
+            }
+            settle();
+        }
+        probe(
+            tab,
+            &format!(
+                "(function(){{ {row} if (!row) return {{ missing: true }}; var b = row.querySelector(inner); if (!b) return {{ bodyless: true }}; \
+                   return {{ open: !shut(row), body: b.innerText, notes: [...b.querySelectorAll(note)].map(n => {{ var x = n.lastElementChild, r = x.getBoundingClientRect(); return {{ text: x.innerText.trim(), drawn: r.width > 0 && r.height > 0 }}; }}) }}; }})()"
+            ),
+        )
+    };
+    let notes = |seen: &serde_json::Value| -> Vec<String> {
+        let all = seen["notes"].as_array().cloned().unwrap_or_default();
+        assert!(
+            seen["open"] == true && all.iter().all(|n| n["drawn"] == true),
+            "the card is open and its notes have a box: {seen}"
+        );
+        all.iter()
+            .map(|n| n["text"].as_str().unwrap_or("?").to_string())
+            .collect()
+    };
+    let at = |seen: &serde_json::Value, words: &str| {
+        seen["body"]
+            .as_str()
+            .and_then(|b| b.find(words))
+            .unwrap_or_else(|| panic!("{words:?} is not in the body: {seen}"))
+    };
+    let bash = read("count-nests --all");
+    assert_eq!(
+        notes(&bash),
+        [format!(
+            "{PROMPT_WARNING}\nThis walks every plot:\n  - the north ones\n  - the closed ones"
+        )],
+        "a call with nothing said opens on the warning, its lines kept: {bash}"
+    );
+    let said = read("open-nests");
+    assert_eq!(
+        notes(&said),
+        [format!("{PROMPT_WARNING}\nThis wakes the shearwaters.")],
+        "the warning is a note of its own, without the person's words: {said}"
+    );
+    assert!(
+        at(&said, "shearwaters") < at(&said, "only the north plots"),
+        "the person's words come after it: {said}"
+    );
+    for (target, rejected, warning, change) in [
+        (
+            "terns.rs",
+            "User rejected update to",
+            "This file is shared.",
+            "forty_one",
+        ),
+        (
+            "skuas.rs",
+            "User rejected write to",
+            "This file is new.",
+            "let skuas = 3;",
+        ),
+    ] {
+        let seen = read(target);
+        let notes = notes(&seen);
+        assert!(
+            notes.len() == 2
+                && notes[0].starts_with(rejected)
+                && notes[1] == format!("{PROMPT_WARNING}\n{warning}"),
+            "{target}: the warning is right under the note that it was rejected: {seen}"
+        );
+        assert!(
+            at(&seen, warning) < at(&seen, change),
+            "{target}: and above the change: {seen}"
+        );
+    }
+    assert_eq!(
+        harness::search(tab, surface, "shearwaters"),
+        1,
+        "the page's search finds the warning's words"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_refused_call_shows_its_prompts_warning() {
+    let _serial = serial();
+    let fx = fixture_prompt_warning("scenario-prompt-warning-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_refused_call_shows_its_prompts_warning(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_refused_call_shows_its_prompts_warning() {
+    let _serial = serial();
+    let fx = fixture_prompt_warning("scenario-prompt-warning-app");
+    let page = open(Surface::AppShell, &fx, 9651);
+    scenario_a_refused_call_shows_its_prompts_warning(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: an Antigravity command is read by its exit_code key (#s1274) ───────────────────
 
 /// An Antigravity conversation whose last turn runs two commands, their results as agy 1.6.4 writes

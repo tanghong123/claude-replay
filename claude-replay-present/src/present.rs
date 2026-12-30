@@ -48,19 +48,18 @@ pub fn tool_count(sa: &SubAgent) -> usize {
 /// spawn is the *launch* event and always reads "launched" — its terminal status shows
 /// on the separate `AgentDone` completion event. A SYNCHRONOUS spawn (the inline
 /// `result` is right here, and no completion event will ever follow — QoderWork's
-/// `agent-result` shape, #95) shows its terminal verb instead: `<N> tools · done`.
+/// `agent-result` shape, #95) shows its terminal verb instead: `<N> tools · done`. A call that
+/// failed reads `failed`, with an error to show or with a blank one (#s1412): a spawn is Failed by its
+/// own result line alone, never by the end of an agent that began, which stands on its `AgentDone`.
 pub fn spawn_chip(sa: &SubAgent) -> String {
     use crate::model::AgentStatus;
-    let state = if sa.result.is_some() {
-        match sa.status {
-            AgentStatus::Completed => "done",
-            AgentStatus::Failed => "failed",
-            AgentStatus::Killed => "killed",
-            AgentStatus::Stopped => "stopped",
-            _ => "launched",
-        }
-    } else {
-        "launched"
+    let state = match sa.status {
+        AgentStatus::Failed => "failed",
+        _ if sa.result.is_none() => "launched",
+        AgentStatus::Completed => "done",
+        AgentStatus::Killed => "killed",
+        AgentStatus::Stopped => "stopped",
+        _ => "launched",
     };
     let tools = tool_count(sa);
     if tools > 0 {
@@ -218,6 +217,17 @@ pub fn removed_files_note(files: &[String]) -> String {
         0 => format!("Removed from the artifact: {shown}"),
         rest => format!("Removed from the artifact: {shown} and {rest} more"),
     }
+}
+
+/// What stands over the warning a refused call's permission prompt showed (#s1397,
+/// `ToolUse::prompt_warning`), on every surface that draws one: whose words they are, so they never
+/// read as the person's or as the call's output.
+pub const PROMPT_WARNING_LABEL: &str = "The permission prompt showed this warning:";
+
+/// The warning a refused call's permission prompt showed, whole, under [`PROMPT_WARNING_LABEL`]
+/// (#s1397): one text of several lines, for the terminal and the pages alike.
+pub fn prompt_warning_note(warning: &str) -> String {
+    format!("{PROMPT_WARNING_LABEL}\n{warning}")
 }
 
 /// #s182: what an Artifact edit's card says when its result applied FEWER edits than the call
@@ -524,6 +534,44 @@ pub fn run_changes(tools: &[Block]) -> Option<(usize, usize)> {
 mod tests {
     use super::*;
 
+    /// #s1412: a spawn's head says "failed" of a call that failed, with a blank error too. Any other
+    /// end waits for a result to stand on: with none the spawn is the launch, and its agent's end
+    /// stands on the `AgentDone`.
+    #[test]
+    fn a_spawn_that_failed_says_so_with_no_text_too() {
+        use crate::model::AgentStatus;
+        let chip = |status, result: Option<&str>| {
+            spawn_chip(&SubAgent {
+                agent_id: String::new(),
+                tool_use_id: "t1".into(),
+                agent_type: "tern-counter".into(),
+                phase: None,
+                description: "count the terns".into(),
+                prompt: "Count every tern.".into(),
+                status,
+                result: result.map(str::to_string),
+                output_file: None,
+                blocks: vec![],
+                subtree_cost: None,
+            })
+        };
+        for (status, with, without) in [
+            (AgentStatus::Failed, "failed", "failed"),
+            (AgentStatus::Completed, "done", "launched"),
+            (AgentStatus::Killed, "killed", "launched"),
+            (AgentStatus::Stopped, "stopped", "launched"),
+            (AgentStatus::AsyncLaunched, "launched", "launched"),
+            (AgentStatus::Running, "launched", "launched"),
+        ] {
+            assert_eq!(
+                chip(status, Some("text")),
+                with,
+                "{status:?}, with a result"
+            );
+            assert_eq!(chip(status, None), without, "{status:?}, with none");
+        }
+    }
+
     /// #s828: the cause goes after the trigger, with or without sizes, and none says nothing new.
     #[test]
     fn a_compaction_summary_names_its_cause_after_the_trigger() {
@@ -672,6 +720,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };

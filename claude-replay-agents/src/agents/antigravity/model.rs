@@ -984,6 +984,7 @@ fn build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
         saved_output: None,
         background_output: None,
         saved_copy: None,
+        prompt_warning: None,
         resumes: None,
         own_file: None,
     }

@@ -196,7 +196,12 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // where its path was words in the prompt, so every record of such a session is rendered again.
     // v47: #s1398 — a call a hook allowed at its permission prompt carries a `wait` chip of its own
     // before the one that says how long it waited, so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 47;
+    // v48: #s1397 — a call the person refused at a permission prompt that showed a warning draws
+    // that warning in its body, where it drew only their words or nothing, so every record holding
+    // one is rendered again.
+    // v49: #s1412 — an `Agent` call whose result is an error says "failed" on its head, where it
+    // said "launched", so every record holding one is rendered again.
+    const RECORD_SCHEMA: u16 = 49;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

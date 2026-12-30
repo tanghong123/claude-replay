@@ -591,7 +591,7 @@ An open set: the page draws a kind it does not know as "Unknown".
 | `compaction` | the context was compacted | `summary`, `compact_trigger` (`auto` or `manual`), `compact_pre?`, `compact_post?` | `md` |
 | `think` | thinking with no tool calls | `summary`, `chips?` | `think` |
 | `act` | thinking with the tool calls it made | `summary`, `chips?` | `blocks` (the calls, as records), then `think` |
-| `bash`, `read`, `write`, `edit`, `skill`, `tool` | a tool call, by family: `bash` for Bash; `edit` for Edit and MultiEdit; `write` for Write and NotebookEdit; `read` for Read, Grep, Glob, LS and NotebookRead; `skill` for Skill; `tool` for any other | `name`, `target`, `dot` (a bool the parts do not read), `chips?`, `interaction?`, `artifact?`, the offered path flattened (`path`, `sig`, `fsig`), `files?` for more than one delivered file | by tool: `edit` a `note` and a `diff` (with any output as `pre`), or its failure as `pre`; `write` a `note` and numbered lines (a new file) or a `diff`; Read and NotebookRead numbered lines; a message sent to another session `md` then a `note`; anything else its output as `pre`, with a `note` naming any file it saved, and a `note` and a `diff` per file a command edited |
+| `bash`, `read`, `write`, `edit`, `skill`, `tool` | a tool call, by family: `bash` for Bash; `edit` for Edit and MultiEdit; `write` for Write and NotebookEdit; `read` for Read, Grep, Glob, LS and NotebookRead; `skill` for Skill; `tool` for any other | `name`, `target`, `dot` (a bool the parts do not read), `chips?`, `interaction?`, `artifact?`, the offered path flattened (`path`, `sig`, `fsig`), `files?` for more than one delivered file | by tool: `edit` a `note` and a `diff` (with any output as `pre`), or its failure as `pre`; `write` a `note` and numbered lines (a new file) or a `diff`; Read and NotebookRead numbered lines; a message sent to another session `md` then a `note`; anything else its output as `pre`, with a `note` naming any file it saved, and a `note` and a `diff` per file a command edited. A call the person refused, but for a question, also has a `note` of the warning its permission prompt showed, when it showed one |
 | `tool` with no `tool` field | a result with no call, or a safety stop | `name`, `target` | `pre` |
 
 `pending` is the page's own placeholder for records still owed; a server never sends it.
@@ -613,7 +613,7 @@ Each part is `{p, ...}`; an open set.
 | `pre` | `x`, `cap` | output; `cap` lines are shown before an expander |
 | `num` | `rows: [[line, html]]`, `cap` | numbered, highlighted lines |
 | `diff` | `rows: [[kind, line or null, text]]`, `cap` | a diff; `kind` is `ctx`, `add` or `del` |
-| `note` | `x`, `file?` | a short line; `file` is an offered path with `name` |
+| `note` | `x`, `file?` | a short text, its line breaks kept; `file` is an offered path with `name` |
 | `ctx` | `model`, `totals`, `rows: [{label, tokens, percent}]`, `extras: [{label, value}]` | `/context`'s table |
 | `blocks` | `items` | nested records, only inside `act` |
 

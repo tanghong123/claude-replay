@@ -1972,6 +1972,7 @@ impl Emitter<'_> {
                 saved_output,
                 background_output,
                 saved_copy,
+                prompt_warning,
                 own_file,
                 ..
             } => {
@@ -2098,6 +2099,16 @@ impl Emitter<'_> {
                         head.insert("files".into(), json!(files));
                     }
                 }
+                // #s1397: the warning the permission prompt showed on a call the person refused. It
+                // leads the body, before their own words, since they answered it: a note, so it
+                // never reads as the call's output. An edit's or a write's body leads with the note
+                // that it was rejected, so there it goes right under that.
+                let warning = prompt_warning
+                    .as_deref()
+                    .map(|w| json!({ "p": "note", "x": crate::present::prompt_warning_note(w) }));
+                if !matches!(kind, "edit" | "write") {
+                    body.extend(warning.clone());
+                }
                 // An artifact this call published (its URL, name and description). Two jobs:
                 // the header's label becomes a real link, and the page can group every
                 // republish back into the handful of artifacts they address — twenty calls
@@ -2161,6 +2172,7 @@ impl Emitter<'_> {
                         Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
                         Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                             body.push(json!({ "p": "note", "x": said }));
+                            body.extend(warning);
                             body.extend(diff_part(b).map(|(part, _, _)| part));
                         }
                         None => {
@@ -2197,6 +2209,7 @@ impl Emitter<'_> {
                             Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
                             Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                                 body.push(json!({ "p": "note", "x": said }));
+                                body.extend(warning);
                                 if overwrite {
                                     body.extend(diff_part(b).map(|(part, _, _)| part));
                                 } else {
@@ -4336,6 +4349,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -4453,6 +4467,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -4612,6 +4627,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5311,6 +5327,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5411,6 +5428,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }
@@ -5444,6 +5462,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -5500,6 +5519,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6560,6 +6580,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6662,6 +6683,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             };
@@ -6768,6 +6790,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6807,6 +6830,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -6876,6 +6900,7 @@ mod tests {
             saved_output: saved.map(String::from),
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7048,6 +7073,7 @@ mod tests {
             saved_output: None,
             background_output: background.map(String::from),
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7120,6 +7146,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: copy.map(String::from),
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7188,6 +7215,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7276,6 +7304,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -7339,6 +7368,111 @@ mod tests {
         );
     }
 
+    /// #s1397: the warning a refused call's permission prompt showed is a note under its own label
+    /// on every card such a call draws: ahead of the person's words, and apart from them; right
+    /// under the note that an edit or a write was rejected, and above the change. A call without
+    /// one draws what it did.
+    #[test]
+    fn a_refused_call_draws_the_warning_its_prompt_showed() {
+        const WARNING: &str = "This counts every nest.\n  - the closed ones too";
+        let refused = |mut b: Block, words: Option<&str>, warning: Option<&str>| {
+            let Block::ToolUse {
+                output,
+                execution,
+                prompt_warning,
+                ..
+            } = &mut b
+            else {
+                unreachable!()
+            };
+            *output = words.map(str::to_string);
+            *prompt_warning = warning.map(str::to_string);
+            *execution = Some(ToolExecution {
+                status: Some(ToolStatus::Declined),
+                exit_code: None,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: None,
+                stop_timing_unknown: false,
+                wait: None,
+                allowed_by_hook: false,
+            });
+            stream(&[b], &FoldPolicy::none())[0]["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let x = p["x"].as_str().unwrap_or("").to_string();
+                    (p["p"].as_str().unwrap_or("").to_string(), x)
+                })
+                .collect::<Vec<(String, String)>>()
+        };
+        let part = |p: &str, x: &str| (p.to_string(), x.to_string());
+        let said = part(
+            "note",
+            &format!("The permission prompt showed this warning:\n{WARNING}"),
+        );
+        let bash = || tool("Bash", "count-nests --all");
+        assert_eq!(
+            refused(bash(), None, Some(WARNING)),
+            std::slice::from_ref(&said)
+        );
+        assert_eq!(
+            refused(bash(), Some("the north plots only"), Some(WARNING)),
+            [said.clone(), part("pre", "the north plots only")],
+            "before the person's words, and apart from them"
+        );
+        assert!(refused(bash(), None, None).is_empty(), "none without one");
+        for name in ["Read", "Grep", "Skill", "WebFetch"] {
+            assert_eq!(
+                refused(tool(name, "nests"), None, Some(WARNING)),
+                std::slice::from_ref(&said),
+                "{name}"
+            );
+        }
+        let mut send = tool("SendMessage", "Reply to skua-HD");
+        if let Block::ToolUse { sent, .. } = &mut send {
+            *sent = Some("both are counted".into());
+        }
+        assert_eq!(
+            refused(send, None, Some(WARNING)),
+            [said.clone(), part("md", "")],
+            "above the message it would have sent"
+        );
+        assert_eq!(
+            refused(edit_with_patch(), None, Some(WARNING)),
+            [
+                part("note", "User rejected update to src/x.rs"),
+                said.clone(),
+                part("diff", ""),
+            ]
+        );
+        let mut write = tool("Write", "src/new.rs");
+        if let Block::ToolUse { diffs, .. } = &mut write {
+            *diffs = vec![(String::new(), "fn nests() {}\n".into())];
+        }
+        assert_eq!(
+            refused(write, None, Some(WARNING)),
+            [
+                part("note", "User rejected write to src/new.rs"),
+                said.clone(),
+                part("num", ""),
+            ]
+        );
+        let mut overwrite = edit_with_patch();
+        if let Block::ToolUse { name, .. } = &mut overwrite {
+            *name = "Write".into();
+        }
+        assert_eq!(
+            refused(overwrite, None, Some(WARNING)),
+            [
+                part("note", "User rejected update to src/x.rs"),
+                said,
+                part("diff", ""),
+            ]
+        );
+    }
+
     /// #s954: an edit the person stopped WHILE it ran (Cancelled, #s949) may have run in part, so
     /// it keeps its diff under a note saying so, never the "Error: not applied" that claims the
     /// change never happened, whatever result text it kept; it claims no `+N`/`−N` either. A
@@ -7378,6 +7512,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -7614,6 +7749,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7890,6 +8026,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -7957,6 +8094,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             };
@@ -8096,6 +8234,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -8225,6 +8364,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }];
@@ -8258,6 +8398,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         }];
@@ -8289,6 +8430,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8333,6 +8475,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8395,6 +8538,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8464,6 +8608,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8520,6 +8665,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
@@ -8556,6 +8702,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: own.map(String::from),
         };
@@ -8686,6 +8833,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                prompt_warning: None,
                 resumes: None,
                 own_file: None,
             },
@@ -8723,6 +8871,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            prompt_warning: None,
             resumes: None,
             own_file: None,
         };
