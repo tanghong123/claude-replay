@@ -585,3 +585,11 @@ export function unlistedHides(entries, groups = []) {
   }));
   return entries.filter(entry => typeof entry?.ignoreKey === "string" && entry.ignoreKey && !carried.has(entry.ignoreKey));
 }
+
+/** What Include hidden opens, and counts: the hidden rows of the list, a headless worker being none, and
+ *  the hides no row stands for (`unlistedHides`). Counted here, as the rows here may not be the server's. */
+export function hiddenTotal(rows, unlisted) {
+  let count = unlisted.length;
+  for (const row of rows) if (row.hidden && !row.startedBy) count++;
+  return count;
+}

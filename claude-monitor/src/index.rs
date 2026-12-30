@@ -3161,7 +3161,7 @@ impl Index {
                 hidden_count += g
                     .rows
                     .iter()
-                    .filter(|r| listed(r) && r["hidden"].as_bool().unwrap_or(false))
+                    .filter(|r| r["hidden"].as_bool().unwrap_or(false))
                     .count();
                 let group_hidden = st.ignored.contains(&g.key);
                 let mut out = json!({
@@ -5238,18 +5238,12 @@ fn stem_of(path: &Path) -> String {
         .to_string()
 }
 
-/// Whether a row of the answer is a row of the page's list: a headless worker is not, being drawn in
-/// its starter's Agents pane (#s53), and a project that holds only workers has no head there either.
-fn listed(row: &Value) -> bool {
-    row["startedBy"].is_null()
-}
-
 /// #s1414: the entries of the hide list that no group and no row of the list carries, so the page
 /// can offer each its Restore. A hide outlives what it hid: a repository inside another one loses its
 /// `.git` and its sessions are filed under the outer one, a session's transcript is deleted, or a
-/// project keeps only headless workers ([`listed`]). The entry stays, since hiding is the person's to
-/// undo, and had no row left to be taken off by. The words are a group's: a project's folder name
-/// over its path, an agent's label, a session's id.
+/// project keeps only headless workers, which the list draws no row for (#s53). The entry stays, since
+/// hiding is the person's to undo, and had no row left to be taken off by. The words are a group's: a
+/// project's folder name over its path, an agent's label, a session's id.
 fn hidden_unlisted(ignored: &BTreeSet<String>, groups: &[Value]) -> Vec<Value> {
     if ignored.is_empty() {
         return Vec::new();
@@ -5257,7 +5251,7 @@ fn hidden_unlisted(ignored: &BTreeSet<String>, groups: &[Value]) -> Vec<Value> {
     let mut carried: HashSet<&str> = HashSet::new();
     for group in groups {
         for row in group["rows"].as_array().into_iter().flatten() {
-            if listed(row) {
+            if row["startedBy"].is_null() {
                 carried.extend(row["ignoreKey"].as_str());
                 carried.extend(group["ignoreKey"].as_str());
             }
@@ -12557,30 +12551,29 @@ n/Users/x/proj
         assert_eq!(started(worker), json!(coord));
         assert_eq!(started(coord), Value::Null);
         // #s1414: the list draws no worker, and no project that holds only workers. Hidden, each is
-        // named with the hides no row stands for, and none counts as a hidden session.
+        // named with the hides no row stands for.
         let hidden = |st: &mut State, project: &str, keys: &[&str]| {
             let mut lone = row(299, true);
             lone.cwd = Some(project.into());
             st.rows.insert(worker.into(), lone);
             st.ignored = keys.iter().map(|k| k.to_string()).collect();
             let v = idx.assemble(st, &mut Vec::new());
-            let named: Vec<String> = v["hiddenUnlisted"]
+            v["hiddenUnlisted"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|e| e["ignoreKey"].as_str().unwrap().to_string())
-                .collect();
-            (named, v["ignoredCount"].clone())
+                .collect::<Vec<_>>()
         };
         let own = format!("s:{worker}");
         assert_eq!(
             hidden(&mut st, "/w/alone", &["p:/w/alone", &own]),
-            (vec!["p:/w/alone".to_string(), own.clone()], json!(0)),
+            ["p:/w/alone", own.as_str()],
             "a project of one worker, and the worker itself"
         );
         assert_eq!(
             hidden(&mut st, "/w/knack", &["p:/w/knack", &own]),
-            (vec![own.clone()], json!(1)),
+            [own.as_str()],
             "the project its starter is listed in has its own row"
         );
         st.ignored.clear();

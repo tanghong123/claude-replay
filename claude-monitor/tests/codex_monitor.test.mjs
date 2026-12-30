@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monitorSessionId, nativeSessionGroups, nativeSessionTree, tierOptions } from "../src/codex-workspace/monitor-model.js";
 import { groupSessions, hideAction, visibleTree } from "../src/codex-ui/shared/session-visibility.js";
-import { unlistedHides } from "../src/codex-ui/session-list.js";
+import { hiddenTotal, unlistedHides } from "../src/codex-ui/session-list.js";
 import { sessionBucket, needsPerson, denoteState, displayState } from "../src/codex-ui/shared/state-labels.js";
 import { modelOptions } from "../src/codex-workspace/model.js";
 
@@ -92,15 +92,21 @@ test("a hidden native project retains Monitor visibility and its original Restor
   assert.deepEqual(hideAction(agent.projects[0], "project"), { op: "remove", key: "p:/repo", title: "Restore this project", icon: "back" });
 });
 
+/** What Include hidden opens for an answer: its count, the hidden rows of the list, and the foot's keys. */
+const included = native => {
+  const rows = native.groups.flatMap(group => group.rows), foot = unlistedHides(native.hiddenUnlisted, native.groups);
+  return { count: hiddenTotal(rows, foot), rows: rows.filter(row => row.hidden && !row.startedBy).map(row => row.id), foot: foot.map(entry => entry.ignoreKey) };
+};
+
 test("a hide no server row stands for is the native group's or thread's that has its key (#s1414)", () => {
   const entry = ignoreKey => ({ ignoreKey, kind: "project", label: ignoreKey, secondary: "" });
   const threads = [{ id: "a", path: "/home/ra.jsonl", cwd: "/repo/sub" }, { id: "b", cwd: "/other" }, { id: "c", cwd: "/other" }];
   // The server files ra under the repository; the native group goes by the thread's own folder.
-  const legacy = { ignoredCount: 0, groups: [{ kind: "project", label: "repo", ignoreKey: "p:/repo", hidden: false, rows: [{ id: "ra", agent: "codex", ignoreKey: "s:ra", hidden: false }] }],
+  const legacy = { groups: [{ kind: "project", label: "repo", ignoreKey: "p:/repo", hidden: false, rows: [{ id: "ra", agent: "codex", ignoreKey: "s:ra", hidden: false }] }],
     hiddenUnlisted: [entry("p:/repo/sub"), entry("s:native:b"), entry("p:/gone")] };
   const native = nativeSessionGroups(legacy, threads, []);
   assert.deepEqual(native.groups.map(group => [group.ignoreKey, group.hidden, group.rows.map(row => !!row.hidden)]), [["p:/repo/sub", true, [true]], ["p:/other", false, [true, false]]]);
-  assert.equal(native.ignoredCount, 2, "both count as hidden, so Include hidden can show them");
+  assert.equal(included(native).count, 3, "both count as hidden with the one in the foot, so Include hidden can show them");
   assert.deepEqual(unlistedHides(native.hiddenUnlisted, native.groups).map(e => e.ignoreKey), ["p:/gone"], "each has its Restore on its row, the third in the foot");
   const tree = nativeSessionTree(native.groups, groupSessions);
   assert.deepEqual(visibleTree(tree)[0].projects.map(project => [project.ignoreKey, project.rows.map(row => row.id)]), [["p:/other", ["native:c"]]]);
@@ -108,11 +114,25 @@ test("a hide no server row stands for is the native group's or thread's that has
   assert.deepEqual(hideAction(sub, "project"), { op: "remove", key: "p:/repo/sub", title: "Restore this project", icon: "back" });
 });
 
-test("a hidden project whose threads the native groups file under other folders is named (#s1414)", () => {
-  const legacy = { ignoredCount: 1, groups: [{ kind: "project", label: "repo", secondary: "~/repo", ignoreKey: "p:/repo", hidden: true, rows: [{ id: "ra", agent: "codex", ignoreKey: "s:ra", hidden: true }] }] };
-  const native = nativeSessionGroups(legacy, [{ id: "a", path: "/home/ra.jsonl", cwd: "/repo/sub" }], []);
-  assert.deepEqual(native.hiddenUnlisted, [{ ignoreKey: "p:/repo", kind: "project", label: "repo", secondary: "~/repo" }]);
-  assert.deepEqual(unlistedHides(native.hiddenUnlisted, native.groups).map(e => e.ignoreKey), ["p:/repo"]);
-  assert.equal(native.ignoredCount, 1);
-  assert.ok(!("hiddenUnlisted" in nativeSessionGroups({ ...legacy, groups: [{ ...legacy.groups[0], hidden: false }] }, [], [])), "nothing hidden, nothing named");
+test("whatever the native threads leave of a hide, it is counted once and has one way back (#s1414)", () => {
+  const row = (id, more = {}) => ({ id, agent: "codex", name: `the ${id} count`, ignoreKey: `s:${id}`, hidden: false, ...more });
+  const group = (path, rows, hidden = false) => ({ kind: "project", label: path.slice(1), secondary: `~${path}`, ignoreKey: `p:${path}`, hidden, rows: rows.map(one => hidden ? { ...one, hidden: true } : one) });
+  const play = (groups, threads = [], hiddenUnlisted = []) => included(nativeSessionGroups({ groups, hiddenUnlisted }, threads, []));
+  const thread = (id, cwd) => ({ id, path: `/home/${id}.jsonl`, cwd });
+  // A hidden repository's thread is filed under its own folder: the row there, and the project in the foot.
+  assert.deepEqual(play([group("/repo", [row("ra")], true)], [thread("ra", "/repo/sub")]), { count: 2, rows: ["ra"], foot: ["p:/repo"] });
+  // The same with another project's worker left in the repository, which has no head in the list.
+  assert.deepEqual(play([group("/repo", [row("ra"), row("w", { agent: "claude", startedBy: "x" })], true)], [thread("ra", "/repo/sub")]), { count: 2, rows: ["ra"], foot: ["p:/repo"] });
+  // A hidden session that is no native thread now, as an archived one, by its name.
+  const archived = nativeSessionGroups({ groups: [group("/repo", [row("ra", { hidden: true }), row("rb")])] }, [thread("rb", "/repo")], []);
+  assert.deepEqual(included(archived), { count: 1, rows: [], foot: ["s:ra"] });
+  assert.deepEqual(archived.hiddenUnlisted, [{ ignoreKey: "s:ra", kind: "session", label: "the ra count", secondary: "" }]);
+  // A hidden project none of whose sessions is a native thread now: one entry, not one more for the session.
+  assert.deepEqual(play([group("/repo", [row("ra")], true)]), { count: 1, rows: [], foot: ["p:/repo"] });
+  // A thread hidden in a project that isn't, and one in a hidden project it stays in: on their rows alone.
+  assert.deepEqual(play([group("/repo", [row("ra", { hidden: true }), row("rb")])], [thread("ra", "/repo"), thread("rb", "/repo")]), { count: 1, rows: ["ra"], foot: [] });
+  assert.deepEqual(play([group("/repo", [row("ra")], true)], [thread("ra", "/repo")]), { count: 1, rows: ["ra"], foot: [] });
+  // A hidden project of workers alone comes named by the server, and isn't named again.
+  assert.deepEqual(play([group("/w", [row("w", { agent: "claude", startedBy: "x" })], true)], [], [{ ignoreKey: "p:/w", kind: "project", label: "w", secondary: "~/w" }]), { count: 1, rows: [], foot: ["p:/w"] });
+  assert.ok(!("hiddenUnlisted" in nativeSessionGroups({ groups: [group("/repo", [row("ra")])] }, [], [])), "nothing hidden, nothing named");
 });

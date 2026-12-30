@@ -24,7 +24,6 @@ export function nativeSessionGroups(legacy, threads, projects) {
   // server's answer, so what the reader hid of either comes as an entry no server row carries.
   const unlisted = Array.isArray(legacy.hiddenUnlisted) ? legacy.hiddenUnlisted : [];
   const hiddenKeys = new Set(unlisted.map(entry => entry?.ignoreKey));
-  let hiddenHere = 0;
   const resolved = threads.map(thread => ({ thread, project: displayProject(thread, projects) }));
   const projectScopes = new Map();
   for (const { thread, project } of resolved) {
@@ -63,8 +62,8 @@ export function nativeSessionGroups(legacy, threads, projects) {
     const row = { ...previous, id, nativeThreadId: thread.id, cwd: thread.cwd, projectId: thread.projectId, name: thread.name || thread.preview || "New session", agent: "codex", activityTs: thread.updatedAt || 0, startTs: thread.createdAt || 0,
       state: previous?.state || "idle", agentState: previous?.agentState || "idle", ...verdict, nativeStatus: thread.status,
       ignoreKey: previous?.ignoreKey || `s:${id}`, family: previous?.family || id };
-    // Hidden with its group or by its own key, as the server marks a row, and counted as it counts one.
-    if (!row.hidden && (groups.get(key).hidden || hiddenKeys.has(row.ignoreKey))) { row.hidden = true; if (!row.startedBy) hiddenHere++; }
+    // Hidden with its group or by its own key, as the server marks a row.
+    if (groups.get(key).hidden || hiddenKeys.has(row.ignoreKey)) row.hidden = true;
     groups.get(key).rows.push(row);
   }
   // Native history only replaces Codex membership; other agents keep every original row and group field.
@@ -72,12 +71,12 @@ export function nativeSessionGroups(legacy, threads, projects) {
   const ordinaryGroups = (legacy.groups || []).map(group => ({ ...group,
     rows: (group.rows || []).filter(row => !nativeIds.has(row.id) && String(row.agent || "").toLowerCase() !== "codex")
   })).filter(group => group.rows.length);
-  const shown = [...ordinaryGroups, ...groups.values()];
-  // A hidden project whose sessions the native groups took under other folders has no group left.
-  const kept = new Set(shown.map(group => group.ignoreKey));
-  const left = (legacy.groups || []).filter(group => group.hidden && !kept.has(group.ignoreKey) && !hiddenKeys.has(group.ignoreKey))
-    .map(({ ignoreKey, kind, label, secondary }) => ({ ignoreKey, kind, label, secondary }));
-  return { ...legacy, groups: shown, ...(hiddenHere ? { ignoredCount: (legacy.ignoredCount || 0) + hiddenHere } : {}), ...(left.length ? { hiddenUnlisted: [...unlisted, ...left] } : {}) };
+  // The threads may file a hidden project's sessions under other folders, or leave a hidden session out
+  // (an archived one). So each hide the server gave a row is named too, once: the page leaves out every
+  // one that a row of its list carries (`unlistedHides`).
+  const hides = (legacy.groups || []).flatMap(group => group.hidden ? [group] : (group.rows || []).filter(row => row.hidden).map(row => ({ ignoreKey: row.ignoreKey, kind: "session", label: row.name || row.id, secondary: "" })))
+    .filter(hide => !hiddenKeys.has(hide.ignoreKey)).map(({ ignoreKey, kind, label, secondary }) => ({ ignoreKey, kind, label, secondary }));
+  return { ...legacy, groups: [...ordinaryGroups, ...groups.values()], ...(hides.length ? { hiddenUnlisted: [...unlisted, ...hides] } : {}) };
 }
 
 /** Only advertised model tiers can be chosen; null is explicit normal speed. */

@@ -30,7 +30,7 @@ import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTa
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, emptyAgentsLine, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
@@ -8838,6 +8838,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(unlistedHides([entry("p:/w/old")]).length, 1, "a list with no group at all");
   assert.deepEqual(unlistedHides([null, {}, { ignoreKey: "" }, { ignoreKey: 7 }], groups), [], "an entry with no key could not be restored");
   for (const none of [undefined, null, 3, "p:/w/old", []]) assert.deepEqual(unlistedHides(none, groups), [], "a server that names none");
+  const counted = [{ hidden: true }, { hidden: false }, {}, { hidden: true, startedBy: "s" }];
+  assert.equal(hiddenTotal(counted, []), 1, "the hidden rows, a headless worker being no row of the list");
+  assert.equal(hiddenTotal(new Map(counted.map((row, i) => [i, row])).values(), [entry("p:/gone"), entry("s:w")]), 3, "and the hides no row stands for");
+  assert.equal(hiddenTotal([], []), 0, "nothing hidden");
   assert.deepEqual(hideAction({ ignoreKey: "odd", hidden: true }, "other"), { op: "remove", key: "odd", title: "Restore this entry", icon: "back" }, "an entry of no known kind is no session");
   console.log("#s1414 hides with no row cases passed");
 }

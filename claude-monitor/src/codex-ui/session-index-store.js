@@ -45,7 +45,6 @@ export class SessionIndexStore {
             return Object.assign(stable, incoming);
           })
         }));
-        indexState.ignoredCount = data.ignoredCount || 0;
         // #s1414: what the reader hid that no group and no row stands for.
         indexState.hiddenUnlisted = unlistedHides(data.hiddenUnlisted, indexState.groups);
         // #s1059: the agents this monitor read and found no session for (their ids).

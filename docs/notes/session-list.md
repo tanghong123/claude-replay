@@ -300,18 +300,20 @@ the outer one; a hidden session's transcript is deleted; or a hidden project kee
 workers, which the list draws no row for (#s53). The entry stays, since undoing a hide is the
 person's, and other tools that read the list go on leaving that work out. So the index names the
 entries that no row of the list carries, nor any project with such a row (`hidden_unlisted` in
-`index.rs`, `hiddenUnlisted` in `/api/sessions`). A worker is no row of the list, so `ignoredCount`
-leaves it out.
+`index.rs`, `hiddenUnlisted` in `/api/sessions`).
 
 The native Codex threads change the rows: a native group goes by its thread's own folder, where the
-server files the thread under its repository. So `nativeSessionGroups` marks a native group or thread
-hidden by an entry that has its key, and names a hidden project that kept no group. The page leaves
-out any entry that a hidden row it holds does carry (`unlistedHides` in `session-list.js`; a row not
-marked hidden offers Hide, and gives no way back). It counts the rest in Include hidden, which they
-open alone, and draws them while it is on under the head "Hidden, no sessions listed", in every
-arrangement, the first five and a Show more. The merged source passes each machine's on with its key
-and its name. Nothing drops an entry by itself: a folder that is missing today may be a disk that is
-not mounted. Held by `the_index_names_each_hide_that_no_row_stands_for` and
+server files the thread under its repository. So `nativeSessionGroups` marks a native group or
+thread hidden by an entry that has its key, and names each hide the server gave a row, since the
+threads may file a hidden project's sessions elsewhere or leave a hidden session out (an archived
+one). The page leaves out any entry that a hidden row it holds does carry (`unlistedHides` in
+`session-list.js`; a row not marked hidden offers Hide, and gives no way back). Include hidden
+counts the rest with the hidden rows the page holds (`hiddenTotal`: the server's `ignoredCount`
+counts workers, and doesn't know the native rows), and they open it alone. They are drawn while it
+is on under the head "Hidden, no sessions listed", in every arrangement, the first five and a Show
+more. The merged source passes each machine's on with its key and its name. Nothing drops an entry
+by itself: a folder that is missing today may be a disk that is not mounted. Held by
+`the_index_names_each_hide_that_no_row_stands_for` and
 `a_worker_is_banked_under_its_starter_and_kept_across_a_restart` (the workers) in `index.rs`, the
 #s1414 cases of `codex_monitor.test.mjs` and `ui_contract.mjs`, and
 `the_app_shell_restores_a_hide_that_no_row_stands_for` and
