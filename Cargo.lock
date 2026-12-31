@@ -273,6 +273,7 @@ dependencies = [
  "libc",
  "mdrev",
  "qrcode",
+ "regex",
  "rusqlite",
  "serde_json",
  "sha2",

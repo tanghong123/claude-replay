@@ -460,6 +460,8 @@ pub struct Index {
     progress: ScanCount,
     /// Where and when the first scan says how far it has got ([`Index::with_scan_heartbeat`]).
     heartbeat: Heartbeat,
+    /// What was said in each session, for the search in all conversations (#s1437).
+    words: std::sync::Arc<crate::words::Words>,
     /// Shared with the pricing that goes on between reads (#s1111), which holds it weakly: an
     /// index that is dropped takes its state, and so its pricing, with it.
     state: std::sync::Arc<std::sync::Mutex<State>>,
@@ -830,6 +832,46 @@ impl State {
         (parent != sid && self.rows.contains_key(parent)).then_some(parent)
     }
 
+    /// The sessions a search looks in (#s1437): active inside its window, and drawn as rows of the
+    /// list, which a headless worker whose starter is known is not (#s53).
+    fn conversations(&self) -> impl Iterator<Item = (&String, &Row)> {
+        let start = crate::words::window_start();
+        self.rows
+            .iter()
+            .filter(move |(sid, row)| row.activity() >= start && self.started_by(sid).is_none())
+    }
+
+    /// The group a session is listed under. The key IS the persisted `p:`/`a:` hide key (#27, #113):
+    /// computed in ONE place — see `discover::session_key_from` for the full rule (repo wins over cwd,
+    /// so hiding a project hides the whole repo, subdirs included). The `_from` form, not the
+    /// transcript one, because the scan already resolved `repo`/`cwd` onto the row, so the rebuild
+    /// loop stays I/O-free.
+    ///
+    /// #373: a session started in another session's scratch (knack's `claude -p` in a worktree under
+    /// its scratchpad, a background job's tmp) belongs to the PROJECT of the session that started it —
+    /// the owner: "group them under knack". Followed up the chain to the first session that is not
+    /// one, and only through sessions this index knows: an id that merely looks like a session's
+    /// leaves the row where it is.
+    fn group_key(&self, sid: &str, row: &Row) -> discover::SessionKey {
+        let mut home = row;
+        for _ in 0..8 {
+            match home
+                .spawned_by
+                .as_deref()
+                .filter(|p| *p != sid)
+                .and_then(|p| self.rows.get(p))
+            {
+                Some(parent) if !std::ptr::eq(parent, home) => home = parent,
+                _ => break,
+            }
+        }
+        discover::session_key_from(
+            row.agent,
+            home.repo.as_deref().map(Path::new),
+            home.cwd.as_deref().map(Path::new),
+        )
+    }
+
     /// Take what a good read of the hide list found (#s1423): the file's entries are the set from
     /// now on, and with no file the set in memory stays. Whether the set changed.
     fn take_hide_list(&mut self, read: Option<BTreeSet<String>>) -> bool {
@@ -855,6 +897,34 @@ struct SendLink {
     confirmed: bool,
     /// The process names the session exactly in its own argv (#s234).
     named: bool,
+}
+
+/// The second line of a group: a project's FULL path (§4.2), the leaf-merge hedge: two checkouts
+/// sharing a leaf, which is the label, stay distinguishable one line below. `path` is always `Some`
+/// for a project key.
+fn group_secondary(key: &discover::SessionKey) -> String {
+    match key.kind {
+        discover::SessionKeyKind::Project => tilde(
+            &key.path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        ),
+        discover::SessionKeyKind::Agent => "desktop agent · no workspace".to_string(),
+    }
+}
+
+impl Row {
+    /// When the session was last active, in seconds, as the list shows it: by its content, else by its
+    /// file's time.
+    fn activity(&self) -> u64 {
+        self.last_event.unwrap_or_else(|| {
+            self.tree_mtime
+                .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        })
+    }
 }
 
 /// Per-session scan state, persistent across cycles — the "previous scan" half of §5's diff.
@@ -1570,6 +1640,7 @@ impl Index {
         };
         let started_by_edges = read_started_by(&cache_root.join(STARTED_BY_FILE));
         Self {
+            words: crate::words::Words::new(&cache_root),
             cache_root,
             only,
             state_dir,
@@ -1959,6 +2030,35 @@ impl Index {
         st.snapshot.clone()
     }
 
+    /// Search what was said in every session the list holds (#s1437, `GET /api/find`): those active in
+    /// the last `words::WINDOW_DAYS` days, by the list's own activity, and none that the list
+    /// draws no row for. `None` from an index that may write nothing under the cache root: it keeps no
+    /// copies to search.
+    pub fn find(&self, ask: &crate::words::Ask, register: impl Fn(&Path)) -> Option<Value> {
+        if !self.writes {
+            return None;
+        }
+        // The list as a page has it: scanned again when the last scan is older than the floor.
+        self.sessions_json(register);
+        let mut sessions: Vec<crate::words::Listed> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.conversations()
+                .map(|(sid, row)| {
+                    let key = st.group_key(sid, row);
+                    crate::words::Listed {
+                        sid: sid.clone(),
+                        agent: row.agent,
+                        path: row.path.clone(),
+                        ts: row.activity(),
+                        project: format!("{}\n{}", key.label, group_secondary(&key)).to_lowercase(),
+                    }
+                })
+                .collect()
+        };
+        sessions.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.sid.cmp(&b.sid)));
+        Some(self.words.find(&sessions, ask))
+    }
+
     /// One scan cycle, counted (#s939): [`Index::scan_progress`] reads how far it has got, and the
     /// first scan (no snapshot yet) runs the heartbeat beside it, which ends with it.
     fn scan(&self, st: &mut State, register: &dyn Fn(&Path)) {
@@ -2222,6 +2322,11 @@ impl Index {
         self.prove_by_growth(st);
         self.note_forks_from_argv(st);
         self.bank_started_by(st);
+        // #s1437: a session that is gone, or that nobody used within the window, leaves no words.
+        if self.writes {
+            self.words
+                .keep(&st.conversations().map(|(sid, _)| sid.as_str()).collect());
+        }
 
         let mut facts = Vec::new();
         let mut snapshot = self.assemble(st, &mut facts);
@@ -2799,55 +2904,17 @@ impl Index {
         );
         let mut groups: HashMap<String, Group> = HashMap::new();
         for (sid, row) in &st.rows {
-            // The group key IS the persisted `p:`/`a:` hide key (#27, #113): compute it in ONE
-            // place — see `discover::session_key_from` for the full rule (repo wins over cwd, so
-            // hiding a project hides the whole repo, subdirs included). The `_from` form, not the
-            // transcript one, because the scan already resolved `repo`/`cwd` onto the row, so this
-            // hot rebuild loop stays I/O-free.
+            let group = st.group_key(sid, row);
+            let secondary = group_secondary(&group);
             let discover::SessionKey {
                 key,
                 kind: key_kind,
                 label,
-                path: group_path,
-            } = {
-                // #373: a session started in another session's scratch (knack's `claude -p` in a
-                // worktree under its scratchpad, a background job's tmp) belongs to the PROJECT of
-                // the session that started it — the owner: "group them under knack". Followed up
-                // the chain to the first session that is not one, and only through sessions this
-                // index knows: an id that merely looks like a session's leaves the row where it is.
-                let mut home = row;
-                for _ in 0..8 {
-                    match home
-                        .spawned_by
-                        .as_deref()
-                        .filter(|p| *p != sid.as_str())
-                        .and_then(|p| st.rows.get(p))
-                    {
-                        Some(parent) if !std::ptr::eq(parent, home) => home = parent,
-                        _ => break,
-                    }
-                }
-                discover::session_key_from(
-                    row.agent,
-                    home.repo.as_deref().map(Path::new),
-                    home.cwd.as_deref().map(Path::new),
-                )
-            };
-            let (kind, secondary) = match key_kind {
-                // Leaf as the label (in `label`), FULL path as the secondary line (§4.2) — the
-                // leaf-merge hedge: two checkouts sharing a leaf stay distinguishable one line
-                // below. `path` is always `Some` for a project key.
-                discover::SessionKeyKind::Project => (
-                    "project",
-                    tilde(
-                        &group_path
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default(),
-                    ),
-                ),
-                discover::SessionKeyKind::Agent => {
-                    ("agent", "desktop agent · no workspace".to_string())
-                }
+                ..
+            } = group;
+            let kind = match key_kind {
+                discover::SessionKeyKind::Project => "project",
+                discover::SessionKeyKind::Agent => "agent",
             };
 
             // The process link now resolves for EVERY row (#112): growing rows need it as
@@ -2906,12 +2973,7 @@ impl Index {
             // (a later `claude --resume <it>`) is that process's, and reads as any other.
             let moved_to = moved_on(&st.rows, sid).filter(|_| link.is_none());
             let moved_away = moved_to.is_some();
-            let mtime_secs = row.last_event.unwrap_or_else(|| {
-                row.tree_mtime
-                    .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0)
-            });
+            let mtime_secs = row.activity();
             // #s1282: a session that last wrote before the app started is run by no process of that
             // app's: the one that ran it is gone, and nothing shows that a reopened app takes a session
             // up again before the person writes.
@@ -13246,6 +13308,42 @@ n/Users/x/proj
         st.rows.insert("own".into(), own);
         assert_eq!(st.started_by("w"), Some(coord));
         assert_eq!(st.started_by("own"), None);
+    }
+
+    /// #s1437: a search looks in the rows the list draws: a worker whose starter is known is drawn in
+    /// that session's Agents pane and is none, and a session last used before the window is out.
+    #[test]
+    fn a_search_looks_in_the_sessions_the_list_draws() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut st = State::default();
+        let mut add = |sid: &str, ago: u64, change: &dyn Fn(&mut Row)| {
+            let mut row = growth_row("/w/harbour", false);
+            row.last_event = Some(now - ago);
+            change(&mut row);
+            st.rows.insert(sid.into(), row);
+        };
+        let day = 24 * 60 * 60;
+        add("starter", 60, &|_| {});
+        add("worker", 60, &|row| {
+            row.spawned_by = Some("starter".into());
+            row.one_shot = true;
+        });
+        add("no starter here", 60, &|row| {
+            row.spawned_by = Some("elsewhere".into());
+            row.one_shot = true;
+        });
+        add("nearly out", 14 * day - 60, &|_| {});
+        add("out", 14 * day + 60, &|_| {});
+        // Its file was touched today, by a sync or a copy; nobody used it.
+        add("touched", 20 * day, &|row| {
+            row.tree_mtime = Some(SystemTime::now())
+        });
+        let mut found: Vec<&str> = st.conversations().map(|(sid, _)| sid.as_str()).collect();
+        found.sort_unstable();
+        assert_eq!(found, ["nearly out", "no starter here", "starter"]);
     }
 
     /// #s653, measured on Claude Code 2.1.330 in a throwaway home: a session's own `derived-from`
