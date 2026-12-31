@@ -3792,6 +3792,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(stripTags('<p>The <strong>north <em>mast</em></strong> stands by <code>quay 4</code>, <a href="/x" target="_blank">past</a> <del>the</del> light.</p>'), "\nThe north mast stands by quay 4, past the light.\n");
   assert.equal(stripTags("one<br>two</p><p>three<td>four<hr>five"), "one two\n\nthree\nfour\nfive", "a line break is a gap, any other tag ends the line");
   assert.equal(stripTags("a<abbr>b</abbr><b>c</b>"), "a\nb\n\nc\n", "by the whole name of a tag the renderer writes");
+  assert.equal(stripTags("<code>&amp;lt;b&amp;gt; &amp;amp;</code> &lt;b&gt; &quot;&#39;"), "&lt;b&gt; &amp; <b> \"'", "an entity written out in code is read as the page shows it");
   // A stand-in for the page's nodes: a string is a text node, [tag, class, ...children] an element.
   const node = (made, parent = null) => {
     if (typeof made === "string") return { nodeType: 3, nodeValue: made, length: made.length, parentElement: parent };
@@ -3816,6 +3817,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(found([["div", "mermaid-diagram", "tern"], ["style", "", "tern"], ["script", "", "tern"], "tern"], "tern"), [["tern"]], "a diagram's labels and a style's text are no words of the transcript");
   assert.deepEqual(found([["p", "", "re", ["strong", "", "moor"], " moor"]], "moor", true), [["moor"]], "whole words are judged across a mark: 'remoor' holds none");
   assert.deepEqual(found([["p", "", "tern ", ["em", "", "tern"]], ["p", "", "tern"]], "tern", false, n => n.nodeValue === "tern "), [["tern"], ["tern"]], "a run is asked about once, by its first text");
+  assert.deepEqual(found([["p", "", ["strong", "", "\u0130\u0130"], " north ", ["em", "", "mast"], " \u0130x"]], "north mast"), [["north ", "mast"]], "a letter that lowercases to two units moves no mark after it");
+  assert.deepEqual(found([["p", "", "a\u0130b"]], "\u0130".toLowerCase()), [["\u0130"]], "and is marked whole itself");
   assert.deepEqual(found(line, ""), [], "an empty query marks nothing");
   assert.ok(wholeAt("\u{1F600}mast", 2, 4) && !wholeAt("\u{20000}mast", 2, 4) && !wholeAt("mast\u{20000}", 0, 4), "a character of two units on either side is read whole");
   console.log("#s1438 phrases across marks passed");

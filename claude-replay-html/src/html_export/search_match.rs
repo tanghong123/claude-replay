@@ -6,7 +6,7 @@
 //! what it reads from the box: the lowercased needle, whole words, the wanted class mask and the
 //! resolved tools. What a record's searchable text IS, and how it is counted, is decided here exactly
 //! as the page decides it, quirks included, because a difference is a count that changes when the
-//! head lands: `stripTags`' five sequential entity replaces (`&amp;lt;` reads `<`), JavaScript
+//! head lands: what `stripTags` leaves of each tag, its five entities with `&amp;` last, JavaScript
 //! truthiness on a head's fields, `String(undefined)` for a part with no text, each part lowercased
 //! before it is measured, and the unscoped total counted over the whole text rather than summed from
 //! the parts. A parity test runs both over the rendering audit's corpus (`parity_with_the_page`).
@@ -106,8 +106,8 @@ fn direct_mask(kind: &str) -> u8 {
     }
 }
 
-/// `stripTags`: tags out (what each leaves is [`tag_leaves`]'), then the five entities, in turn — so
-/// `&amp;lt;` becomes `&lt;` and then `<`, as the page's sequential replaces leave it.
+/// `stripTags`: tags out (what each leaves is [`tag_leaves`]'), then the five entities, `&amp;` last,
+/// so an entity somebody wrote out (`&amp;lt;`) reads as the page shows it (`&lt;`).
 pub(crate) fn strip_tags(h: Option<&Value>) -> String {
     let s = match h {
         None | Some(Value::Null) => String::new(),
@@ -145,11 +145,11 @@ fn strip_str(s: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    out.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 /// A JSON array's items, or none (`x || []` over what the renderer writes).
@@ -647,9 +647,9 @@ mod tests {
             "by the whole name"
         );
         assert_eq!(
-            strip_str("&amp;lt;x&amp;gt;"),
-            "<x>",
-            "sequential replaces, as the page's"
+            strip_str("&amp;lt;x&amp;gt; &amp;amp; &lt;y&gt; &amp;#39;"),
+            "&lt;x&gt; &amp; <y> &#39;",
+            "an entity written out is read as the page shows it"
         );
         assert_eq!(strip_str("1 < 2"), "1 < 2", "a < with no > is text");
         assert_eq!(strip_str("<p<b>c"), "\nc", "one tag up to the first >");
@@ -657,7 +657,7 @@ mod tests {
                         "body": [{"p": "pre"}, {"p": "num", "rows": [[1, "<i>x</i>"]]}, {"p": "md", "h": null}]});
         assert_eq!(
             own_text_parts(&r),
-            ["Run", "7", "undefined", " x ", ""],
+            ["Run", "7", "undefined", "\nx\n", ""],
             "falsy head fields skipped, String(undefined) for a part with no text"
         );
         assert_eq!(js_string(Some(&json!(1.5))), "1.5");
@@ -778,6 +778,26 @@ mod tests {
             "typed",
             "a context of another shape is not drawn"
         );
+    }
+
+    /// The page's lists and the renderer's say the same (#s1438): a tag [`tag_leaves`] nothing of is
+    /// one the page reads on through, and so is every class the highlighter gives a token.
+    #[test]
+    fn a_line_of_words_is_the_same_on_the_page() {
+        let page = include_str!("../html/shared/search.js");
+        let list = |from: &str, to: &str| {
+            let at = page.find(from).unwrap_or_else(|| panic!("{from}")) + from.len();
+            &page[at..at + page[at..].find(to).unwrap()]
+        };
+        let inline: Vec<&str> = list("const INLINE = \"", "\"").split('|').collect();
+        assert_eq!(inline.len(), 6, "{inline:?}");
+        for tag in inline {
+            assert_eq!((tag_leaves(tag), tag_leaves(&format!("/{tag}"))), ("", ""));
+        }
+        let classes = list("const RUN_CLASSES = new Set([", "]);");
+        for class in (0..=u8::MAX).filter_map(crate::html_export::syntax_class) {
+            assert!(classes.contains(&format!("\"{class}\"")), "{class}");
+        }
     }
 
     /// Records the audit corpus may not carry: Unicode case and word edges, entities, numbers in a

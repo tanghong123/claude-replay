@@ -6,8 +6,8 @@
 // finds nothing. The scope classes (u/a/t/o), the tool letters and the whole-word rule live here too.
 //
 // Shared-module conventions (html_export/shared.rs): no imports, one trailing `export` line.
-// `strip` is the page's HTML-to-text function (the classic page uses a scratch element; the app
-// shell a regex) so the module stays DOM-free.
+// `strip` is the HTML-to-text function both pages hand in, `stripTags` below; only the marker
+// (`hitsUnder`, `markHits`) reads the page's nodes.
 
 const CLASS_BIT = { u: 1, a: 2, t: 4, o: 8 };
 
@@ -218,11 +218,13 @@ function recordTextSize(b) {
  *  A tag inside a line of words (bold, italics, struck-out words, code, a link, the highlighter's
  *  spans) leaves nothing, so a phrase is found across it as it reads on the page (#s1438); a line
  *  break leaves a space; every other tag a newline, which no query holds, so none is found across two
- *  paragraphs, items or cells. [`hitsUnder`] reads the page by the same rule, and `strip_str`
+ *  paragraphs, items or cells. `&amp;` is decoded last, so an entity somebody wrote out in code
+ *  reads as the page shows it. [`hitsUnder`] reads the page by the same rule, and `strip_str`
  *  (search_match.rs) is this in Rust. */
-const TAG = /<(?:(\/?(?:a|code|del|em|span|strong)\b)|(\/?br\b))?[^>]*>/g;
+const INLINE = "a|code|del|em|span|strong";
+const TAG = new RegExp(`<(?:(/?(?:${INLINE})\\b)|(/?br\\b))?[^>]*>`, "g");
 function stripTags(h) {
-  return String(h ?? "").replace(TAG, (_, inline, br) => (inline ? "" : br ? " " : "\n")).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  return String(h ?? "").replace(TAG, (_, inline, br) => (inline ? "" : br ? " " : "\n")).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 }
 
 const WORD = /^[\p{L}\p{N}\p{M}_]/u;
@@ -251,10 +253,22 @@ function countOcc(t, lc, whole) {
  * A phrase may cross bold, code, a link or the highlighter's spans, so a hit is looked for in a RUN of
  * words: the text nodes that read on from one another, up to the next element `stripTags` ends a line
  * at. The page's own chrome names itself by a class and ends a run too: a gutter's number and the code
- * beside it are not one word. */
-const RUN_TAGS = new Set(["A", "CODE", "DEL", "EM", "SPAN", "STRONG"]);
+ * beside it are not one word. RUN_CLASSES are the highlighter's (`syntax_class`, html_export/mod.rs). */
+const RUN_TAGS = new Set(INLINE.toUpperCase().split("|"));
 const RUN_CLASSES = new Set(["", "kw", "fn", "str", "com"]);
 const NO_WORDS = new Set(["SCRIPT", "STYLE"]);
+
+/** Where each unit of `text`'s lowercase stands in `text`, as `[from, to]`: some letters lowercase to
+ *  two units (İ), and every one after them has moved. */
+function unlowered(text) {
+  const places = [];
+  let at = 0;
+  for (const letter of text) {
+    for (let i = letter.toLowerCase().length; i > 0; i--) places.push([at, at + letter.length]);
+    at += letter.length;
+  }
+  return places;
+}
 
 /** Every hit of `lc` under `root`, in reading order, each as its pieces `{node, from, to}`: one, or one
  *  per text node it crosses. `admits(node)` says whether a run counts, asked once with its first node.
@@ -264,13 +278,15 @@ function hitsUnder(root, lc, whole, admits) {
   let run = [], text = "";
   const end = () => {
     if (!run.length) { text = ""; return; }
-    const nodes = run, words = text.toLowerCase();
+    const nodes = run, shown = text, words = text.toLowerCase();
     run = []; text = "";
-    let at = words.indexOf(lc), first = 0;
-    if (at === -1 || !admits(nodes[0].node)) return;
-    for (; at !== -1; at = words.indexOf(lc, at + lc.length)) {
-      if (whole && !wholeAt(words, at, lc.length)) continue;
-      const to = at + lc.length, pieces = [];
+    let next = words.indexOf(lc), first = 0;
+    if (next === -1 || !admits(nodes[0].node)) return;
+    const places = words.length === shown.length ? null : unlowered(shown);
+    for (; next !== -1; next = words.indexOf(lc, next + lc.length)) {
+      if (whole && !wholeAt(words, next, lc.length)) continue;
+      const last = next + lc.length - 1, pieces = [];
+      const at = places ? places[next][0] : next, to = places ? places[last][1] : last + 1;
       while (first < nodes.length - 1 && nodes[first + 1].from <= at) first++;
       for (let i = first; i < nodes.length && nodes[i].from < to; i++) {
         const { node, from } = nodes[i], a = Math.max(0, at - from), b = Math.min(node.length, to - from);

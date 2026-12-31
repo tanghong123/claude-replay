@@ -12289,8 +12289,18 @@ fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: 
         ("quay 4, past the", vec!["quay 4|, |past the"]),
         ("fn moor(quay: u8)", vec![]),
         ("the mast and its", vec!["the mast|and its"]),
+        ("write &lt;b&gt; for", vec!["Write |&lt;b&gt;| for"]),
+        ("<b>", vec![]),
     ] {
         let (count, marks) = search(words);
+        if words == "<b>" {
+            assert_eq!(
+                (count, marks.len()),
+                (0, 0),
+                "{words}: is not what the page shows"
+            );
+            continue;
+        }
         if want.is_empty() {
             // Which tokens the highlighter paints is its own; that they read as one hit is ours.
             assert_eq!((count, marks.len()), (1, 1), "{words}: {marks:?}");
@@ -12324,6 +12334,27 @@ fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: 
         serde_json::json!(["*north mast|* stands", "north mast stands"]),
         "after a step"
     );
+    if surface == Surface::AppShell {
+        // The same search again leaves the marks it finds as they stand, later pieces included.
+        eval(
+            tab,
+            &format!("window.__piece = document.querySelector('{root} mark.{more}'); true"),
+        );
+        search("north mast stands");
+        assert_eq!(
+            eval(tab, "window.__piece.isConnected"),
+            serde_json::json!(true),
+            "marks that would come out the same are not made again"
+        );
+        // A hit far along a line that doesn't wrap comes into sight whole, its later pieces too.
+        search("error4> { let north");
+        let v = eval(tab, &format!("(function(){{ var m = [].slice.call(document.querySelectorAll('{root} mark')), p = m[0]; while (p && !(p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement; if (!p) return 'no line that scrolls'; var b = p.getBoundingClientRect(); return JSON.stringify([m.length > 1, p.scrollLeft > 0, m.every(function (e) {{ var r = e.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }})]); }})()"));
+        assert_eq!(
+            v,
+            serde_json::json!("[true,true,true]"),
+            "several pieces, scrolled to, all in sight"
+        );
+    }
     search("");
     assert_eq!(
         eval(tab, &texts),
@@ -12358,7 +12389,7 @@ fn phrase_fixture(name: &str) -> Fixture {
     let mut transcript = long_session(12, Shape::default());
     transcript += &user_at("Where is the mast\\nand its light?", &now_minus(40));
     transcript += &assistant_at(
-        "The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\n```\\n\\nAgain: the north mast stands.",
+        "The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\npub fn berth(quay: u8, boats: &[Boat], tide: Tide, wind: Wind, harbour: &Harbour, master: Option<&Master>, watch: &[Watch], log: &mut Log) -> Result<Berth, Error4> { let north = quay > 3; moor(north) }\\n```\\n\\nWrite `&lt;b&gt;` for bold.\\n\\nAgain: the north mast stands.",
         &now_minus(30),
     );
     let path = stores.claude_session(SID, &transcript);

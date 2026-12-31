@@ -4009,9 +4009,9 @@
   // Record-FIRST stepping: `hitRecs` — the record-TEXT counts, the same source of
   // truth the total comes from — is the authoritative walk, and the DOM's marks are
   // presentation. The old walk (#66) stepped the rendered marks and skipped any hit
-  // record whose occurrences the DOM could not mark (a needle spanning styled text
-  // nodes — highlight spans, inline markup — is counted in the record text but never
-  // matches inside a single node). Skipping was wrong twice over: those hits were
+  // record whose occurrences the DOM could not mark (then every needle spanning styled
+  // text; since #s1438 that is marked, and what is left is little: raw view shows the
+  // stars of a phrase the text holds without them). Skipping was wrong twice over: those hits were
   // unreachable — with mark-poor content the walk visibly cycled among the few
   // markable blocks — and every skip forced a full window rebuild via matRecord,
   // freezing the page for the length of the scan.
