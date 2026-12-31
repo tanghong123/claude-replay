@@ -125,7 +125,8 @@ the pattern. The two stay two reads. The ledger prices every session as the moni
 too, and skips each line that carries no usage. The words are of two weeks' sessions, and nobody pays
 for them before the search is first opened.
 
-- As built, over 235 sessions: 35 MB of copies, the first pass 16 s of one core, and a search 5 to 14 ms,
+- As built, over 235 sessions: 35 MB of copies, the first pass 16 to 33 s of one core
+  (the same build took 16 s and 26 s, as the Mac's other work went), and a search 5 to 14 ms,
   with 41 ms the middle for a masked reader and a word that is everywhere. The pass adds under 15 MB to
   the memory the list's own scan already takes.
 - On this Mac a day adds about 3 MB of words.
