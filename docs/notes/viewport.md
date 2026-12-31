@@ -353,8 +353,8 @@ widening had its scroll event read the shorter page: reach 0, inside the window,
 And up to 300ms after a wheel or a finger the whole pull was added to their move: a reader 46px above
 the end was held three records further up (326px on the classic page). So a reader not following
 acquires nothing by an event that meets the page laid out again since `P` was read (`relaid` in the
-trace's `scroll`), and a transaction takes a move up across a relayout that ends on the furthest
-offset as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
+trace's `scroll`), and a transaction takes the part of a move up across a relayout that lies past the page's new
+end as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
 still stand on the end, and each height that comes in as the page settles moves the offset once more,
 inside the window of the input before the widening: with the first half alone the row was kept and
 following came on all the same. So from a pull on, only an input that comes after it and moves the view,
@@ -394,11 +394,19 @@ pans a zoomed image on the offline page still counts as a push; it was only read
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
 `…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
 `…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box, a push that leans over it too (the
-contract also plays a wheel up and then down, and a finger). One case is left, older than all of
-this (found in the first review): where the reader moves up
-2px or more between the pull and the transaction, the view is off the end again, and the whole pull still
-counts as theirs. In Chrome that needs the page's height read in the widening's own task, which neither page's
-own controls do.
+contract also plays a wheel up and then down, and a finger).
+**A move up right after the pull counts from where the pull left the offset (#s1408).** Where something reads the page's
+height in the widening's own task, the browser pulls the offset there and then, and the reader may move up before the
+next transaction. The view was off the end again by then, so the whole pull counted as theirs: 6px up took their row 112
+to 285px further down in headless Chrome, on both pages, by a wheel and by a finger. Neither page's own controls read it
+so. Now `P`'s offset says how far the pull went (`past`: how far past the new end it lies), and only the rest of the move
+is theirs. They count as left on the end all the same (`leaveOnEnd`), since held at their row they mostly stand on it
+again, where a push makes no scroll event. The offset doesn't say which came first. A reader who moved up by more than
+`past` in that frame before the page got shorter was never pulled, and is held short of their own move by `past`: less
+than they moved, and the row after it is held. To tell the two apart by where the offset stands as the input is heard was
+tried and dropped: a real wheel has moved the view by then. The case above plays the move after the pull by 6, 30 and
+300px too, reading the height in the widening's task, and the contract's rows on `madeUpPage` hold what `transact` makes
+of a pull, that cost included, by what the page does.
 **An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
 thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a

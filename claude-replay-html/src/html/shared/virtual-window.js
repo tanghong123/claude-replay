@@ -2951,14 +2951,18 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      // Nor, whatever the reader did just before, is a move up that ends on the page's end (#s1387):
-      // nobody scrolls up onto the end, so the page got shorter and the browser pulled the offset
-      // there. Within the input window of a wheel or a finger the pull was taken as theirs, and a
-      // reader 40px above the end when the column widened was moved up three records.
-      const pulled = across && moved < 0 && !this.dragging && startTop >= this.furthestTop() - 1;
+      // Nor, whatever the reader did just before, is the part of a move up that brought the offset to the
+      // page's end (#s1387): where `P` was read lies past the end now, so the page got shorter and the
+      // browser pulled the offset there. Within the input window of a wheel or a finger the pull was taken
+      // as theirs, and a reader 40px above the end when the column widened was moved up three records. What
+      // they moved from there on is their own (#s1408). Nothing says which came first: one who moved up by
+      // more than the pull before the page got shorter was never pulled, and is held short of their own move
+      // by as much. The last pixel is the browser's rounding.
+      const past = across && moved < 0 && !this.dragging ? Math.max(0, p0.at - this.furthestTop()) : 0;
+      const pulled = past > 0, own = moved + past < -1 ? moved + past : 0;
       this.pulledNow = pulled;
       if (pulled) this.pulledAt = performance.now();
-      let drift = across && (pulled || !this.movedByReader(p0)) ? 0 : moved;
+      let drift = across && !this.movedByReader(p0) ? 0 : pulled ? own : moved;
       if (pulled) this.leaveOnEnd();
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the

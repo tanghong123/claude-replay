@@ -3365,7 +3365,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;\n\s*if \(pulled\) this\.leaveOnEnd\(\);/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4); what of it is the browser's is held by the rows of `madeUpPage` (#s1408)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -9212,7 +9212,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
     getBoundingClientRect: () => { layOut(); return { top: HEAD + top.px - at, height: high(), width: wide }; },
   };
   const frame = {
-    scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: () => false,
+    scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: event => !!event.thumb,
     scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { flight = null; at = to; } },
     stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
   };
@@ -9306,4 +9306,77 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
     assert.equal(page.place(115), 20, "…to its row's line");
   } finally { page.close(); }
   console.log("#s1432 step under a narrowing cases passed");
+}
+
+// #s1408, #s1387: a column that widens near the session's end makes the page shorter, and the browser pulls the offset
+// onto the new end. What it pulled is none of the reader's move; what they moved from there is.
+{
+  /** A reader `up` px above the end, the column widens, and they move up by `by` px in the same task: "after" the pull,
+   *  as where the page's height is read in between, or "before" it. */
+  const play = (up, by, order, { finger = false, input = true, to = 1300, atOnce = false, then = () => {} } = {}) => {
+    const page = madeUpPage({ chars: unevenRows(), options: finger ? { touchGlide: true } : {} });
+    try {
+      page.rest(up);
+      const touch = y => { const one = { identifier: 1, clientX: 0, clientY: y, target: {} }; return { touches: [one], changedTouches: [one] }; };
+      const move = () => {
+        if (input && finger) { page.hear("touchstart", touch(300)); page.hear("touchmove", touch(300 + by)); }
+        else if (input) page.hear("wheel", { deltaY: -by });
+        page.move(-by);
+      };
+      const row = [...Array(120).keys()].find(i => page.place(i) >= 100), high = page.end;
+      if (order === "before") move();
+      page.widen(to);
+      if (order === "after") { page.layOut(); move(); }
+      if (atOnce) page.relaid();
+      const lost = Math.round(high - page.end);
+      page.frames(48);
+      const settled = then(page, row);
+      page.frames(1200);
+      return { lost, settled, row: page.place(row), up: Math.round(page.end - page.at), follows: page.vw.following, broken: page.vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally { page.close(); }
+  };
+  const said = [];
+  // How far above the end they were, their move, and how much further down their row is than one who made none has it.
+  // Held at their row 40 or 200px above the end, they are past the new one by 149 and 30px, which the end takes back.
+  for (const [up, by, order, further, how] of [
+    [700, 6, "after", 6], [700, 30, "after", 30], [700, 120, "after", 120], [700, 400, "after", 400],
+    [200, 6, "after", 0], [200, 120, "after", 90], [40, 6, "after", 0], [40, 120, "after", 0], [40, 400, "after", 251],
+    [700, 120, "after", 120, { finger: true }], [200, 120, "after", 90, { finger: true }],
+    [700, 120, "before", 0], [200, 120, "before", 0], [40, 6, "before", 0],
+    [200, 6, "before", 0, { finger: true }], [40, 6, "before", 0, { finger: true }], [40, 6, "after", 0, { finger: true }],
+    // A pixel is the browser's rounding, and a move with no input of theirs is the browser's too, off the end or on it.
+    [700, 1, "after", 0], [700, 6, "after", 0, { input: false }], [700, 3, "after", 0, { input: false, to: 860 }], [700, 3, "after", 3, { to: 860 }],
+    // The cost: they were never pulled, and are held short of their own move by the 260px the page's end moved past them.
+    [700, 400, "before", 140],
+  ]) {
+    const rest = play(up, 0, "after", { input: false, to: how?.to }), seen = play(up, by, order, how);
+    const what = `${how?.finger ? "a finger" : how?.input === false ? "no input, but a move" : "a wheel"} ${by}px up ${order} the ${how?.to ? "narrowing" : "pull"}, from ${up}px above the end`;
+    if (!how?.to && rest.lost <= up) said.push(`${what}: the page lost ${rest.lost}px only, and nothing was pulled`);
+    if (seen.row === null || Math.abs(seen.row - rest.row - further) > (how?.finger ? 1 : 0)) said.push(`${what}: their row is ${seen.row === null ? "gone" : `${seen.row - rest.row}px further down`}, not ${further}`);
+    if (seen.follows) said.push(`${what}: it follows`);
+    if (seen.broken.length) said.push(`${what}: broke ${seen.broken}`);
+  }
+  assert.deepEqual(said, [], "a move up in the task of a widening's pull keeps the reader their row (#s1408)");
+  // Whose the end is afterwards. Held at their row, one who moved 6px stands on it, by none of their doing.
+  const shrink = (page, row) => { page.chars[row + 1] = 100; page.frames(64); };
+  const after = (up, by, then) => { const out = play(up, by, "after", { then }); return [out.up, out.follows, out.settled]; };
+  assert.deepEqual(after(200, 6, page => { const on = page.at === page.end; page.hear("wheel", { deltaY: 40 }); return on; }), [0, true, true], "one held on the end by a pull follows once they push down there, though they had moved up after it (#s1408)");
+  assert.deepEqual(after(200, 6, shrink).slice(0, 2), [0, false], "…and not by a row that gets shorter as the page settles, in the time of that move (#s1387)");
+  assert.deepEqual(play(200, 0, "after", { input: false, atOnce: true, then: page => page.hear("wheel", { deltaY: 40 }) }).follows, true, "…so does one at rest, whose page takes its new layout before the pull's own event comes (#s1387)");
+  // A wheel down under way as the column widens, whose scroll goes on after the pull: they asked for no end that near.
+  assert.deepEqual(play(700, 0, "after", { then: page => page.move(900) }).follows, false, "a scroll that was under way before the pull starts no following at the end it finds (#s1387)");
+  assert.deepEqual(after(700, 120, page => { page.hear("wheel", { deltaY: 900 }); page.move(900); }).slice(0, 2), [0, true], "one off the end after it follows once they scroll down to it (#s1408)");
+  // At one width the page still shows where they are: a row below that gets shorter takes nothing of their move.
+  const page = madeUpPage({ chars: unevenRows() });
+  try {
+    page.rest(300);
+    page.chars[119] = 100;
+    page.layOut();
+    const row = page.place(117), lost = page.end === page.at;
+    page.hear("wheel", { deltaY: -120 });
+    page.move(-120);
+    page.frames(1200);
+    assert.deepEqual([lost, page.place(117) - row], [true, 120], "a move after a pull on a page not laid out anew counts whole (#s1408)");
+  } finally { page.close(); }
+  console.log("#s1408 move after a pull cases passed");
 }

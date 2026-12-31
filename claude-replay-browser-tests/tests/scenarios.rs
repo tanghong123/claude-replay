@@ -40107,7 +40107,9 @@ fn app_shell_a_column_that_widens_in_a_glide_near_the_end_leaves_the_offset() {
 /// after a move of theirs it did not. A wheel in the same frame as the widening was heard on the shorter page
 /// as their own scroll to the end, and the page followed from then on; a wheel or a finger up to 300ms before
 /// it had the whole pull added to their move, and they were taken some records up. Their row is where it is
-/// for a reader at rest, whatever they did just before, and nothing starts following.
+/// for a reader at rest, whatever they did just before, and nothing starts following. Nor is the pull added to a
+/// move that comes right after it, in the widening's own task, once the page's height has been read there and the
+/// browser has pulled the offset (#s1408): only what they moved by takes their row down.
 fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -40130,13 +40132,18 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
     let mut told = 0;
     for up in [40i64, 200] {
         let mut rest = serde_json::Value::Null;
-        // How they moved, and how long before the widening: none, in the same task, or some ms.
-        for (kind, wait) in [
-            ("rest", 0u64),
-            ("wheel", 0),
-            ("wheel", 60),
-            ("wheel", 200),
-            ("touch", 60),
+        // How they moved, how long before the widening (none, in the same task, or some ms) and by how much. Or right
+        // after it, once the page's height is read and the browser has pulled the offset (#s1408).
+        for (kind, wait, by) in [
+            ("rest", 0u64, 0i64),
+            ("wheel", 0, 6),
+            ("wheel", 60, 6),
+            ("wheel", 200, 6),
+            ("touch", 60, 6),
+            ("wheel after", 0, 6),
+            ("wheel after", 0, 30),
+            ("wheel after", 0, 300),
+            ("touch after", 0, 30),
         ] {
             eval(
                 tab,
@@ -40150,26 +40157,36 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
             settle();
             // Past the 300ms in which a scroll is the reader's.
             std::thread::sleep(Duration::from_millis(900));
-            if kind == "touch" {
+            if kind.starts_with("touch") {
                 install_glide_steps(tab, surface);
             }
+            // The row of the reader at rest, wherever it has gone.
+            let rest_unit = if kind == "rest" {
+                "null".to_string()
+            } else {
+                rest["unit"].to_string()
+            };
             eval(
                 tab,
                 &format!(
                     r#"(function () {{
                 var s = {s}, column = {column}, t = window.__viewportTrace, out = window.__s1387 = {{ done: false }}, seq = t[t.length - 1].seq;
-                var row = function () {{ var line = {edge}, on = [...s.querySelectorAll('{units}')].find(function (e) {{ return e.getBoundingClientRect().bottom > line; }}); return on ? {{ unit: +on.dataset.unitIndex, top: Math.round(on.getBoundingClientRect().top) }} : null; }};
+                var unit = {rest_unit}, row = function () {{ var line = {edge}, on = [...s.querySelectorAll('{units}')].find(function (e) {{ return unit === null ? e.getBoundingClientRect().bottom > line : +e.dataset.unitIndex === unit; }}); return on ? {{ unit: +on.dataset.unitIndex, top: Math.round(on.getBoundingClientRect().top) }} : null; }};
                 var gap = function () {{ return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); }};
+                var move = function () {{
+                    if (/^touch/.test('{kind}')) {{ window.__s978.down(); window.__s978.write(s.scrollTop - {by}); window.__s978.lift(); }}
+                    else {{ s.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -{by}, bubbles: true }})); s.scrollTop -= {by}; }}
+                }};
                 var widen = function () {{
                     out.gap = gap(); out.high = s.scrollHeight; column.style.width = ''; out.lost = out.high - s.scrollHeight; out.gapAt = gap();
+                    if (/after$/.test('{kind}')) move();
                     setTimeout(function () {{
                         out.row = row();
                         out.said = t.filter(function (e) {{ return e.seq > seq && e.event === 'scroll'; }}).map(function (e) {{ return e.verdict; }});
                         out.done = true;
                     }}, 900);
                 }};
-                if ('{kind}' === 'touch') {{ window.__s978.down(); window.__s978.write(s.scrollTop - 6); window.__s978.lift(); }}
-                else if ('{kind}' === 'wheel') {{ s.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -6, bubbles: true }})); s.scrollTop -= 6; }}
+                if (/^(touch|wheel)$/.test('{kind}')) move();
                 if ({wait}) setTimeout(widen, {wait}); else widen();
                 return 1; }})()"#
                 ),
@@ -40182,7 +40199,11 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
                 "JSON.stringify(window.__s1387)",
             );
             let seen = probe(tab, "window.__s1387");
-            let what = format!("{kind} {wait}ms before, {up}px above the end");
+            let what = if kind.ends_with("after") {
+                format!("{kind} the pull by {by}px, {up}px above the end")
+            } else {
+                format!("{kind} {wait}ms before, {up}px above the end")
+            };
             eprintln!("{surface:?} {what}: {seen}");
             assert!(
                 seen["lost"].as_i64() >= seen["gap"].as_i64() && seen["gapAt"].as_i64() == Some(0),
@@ -40191,11 +40212,13 @@ fn scenario_a_column_that_widens_just_after_a_move_keeps_the_readers_row(
             if kind == "rest" {
                 rest = seen["row"].clone();
             }
-            let off = (seen["row"]["top"].as_i64().unwrap_or(i64::MAX / 2)
-                - rest["top"].as_i64().unwrap_or(0))
-            .abs();
-            // The wheel's own 6px is theirs, whether it was told apart from the pull or not.
-            if !rest["unit"].is_number() || seen["row"]["unit"] != rest["unit"] || off > 9 {
+            let off = seen["row"]["top"].as_i64().unwrap_or(i64::MAX / 2)
+                - rest["top"].as_i64().unwrap_or(0);
+            // What they moved is theirs, whether it was told apart from the pull or not, or taken back by the end.
+            if !rest["unit"].is_number()
+                || seen["row"]["unit"] != rest["unit"]
+                || !(-3..=by + 3).contains(&off)
+            {
                 wrong.push(format!(
                     "{what}: the row is {}, at rest {rest}",
                     seen["row"]
