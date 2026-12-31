@@ -250,7 +250,8 @@ follows stands past the place, the way the step was going: by 2 to 4px where the
 its fastest. It was taken for the reader's own scroll, so the head `k` went to was left at 95 on the classic page and at
 -110 to 141 on the app's, not on its line at 160. No clock is needed to know it (`runsOver`): no event has told of the
 write yet, no input has come since it, and the event is no further past it than the step still had to go. The place is
-written again, once (`flight:over` in the trace). In WebKit nothing is: a flick that coasts sends such events of its own,
+written again, once (`flight:over` in the trace). A second write before that event, as when the page changes twice in one
+frame, keeps what the first knew of the step. In WebKit nothing is: a flick that coasts sends such events of its own,
 and a write on one stops it. `…_a_step_cut_short_by_a_row_that_grows_rests_on_its_line` holds it on both pages; the
 contract holds the rest, WebKit's silence by two user agents. A step that ends where no row is mounted, in a measure,
 has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end. One case is left: a change that

@@ -1382,7 +1382,8 @@ class VirtualWindow {
       this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
-      const left = this.inFlight() ? this.wrote.to - this.wrote.last : 0;
+      // A second write before any event has told of the first still has that frame to come (`runsOver`).
+      const left = this.inFlight() ? this.wrote.to - this.wrote.last : this.cut && this.cut.top === this.wrote ? this.cut.left : 0;
       this.wrote = this.frame.scrollTop();
       this.cut = left ? { top: this.wrote, left } : null;
       this.met = null; // An instant write ends the browser's animation: no finger meets it now (#s1415).
@@ -3689,6 +3690,7 @@ class VirtualWindow {
     // Once: the write that puts the view back ends no step, so a second event past the place is the reader's.
     if (this.runsOver(top)) {
       this.trace("flight:over", { top: Math.round(top), to: Math.round(this.wrote) });
+      this.cut = null;
       this.transact("flight", { spontaneous: true, commanded: true });
       this.afterScroll();
       return;
