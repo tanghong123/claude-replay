@@ -14,6 +14,9 @@ function findPath(words, agents = [], projects = []) {
   return `/api/find?${[["q", words], ...agents.map(id => ["agent", id]), ...projects.map(text => ["project", text])].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`;
 }
 
+/** Over several machines (merged-source.js), whether one of them stands at `state` with its search. */
+const some = (reply, state) => (reply.machines || []).some(entry => entry.state === state);
+
 /** The search behind the group. `fetch` asks the server the list is read from; `changed()` is called when
  *  what the group shows may have changed. */
 class ConversationSearch {
@@ -76,12 +79,14 @@ class ConversationSearch {
     // A host may answer a path it doesn't know with a page of its own.
     if (found) this.served = true;
     else if (status === 404 || (status >= 200 && status < 300)) this.served = false;
+    // Words typed before that was known are asked by nobody.
+    if (this.served === false) this.stop();
     if (found) this.days = Number(reply.days) || null;
     if (words !== null) {
       this.failed = !found;
       if (found) this.answer = { ...reply, path, words };
-      if (found && reply.read < reply.of) this.later(AGAIN);
-      else if (!found && this.served !== false) this.later(RETRY);
+      if (found && (reply.read < reply.of || some(reply, "searching"))) this.later(AGAIN);
+      else if (found ? some(reply, "failed") : this.served !== false) this.later(RETRY);
     }
     this.changed();
   }
@@ -105,7 +110,7 @@ function headNote(search, rows) {
  *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched. */
 function emptyLine(search, there = false) {
   if (search.waiting) return "";
-  if (search.answer.read < search.answer.of) return "Nothing so far.";
+  if (search.answer.read < search.answer.of || some(search.answer, "searching")) return "Nothing so far.";
   const { missed } = search.answer;
   return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.${missed ? ` ${missed} could not be read.` : ""}`;
 }
@@ -116,7 +121,17 @@ function nothingLine(search, there = false) {
   if (search.waiting) return `${names}. Searching conversations…`;
   const { read, of } = search.answer;
   if (read < of) return `${names}. ${read} of ${of} sessions read, nothing so far.`;
+  if (some(search.answer, "searching")) return `${names}, and nothing in the conversations so far.`;
   return `${names}, and ${emptyLine(search, there).replace(/^No/, "no")}`;
+}
+
+/** Over several machines, the ones the rows don't speak for: those still to answer, and those that were
+ *  not searched, with why. "" when there is none, or while the rows answer other words. `short` gives a
+ *  machine the name the list shows for it. */
+function machinesLine(search, short = label => label) {
+  const all = search.waiting || search.failed ? [] : search.answer?.machines || [], at = state => all.filter(entry => entry.state === state).map(entry => short(entry.label));
+  const not = [...at("old").map(name => `${name} (its agent-monitor is too old)`), ...at("failed").map(name => `${name} (no answer)`)];
+  return [at("searching").length ? `Still searching: ${at("searching").join(", ")}` : "", not.length ? `Not searched: ${not.join(", ")}` : ""].filter(Boolean).join(". ");
 }
 
 /** Who said a line, as it stands before it. */
@@ -136,4 +151,4 @@ function agoText(ts, now) {
   return minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
 }
 
-export { ConversationSearch, findPath, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText };
+export { ConversationSearch, findPath, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText };

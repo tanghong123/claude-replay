@@ -57,8 +57,7 @@ Otherwise a reader could type a secret a letter at a time and watch the rows
 an index that may write nothing (`Index::without_writes`) answers 404.
 
 **The route is `GET /api/find`** (`docs/backend-contract.md`). It has the gate every read has, and
-names only sessions `/api/sessions` lists. The merged source of several machines doesn't pass it on yet
-and answers 404, so there the box finds names alone.
+names only sessions `/api/sessions` lists.
 
 ## The page's part
 
@@ -93,3 +92,18 @@ nearest match of that kind, then the nearest of any, then the turn itself.
 
 The cases are `claude-replay-browser-tests/tests/conversations.rs` and
 `claude-monitor/tests/codex_conversations.test.mjs`.
+
+## Over several machines
+
+**Each machine searches its own, and the merged source puts the lines together** (`merged-source.js`,
+`find`; `codex_conversations.test.mjs`, and `cmdk_over_two_machines_finds_what_was_said_on_both` over two
+monitors). It keeps the last search, with each machine's answer or its ask still out:
+- **A slow machine holds nobody up.** Once one machine has answered, the others get 600 ms (a monitor
+  itself takes up to 350 ms while it reads sessions). The page asks the same again a second later while
+  one is at it, gets what has come, and the machines that are done are not asked again.
+- **The box names a machine the rows don't speak for** (`machinesLine`), or its silence would read as
+  "never said": still searching, too old to search (a 404: not asked again until the box next opens, as
+  it may have been upgraded), or no answer (tried again every 3 s while the box is open).
+- Where no machine can search it answers 404 and the box finds names alone; where none has answered, 504,
+  and the group says "no answer, trying again".
+- The page gives an ask up as the reader types on or closes the box, and with it every machine's.

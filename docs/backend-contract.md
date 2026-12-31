@@ -329,6 +329,13 @@ secret, or run into one, are not found or counted.
 
 404 where it is not served. **Without it:** the search finds sessions by their names only.
 
+The kit's merged source (`mergedBackend`) answers it from each machine's reply: the rows of all, the
+newest first and 40 at most, each with its `machine` and its id written `<machine>/<the machine's own>`;
+`read`, `of` and `missed` summed; `days` where every machine means the same ones. It adds `machines`,
+how each machine's search went, as `{machine, label, state, error}`: `searched`, `searching` (no answer
+yet), `old` (404) or `failed`. A page that asks for the same words again gets what has come since, and
+only a machine that has more to say is asked again. No server writes `machines`.
+
 ## One session's records
 
 A session's transcript reaches the page as **records**: one JSON object per block the reader sees (a

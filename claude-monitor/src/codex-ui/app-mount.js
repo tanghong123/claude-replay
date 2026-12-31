@@ -17,7 +17,7 @@ import { controlState, indexState, persist as persistIndex, searchState, selecte
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
 import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
-import { ConversationSearch, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText } from "./conversations.js";
+import { ConversationSearch, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "./conversations.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
@@ -569,11 +569,12 @@ function renderGlobalSearch() {
   // #s1437, over an older one. Until the list has come neither has a session to name.
   const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
   const there = jq.agents.length + jq.projects.length > 0;
+  const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
   const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there) : "";
   const html = !conversations.shown || !listCame ? html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`
-    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there))}</div>`
+    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there) + (apart && ` ${apart}.`))}</div>`
     : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
-      + group("In conversations", headNote(conversations, said.length), html0.slice(from).join("") || (none ? `<div class="result-note">${escapeText(none)}</div>` : ""))
+      + group("In conversations", headNote(conversations, said.length), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
       + (said.length && conversations.answer.more ? `<div class="result-note">More sessions say this. Type more of the words to narrow them.</div>` : "");
   // Written only when it reads differently: the list is read every few seconds, and a write replaces
   // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,

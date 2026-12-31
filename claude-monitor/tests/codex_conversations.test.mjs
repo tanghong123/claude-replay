@@ -2,7 +2,7 @@
 // answers, and the group's words. The clock is node's own mock, so no case waits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ConversationSearch, findPath, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
+import { ConversationSearch, findPath, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
 import { plainQuery } from "../src/codex-ui/view-model.js";
 import { mergedBackend } from "../src/codex-ui/merged-source.js";
 import { splitQuery } from "../../claude-replay-html/src/html/shared/search.js";
@@ -51,6 +51,17 @@ test("the box asks as it opens, without words, and says nothing of conversations
   assert.equal(headNote(search, 0), "Searching…");
 });
 
+test("words typed before a server without the route has answered are not asked", async t => {
+  const { search, asks, tick } = rig(t);
+  search.open();
+  search.type("tide table");
+  asks.shift().status(404);
+  await settle();
+  await tick(5000);
+  assert.equal(asks.length, 0);
+  assert.equal(search.shown, false);
+});
+
 test("a server without the route leaves the box as it was, and is asked again when the box next opens", async t => {
   const { search, asks, tick } = rig(t);
   search.open();
@@ -68,20 +79,212 @@ test("a server without the route leaves the box as it was, and is asked again wh
   assert.equal(search.served, false);
 });
 
-test("over several machines, whose list doesn't pass the search on yet, the box finds names alone", async t => {
+// ── over several machines (merged-source.js) ─────────────────────────────────────────────────
+
+/** A search over the merged source of `names`, each machine's asks held apart and answered by the case. */
+function several(t, ...names) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const asked = [];
-  const handle = { fetch: path => { asked.push(path); return Promise.resolve(new Response("{}")); } };
-  const merged = mergedBackend([{ machine: "a", label: "a", handle }, { machine: "b", label: "b", handle }]);
+  const asks = Object.fromEntries(names.map(name => [name, []]));
+  const machine = name => ({ machine: name, label: `${name}.tail1.ts.net`, handle: { fetch: (path, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(new DOMException("gone", "AbortError")));
+    asks[name].push({ path, signal, json: body => resolve({ status: 200, ok: true, json: async () => body }), status: status => resolve({ status, ok: false }), fail: () => reject(new TypeError("network")) });
+  }) } });
+  const merged = mergedBackend(names.map(machine));
   const search = new ConversationSearch({ fetch: (path, init) => merged.fetch(path, init), changed: () => {} });
+  const tick = async ms => { t.mock.timers.tick(ms); for (let i = 0; i < 8; i++) await settle(); };
+  const ids = () => search.answer.sessions.map(line => line.id);
+  return { asks, search, tick, ids };
+}
+const line = (id, ts) => ({ id, ts, who: "user", text: "tide", at: 0, len: 4, hits: 1 });
+/** …with the box open and every machine known to search. */
+async function severalOpened(t, ...names) {
+  const it = several(t, ...names);
+  it.search.open();
+  await it.tick(0);
+  for (const name of names) it.asks[name].shift().json(found([], { read: 0, of: 0 }));
+  await it.tick(0);
+  assert.equal(it.search.served, true);
+  return it;
+}
+
+test("several machines: each searches its own, and the lines stand together, the newest first", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "b");
+  search.type("tide", ["codex"], ["r"]);
+  await tick(250);
+  assert.deepEqual([asks.a[0].path, asks.b[0].path], Array(2).fill("/api/find?q=tide&agent=codex&project=r"));
+  asks.a.shift().json(found([line("s1", 30), line("s2", 10)], { read: 5, of: 5, missed: 1 }));
+  asks.b.shift().json(found([line("s1", 20)], { more: true }));
+  await tick(0);
+  assert.deepEqual(ids(), ["a/s1", "b/s1", "a/s2"], "ids as the list writes them");
+  const { days, more, read, of, missed } = search.answer;
+  assert.deepEqual({ days, more, read, of, missed }, { days: 14, more: true, read: 8, of: 8, missed: 1 });
+  assert.equal(machinesLine(search), "", "every machine was searched");
+  await tick(10000);
+  assert.deepEqual([asks.a.length, asks.b.length], [0, 0], "nothing is missing, so nothing is asked again");
+});
+
+test("several machines: the most lines are a monitor's own number, and days that differ are not said", async t => {
+  const { asks, search, tick } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  const many = from => Array.from({ length: 30 }, (_, n) => line(`s${n}`, from + n));
+  asks.a.shift().json(found(many(100)));
+  asks.b.shift().json(found(many(200), { days: 30 }));
+  await tick(0);
+  assert.equal(search.answer.sessions.length, 40);
+  assert.equal(search.answer.more, true);
+  assert.equal(headNote(search, 40), "first 40 sessions, recent sessions");
+});
+
+test("several machines: a slow one holds nobody up, and its lines join when they come", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "slow");
+  search.type("tide");
+  await tick(250);
+  asks.a.shift().json(found([line("s1", 30)]));
+  await tick(599);
+  assert.equal(search.answer, null, "the others are given a moment");
+  await tick(1);
+  assert.deepEqual(ids(), ["a/s1"]);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Still searching: slow");
+  const [slow] = asks.slow;
+  await tick(1000);
+  assert.deepEqual([asks.a.length, asks.slow.length], [0, 1], "asked again, neither machine is: one has answered, one is at it");
+  slow.json(found([line("s9", 40)]));
+  await tick(0);
+  assert.deepEqual(ids(), ["slow/s9", "a/s1"]);
+  assert.equal(machinesLine(search), "");
+});
+
+test("several machines: one still reading its sessions is asked again, alone", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  asks.a.shift().json(found([line("s1", 30)]));
+  asks.b.shift().json(found([], { read: 1, of: 9 }));
+  await tick(0);
+  assert.equal(headNote(search, 1), "4 of 12 sessions read");
+  await tick(1000);
+  assert.deepEqual([asks.a.length, asks.b.length], [0, 1]);
+  asks.b.shift().fail();
+  await tick(0);
+  assert.equal(machinesLine(search), "Not searched: b.tail1.ts.net (no answer)", "gone silent half way");
+  await tick(1000);
+  asks.b.shift().json(found([line("s2", 40)], { read: 9, of: 9 }));
+  await tick(0);
+  assert.deepEqual(ids(), ["b/s2", "a/s1"]);
+  assert.equal(machinesLine(search), "");
+});
+
+test("several machines: every opening of the box has them read what is new", async t => {
+  const { asks, search, tick } = await severalOpened(t, "a", "b");
+  search.close();
   search.open();
-  await new Promise(resolve => setImmediate(resolve));
+  await tick(0);
+  assert.deepEqual([asks.a.length, asks.b.length], [1, 1]);
+});
+
+test("several machines, all slow: the first answer is waited for, and shown as it comes", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  await tick(1500);
+  assert.equal(headNote(search, 0), "Searching…");
+  asks.b.shift().json(found([line("s1", 30)]));
+  await tick(0);
+  assert.deepEqual(ids(), ["b/s1"]);
+});
+
+test("several machines: one too old to search is named, and asked again when the box next opens", async t => {
+  const { asks, search, tick, ids } = several(t, "a", "attic");
+  search.open();
+  await tick(0);
+  asks.a.shift().json(found([], { read: 0, of: 0 }));
+  asks.attic.shift().status(404);
+  await tick(0);
+  assert.equal(search.served, true, "one that searches is enough");
+  search.type("tide");
+  await tick(250);
+  assert.equal(asks.attic.length, 0, "not asked for the words");
+  asks.a.shift().json(found([line("s1", 30)]));
+  await tick(0);
+  assert.deepEqual(ids(), ["a/s1"]);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Not searched: attic (its agent-monitor is too old)");
+  await tick(10000);
+  assert.equal(asks.a.length, 0, "and not waited for");
+  search.open();
+  await tick(0);
+  assert.equal(asks.attic.length, 1);
+});
+
+test("several machines, none of which can search: the box finds names alone", async t => {
+  const { asks, search, tick } = several(t, "a", "b");
+  search.open();
+  await tick(0);
+  asks.a.shift().status(404);
+  asks.b.shift().json({ html: "a host's own page" });
+  await tick(0);
   assert.equal(search.served, false);
-  search.type("tide table");
-  t.mock.timers.tick(5000);
-  await settle();
-  assert.equal(search.shown, false);
-  assert.deepEqual(asked, [], "neither machine is asked");
+  search.type("tide");
+  await tick(5000);
+  assert.deepEqual([asks.a.length, asks.b.length, search.shown], [0, 0, false]);
+});
+
+test("several machines: one that gives no answer is named and tried again, alone", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  asks.a.shift().json(found([]));
+  asks.b.shift().fail();
+  await tick(0);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Not searched: b (no answer)");
+  assert.equal(emptyLine(search), "No session active in the last 14 days says this.");
+  await tick(2999);
+  assert.equal(asks.b.length, 0);
+  await tick(1);
+  assert.deepEqual([asks.a.length, asks.b.length], [0, 1]);
+  asks.b.shift().json(found([line("s2", 40)]));
+  await tick(0);
+  assert.deepEqual(ids(), ["b/s2"]);
+  assert.equal(machinesLine(search), "");
+});
+
+test("several machines, none answering: the group says so and tries again; an answer that comes late is kept", async t => {
+  const { asks, search, tick, ids } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  asks.b.shift().status(500);
+  await tick(4000);
+  assert.equal(headNote(search, 0), "no answer, trying again");
+  asks.a.shift().json(found([line("s1", 30)]));
+  await tick(3000);
+  assert.equal(asks.a.length, 0, "its answer came between the two asks");
+  assert.equal(asks.b.length, 1);
+  await tick(600);
+  assert.deepEqual(ids(), ["a/s1"]);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Not searched: b (no answer)");
+});
+
+test("several machines: typing on, or closing the box, stops what every machine is at", async t => {
+  const { asks, search, tick } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  const first = [asks.a.shift(), asks.b.shift()];
+  search.type("tide t");
+  assert.deepEqual(first.map(ask => ask.signal.aborted), [true, true]);
+  await tick(250);
+  search.close();
+  assert.deepEqual([asks.a[0], asks.b[0]].map(ask => ask.signal.aborted), [true, true]);
+  await tick(10000);
+  assert.deepEqual([asks.a.length, asks.b.length], [1, 1], "a closed box asks nothing");
+});
+
+test("the words beside several machines", () => {
+  const search = { days: 14, waiting: false, failed: false, answer: found([], { machines: [{ label: "laptop", state: "searched" }, { label: "studio", state: "searching" }, { label: "attic", state: "old" }, { label: "barn", state: "failed" }] }) };
+  assert.equal(machinesLine(search), "Still searching: studio. Not searched: attic (its agent-monitor is too old), barn (no answer)");
+  assert.equal(emptyLine(search), "Nothing so far.");
+  assert.equal(nothingLine(search), "No name matches, and nothing in the conversations so far.");
+  assert.equal(machinesLine({ ...search, waiting: true }), "", "the rows held answer other words");
+  assert.equal(machinesLine({ ...search, answer: found() }), "", "one server");
 });
 
 test("a pause in typing sends one ask, from two characters on", async t => {
@@ -183,6 +386,7 @@ test("no answer is said, and asked for again", async t => {
 test("a first ask that gets no answer leaves the server unknown, and the words are asked for all the same", async t => {
   const { search, asks, tick } = rig(t);
   search.open();
+  await tick(0);
   asks.shift().fail();
   await settle();
   search.type("tide"); await tick(250);

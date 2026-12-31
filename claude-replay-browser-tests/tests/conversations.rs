@@ -21,10 +21,10 @@ fn sid(n: u32) -> String {
 }
 
 /// A session called `title`, its lines as given.
-fn session(stores: &Stores, id: &str, title: &str, lines: &[String]) {
+fn session(stores: &Stores, id: &str, title: &str, lines: &[String]) -> std::path::PathBuf {
     let title =
         format!("{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\",\"sessionId\":\"{id}\"}}\n");
-    stores.claude_session(id, &(title + &lines.concat()));
+    stores.claude_session(id, &(title + &lines.concat()))
 }
 
 /// `turns` turns that say nothing anybody looks for, long enough to scroll, one a minute, the last one
@@ -155,7 +155,7 @@ fn three(stores: &Stores) {
     ));
     long.extend(filler(14, 2 * MIN));
     session(stores, &sid(1), "Harbour import", &long);
-    session(
+    let idle = session(
         stores,
         &sid(2),
         "Winter schedule",
@@ -167,6 +167,9 @@ fn three(stores: &Stores) {
             assistant_at("Done.", &rfc3339_secs_ago(3 * DAY)),
         ],
     );
+    let ago = std::time::SystemTime::now() - Duration::from_secs(3 * DAY);
+    let file = std::fs::File::options().write(true).open(idle).unwrap();
+    file.set_modified(ago).unwrap();
     let ts = rfc3339_secs_ago(6 * DAY);
     let other = [
         user_at("Can the depth lines follow the tide table?", &ts),
@@ -232,9 +235,8 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
         "{}",
         rows[2]
     );
-    assert_eq!(rows[2]["dim"], true, "the sidebar's filter hides it");
-    assert_eq!(rows[2]["why"], "idle · 3 d");
-    assert_eq!(rows[3]["why"], "idle · 6 d");
+    assert_eq!(rows[2]["why"], "3 d");
+    assert_eq!(rows[3]["why"], "6 d");
 
     click_row(&tab, "Harbour import");
     let at = landed(&tab, &sid(1), "the line quoted is in sight");
@@ -254,9 +256,26 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
         false
     );
 
-    // The row of a session the filter hides brings it back to the list, and lands too.
+    // The row of a session the sidebar's filter hides is dimmed and says why; opening it brings it back to
+    // the list, and lands too. The filter is seeded from a page that runs none of the app (#s660).
+    const FILTER: [(&str, &str); 1] = [("am-prod-session-filter", r#"["recent","blocked"]"#)];
+    harness::seed_storage(&tab, harness::origin_of(&m.url("")), &FILTER);
+    tab.navigate_to(&m.url(&format!("?ui=app&session={}", sid(1))))
+        .unwrap();
+    tab.wait_until_navigated().unwrap();
+    until(
+        &tab,
+        "!!document.querySelector('.virtual-window .turn') && !!document.querySelector('.tree-row')",
+        "the session and the list are drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
     type_in(&tab, "tide table");
-    listed(&tab, 3);
+    let shown = listed(&tab, 3);
+    let rows = shown["rows"].as_array().unwrap();
+    assert_eq!(rows[1]["dim"], false, "{}", rows[1]);
+    assert_eq!(rows[2]["dim"], true, "{}", rows[2]);
+    assert_eq!(rows[2]["why"], "idle · 3 d");
     click_row(&tab, "Winter schedule");
     let at = landed(&tab, &sid(2), "the prompt quoted is in sight");
     assert_eq!(at["kind"], "user");
@@ -523,15 +542,6 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     m.pair(&tab);
     opened(&m, &tab, &sid(1));
 
-    type_in(&tab, "");
-    until(
-        &tab,
-        "window.__finds.length === 1",
-        "the ask the box makes as it opens",
-        Duration::from_secs(5),
-        "window.__finds.length",
-    );
-    std::thread::sleep(Duration::from_millis(100));
     type_in(&tab, "harbour");
     std::thread::sleep(Duration::from_millis(600));
     let shown = read(&tab, BOX);

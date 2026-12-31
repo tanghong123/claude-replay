@@ -1433,6 +1433,182 @@ fn one_list_over_two_machines_labels_routes_and_greys_each_machine() {
     );
 }
 
+/// #s1437: a session on the page's own machine and one on the other, both holding the words.
+const SID_FIND_HERE: &str = "cccccccc-0000-4000-8000-000000014371";
+const SID_FIND_THERE: &str = "cccccccc-0000-4000-8000-000000014372";
+
+/// #s1437 (design/search-in-conversations.md §5) — ⌘K over two machines finds what was said on both,
+/// each machine searching its own. The lines stand together, the newest first, each naming its machine;
+/// a click on the other machine's opens that session, read from there, on the line. A machine that has
+/// stopped answering is named as not searched, and the other's lines stand without it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn cmdk_over_two_machines_finds_what_was_said_on_both() {
+    let _serial = serial();
+    let base = base("kit-find");
+    // Said in the middle of a session long enough to scroll, `last` seconds before its end.
+    let said = |prompt: &str, reply: &str, last: u64| -> String {
+        let filler = |from: u64, to: u64| -> String {
+            (from..to)
+                .map(|n| {
+                    let ago = last + (40 - n) * 60;
+                    harness::user_at(
+                        &format!("Ask {n} of the log."),
+                        &harness::rfc3339_secs_ago(ago),
+                    ) + &harness::assistant_at(
+                        &format!("Answer {n}. {}", "The wind held all day. ".repeat(20)),
+                        &harness::rfc3339_secs_ago(ago - 20),
+                    )
+                })
+                .collect()
+        };
+        let ago = last + 20 * 60;
+        filler(0, 20)
+            + &harness::user_at(prompt, &harness::rfc3339_secs_ago(ago))
+            + &harness::assistant_at(reply, &harness::rfc3339_secs_ago(ago - 20))
+            + &filler(21, 41)
+    };
+    let stores = Stores::new(&base);
+    stores.claude_session(
+        SID_FIND_HERE,
+        &said(
+            "Who lights it?",
+            "The **lantern** keeper does, at dusk.",
+            3600,
+        ),
+    );
+    let monitor = Monitor::spawn(Kind::V1, 3410, &base, Some(&stores), true);
+    let there_base = base.join("machine-b");
+    let there_stores = Stores::new(&there_base);
+    there_stores.claude_session(
+        SID_FIND_THERE,
+        &said("Ask the lantern keeper for the log.", "Asked.", 60),
+    );
+    let there = Monitor::spawn(Kind::V1, 3411, &there_base, Some(&there_stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let mut answers = kit_answers("");
+    answers.push(Answer {
+        pattern: "*/kit-machines*".into(),
+        path: "/kit-machines".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: APP_MACHINES_HOST
+            .replace("{{MDREV}}", claude_monitor::kit::MDREV)
+            .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path()),
+    });
+    harness::answer_and_relay_in_browser(
+        &tab,
+        answers,
+        vec![
+            harness::Relay {
+                prefix: "/machine-b".into(),
+                port: there.port,
+                token: there.token(),
+            },
+            harness::Relay {
+                prefix: "/app-vendor".into(),
+                port: monitor.port,
+                token: monitor.token(),
+            },
+        ],
+    );
+    tab.navigate_to(&format!(
+        "{}?session=a%2F{SID_FIND_HERE}",
+        monitor.url("kit-machines")
+    ))
+    .unwrap();
+    tab.wait_until_navigated().unwrap();
+    let now = "JSON.stringify({ host: window.__host, list: (document.getElementById('sessionList') || {}).innerText, results: (document.getElementById('searchResults') || {}).innerText, address: location.search })";
+    let row = |id: &str| format!("#sessionList .tree-row.session[data-session=\"{id}\"]");
+    until(
+        &tab,
+        &format!(
+            "!!(window.__host && window.__host.mounted) && !!document.querySelector({:?}) && !!document.querySelector({:?})",
+            row(&format!("a/{SID_FIND_HERE}")),
+            row(&format!("b/{SID_FIND_THERE}"))
+        ),
+        "one list over both machines",
+        Duration::from_secs(30),
+        now,
+    );
+
+    let search = "(function () { var d = document.getElementById('searchLayer'), i = document.getElementById('searchInput'); if (!d.classList.contains('production-open')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })); i.value = 'lantern keeper'; i.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()";
+    let shown = "(function () { var t = function (e) { return e ? e.textContent : null; }; return { heads: [...document.querySelectorAll('#searchResults .result-group')].map(function (g) { return [t(g.querySelector('b')), t(g.querySelector('small'))]; }), notes: [...document.querySelectorAll('#searchResults .result-note')].map(t), said: [...document.querySelectorAll('#searchResults .result-said')].map(function (r) { return [/ · ([^·]*)$/.exec(t(r.querySelector('.result-top small')))[1], t(r.querySelector('.result-line'))]; }) }; })()";
+    eval(&tab, search);
+    until(
+        &tab,
+        "document.querySelectorAll('#searchResults .result-said').length === 2",
+        "the lines of both machines",
+        Duration::from_secs(15),
+        now,
+    );
+    assert_eq!(
+        harness::probe(&tab, shown),
+        serde_json::json!({
+            "heads": [["In conversations", "2 sessions, last 14 days"]],
+            "notes": [],
+            "said": [
+                ["skua-book", "You: Ask the lantern keeper for the log."],
+                ["tern-mini", "Agent: The lantern keeper does, at dusk."],
+            ],
+        }),
+        "each line names its machine, the one said last first"
+    );
+    let asked = harness::probe(
+        &tab,
+        "window.__host.asked.filter(function (p) { return p.includes('/api/find?q='); }).sort()",
+    );
+    assert_eq!(
+        asked,
+        serde_json::json!([
+            "/api/find?q=lantern%20keeper",
+            "/machine-b/api/find?q=lantern%20keeper"
+        ]),
+        "each machine searches its own, once"
+    );
+
+    // The other machine's line: its session, read from it, on the line.
+    eval(
+        &tab,
+        "document.querySelector('#searchResults .result-said').click(); 'ok'",
+    );
+    until(
+        &tab,
+        "(function () { var m = document.querySelector('.virtual-window mark.search-mark.current'), r = m && m.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; })()",
+        "the line quoted, in sight",
+        Duration::from_secs(20),
+        now,
+    );
+    let at = harness::probe(
+        &tab,
+        "(function () { var m = document.querySelector('.virtual-window mark.search-mark.current'); return { address: new URLSearchParams(location.search).get('session'), mark: m.textContent, kind: m.closest('[data-record-kind]').dataset.recordKind, field: document.getElementById('transcriptSearchInput').value, open: document.getElementById('searchLayer').classList.contains('production-open') }; })()",
+    );
+    assert_eq!(
+        at,
+        serde_json::json!({ "address": format!("b/{SID_FIND_THERE}"), "mark": "lantern keeper", "kind": "user", "field": "lantern keeper", "open": false }),
+    );
+
+    // It stops answering: the page's own machine is searched, and the box says that the other was not.
+    drop(there);
+    eval(&tab, search);
+    until(
+        &tab,
+        "[...document.querySelectorAll('#searchResults .result-note')].some(function (n) { return n.textContent === 'Not searched: skua-book (no answer)'; })",
+        "the machine that was not searched",
+        Duration::from_secs(20),
+        now,
+    );
+    assert_eq!(
+        harness::probe(&tab, shown)["said"],
+        serde_json::json!([["tern-mini", "Agent: The lantern keeper does, at dusk."]])
+    );
+    assert_eq!(
+        harness::probe(&tab, "window.__host.errors"),
+        serde_json::json!([])
+    );
+    drop(monitor);
+}
+
 /// #s603: a session on the page's own machine and one on the other.
 const SID_CMDK_HERE: &str = "cccccccc-0000-4000-8000-000000006031";
 const SID_CMDK_THERE: &str = "cccccccc-0000-4000-8000-000000006032";

@@ -5,7 +5,7 @@
 // every paired Mac) hands it to the session list as its `backend`; the list draws what it answers as
 // it draws one monitor's, and reads the row's `machine` for its label.
 //
-// It answers the routes the list reads, and no other:
+// It answers the routes the list reads, and the search in all conversations, and no other:
 // - `/api/sessions`: every machine's groups, each row and group naming its machine in `machine`, and
 //   every id and key the list matches on written `<machine>/<id>`, so the same path on two machines
 //   is two groups and nothing nests across machines; and `machines`, how each machine answered: its
@@ -17,6 +17,10 @@
 // - `/api/layout`: no other app's arrangement. Each machine has its own apps, and N apps' orders make
 //   no one list; they come with the arrangement by machine (D7, phase 2). Each source is answered as
 //   one that cannot be read, so the list offers it with the reason and lets nobody choose it.
+// - `/api/find` (#s1437): what was said on every machine, each searching its own: the lines newest
+//   first, their sessions' ids written as a row's, and `machines`, how each machine's search went:
+//   `searched`, `searching` (no answer yet), `old` (its monitor has no such search) or `failed`. The
+//   page asks the same words again while one is missing, and then only that one is asked again.
 // Nothing else: the view reads one machine's handle, never this one (D8).
 //
 // It keeps nothing to stop. Each ask of the list asks every machine that has no ask still out, waits
@@ -28,7 +32,12 @@
 import { machineShortLabel } from "./session-list.js";
 
 /** The routes the merged source answers in the page, and asks each machine's handle for. */
-const SESSIONS = "/api/sessions", LAYOUT = "/api/layout", IGNORE = "/api/ignore";
+const SESSIONS = "/api/sessions", LAYOUT = "/api/layout", IGNORE = "/api/ignore", FIND = "/api/find";
+
+/** How long a search waits for the other machines once it has begun (ms): a little more than a monitor
+ *  itself takes at most to answer while it reads sessions. And the most lines it answers with, a
+ *  monitor's own number. */
+const FIND_WAIT = 600, FIND_ROWS = 40;
 
 /** The other apps whose arrangement one monitor's list can follow (session-list.js `ARRANGE_SOURCES`). */
 const SOURCES = Object.freeze(["claude-app", "codex-app", "herdr"]);
@@ -79,7 +88,7 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     if (typeof machine !== "string" || !machine || machine.includes("/")) throw new Error(`mergedBackend names each machine by a key with no "/" in it, not ${JSON.stringify(machine ?? null)}`);
     if (parts.has(machine)) throw new Error(`mergedBackend has two machines named ${machine}`);
     if (typeof entry.handle?.fetch !== "function") throw new Error(`mergedBackend reads ${machine} through a backend handle (backendHandle()), and was given none`);
-    parts.set(machine, { machine, label: String(entry.label || machine), handle: entry.handle, data: null, rows: new Map(), at: null, error: null, overdue: false, out: null });
+    parts.set(machine, { machine, label: String(entry.label || machine), handle: entry.handle, data: null, rows: new Map(), at: null, error: null, overdue: false, out: null, finds: true });
   }
   const seconds = ms => ms >= 1000 ? `${Number((ms / 1000).toFixed(1))} s` : `${ms} ms`;
   const waited = seconds(timeout), hold = timeout * 8;
@@ -158,11 +167,70 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     return answer(said ?? { ok: true });
   };
 
-  const route = async path => {
+  // #s1437: the words last searched for, with each machine's part: its answer, or its ask still out.
+  // Another search takes its place and leaves it to end by itself; one its reader gave up is stopped.
+  let searched = { path: "", found: new Map() };
+  const look = (part, mine, path) => {
+    const each = mine.found.get(part.machine) || { machine: part.machine, label: part.label, reply: null, error: null, old: false, out: null };
+    mine.found.set(part.machine, each);
+    if (each.out || each.old || (each.reply && !(each.reply.read < each.reply.of))) return;
+    const stop = typeof AbortController === "function" ? new AbortController() : null;
+    let gaveUp = false;
+    const timer = setTimeout(() => { gaveUp = true; stop?.abort(); }, hold);
+    each.stop = stop;
+    each.out = Promise.resolve()
+      .then(() => part.handle.fetch(path, stop ? { cache: "no-store", signal: stop.signal } : { cache: "no-store" }))
+      .then(async response => {
+        // A host may answer a path it doesn't know with a page of its own.
+        const reply = response.ok ? await response.json().catch(() => null) : null;
+        const found = reply?.t === "find" && Array.isArray(reply.sessions);
+        if (!found && !response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
+        part.finds = found;
+        Object.assign(each, found ? { reply, error: null } : { old: true });
+      })
+      .catch(error => { each.error = gaveUp ? `no answer in ${seconds(hold)}` : String(error?.message || error || "no answer"); })
+      .finally(() => { clearTimeout(timer); each.out = each.stop = null; });
+  };
+  const find = async (url, signal) => {
+    const path = `${FIND}${url.search}`, words = (url.searchParams.get("q") || "").trim();
+    // Without words it is a box that opens: what was found before is old, and a machine that had no such
+    // search may have been upgraded.
+    if (!words || searched.path !== path) searched = { path, found: new Map() };
+    const mine = searched, each = () => [...mine.found.values()];
+    for (const part of parts.values()) {
+      if (words && !part.finds) mine.found.set(part.machine, { machine: part.machine, label: part.label, old: true });
+      else look(part, mine, path);
+    }
+    await new Promise(resolve => {
+      let enough = false;
+      const settle = () => { clearTimeout(soon); clearTimeout(last); signal?.removeEventListener("abort", givenUp); resolve(); };
+      const see = () => { if (!each().some(one => one.out) || (enough && each().some(one => one.reply))) settle(); };
+      const givenUp = () => { if (searched === mine) searched = { path: "", found: new Map() }; for (const one of each()) one.stop?.abort(); settle(); };
+      const soon = setTimeout(() => { enough = true; see(); }, Math.min(FIND_WAIT, timeout)), last = setTimeout(settle, timeout);
+      signal?.addEventListener("abort", givenUp, { once: true });
+      for (const one of each()) one.out?.then(see);
+      if (signal?.aborted) givenUp(); else see();
+    });
+    const replies = each().filter(one => one.reply);
+    if (each().every(one => one.old)) return answer({ error: "no machine of this list searches conversations" }, 404);
+    if (!replies.length) return answer({ error: "no machine has answered yet" }, 504);
+    const sum = field => replies.reduce((all, { reply }) => all + (Number(reply[field]) || 0), 0);
+    const lines = replies.flatMap(({ machine, reply }) => reply.sessions.map(line => ({ ...line, machine, id: tagged(machine, line.id) }))).sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    // The days covered are said only where every machine means the same ones.
+    const days = new Set(replies.map(({ reply }) => reply.days)), missed = sum("missed");
+    return answer({
+      t: "find", ...(days.size === 1 ? { days: [...days][0] } : {}), sessions: lines.slice(0, FIND_ROWS),
+      more: lines.length > FIND_ROWS || replies.some(({ reply }) => reply.more), read: sum("read"), of: sum("of"), ...(missed ? { missed } : {}),
+      machines: each().map(({ machine, label, reply, old, error }) => ({ machine, label, state: error ? "failed" : reply ? "searched" : old ? "old" : "searching", error: error || null })),
+    });
+  };
+
+  const route = async (path, init) => {
     let url;
     try { url = new URL(String(path), "http://merged.invalid"); } catch (_) { return answer({ error: "not a server path" }, 404); }
     if (url.pathname === SESSIONS) return sessions();
     if (url.pathname === IGNORE) return ignore(url.searchParams);
+    if (url.pathname === FIND) return find(url, init?.signal);
     if (url.pathname === LAYOUT) return url.searchParams.has("source") ? answer({ error: "no other app's arrangement over several machines" }, 404) : answer({ sources: SOURCES.map(source => ({ source, available: false, reason: "Not over several machines" })) });
     return answer({ error: `the merged source answers the session list's routes alone, not ${url.pathname}` }, 404);
   };
@@ -182,7 +250,7 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     mdrevVersion: () => "",
     mdrevMoved: () => {},
     url: refused("URL"),
-    fetch: (path, _init) => route(path),
+    fetch: (path, init) => route(path, init),
     mdrevUrl: refused("mdrev"),
     mdrevFetch: refused("mdrev"),
     machines: () => [...parts.values()].map(state),
