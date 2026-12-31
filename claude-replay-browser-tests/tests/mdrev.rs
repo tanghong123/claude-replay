@@ -11,7 +11,8 @@
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
 //! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
 //! 3876 is #s876, the same with the history check answering after the first poll. 4159 is #s1393: a
-//! picture the pane can't show.
+//! picture the pane can't show. 4601 and 4602 are #s1458: a store swapped for another, and
+//! auto-push turned on.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1555,6 +1556,311 @@ fn the_detached_tab_offers_shared_review_and_the_pane_does_not() {
     assert!(
         out.status.success() && report.contains("conforms"),
         "conform on the review prefix:\n{report}"
+    );
+}
+
+/// Git with no credential helper, in `dir`, and what it printed.
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "credential.helper="])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// mdrev-cli against the checkout `root` with the mdrev state directory `state`: as its reader's
+/// viewer, with the key kept there, or without it as their agent. Returns what it printed.
+fn review_cli(root: &Path, state: &Path, viewer: bool, args: &[&str], input: &str) -> String {
+    use std::io::Write;
+    let mut c = mdrev_cli();
+    c.args(args)
+        .arg("--root")
+        .arg(root)
+        .env("MDREV_STATE_DIR", state)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if viewer {
+        let key = std::fs::read_to_string(state.join("token")).unwrap();
+        c.env("MDREV_VIEWER_KEY", key.trim()).arg("--viewer");
+    } else {
+        c.env_remove("MDREV_VIEWER_KEY").env("CLAUDECODE", "1");
+    }
+    let mut child = c.spawn().expect("mdrev-cli runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "mdrev-cli {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The reader of `state` files a shared note on the guide and leaves it unpushed; its id.
+fn file_shared_note(repo: &Path, state: &Path, body: &str) -> String {
+    let note = serde_json::json!({"body": body, "anchor": {"exact": "prose"}, "shared": true});
+    let filed: serde_json::Value = serde_json::from_str(&review_cli(
+        repo,
+        state,
+        true,
+        &["notes", "add", "--path", "docs/guide.md"],
+        &note.to_string(),
+    ))
+    .unwrap();
+    filed["id"].as_str().expect("the note's id").to_string()
+}
+
+/// The guide in a tab of its own, then that tab loaded again with `first` run ahead of the page's
+/// own code and every request it makes kept in `window.__sent`: method, address, body and, once
+/// answered, status.
+fn open_review_tab_recording(
+    browser: &headless_chrome::Browser,
+    tab: &headless_chrome::Tab,
+    repo: &Path,
+    first: &str,
+) -> std::sync::Arc<headless_chrome::Tab> {
+    use headless_chrome::protocol::cdp::Page;
+    open_guide(tab, repo);
+    until(
+        tab,
+        "!!document.querySelector('#previewBody .mdrev-host h1')",
+        "the guide in the pane",
+        Duration::from_secs(30),
+        PANE,
+    );
+    open_in_a_tab(tab);
+    let own = opened_tab(browser);
+    until(
+        &own,
+        "!!document.querySelector('#detachedView > .detached-doc.mdrev-host h1')",
+        "the guide in a tab of its own",
+        Duration::from_secs(30),
+        OWN,
+    );
+    let source = format!(
+        "{first}\nwindow.__sent = []; (function () {{ var f = window.fetch; window.fetch = function (u, o) {{ var e = {{ method: (o && o.method) || 'GET', url: String((u && u.url) || u), body: String((o && o.body) || ''), status: 0 }}; window.__sent.push(e); return f.apply(this, arguments).then(function (r) {{ e.status = r.status; return r; }}); }}; }})();"
+    );
+    own.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source,
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the recorder is installed");
+    own.reload(false, None).unwrap();
+    until(
+        &own,
+        "!!window.__sent && !!document.querySelector('#detachedView > .detached-doc.mdrev-host h1')",
+        "the tab again, its requests kept",
+        Duration::from_secs(30),
+        OWN,
+    );
+    own
+}
+
+/// The POSTs a recording tab made to `route` of the review prefix, as `<status> <body>` each.
+fn posts(own: &headless_chrome::Tab, route: &str) -> Vec<String> {
+    let js = format!(
+        "JSON.stringify((window.__sent || []).filter(function (e) {{ return e.method === 'POST' && e.url.indexOf('api/mdrev-review/{route}?') >= 0; }}).map(function (e) {{ return e.status + ' ' + e.body; }}))"
+    );
+    serde_json::from_str(eval(own, &js).as_str().unwrap_or("[]")).unwrap()
+}
+
+/// What the tab's own prefix answers for `route` of its document.
+fn ask_from_the_tab(own: &headless_chrome::Tab, route: &str) -> serde_json::Value {
+    let js = format!(
+        "(async function(){{ var d = document.querySelector('#detachedView > .detached-doc').dataset; var q = 'root=' + encodeURIComponent(d.root) + '&path=' + encodeURIComponent(d.path) + '&cap=' + encodeURIComponent(d.cap); return (await fetch(d.contract + '/{route}?' + q)).text(); }})()"
+    );
+    serde_json::from_str(eval(own, &js).as_str().unwrap_or("null")).unwrap()
+}
+
+/// mdrev 1.1.109 (#s1458): the store at the notes' address swapped for another. Here its ref is
+/// removed and a second machine pushes a note of its own, a history that does not hold what this
+/// machine saw. The tab says nothing is sent and asks the reader; their press is `review/fetch`
+/// with the tip they were shown, the monitor hands it to mdrev-cli, and the other store's note
+/// comes.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store() {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world("mdrev-swapped-store");
+    let store = base.join("store.git");
+    let tip = || git_out(&store, &["rev-parse", "refs/notes/mdrev-review"]);
+
+    file_shared_note(&repo, &state, "Kept in the first store.");
+    review_cli(&repo, &state, true, &["review", "push"], "");
+    let seen = tip();
+
+    git_out(&store, &["update-ref", "-d", "refs/notes/mdrev-review"]);
+    let other = base.join("other-checkout");
+    git_out(
+        &base,
+        &[
+            "clone",
+            "-q",
+            &repo.display().to_string(),
+            &other.display().to_string(),
+        ],
+    );
+    git_out(&other, &["config", "user.email", "bob@example.com"]);
+    git_out(&other, &["config", "user.name", "Bob"]);
+    let other_state = base.join("other-state");
+    std::fs::create_dir_all(&other_state).unwrap();
+    std::fs::write(other_state.join("token"), "b0".repeat(32)).unwrap();
+    let ask = [
+        "review",
+        "pair",
+        "--email",
+        "bob@example.com",
+        "--name",
+        "Bob",
+    ];
+    review_cli(&other, &other_state, false, &ask, "");
+    review_cli(
+        &other,
+        &other_state,
+        true,
+        &["review", "pair", "--confirm"],
+        "",
+    );
+    let theirs = file_shared_note(&other, &other_state, "From the other store.");
+    review_cli(&other, &other_state, true, &["review", "push"], "");
+    let there = tip();
+    assert_ne!(seen, there, "another history at the same address");
+
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        4601,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    let own = open_review_tab_recording(&browser, &tab, &repo, "");
+    until(
+        &own,
+        "!!document.querySelector('.ann-other-store')",
+        "the bar saying this is not the store last seen",
+        Duration::from_secs(30),
+        OWN,
+    );
+    let marker = format!(".ann-marker[data-id=\"{theirs}\"], .ann-marker[data-ids~=\"{theirs}\"]");
+    let marked = format!("!!document.querySelector('{marker}')");
+    assert_eq!(eval(&own, &marked), false, "nothing taken from it yet");
+    harness::click_when_settled(&own, ".ann-other-store", "the bar's word to hold still");
+    harness::click_when_settled(
+        &own,
+        ".ann-ask-store .ann-composer-row button:not(.primary)",
+        "the question, with its yes",
+    );
+    until(
+        &own,
+        &format!("{marked} && !document.querySelector('.ann-other-store') && !document.querySelector('.ann-ask-store')"),
+        "the other store's note, and nothing left to ask",
+        Duration::from_secs(30),
+        "JSON.stringify([window.__sent.filter(function (e) { return e.method === 'POST'; }), (document.querySelector('.ann-review') || {}).innerText])",
+    );
+    let yes = serde_json::json!({ "rightStore": there }).to_string();
+    assert!(
+        posts(&own, "review/fetch").contains(&format!("200 {yes}")),
+        "the press sent the tip shown: {:?}",
+        posts(&own, "review/fetch")
+    );
+    let listed = ask_from_the_tab(&own, "annotations").to_string();
+    assert!(listed.contains("From the other store."), "{listed}");
+}
+
+/// mdrev 1.1.109 (#s1458): auto-push is not offered here. Its reader turned it on in a terminal, so
+/// the status says `autoPush.on` and lists their note as one to send. The tab asks
+/// `review/auto-push`, is told 404, and sends nothing by itself: after many of its gathering windows
+/// the note is not in the store and still waits for Push. (The store is not left untouched: the
+/// first fetch writes the reader's starting read mark there.)
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on() {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world("mdrev-auto-push");
+    let store = base.join("store.git");
+    // Everything the store was ever sent, as text.
+    let stored = || git_out(&store, &["log", "--all", "-p"]);
+    // Auto-push holds a note whose commit is on no remote: the checkout's code is pushed to one.
+    let code = base.join("code.git").display().to_string();
+    git_out(&base, &["init", "-q", "--bare", &code]);
+    git_out(&repo, &["remote", "add", "origin", &code]);
+    git_out(&repo, &["push", "-q", "origin", "HEAD"]);
+    review_cli(&repo, &state, true, &["review", "auto-push", "--on"], "");
+    let id = file_shared_note(&repo, &state, "Waits for Push.");
+
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        4602,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    // A save waits a minute before auto-push sends it: cut to 300 ms by the key mdrev reads.
+    let own = open_review_tab_recording(
+        &browser,
+        &tab,
+        &repo,
+        "localStorage.setItem('mdv-auto-push-gather-ms', '300');",
+    );
+    // What a host that offered it would be sending from.
+    let status = ask_from_the_tab(&own, "review");
+    assert_eq!(status["autoPush"]["on"], true, "{status}");
+    assert_eq!(
+        status["autoPush"]["ids"],
+        serde_json::json!([id]),
+        "{status}"
+    );
+    until(
+        &own,
+        "window.__sent.some(function (e) { return e.method === 'POST' && e.url.indexOf('/review/auto-push?') >= 0 && e.status > 0; })",
+        "the page asking whether auto-push is offered, and answered",
+        Duration::from_secs(30),
+        "JSON.stringify(window.__sent.filter(function (e) { return e.method === 'POST'; }))",
+    );
+    // Twenty windows.
+    std::thread::sleep(Duration::from_secs(6));
+    let sent = stored();
+    assert!(
+        !sent.contains("Waits for Push."),
+        "the note went to the store; the page's pushes: {:?}\n{sent}",
+        posts(&own, "review/push")
+    );
+    assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
+    let asked = posts(&own, "review/auto-push");
+    assert!(
+        asked.iter().all(|p| p.starts_with("404 ")),
+        "told no each time: {asked:?}"
+    );
+    let status = ask_from_the_tab(&own, "review");
+    assert_eq!(status["pending"][0]["id"], id.as_str(), "{status}");
+    until(
+        &own,
+        "/ 1$/.test((document.querySelector('.ann-review-pill button.primary') || {}).textContent || '') && !document.querySelector('.ann-review-auto')",
+        "Push still offered for the one note, and no word of auto-push",
+        Duration::from_secs(20),
+        "(document.querySelector('.ann-review') || {}).innerText",
     );
 }
 

@@ -1402,7 +1402,8 @@ fn note_op(
 }
 
 /// The shared-review routes (#s10), on the detached tab's prefix only: `GET review` is the store's
-/// state; `POST review/fetch` brings the machine's copy up to date and answers the state after it;
+/// state; `POST review/fetch` brings the machine's copy up to date and answers the state after it,
+/// and with `{rightStore}` takes the reader's yes to another store at the store's address;
 /// `POST review/push {ids}` sends those unpushed records (a person's press, so `--viewer`);
 /// `POST review/pair {email, name, override?}` confirms the pairing an agent asked for, or answers
 /// 400 with the store's words when the email is not the server account's and nothing was ticked.
@@ -1423,10 +1424,29 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             if let Some(r) = req.deny_mutation("POST") {
                 return r;
             }
+            // mdrev 1.1.109: where the store at the notes' address was swapped for another, the
+            // viewer asks the reader, and their yes is `{rightStore}` — the tip they were shown, or
+            // null where they were shown that none is. Without it this is the plain fetch.
+            let right = match body.get("rightStore") {
+                None => None,
+                Some(Value::Null) => Some("none"),
+                Some(Value::String(tip)) if commit_id(tip) => Some(tip.as_str()),
+                Some(_) => {
+                    return status(
+                        "400 Bad Request",
+                        error("rightStore is a full commit id or null"),
+                    )
+                }
+            };
+            let mut args = vec!["review", "fetch"];
+            if let Some(tip) = right {
+                args.extend(["--right-store", tip]);
+            }
             // Draft 8 (#s54): `--viewer` is what sends the read marks and subscriptions due to go, and
             // writes the reader's starting read mark at the first fetch. A host from before draft 8
             // must leave it off; this one answers `review/subscribers`, so it offers draft 8.
-            let out = run(&["review", "fetch", "--viewer"]);
+            args.push("--viewer");
+            let out = run(&args);
             if out.code != 0 {
                 return gateway(&out);
             }
@@ -1435,6 +1455,12 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
         ("POST", "review/push") => {
             if let Some(r) = req.deny_mutation("POST") {
                 return r;
+            }
+            // mdrev 1.1.109's auto-push marks a push that no press asked for with `auto: true`. This
+            // host doesn't offer it (`review/auto-push` is 404), so such a push is refused here too:
+            // passed on without its mark, it would go to the store as the reader's own press.
+            if !matches!(body.get("auto"), None | Some(Value::Bool(false))) {
+                return status("404 Not Found", error("auto-push is not offered here"));
             }
             let ids: Vec<&str> = body
                 .get("ids")
@@ -1574,6 +1600,8 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             args.push("--viewer");
             json_or_error(run(&args))
         }
+        // `review/auto-push` (mdrev 1.1.109) stays here: the 404 is how a host says it does not
+        // offer it, and the page then sends no note by itself, whatever `autoPush.on` says.
         _ => HttpResponse::not_found("no such route"),
     }
 }
@@ -1598,6 +1626,11 @@ fn email_like(e: &str) -> bool {
         && e.len() <= 254
         && !e.starts_with('-')
         && !e.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A whole commit id as git writes it, SHA-1 or SHA-256, in lower case.
+fn commit_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A shared record's id, as the store writes it: plain characters only, so it can never reach the
@@ -1931,7 +1964,7 @@ case "$1" in
   review)
     case "$2" in
       status) echo '{"configured":true,"paired":false,"pending":[]}' ;;
-      fetch) echo '{"fetched":true}' ;;
+      fetch) case "$*" in *"--right-store dead"*) echo "mdrev-cli: another store is there now" >&2; exit 1 ;; esac; echo '{"fetched":true}' ;;
       push) echo '{"sent":["shr-1"]}' ;;
       pair) case "$*" in *nobody@*) echo "mdrev-cli: that email is not the account's" >&2; exit 1 ;; esac; echo '{"paired":true}' ;;
       subscribers) echo '{"project":[],"document":[{"email":"me@example.com","name":"Me"}]}' ;;
@@ -2312,6 +2345,126 @@ esac
             log().contains("review fetch --viewer --root"),
             "a fetch sends what is due"
         );
+        // mdrev 1.1.109: `{rightStore}` is the reader's yes to `otherStore` — the tip they were
+        // shown (a SHA-1 or a SHA-256 commit id), or null where they were shown that none is.
+        let (sha1, sha256) = ("0a9f".repeat(10), "0a9f".repeat(16));
+        let yes = |tip: Value| json!({ "rightStore": tip }).to_string().into_bytes();
+        for (tip, arg) in [
+            (json!(sha1), sha1.as_str()),
+            (json!(sha256), sha256.as_str()),
+            (Value::Null, "none"),
+        ] {
+            ok(tab("POST", "review/fetch", "", &yes(tip), true));
+            let want = format!("review fetch --right-store {arg} --viewer --root");
+            assert!(log().contains(&want), "{want}\n{}", log());
+        }
+        // A yes that mdrev-cli refuses, since the store there is another by now, is the contract's
+        // 502 with its words: never a 200, after which the reader would think it was taken.
+        let r = tab(
+            "POST",
+            "review/fetch",
+            "",
+            &yes(json!("dead".repeat(10))),
+            true,
+        );
+        assert_eq!(r.code, "502 Bad Gateway");
+        assert!(
+            String::from_utf8_lossy(&r.body).contains("another store is there now"),
+            "the CLI's words"
+        );
+        // Anything else is 400 and runs nothing: no abbreviation, no capitals, never an option.
+        let before = log();
+        for bad in [
+            json!("none"),
+            json!(""),
+            json!(sha1[1..]),
+            json!(format!("{sha1}0")),
+            json!(sha256[1..]),
+            json!(sha1.to_uppercase()),
+            json!("g".repeat(40)),
+            json!(format!("--{}", "a".repeat(38))),
+            json!(7),
+            json!(true),
+            json!([sha1]),
+            json!({ "tip": sha1 }),
+        ] {
+            let r = tab("POST", "review/fetch", "", &yes(bad.clone()), true);
+            assert_eq!(r.code, "400 Bad Request", "{bad}");
+        }
+        // The yes passes the guards every fetch passes: a paired page of this origin, the viewer
+        // key, the document's own stamp.
+        let good = yes(json!(sha1));
+        assert_eq!(
+            tab("POST", "review/fetch", "", &good, false).code,
+            "401 Unauthorized"
+        );
+        let elsewhere = Request {
+            origin_ok: false,
+            ..req("POST", &q, &good, true)
+        };
+        assert_eq!(
+            contract(
+                Some(&f.rel),
+                Some(&f.live),
+                &elsewhere,
+                "review/fetch",
+                &held,
+                Some(&key)
+            )
+            .code,
+            "403 Forbidden"
+        );
+        assert_eq!(
+            call(&f, &held, "review/fetch", &req("POST", &q, &good, true)).code,
+            "404 Not Found",
+            "the pane"
+        );
+        let unstamped = q.replace("cap=", "cap=0");
+        assert_eq!(
+            contract(
+                Some(&f.rel),
+                Some(&f.live),
+                &req("POST", &unstamped, &good, true),
+                "review/fetch",
+                &held,
+                Some(&key)
+            )
+            .code,
+            "403 Forbidden",
+            "another stamp"
+        );
+        assert_eq!(log(), before, "nothing ran");
+        // mdrev 1.1.109's auto-push is not offered: `review/auto-push` is the contract's 404
+        // whatever it asks, after which the page sends no note by itself.
+        for body in [
+            json!({ "on": true }),
+            json!({ "on": false }),
+            json!({ "unticked": [], "page": "p" }),
+        ] {
+            let body = body.to_string().into_bytes();
+            assert_eq!(
+                tab("POST", "review/auto-push", "", &body, true).code,
+                "404 Not Found"
+            );
+            // A page that may not write is turned away before any route, as from every other read
+            // of the document.
+            assert_eq!(
+                tab("POST", "review/auto-push", "", &body, false).code,
+                "401 Unauthorized"
+            );
+        }
+        // Nor does a push that says it goes by itself: only one the reader pressed reaches the CLI.
+        for auto in [json!(true), json!("true"), json!(1), Value::Null] {
+            let body = json!({ "ids": ["shr-1"], "auto": auto })
+                .to_string()
+                .into_bytes();
+            assert_eq!(
+                tab("POST", "review/push", "", &body, true).code,
+                "404 Not Found",
+                "{auto}"
+            );
+        }
+        assert_eq!(log(), before, "nothing ran");
         ok(tab(
             "POST",
             "review/push",

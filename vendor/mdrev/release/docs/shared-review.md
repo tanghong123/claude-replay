@@ -101,7 +101,7 @@ Hong asked for two changes after moving several repositories to a new group:
 ## What changed after round 5 (2026-10-04)
 
 Round 5 of the adversarial review mapped where the design's boundaries sit
-under failures, mistakes and abuse ([shared-review-boundaries.md](shared-review-boundaries.md)).
+under failures, mistakes and abuse.
 Hong approved its recommendations, and added one rule:
 
 - **Pairing checks the email with the store's server** (E3): it must be the
@@ -351,7 +351,9 @@ Section G says how mdrev enforces each of these.
   It reaches others only when the person pushes: the viewer's Push button,
   or `mdrev --review-push` in their terminal. **Agents do not push.** There
   are no drafts. Subscriptions and read marks are not notes, and go on their
-  own (H7).
+  own (H7). The person may give a standing instruction that plain notes and
+  replies go by themselves (D6); an agent cannot give it, and it never covers
+  an agent's own record.
 - **D2. A push shows what it sends.** Before anything goes, the person sees
   every unpushed record for that store, from every document, grouped by
   document: its first line, opening to its whole text, whether an agent wrote
@@ -369,6 +371,13 @@ Section G says how mdrev enforces each of these.
   sends only those; the rest wait for the Push, which lists every one
   (Hong, 2026-12-03, #s4291: "only this thread's records, in a short
   list"). At a terminal the person is always asked.
+  Every record is ticked when the list first opens, and one confirmation
+  sends the whole batch; unticking a record leaves it on this machine, the
+  button counts what is still ticked, and with nothing ticked it sends
+  nothing (#s3523). A cancelled list keeps the unticking: what this page took
+  out it still holds, and the list opens with it unticked, until the reader
+  ticks it back or a push of their own takes it away (#s3523, ruled
+  2026-12-07).
   Subscriptions and read marks are not listed (H7); the push takes those
   waiting along, and after it lands it tells the people it concerns (H2).
 - **D3. Nothing is lost offline, and a refusal is not "offline".** A push
@@ -396,6 +405,55 @@ Section G says how mdrev enforces each of these.
   is refused as shared: commit first.
   - MUST NOT: carry the document's text in the store, beyond the quote and
     context an anchor needs.
+- **D6. Auto-push is the person's standing instruction, off by default**
+  (#s3523; Hong's choice 2 on #s4092, 2026-12-02 20:22 PST: "Opt-in auto-push,
+  off by default, gathered a minute; code and agent records still wait"). The
+  minute below is the gathering window, not the end-to-end delay: other
+  reviewers see a plain note about a minute after the push lands, while from
+  the save the worst case is about two minutes — that minute here, then the
+  receiving viewer's own minute between fetches. Neither window is shortened
+  to make the end-to-end figure smaller (#s3523, ruled 2026-12-07).
+  - MUST: be off until this person turns it on, on this machine, for the
+    email they are paired as. `~/.mdrev/auto-push.json` holds it; the viewer's
+    push list carries the tick, and `mdrev --review-auto-push --on|--off`
+    gives the same instruction at a terminal. Turning it off restores the
+    manual push with the next save.
+  - MUST: send only plain shared notes and replies, gathered about a minute
+    after the last save, so a run of notes is one push and one telling (H2).
+    Each save restarts the minute. A page never sends on its own timer while
+    its own push list is open — the person reading it decides. That minute runs
+    in the open page: close the page within it and the batch waits for the next
+    page opened on this checkout, or for `mdrev --review-push` in a terminal.
+    The host does not run the timer (#s3523, ruled 2026-12-07).
+  - MUST: hold what an open push list unticked, on this machine, so no other
+    page's timer sends it. The outbox is the whole checkout's, and the host
+    reads the holds again under its store lock when it decides what goes. Each
+    page writes its own set and the host keeps them together, so a second list
+    opening or closing cannot let go of the first one's; the hold is written
+    whether or not the switch is on, so a record taken out with it off is still
+    taken out when it is turned on. A hold is let go only by the reader ticking
+    that record back, or by a push of their own taking it out of the outbox:
+    closing the list does not let go of it, nor does turning the switch off, and
+    the page remembers its own set across a reload, so the list opens as the
+    host still holds it. It is stripped before a push, as everything else local
+    is (#s3523, ruled 2026-12-07; Hong's rounds 2 and 3).
+  - MUST NOT: send a record an agent wrote or revised (D1), one that mentions
+    somebody (H4 writes to their mailbox), one on a commit no remote has
+    (D4 offers the branch, and that is code leaving the machine), or a
+    resolve, reopen or hide. Those wait for Push. The list says so in one line
+    naming what waits, and counts what the reader unticked; it does not draw a
+    reason beside each record (#s3523, ruled 2026-12-07).
+    A reply waits with its thread's note: pushed alone it would arrive beside
+    nothing.
+  - MUST: wait while the store there is not the one last seen on this machine
+    (F1). Nothing goes by itself until the person has said which is the right
+    one, and the page says so on its bar; their yes starts the minute, and what
+    waits goes then (#s8369).
+  - MUST NOT: be turned on by an agent. The refusal names the command the
+    person runs themselves.
+  - MUST: leave the default path word for word as it was. With the switch off
+    a status, a list and a terminal question read exactly as they did before
+    auto-push existed, and `--ids` is still asked about (#63).
 
 ### E. The store
 
@@ -515,7 +573,7 @@ Section G says how mdrev enforces each of these.
   same way. A host proves a person to mdrev-cli with the viewer key (G); one
   that does not pass it gets reading and local notes held to an agent's
   rules, nothing shared — and no new note in service mode, where agents file
-  none (personal-service.md B10). One that passes the notes key instead gets
+  none. One that passes the notes key instead gets
   the person's own notes as theirs, and nothing shared.
 
 ### F. After the fact
@@ -523,10 +581,13 @@ Section G says how mdrev enforces each of these.
 - **F1. The store's history is the record.** Each push is one commit,
   authored by the person, whose message names the records, the machine and
   the mdrev version. mdrev never rewrites the store's history, and notices
-  when somebody else has: a fetch whose new tip does not descend from the
-  last one is reported and logged, and the records known before are kept
-  aside on the machine; the warning stays until that file is removed. A
-  commit that changes or removes a record — mdrev only ever adds one — is
+  when somebody else has. On a person's own computer, a fetch whose new tip
+  does not descend from the last one seen there, or that finds no store where
+  one was, has found another store until its person says that it is the right
+  one: nothing is sent to it, and the notes shown stay as they were (#s8369).
+  Once they have said so, the change is reported and logged, and the records
+  known before are kept aside on the machine; the warning stays until that
+  file is removed. A commit that changes or removes a record — mdrev only ever adds one — is
   applied and said: the record is marked on its card, the status names it,
   and the log has it.
 - **F2. A record says where it came from:** who, under which display name,
@@ -535,7 +596,7 @@ Section G says how mdrev enforces each of these.
   which commit and text, and which record it answers. A push commit names the
   machine and the account the store's server signed it in as at pairing.
 - **F3. The machine keeps the local half.** The event log `mdrev --events`
-  reads (docs/events.md) gets a line for every pairing, shared write, edit,
+  reads gets a line for every pairing, shared write, edit,
   take-back, hide, push and failed fetch: ids, outcomes and git's message,
   never text, as that log's rules require. A write from the command line also
   logs the local note that asked, an edit included, and so does an agent's
@@ -599,6 +660,7 @@ for agents are unchanged.
 | B5: pointing at any comment | `--for` accepts a local note that names the record's id in its words; `--reply` and `--thread` take any record's id | — | gate |
 | D1: agents do not push | the viewer's Push needs the viewer key; `mdrev --review-push` needs a person at their own terminal, who is asked y/N every time; the refusal says "ask your person to press Push" | a harness that gives commands a terminal and does not identify itself — it is still asked | gate |
 | D2: the person reads what an agent wrote first | the push lists every record, agent-assisted ones tagged with the note that asked; the viewer sends only the ids it showed | — | UI, browser |
+| D6: auto-push is the person's, off by default, and never for what a push would ask about | `review auto-push --on` needs the viewer key or a person at their own terminal; the host splits the outbox into plain records and held ones (agent, mention, code, state, unticked in an open list) and makes that split again under its store lock when it sends, so the viewer's minute-old ids decide nothing on their own; the viewer sends only the plain ids, a minute after the last save, from an open page; with the switch off nothing is printed or sent that was not before | a person turning it on and forgetting it is on — the bar says so, and opens the switch | unit, UI, browser |
 | E1: an agent names only the project's own store | an agent's `--review-pointer` writes only the store mdrev suggests or its `<repo>-notes`, compared as one repository however spelled, and only one an anonymous read was refused; another URL, `--notify` and `--link` are refused with the command for its person (#s103) | an agent persuading its person to type another URL | unit, gate |
 | E3: an agent pairs only a store in the default location the server vouches for | an agent's `mdrev --review-pair --email --name` pairs when the store is the project's own repository or its `<repo>-notes` at `refs/notes/mdrev-review`, the server confirms the email and the store is known private, and records that an agent made it; otherwise it only asks, and hears why; only the person overrides a mismatch or pairs with a store that is public or unknown; without a pairing nothing is fetched, written or pushed | as for D1 | unit, gate, browser |
 | #s188: an agent names the machine's channels only on its person's word | `mdrev --channels NAMES\|none` is not refused from an agent (Hong, 2026-10-20, #s190), unlike `--notify` and `--link`: it records that an agent set them and prints what it set and the paired projects that will now tell people, which the agent tells its person; the hint an agent is given says to ask its person which channels first | an agent naming them without asking | test |
@@ -725,8 +787,7 @@ naming that same repository):
   ticked, a switch someone set off, and a store already named are left as
   they are; a repository that would need more (a `.mdrev.json` naming no
   store, a public one), or that code-access says the leader may not write to
-  (#s4097), is listed for the leader to turn on by hand
-  ([personal-service.md](personal-service.md)).
+  (#s4097), is listed for the leader to turn on by hand.
 
 **Turning it off, and changing channels.** Anyone who can push to the
 store's ref can, as anyone who can turn it on (#s1553's accepted cost).
@@ -990,8 +1051,7 @@ repository or branch is a different store and needs pairing again, unless it
 is the same store, moved. Pairing again changes the email or the display
 name.
 
-**Pairing on a team's mdrev service** ([personal-service.md](personal-service.md),
-"Shared review"; #s128) asks E3's question with another source. The service
+**Pairing on a team's mdrev service** (#s128) asks E3's question with another source. The service
 keeps a state directory of its own for each person — the machine's copy of
 each store they pair with, their outbox and their read marks, as
 `~/.mdrev/review/` holds them on a machine — and each store is fetched and
@@ -1084,9 +1144,10 @@ follows it.
 Following is a person's pairing applied to the same store at a new address,
 never a pairing made by an agent or a commit: it happens only for a store
 this machine paired with, and the pairing's email, name and check go with
-it. What it gives a commit to `.mdrev.json` — that it can move where this
-machine's records go, on the same server, to another copy of the same store
-— is in [shared-review-boundaries.md](shared-review-boundaries.md).
+it. One thing it does give a commit to `.mdrev.json`, known and accepted (#s24):
+it can move where this machine's records go, on the same server, to another
+copy of the same store. mdrev says so each time, in `mdrev --events` and for a
+week in `mdrev --review-status`.
 
 **The server says it moved** (#s1566, guard 5). A repository renamed or
 moved on its server answers at the old address for a while and says where it
@@ -1216,13 +1277,14 @@ and worktree of the project shares it:
   over, and git's own lock files in `store.git` older than a minute are
   cleared with it. An edit or take-back that waited for a push which sent the
   record says so.
-- **Fetching** fetches the branch into `store.git`, reads every record,
+- **Fetching** fetches the branch into `store.git`, asks a person where that
+  is not the store last seen on this machine (F1), reads every record,
   orders them, notes any record changed or removed after it arrived (F1),
   and writes `cache.json` (temp file, then rename). It reads the switch at the
   tip too, with the last commit that changed it, and a switch changed since
   the fetch before is said (F1); every checkout here whose switch this is
-  learns it. A missing branch is an empty store — except in switch mode, where
-  it is the ref gone, refused and said (#s1560); any other failure, such as a
+  learns it. A missing branch is an empty store where none was seen yet —
+  except in switch mode, where it is the ref gone, refused and said (#s1560); any other failure, such as a
   mistyped URL, is an error. A copy
   that git finds damaged is set aside and fetched afresh, once.
 - **Pushing**, under the lock and within one minute overall: fetch; build one
@@ -1257,20 +1319,49 @@ and worktree of the project shares it:
 
 mdrev never deletes the store or rewrites its history; only raw git or the
 server can: a force-push to the ref, the ref or the repository deleted. Each
-machine's next fetch notices (F1): `mdrev --review-status` warns, the event
-log has `review.rewritten`, and what the machine knew is kept beside
-`cache.json` as `cache.<old tip>.json`. The old commits stay in that machine's
-`store.git` too: mdrev never prunes it, and git's own automatic cleanup keeps
-a commit no ref reaches for two weeks at least.
+machine's next fetch notices (F1).
+
+**On a person's own computer, they are asked first** (#s8369). The history
+found does not hold the last commit this computer saw, or no store is there.
+Then nothing is sent: no note, no read mark or subscription, no switch. The
+notes shown and the pairing stay as they were. A push, the page and
+`mdrev --review-status` name the address, say that it is not the store last
+seen on this computer, and what to do for each of the two likely reasons:
+
+- **Another project has this address now, or the address is wrong.** Put it
+  right: this checkout's remote, or the store named in `.mdrev.json`. The next
+  push sends what waited.
+- **Somebody rewound the store or made it anew.** Put it back, as below: a
+  store put back holds what each computer saw, so nobody is asked. Or, if the
+  one there now is right, its person says so, once on that computer: with
+  **this store is right** on the page, or with `y` where `mdrev --push` asks in
+  their own terminal (`mdrev --review-pointer` asks there too, `--off`
+  included). An agent is refused, with the words for its person. Where the
+  switch turned shared review on and went with the ref, a push still makes
+  neither anew: only `mdrev --review-pointer` does, once its person has said
+  yes, and the page names that command in place of a button.
+
+The yes is for the store that was shown; one that has changed again by then
+is asked about again. After it, what waited is sent, `mdrev --review-status`
+warns that the history was rewritten, and what the machine knew before is kept
+beside `cache.json` as `cache.<old tip>.json`; removing that file ends the
+warning. The event log has `review.other-store` when the other store was
+found, and `review.rewritten` when it was taken. A fetch that fails is an
+error, never this question, and a new clone, or a store that moved with its
+history, asks nothing.
+
+The old commits stay in that machine's `store.git`: mdrev never prunes it, and
+git's own automatic cleanup keeps a commit no ref reaches for two weeks at
+least.
 
 There is no command to put the store back (Hong, 2026-12-01, #s3790). Whoever
 can push the store's ref puts it back with plain git, from any machine whose
 copy still has the old commit:
 
 ```bash
-ls ~/.mdrev/review/*/cache.*.json            # the copy kept aside, in the store's folder
+ls ~/.mdrev/review/*/cache*.json             # cache.json, or the copy kept aside once somebody has said yes
 D=~/.mdrev/review/<that folder>
-OLD=$(jq -r .tip "$D/cache.<old tip>.json")  # the store's tip before
+OLD=$(jq -r .tip "$D/cache.json")            # the store's tip before; after a yes, from "$D/cache.<old tip>.json"
 git --git-dir "$D/store.git" cat-file -t "$OLD"   # "commit": this machine still has it
 ```
 
@@ -1278,7 +1369,7 @@ git --git-dir "$D/store.git" cat-file -t "$OLD"   # "commit": this machine still
 them (`refs/notes/mdrev-review` unless the pointer says otherwise).
 
 - **The ref was deleted**, so the store is empty: push the old tip back as it
-  was. Every machine's next fetch reads the records again.
+  was. Every machine's next fetch reads the records again, and asks nobody.
 
   ```bash
   git --git-dir "$D/store.git" push "$URL" "$OLD:$REF"
@@ -1302,8 +1393,8 @@ them (`refs/notes/mdrev-review` unless the pointer says otherwise).
   `.mdrev.json`, keep the store's current one unless you mean otherwise.
 
 A machine whose copy no longer has the old commit can use another reviewer's;
-any machine that fetched the store before it changed has it. The aside file
-alone still lists every record the machine knew, to read.
+any machine that fetched the store before it changed has it. The file kept
+aside still lists every record the machine knew, to read.
 
 ### Records
 
@@ -1324,7 +1415,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.108",
+  "mdrev": "1.1.109",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1380,11 +1471,11 @@ viewer draws it with the code it has:
 - it is marked shared, and each entry unpushed until it is.
 
 **Which revisions draw it.** A thread is drawn on every revision of its
-document, as a local note is, by the same rule of a note's future
-([anchoring.md](anchoring.md)). Where notes are placed by branch — a page on a
+document, as a local note is, and by the same rule: on a revision older than
+the text it was written on, it goes to the stack of notes from later
+revisions. Where notes are placed by branch — a page on a
 team's mdrev service, or `mdrev` on a computer joined to one, in a checkout of
-a repository registered there ([personal-service.md](personal-service.md),
-C6; #s148) — a thread goes where its opening note's `commit` is: a branch
+a repository registered there (#s148) — a thread goes where its opening note's `commit` is: a branch
 draws the threads whose commit is in its history, every record with them, and
 its state is the thread's, one on every branch (C3). A thread whose commit the
 copy lacks yet counts as on its `ref`, or the default branch without one, and
@@ -1397,14 +1488,22 @@ unpushed records, edit on your unresolved local notes, hide and unhide on
 your pushed records, click-to-copy on every note's and comment's id, and a
 **Push** button with the count of unpushed records, which opens the list D2
 describes — each record opening to its whole text, under the pairing it goes
-as — before it sends anything. A thread holding a record of yours not pushed
-yet says so on its card, with a Push beside it that opens the same list; a
-shared thread's reply box has **Reply and push** beside Reply (⇧⌘Enter),
-which saves the reply as Reply does and then opens a list of that thread's
-records alone (D2), sending nothing on that click (#s4069), and offering
-the code (D4) only when that thread's note is among them; the list takes
-Enter to push what it shows and Esc to close; a clean push's result — sent,
-its telling come back, nothing failed, warned or waiting — closes itself
+as — before it sends anything. Every record is ticked when the list first opens
+and one confirmation sends the batch; unticking one leaves it here, and the button
+counts what is still ticked (#s3523). What this page unticked is held on this
+machine from every page's auto-push, its own included, until it is ticked back or
+pushed by hand — closing the list keeps the hold, and the list opens with it
+unticked (D6). The list
+also carries this person's
+auto-push tick (D6), off until they give it; with it on the bar says so and
+opens the same list, where it can be turned off. A thread holding a record of
+yours not pushed yet says so on its card, with a Push beside it that opens the
+same list; a shared thread's reply box has **Reply and push** beside Reply
+(⇧⌘Enter), which saves the reply as Reply does and then opens a list of that
+thread's records alone (D2), sending nothing on that click (#s4069), and
+offering the code (D4) only when that thread's note is among them; the list
+takes Enter to push what it shows and Esc to close; a clean push's result —
+sent, its telling come back, nothing failed, warned or waiting — closes itself
 five seconds after it says whom it told, leaving "pushed N, told M" on the
 bar until the list opens again (H2), and any other result stays until it is
 closed; a
@@ -1464,7 +1563,8 @@ store, it is one of these, in their language:
 | `mdrev --resolve ID --for LOCAL`, `--reopen` | the same; anyone's resolve counts, and a non-owner's says so (C3) |
 | `mdrev --review-status` | asks the project's repository for its switch, fetches, then: the store and what turned review on (the switch in the store's ref, with who wrote it and when, or `.mdrev.json`), and what to know about it — a change in the last week, a second switch, a `.mdrev.json` that overrides the switch, the ref gone, the switch dropped; the pairing, every unpushed record, what this person is subscribed to, the channels a push tells people through — the project's, the host's or this machine's, said which — and this machine's tool for each, and what is new to them, per document |
 | `mdrev --channels [NAMES\|none]` | the channels this machine tells people through, for every project whose `.mdrev.json` names none (#s188): named by the person, or by their agent on their word; alone, what is set and the tools this machine has |
-| `mdrev --review-push` | a person in their own terminal: prints the list (D2), asks before pushing it, names the destination (E3), and warns about notes on unpushed commits (D4); then says who it told (H2) |
+| `mdrev --review-push` | a person in their own terminal: prints the list (D2), asks before pushing it, names the destination (E3), and warns about notes on unpushed commits (D4); then says who it told (H2). With auto-push on (D6) the plain records go on that standing instruction and only what waits is asked about; `--ids` is asked about whatever the switch (#63) |
+| `mdrev --review-auto-push [--on\|--off]` | this person's standing instruction on this machine (D6), off by default: alone, whether it is on, which records would go by themselves and which wait, and why; an agent is refused. What an open push list has taken out is held by the viewer's own call, `mdrev-cli review auto-push --unticked A,B [--page NAME]` — that list's whole set, kept on this machine so another page's timer does not send it; an empty list lets go of its own, which the viewer writes when the reader has ticked everything back, not when the list closes. `--page` names the list's page: the store keeps every page's holds together, and a terminal's writes share one name. A terminal has no open list, so the wrapper takes no `--unticked` or `--page` |
 | `mdrev --review-subscribe DOC` or `--project` | be told of new notes on a document, or the whole project (H1); `--email E` names another address, confirmed by a code typed at the terminal; an agent subscribes its person to a document with `--for` |
 | `mdrev --review-unsubscribe DOC` or `--project` | a person only |
 | `mdrev --review-subscribers [DOC]` | who is told, under which email |
@@ -1475,8 +1575,7 @@ embedding hosts reach them (E5); its person-only verbs need the viewer key.
 ## Draft 8, proposed: subscriptions, notifications and read marks
 
 *Proposed on 2026-10-08 (#s25, #s27), revised the same day after round 6 of
-the adversarial review ([shared-review-round6.md](shared-review-round6.md)),
-approved by Hong that day, and built: the amendments listed at the end are in
+the adversarial review, approved by Hong that day, and built: the amendments listed at the end are in
 the requirements and the design above. Two things changed in the building,
 both said where they belong below: the @ suggestions show the name the store
 knows, and the organisation's plugin is private, packaged as mdrev is.*
@@ -1550,7 +1649,7 @@ Hong's rulings, 2026-10-08:
   - MUST: one message per person, for one reason: a mention if they are
     mentioned, else the thread's if they are in one, else their
     subscription's. Someone who asked the host for no messages (`quiet`,
-    below; personal-service.md, H3) is told of none. A person is known by the
+    below) is told of none. A person is known by the
     address a message goes to: someone in a thread, or mentioned, under one
     email and subscribed under another of their own (H1) gets one at each, as
     two of their subscriptions under two addresses already do. Each address
@@ -1567,10 +1666,9 @@ Hong's rulings, 2026-10-08:
     were told, never any text.
   - MUST, on a host that knows who may read the repository: leave out someone
     who can't, and someone it can't confirm, and name them in the push's
-    result, the two apart (#s6485; personal-service.md, "Notifications" 4;
-    contract.md, `review notify`). Someone it knows nothing of gets H4's short
-    message (#s6486). mdrev on a laptop knows nobody's access and tells
-    everyone above.
+    result, the two apart (#s6485; contract.md, `review notify`). Someone it
+    knows nothing of gets H4's short message (#s6486). mdrev on a laptop
+    knows nobody's access and tells everyone above.
   - MUST NOT: notify from an agent (agents do not push, D1), or for a record
     that is not in the store.
 - **H3. A mention is an email:** `@dana@example.com` in a note or a reply,
@@ -1802,8 +1900,7 @@ before every send.
 Older cores used `thread` for the discussion reason (#s4078); current reply
 notifications use `replied` and the first-line preview (#s4206).
 
-**On a team's mdrev service** ([personal-service.md](personal-service.md),
-"Notifications"; #s129) the same tools tell people, as the person who pushed,
+**On a team's mdrev service** (#s129) the same tools tell people, as the person who pushed,
 through a sign-in of that person's own the service keeps for them; for a
 pusher with none, or one that lapsed, by chat from the service's own
 account, each message saying who pushed (#s734). The
@@ -1828,8 +1925,7 @@ push on a machine does. `MDREV_NOTIFY_FILE` carries that host's notification con
 The channel tools receive the lookup and send envelopes above; discussion messages use the added
 `replied` reason. The page shows "telling…", then whom it told.
 
-**A machine joined to such a service** ([personal-service.md](personal-service.md),
-"A joined laptop's pushes are told by the service"; s243) hands it the ids a
+**A machine joined to such a service** (s243) hands it the ids a
 push landed instead of running its own channels, and the service tells people
 as above, as the person, each record once: what decides that is made when
 telling, against a ledger of what was told. Whom and what are decided as they
@@ -2128,6 +2224,25 @@ command line and both viewers' routes it checks, among others:
   a push that timed out after landing announced once, by the next; in a real
   browser, in both viewers, with a fake channel; and each channel of the
   organisation's plugin sending to Hong.
+- auto-push (D6, #s3523): off by default and a status that reads as it did;
+  the person's own setting on this machine, an agent refused it; the split
+  of the outbox into plain records and held ones — an agent's answer, a
+  mention, a note on a commit no remote has, a resolve — and a reply held
+  with its thread's note; the host making that split again under its store
+  lock, so a record an agent revised after the page read it does not go; at a
+  real pty, the plain records going on the standing instruction while what
+  waits is still asked, nothing asked when nothing waits, and `--ids` asked
+  whatever the switch (#63); in the viewer, the batch ticked and untickable,
+  the switch written at once, the minute gathered from the last save, a page
+  not sending on its timer while its own list is open, a record unticked in
+  one page held from another page's timer, each page holding its own — taken
+  out with the switch off it is still held when the switch is turned on, and a
+  second page opening its list does not let go of the first page's hold
+  (Hong's round 2 probes) — closing the list keeping the hold, so this page's
+  own timer does not send what the reader took out a minute later, the list
+  opening with it still unticked after a reload, and ticking it back being the
+  way out (Hong's round 3 probe) — and a push that reached nobody
+  losing nothing.
 
 ## Not in this version
 

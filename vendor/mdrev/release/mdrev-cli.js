@@ -2631,9 +2631,12 @@ function readFile2() {
     return switchesIn(null);
   }
 }
-function rememberedSwitch(root5) {
-  const e = readFile2().checkouts[root5];
+var entryOf = (file, root5) => {
+  const e = file.checkouts[root5];
   return e && typeof e === "object" && typeof e.state === "string" ? e : null;
+};
+function rememberedSwitch(root5) {
+  return entryOf(readFile2(), root5);
 }
 function changeRemembered(fn) {
   try {
@@ -25312,11 +25315,11 @@ function mergeDiagramLabels(before, after) {
     if (was.length !== now.length || was.length === 0)
       return null;
     let k = 0;
-    let tooLong = false;
+    let tooLong2 = false;
     const join18 = (from, to) => {
       const body3 = markChangedWords(from.trim(), to.trim());
       if (body3.split(LABEL_SEAM).join("").length > MAX_MERGED_LABEL)
-        tooLong = true;
+        tooLong2 = true;
       return body3;
     };
     if (isColon(grammar)) {
@@ -25328,7 +25331,7 @@ function mergeDiagramLabels(before, after) {
       const i2 = colonAt(lineB);
       const body3 = join18(was[0], now[0]);
       const line2 = `${lineB.slice(0, i2 + 1)} ${grammar === "quoted-colon" ? `"${body3.replace(/"/g, "'")}"` : body3}`;
-      if (tooLong)
+      if (tooLong2)
         return null;
       merged.push(line2);
       continue;
@@ -25347,7 +25350,7 @@ function mergeDiagramLabels(before, after) {
       }
       return `${open}"${join18(from, to).replace(/"/g, "'")}"${close2}`;
     });
-    if (tooLong)
+    if (tooLong2)
       return null;
     merged.push(line);
   }
@@ -35494,6 +35497,8 @@ var NUMBER = `(?:\\d{4}-\\d{1,2}-\\d{1,2}(?!\\d|-\\d)(?:T${CLOCK})?|(?:(?!\\d)${
 var TOKEN = new RegExp(`[${CJK_WORDS}]|\\s+|${NUMBER}|${LETTER}+|[^]`, "gu");
 var WHOLE_NUMBER = new RegExp(`^${NUMBER}$`, "u");
 var CJK_RUN = new RegExp(`[${CJK}\\u30FC\\uFF70\\uFF9E\\uFF9F]+`, "gu");
+var WHOLE_ADDRESS = new RegExp(`(?:\\]\\(|(?<![a-z])[a-z]+://)[^\\s<>${CJK_WORDS}]*`, "gu");
+var WORD_ENDS = new RegExp(`[\\s${CJK_WORDS}]`, "u");
 var UNSPACED = new RegExp(`^[${CJK_WORDS}]{2,40}$`, "u");
 
 // packages/engine/dist/links.js
@@ -36809,7 +36814,7 @@ function notifyWords(locale) {
 // packages/core/dist/service-mode.js
 import { execFile as execFile4 } from "node:child_process";
 import { createHash as createHash3 } from "node:crypto";
-import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { accessSync, chmodSync, constants as constants4, existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync5, utimesSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { stat as stat3 } from "node:fs/promises";
 import { homedir as homedir4 } from "node:os";
 import { basename as basename3, dirname as dirname4, join as join10 } from "node:path";
@@ -36980,8 +36985,9 @@ function applied(all4, op, moved = /* @__PURE__ */ new Map()) {
     const done = op.kind === "status" ? note.status === op.status && same2(note.resolvedBy, op.resolvedBy) : note.body === op.body;
     if (done)
       return { op: op.op, applied: true };
-    if (note.status !== op.was.status || note.body !== op.was.body) {
-      const now = note.body !== op.was.body ? "its words were changed" : `it was ${note.status === "open" ? "reopened" : note.status}`;
+    const madeOn2 = op.was.body ?? (op.kind === "edit" ? op.edit?.body : void 0);
+    if (note.status !== op.was.status || note.body !== madeOn2) {
+      const now = note.body !== madeOn2 ? "its words were changed" : `it was ${note.status === "open" ? "reopened" : note.status}`;
       return { op: op.op, dropped: `${op.id} changed on another device since this was done (${now}): read it again` };
     }
   }
@@ -37315,13 +37321,14 @@ function addressOf(url) {
   path2 = path2.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
   return host && path2 ? { host: host.toLowerCase(), path: path2.toLowerCase() } : null;
 }
+function listedAs(url, repos) {
+  const at = addressOf(url);
+  return at ? repos.find((x) => x.path.toLowerCase() === at.path && x.hosts.some((h2) => h2.toLowerCase() === at.host)) : void 0;
+}
 async function serviceRemote(root5, repos) {
   for (const remote of ["origin", "upstream"]) {
     const r = await run4(root5, ["config", "--get", `remote.${remote}.url`]);
-    const at = r.code === 0 ? addressOf(r.out) : null;
-    if (!at)
-      continue;
-    const repo = repos.find((x) => x.path.toLowerCase() === at.path && x.hosts.some((h2) => h2.toLowerCase() === at.host));
+    const repo = r.code === 0 ? listedAs(r.out, repos) : void 0;
     if (repo)
       return { remote, repo };
   }
@@ -37541,6 +37548,14 @@ function setAside(id, w, times, at) {
   }
 }
 var bodyBytes = (ops) => Buffer.byteLength(JSON.stringify({ ops }));
+var SERVICE_MAX = 256 * 1024;
+function forRequest(ops) {
+  const [op] = ops;
+  if (ops.length !== 1 || op.kind !== "edit" || !op.was || op.was.body === void 0 || op.was.body !== op.edit?.body || bodyBytes(ops) <= SERVICE_MAX)
+    return ops;
+  const once = [{ ...op, was: { status: op.was.status } }];
+  return bodyBytes(once) <= SERVICE_MAX ? once : ops;
+}
 function waitsOn(op, earlier) {
   if (op.id !== earlier.id || op.kind === "add" || op.kind === "delete")
     return false;
@@ -37610,7 +37625,8 @@ async function deliver(mode, waiting, until, o) {
       continue;
     }
     o.sending?.(batch2);
-    const ops = batch2.map((w) => w.op);
+    const whole = batch2.map((w) => w.op);
+    const ops = forRequest(whole);
     let answer;
     try {
       answer = await ask(mode.joined, "POST", `/api/device/notes/${mode.repo.id}`, { ops }, Math.max(1, until - Date.now()));
@@ -37623,7 +37639,7 @@ async function deliver(mode, waiting, until, o) {
         for (const w of batch2)
           o.doubt.add(w);
       else
-        no(batch2[0], /^ops: a list of at most/.test(e.message) ? `at ${Math.ceil(bytes / 1024)} KB it is longer than the service takes at once` : `the service refused it (${e.message})`, true);
+        no(batch2[0], /^ops: a list of at most/.test(e.message) ? tooLong(bytes) : `the service refused it (${e.message})`, true);
       continue;
     }
     const byOp = new Map(answer.results.map((r) => [r.op, r]));
@@ -37631,6 +37647,16 @@ async function deliver(mode, waiting, until, o) {
       const r = byOp.get(w.op.op);
       if (!r)
         return;
+      if ("dropped" in r && ops !== whole && w.op.kind === "edit") {
+        o.doubt.add(w);
+        if (await asItWas(mode, w.op, until)) {
+          const op = { ...w.op, op: opId() };
+          writeJson(w.file, op);
+          no({ ...w, op }, tooLong(bodyBytes(whole)), true);
+          o.doubt.delete(w);
+          break;
+        }
+      }
       const words2 = "dropped" in r ? keepWords(mode.repo.id, w) : void 0;
       if ("dropped" in r)
         o.dropped.push({ op: w.op, why: r.dropped, ...words2 ? { words: words2 } : {} });
@@ -37642,6 +37668,12 @@ async function deliver(mode, waiting, until, o) {
     }
     most = Math.min(BATCH, most * 2);
   }
+}
+var tooLong = (bytes) => `at ${Math.ceil(bytes / 1024)} KB it is longer than the service takes at once`;
+async function asItWas(mode, op, until) {
+  const there2 = await ask(mode.joined, "GET", `/api/device/notes/${mode.repo.id}?since=0`, void 0, Math.max(1, until - Date.now()));
+  const note = there2.notes.find((n) => n.id === op.id);
+  return note !== void 0 && note.body === op.edit?.body && note.status === op.was?.status;
 }
 async function flush(mode, until, dropped) {
   const id = mode.repo.id;
@@ -37858,7 +37890,7 @@ async function besideAnOlder(mode, until, rested, off, dropped) {
   for (const waiting of notes.values()) {
     if (!waiting.some(rested))
       continue;
-    const ops = waiting.map((w) => w.op);
+    const ops = asSent(waiting);
     const held = await copies3(ops[0]);
     const add = waiting.find((w) => w.op.kind === "add");
     const onAll = (known) => newestFirst(held).reduce((more2, c) => [...more2, ...onTop([...ops, ...more2], c, known)], []);
@@ -37897,11 +37929,183 @@ async function besideAnOlder(mode, until, rested, off, dropped) {
     throw e;
   }
 }
+async function foldShorter(mode, until, off, after) {
+  const id = mode.repo.id;
+  const all4 = (await mine(mode, kept(againDir(id)))).filter((w) => !off.has(w.op.op));
+  const shorter = [];
+  const alone = [];
+  for (const [i, w] of all4.entries()) {
+    if (bodyBytes([w.op]) <= BODY_MAX)
+      continue;
+    if (refusals(w) === 0) {
+      const closes2 = firstOfNote(w, all4);
+      if (closes2 && passed(triedAt(w), REST_MS))
+        alone.push({ edit: w, closes: closes2 });
+      continue;
+    }
+    const long = wordsOf(w.op);
+    if (long === null)
+      continue;
+    const said2 = [long];
+    const edits = [];
+    let closes = [];
+    let between = [];
+    const has = saidAlready(w, all4.slice(i + 1));
+    for (const l of all4.slice(i + 1)) {
+      if (l.op.id !== w.op.id || has.includes(l))
+        continue;
+      if (l.op.kind === "status" && l.op.was)
+        between.push(l);
+      if (l.op.kind !== "edit")
+        continue;
+      if (l.op.was && l.op.was.body !== said2.at(-1))
+        break;
+      said2.push(l.op.body);
+      edits.push(l);
+      [closes, between] = [[...closes, ...between], []];
+      if (bodyBytes([withWords(w.op, l.op.body)]) <= BODY_MAX)
+        break;
+    }
+    const words2 = said2.at(-1);
+    if (edits.length > 0 && Buffer.byteLength(words2) < Buffer.byteLength(long) && passed(triedAt(edits[0]), REST_MS)) {
+      shorter.push({ w, words: words2, edits, closes: closes.filter((c) => madeOnOneOf(c.op, said2.slice(0, -1))) });
+    }
+  }
+  if (shorter.length + alone.length === 0 || !writable(againDir(id)))
+    return;
+  let there2;
+  try {
+    there2 = await ask(mode.joined, "GET", `/api/device/notes/${id}?since=0`, void 0, Math.max(1, until - Date.now()));
+  } catch (e) {
+    if (!after)
+      for (const w of [...shorter.map((s2) => s2.edits[0]), ...alone.flatMap((a) => [a.edit, ...a.closes])])
+        setAside(id, w, refusals(w), Date.now());
+    throw e;
+  }
+  for (const { edit: w } of alone)
+    putInPlace(w, all4, there2.notes.find((n) => n.id === w.op.id), there2.deleted.some((d) => d.id === w.op.id));
+  for (const { w, words: words2, edits, closes } of shorter) {
+    const p2 = there2.notes.find((n) => n.id === w.op.id);
+    if (![w, ...edits].every((x) => existsSync4(x.file)))
+      continue;
+    if (w.op.kind === "add" ? p2 || there2.deleted.some((d) => d.id === w.op.id) : p2 && shows(p2, w.op)) {
+      takeOut(w);
+      continue;
+    }
+    if (w.op.kind !== "add")
+      nameWords(closes, words2);
+    writeJson(w.file, w.op.kind === "add" ? withWords(w.op, words2) : { ...withWords(w.op, words2), op: opId() });
+    setAside(id, w, 0, 0);
+    if (w.op.kind !== "add")
+      for (const e of edits)
+        takeOut(e);
+  }
+}
+function saidAlready(w, later) {
+  const words2 = wordsOf(w.op);
+  const edits = later.filter((l) => l.op.id === w.op.id && l.op.kind === "edit");
+  const on = edits.length > 0 ? wordsMadeOn(edits[0].op) : void 0;
+  if (words2 === null || on === void 0 || on === words2)
+    return [];
+  return edits.slice(0, edits.findIndex((l) => wordsOf(l.op) === words2) + 1);
+}
+function closesAmong(w, later, edits) {
+  if (edits.length === 0)
+    return [];
+  const gone2 = [wordsMadeOn(edits[0].op), ...edits.slice(0, -1).map((e) => wordsOf(e.op))];
+  return later.slice(0, later.indexOf(edits.at(-1))).filter((l) => l.op.id === w.op.id && madeOnOneOf(l.op, gone2));
+}
+function asSent(waiting) {
+  for (const [i, w] of waiting.entries()) {
+    const later = waiting.slice(i + 1);
+    const edits = saidAlready(w, later);
+    if (edits.length === 0)
+      continue;
+    const closes = closesAmong(w, later, edits);
+    return waiting.filter((l) => !edits.includes(l)).map((l) => l.op.kind === "status" && closes.includes(l) ? { ...l.op, was: { ...l.op.was, body: wordsOf(w.op) } } : l.op);
+  }
+  return waiting.map((w) => w.op);
+}
+function firstOfNote(w, all4) {
+  const long = wordsMadeOn(w.op);
+  if (long === void 0)
+    return null;
+  const closes = all4.slice(0, all4.indexOf(w)).filter((e) => waitsOn(w.op, e.op));
+  return closes.every((c) => madeOnOneOf(c.op, [long]) && refusals(c) === 0) ? closes : null;
+}
+function putInPlace(w, all4, p2, deleted) {
+  const long = wordsMadeOn(w.op);
+  const edits = [];
+  for (const l of all4.slice(all4.indexOf(w))) {
+    if (l.op.id !== w.op.id || l.op.kind !== "edit")
+      continue;
+    if (edits.length > 0 && wordsMadeOn(l.op) !== wordsOf(edits.at(-1).op))
+      break;
+    edits.push(l);
+  }
+  if (long === void 0 || !edits.every((e) => existsSync4(e.file)))
+    return;
+  if (!p2) {
+    if (!deleted)
+      return;
+    const { op } = edits.at(-1);
+    if (op.kind === "edit")
+      writeAgain(edits.at(-1), { op: opId(), id: op.id, path: op.path, kind: "edit", body: op.body, was: { status: op.was?.status ?? "open" } });
+    for (const e of edits.slice(0, -1))
+      takeOut(e);
+    return;
+  }
+  const had = [p2.body, ...(p2.edits ?? []).map((e) => e.body)];
+  const last = edits.findLastIndex((e) => p2.body === wordsOf(e.op) || had.includes(wordsOf(e.op)) && !had.includes(long));
+  if (last === -1)
+    return;
+  const said2 = [long, ...edits.slice(0, last).map((e) => wordsOf(e.op))];
+  nameWords(all4.slice(0, all4.indexOf(edits[last])).filter((c) => c.op.id === w.op.id && madeOnOneOf(c.op, said2)), wordsOf(edits[last].op));
+  for (const e of edits.slice(0, last + 1))
+    takeOut(e);
+}
+var wordsMadeOn = (op) => op.kind === "edit" ? op.was?.body : void 0;
+var madeOnOneOf = (op, words2) => op.kind === "status" && op.was?.body !== void 0 && words2.includes(op.was.body);
+function nameWords(closes, body3) {
+  for (const c of closes)
+    if (c.op.kind === "status")
+      writeAgain(c, { ...c.op, was: { ...c.op.was, body: body3 } });
+}
+function writeAgain(w, op) {
+  const at = triedAt(w) / 1e3;
+  writeJson(w.file, op);
+  utimesSync(w.file, at, at);
+}
+function writable(dir) {
+  try {
+    accessSync(dir, constants4.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var wordsOf = (op) => op.kind === "add" ? op.record.body : op.kind === "edit" ? op.body : null;
+var withWords = (op, body3) => op.kind === "add" ? { ...op, record: { ...op.record, body: body3 } } : op.kind === "edit" ? { ...op, body: body3 } : op;
 async function sendAgain(mode, until, dropped, off, stay) {
+  if (until - Date.now() < 300 || kept(againDir(mode.repo.id)).length === 0)
+    return;
+  const [lock, me] = [join10(repoDir(mode.repo.id), "again.lock"), lockWords()];
+  if (tryLock(lock, me, "whileRunning") !== "mine" && tryLock(lock, me, "whileRunning") !== "mine")
+    return;
+  try {
+    const sent = { requests: 0 };
+    for (let more = true; more && until - Date.now() >= 300; )
+      more = await sendRefused(mode, until, dropped, off, stay, sent);
+  } finally {
+    unlock(lock, me);
+  }
+}
+async function sendRefused(mode, until, dropped, off, stay, sent) {
   const id = mode.repo.id;
   const rested = (w) => passed(triedAt(w), restMs(refusals(w)));
-  if (until - Date.now() < 300 || !kept(againDir(id)).some(rested))
-    return;
+  await foldShorter(mode, until, off, sent.requests > 0);
+  if (!kept(againDir(id)).some(rested))
+    return false;
   const copies3 = copiesIn(mode);
   await besideAnOlder(mode, until, rested, off, dropped);
   const due = /* @__PURE__ */ new Set();
@@ -37914,10 +38118,13 @@ async function sendAgain(mode, until, dropped, off, stay) {
   const waits = (await mine(mode, kept(refusedDir(id)))).filter(undecided);
   const left = waits.map((w) => w.op);
   const undone = takenBack(inOrder2([...all4, ...waits, ...queued(id)]));
+  const said2 = new Map(all4.map((w, i) => [w, saidAlready(w, all4.slice(i + 1))]).filter(([, edits]) => edits.length > 0));
+  const behind = new Set([...said2].flatMap(([w, edits]) => [...edits, ...closesAmong(w, all4.slice(all4.indexOf(w) + 1), edits)]));
+  const nth = new Map(all4.map((w, i) => [w.op.op, i]));
   for (const w of all4) {
     if (undone.has(w) || off.has(w.op.op))
       continue;
-    if (left.some((l) => madeOn(w.op, l))) {
+    if (behind.has(w) || left.some((l) => madeOn(w.op, l))) {
       resting.push(w.op);
       continue;
     }
@@ -37930,11 +38137,10 @@ async function sendAgain(mode, until, dropped, off, stay) {
       due.add(w);
   }
   let sending = [];
-  let requests = 0;
   try {
     await deliver(mode, [...due], until, {
       most: 1,
-      waits: (op) => resting.some((r) => waitsOn(op, r)),
+      waits: (op) => resting.some((r) => waitsOn(op, r) && nth.get(r.op) < nth.get(op.op)),
       no: (w, why, alone) => {
         if (!alone)
           return;
@@ -37950,15 +38156,21 @@ async function sendAgain(mode, until, dropped, off, stay) {
       doubt: /* @__PURE__ */ new Set(),
       sending: (batch2) => {
         sending = batch2;
-        requests++;
+        sent.requests++;
       }
     });
   } catch (e) {
-    if (requests <= 1)
+    if (sent.requests <= 1)
       for (const w of sending)
         setAside(id, w, refusals(w), Date.now());
     throw e;
   }
+  const waiting = kept(againDir(id));
+  const has = new Set(waiting.map((w) => w.op.op));
+  const look = new Set([...said2].filter(([w, edits]) => !has.has(w.op.op) && edits.some((e) => has.has(e.op.op))).map(([w]) => w.op.id));
+  const unsaid = new Set(waiting.filter((w) => look.has(w.op.id) && refusals(w) === 0).map((w) => w.op.op));
+  dropped.splice(0, dropped.length, ...dropped.filter((d) => !d.kept || !unsaid.has(d.op.op)));
+  return look.size > 0;
 }
 var checkoutFile = (id, root5) => join10(repoDir(id), "checkouts", `${createHash3("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
 function checkoutState(mode) {
@@ -38046,12 +38258,13 @@ async function pull(mode, timeoutMs = ASK_MS) {
       return null;
     const [again, left] = [await mine(mode, kept(againDir(mode.repo.id))), await mine(mode, kept(refusedDir(mode.repo.id)))];
     const here = (p2, was) => {
-      const of2 = (ws) => ws.map((w) => w.op).filter((op) => op.id === p2.id && op.kind !== "delete");
-      const waits = again.filter((w) => w.op.id === p2.id);
+      const of2 = (ops) => ops.filter((op) => op.id === p2.id && op.kind !== "delete");
+      const waits = asSent(again.filter((w) => w.op.id === p2.id));
+      const before = left.map((w) => w.op);
       const shown = was ? standing(of2(waits), [was]) : [];
-      const more = was ? onTop(waits.map((w) => w.op), was, waits.some((w) => w.op.kind === "add") ? [] : [was]) : [];
-      const goes = was && carried2(p2, was, of2(left), shown);
-      const replies = was ? of2(left).filter((op) => op.kind === "reply" && shows(was, op)) : [];
+      const more = was ? onTop(waits, was, waits.some((op) => op.kind === "add") ? [] : [was]) : [];
+      const goes = was && carried2(p2, was, of2(before), shown);
+      const replies = was ? of2(before).filter((op) => op.kind === "reply" && shows(was, op)) : [];
       return { ...goes ? goes.note : withOps(p2, [...replies, ...shown, ...more]) ?? p2, personal: true };
     };
     const deleted = (p2) => again.some((w) => w.op.kind === "delete" && w.op.id === p2.id && lastWritten(p2) <= madeAt(w));
@@ -38208,6 +38421,8 @@ var DEFAULT_BRANCH = "refs/notes/mdrev-review";
 var NO_POINTER = "this project names no review store: mdrev --review-pointer turns shared review on \u2014 the switch in the store's ref of the project's own repository, which every clone finds (or --in-file names it in .mdrev.json; --store <URL> for a repository of its own) (the design: mdrev --docs shared-review)";
 var refOf = (branch) => branch.startsWith("refs/") ? branch : `refs/heads/${branch}`;
 var TIP = "refs/store/tip";
+var FOUND = "refs/store/found";
+var DAMAGED_COPY = /fatal: not a git repository|is corrupt|corrupt (loose|packed) object|bad object|unable to read (sha1 file|tree|blob|commit|[0-9a-f]{7,})|missing (blob|tree|commit) object|object file .* is empty|bad tree object|invalid object/i;
 var SAFE_ID = /^shr-[A-Za-z0-9_-]{1,80}$/;
 var isQuiet = (r) => typeof r === "object" && r !== null && !("unreadable" in r) && QUIET_KINDS.has(String(r.kind));
 var readable = (r) => !("unreadable" in r);
@@ -38393,6 +38608,21 @@ var StoreError = class extends GitError {
     this.kind = kind;
   }
 };
+var NotTheStoreSeen = class extends StoreError {
+  other;
+  constructor(pointer, other) {
+    super(otherStoreSays(pointer, other), "other");
+    this.other = other;
+  }
+};
+function otherStoreSays(pointer, other) {
+  const ref = refOf(pointer.branch);
+  const where = `${pointer.remote} (${ref})`;
+  const what = other.to ? `the review store at ${where} is not the one last seen on this computer: its history does not hold ${other.from.slice(0, 8)}, the last this computer saw of it` : `there is no review store at ${where} now, and this computer has seen one there (${other.from.slice(0, 8)})`;
+  const right = pointer.source === "switch" ? "point this checkout's remote at the project's own (git remote set-url <remote> <address>)" : "name the project's own store in .mdrev.json, and commit that";
+  const says = pointer.source === "switch" && other.to === null ? "by turning shared review on again with mdrev --review-pointer in their own terminal" : "in the viewer or with mdrev --push in their own terminal";
+  return `${what}. Nothing was sent, and the notes here stay as they were, until a person has answered. Two likely reasons: (1) another project has this address now, or the address is wrong: ${right}. (2) Somebody rewound the store or made it anew: whoever has the one from before can put it back (docs/shared-review.md, "A store deleted or rewritten"), and then nobody is asked; if ${other.to ? "the one there now" : "starting anew there"} is right, its person says so once on this computer, ${says}`;
+}
 var stamp2 = { version: "unknown", from: "cli" };
 function setSharedStamp(s2) {
   if (s2.version)
@@ -38826,12 +39056,18 @@ function parseQuiet(id, r) {
 }
 var SharedStore = class {
   pointer;
+  served;
   dir;
   gitDir;
   /** The last commit this built put back a switch a push without mdrev had dropped (R4, #s1560). */
   restoredSwitch = false;
-  constructor(pointer, stateDir = stateHome2()) {
+  /**
+   * `served`: a host's bare copy, as the team's service reads and writes a store. It has nobody to ask, and knows a
+   * repository by its number: there the number decides (#s8279), and what a fetch finds is taken as it is (#s8369).
+   */
+  constructor(pointer, stateDir = stateHome2(), served = false) {
     this.pointer = pointer;
+    this.served = served;
     this.dir = join11(stateDir, "review", storeKey(pointer));
     this.gitDir = join11(this.dir, "store.git");
   }
@@ -39022,7 +39258,8 @@ var SharedStore = class {
         try {
           cache = await this.fetchLocked(deadline);
         } catch (e2) {
-          this.quietFailed(e2);
+          if (!(e2 instanceof NotTheStoreSeen))
+            this.quietFailed(e2);
           return null;
         }
         if (this.switchSaysOff(cache))
@@ -39043,7 +39280,8 @@ var SharedStore = class {
         if (r.code === 0) {
           await gitOk(["update-ref", TIP, commit], { gitDir: this.gitDir });
           const quiet = [...cache.quiet ?? [], ...send.map((e2) => e2.local.covers ? { ...e2.record, covers: e2.local.covers } : e2.record)];
-          writeAtomic(this.cacheFile, JSON.stringify({ ...cache, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), quiet }, null, 2));
+          const { anew: _anew, ...now2 } = cache;
+          writeAtomic(this.cacheFile, JSON.stringify({ ...now2, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), quiet }, null, 2));
           for (const e2 of send)
             this.keepQuietSent(e2.record.id);
           rmSync5(join11(this.quietDir, "failed.json"), { force: true });
@@ -39337,6 +39575,57 @@ var SharedStore = class {
     return withLock2(this.dir, () => this.fetchLocked(Date.now() + 3e4));
   }
   /**
+   * A PERSON'S YES (#s8369): the store there now is the right one. `shown` is the tip they were shown, or null where
+   * they were shown that none is there, and the yes is for that: fetched again under the lock, and taken when it is that
+   * one or descends from it. Another by then is asked about again (NotTheStoreSeen). Nothing is kept of the yes but what
+   * it took, in the state every page and checkout of this store shares, so each such change is answered once a computer.
+   *
+   * `startsAnew`: the writer of the switch asks, which makes the ref anew. Without it a yes to none, where the switch
+   * went with its ref, is refused as a push there is: nothing could be sent after it, and the notes here would be gone.
+   */
+  async take(shown, o = {}) {
+    await this.ensureRepo();
+    return withLock2(this.dir, () => this.fetchLocked(Date.now() + 3e4, { right: shown, ...o }));
+  }
+  /**
+   * Whether `tip` descends from `old`, both read from this computer's copy. Three answers: yes; no, by git's own word,
+   * where `old` is not in the copy at all as well; and a copy git could not read, which is thrown, never taken for no.
+   */
+  async descends(old2, tip, deadline) {
+    const left = () => ({ gitDir: this.gitDir, timeoutMs: Math.max(1e3, Math.min(3e4, deadline - Date.now())) });
+    const has = await git(["cat-file", "--batch-check"], { ...left(), input: `${old2}
+` });
+    if (has.code === 0 && has.out.trim() === `${old2} missing`)
+      return false;
+    if (has.code === 0 && /^\S+ (tree|blob) \d+$/.test(has.out.trim()))
+      return false;
+    const only = has.code === 0 ? await git(["rev-list", "--max-count=1", old2, `^${tip}`], left()) : has;
+    if (only.code !== 0)
+      throw new CopyUnread(only, this.pointer.remote);
+    return only.out.trim() === "";
+  }
+  /**
+   * BEFORE ANYTHING IS WRITTEN OR SENT (#s8369): is what is at the store's address now the store last seen here, `was`?
+   * It is when it descends from the last tip seen, or none was seen yet; the last one seen before a yes to none counts
+   * as well (`anew`), so a store put back after it asks nobody. Else a person is asked, unless `right` is what they have
+   * just said yes to. Answers whether it is the one seen; throws when it is another and nobody has said yes.
+   */
+  async isSeen(was, tip, deadline, right, moved = {}) {
+    const from = was.tip ?? was.anew?.from;
+    if (from === void 0 || tip === was.tip)
+      return true;
+    if (tip && await this.descends(from, tip, deadline))
+      return true;
+    if (right !== void 0 && (right === tip || right !== null && tip !== null && await this.descends(right, tip, deadline)))
+      return false;
+    const other = { from, to: tip, at: was.other?.to === tip ? was.other.at : (/* @__PURE__ */ new Date()).toISOString() };
+    const { moved: _m, ...kept2 } = was;
+    writeAtomic(this.cacheFile, JSON.stringify({ ...kept2, ...moved, other }, null, 2));
+    if (!was.other || was.other.to !== tip)
+      logEvent("review.other-store", { store: this.pointer.remote, from, to: tip ?? "nothing" });
+    throw new NotTheStoreSeen(this.pointer, other);
+  }
+  /**
    * THE COPY IS A CACHE (#13): a store.git that lost its objects, or is not a
    * repository any more, is set aside and fetched afresh — once — rather than
    * failing every fetch and every push from then on with "nothing was lost".
@@ -39352,23 +39641,24 @@ var SharedStore = class {
     await gitOk(["remote", "add", "--", "origin", this.pointer.remote], { gitDir: this.gitDir });
     logEvent("review.copy-repaired", { store: this.pointer.remote, why, aside });
   }
-  async fetchLocked(deadline, repaired = false) {
+  /** `right`: the tip a person has just said is the right store's, or null for none; `startsAnew`: see `take`. */
+  async fetchLocked(deadline, o = {}) {
     const b = this.pointer.branch;
-    const r = await git(["fetch", "--no-tags", "origin", `+${refOf(b)}:${TIP}`], {
+    const r = await git(["fetch", "--no-tags", "origin", `+${refOf(b)}:${FOUND}`], {
       gitDir: this.gitDir,
       timeoutMs: Math.max(1e3, Math.min(3e4, deadline - Date.now()))
     });
-    if (r.code !== 0 && !repaired && !r.timedOut && /fatal: not a git repository|is corrupt|corrupt (loose|packed) object|bad object|unable to read (sha1 file|tree|blob|commit|[0-9a-f]{7,})|missing (blob|tree|commit) object|object file .* is empty|bad tree object|invalid object/i.test(r.err)) {
+    if (r.code !== 0 && !o.repaired && !r.timedOut && DAMAGED_COPY.test(r.err)) {
       await this.repairCopy(r.err.trim().split("\n").at(-1) ?? "damaged");
-      return this.fetchLocked(deadline, true);
+      return this.fetchLocked(deadline, { ...o, repaired: true });
     }
     const before = this.cache();
     let tip;
     if (r.code === 0) {
-      tip = (await gitOk(["rev-parse", TIP], { gitDir: this.gitDir })).trim();
+      tip = (await gitOk(["rev-parse", FOUND], { gitDir: this.gitDir })).trim();
     } else if (/couldn't find remote ref/i.test(r.err)) {
-      if (this.pointer.source === "switch")
-        throw this.refGone(before.tip);
+      if (this.pointer.source === "switch" && !(o.startsAnew && o.right === null))
+        throw this.refGone(before.tip ?? before.anew?.from ?? null);
       tip = null;
     } else {
       const e = classify(r, "fetch from", this.pointer.remote);
@@ -39390,18 +39680,37 @@ var SharedStore = class {
     if (went && before.moved?.to !== went)
       logEvent("review.store-moved", { store: this.pointer.remote, to: went });
     const moved = went ? { moved: { to: went, at: before.moved?.to === went ? before.moved.at : (/* @__PURE__ */ new Date()).toISOString() } } : {};
-    const root5 = tip ? before.tip === tip && before.root || await rootOf(this.gitDir, TIP) || void 0 : void 0;
+    let seen;
+    if (this.served)
+      seen = !before.tip || tip !== null && await this.descends(before.tip, tip, deadline).catch(() => false);
+    else {
+      try {
+        seen = await this.isSeen(before, tip, deadline, o.right, moved);
+      } catch (e) {
+        if (!(e instanceof CopyUnread))
+          throw e;
+        if (!o.repaired && !e.ran.timedOut && DAMAGED_COPY.test(e.ran.err)) {
+          await this.repairCopy(gitSaid(e.ran));
+          return this.fetchLocked(deadline, { ...o, repaired: true });
+        }
+        logEvent("review.fetch-failed", { store: this.pointer.remote, failure: e.kind, message: e.message });
+        throw e;
+      }
+    }
+    if (tip)
+      await gitOk(["update-ref", TIP, tip], { gitDir: this.gitDir });
+    const root5 = tip ? before.tip === tip && before.root || await rootOf(this.gitDir, tip) || void 0 : void 0;
     if (root5)
       this.rememberRoot(root5);
     const sw = tip ? await this.switchAt(tip, before) : {};
     if (tip === before.tip && before.fetchedAt) {
-      const { switch: _s, switchChanged: _c, moved: _m, ...rest } = before;
+      const { switch: _s, switchChanged: _c, moved: _m, other: _o, ...rest } = before;
       const same3 = { ...rest, ...root5 ? { root: root5 } : {}, ...sw, ...moved, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() };
       writeAtomic(this.cacheFile, JSON.stringify(same3, null, 2));
       return same3;
     }
     let rewritten = before.rewritten;
-    if (before.tip && (tip === null || (await git(["merge-base", "--is-ancestor", before.tip, tip], { gitDir: this.gitDir })).code !== 0)) {
+    if (before.tip && !seen) {
       const aside = join11(this.dir, `cache.${before.tip.slice(0, 12)}.json`);
       writeAtomic(aside, JSON.stringify(before, null, 2));
       rewritten = { from: before.tip, to: tip, aside, at: (/* @__PURE__ */ new Date()).toISOString() };
@@ -39419,6 +39728,7 @@ var SharedStore = class {
       records,
       quiet: read.quiet,
       ...rewritten ? { rewritten } : {},
+      ...tip === null && !this.served && (before.tip || before.anew) ? { anew: before.tip ? { from: before.tip, at: (/* @__PURE__ */ new Date()).toISOString() } : before.anew } : {},
       ...read.changed.length ? { changed: read.changed } : {},
       ...read.removed.length ? { removed: read.removed } : {},
       ...sw,
@@ -39740,6 +40050,39 @@ var SharedStore = class {
     return { records, quiet, ...edits };
   }
   /**
+   * What one open push list took out (#s3523, review round 1 item 5, round 2 必修一). The outbox is the whole
+   * checkout's, so a second page gathers the same records on its own timer; without this it would send one
+   * the reader unticked here, and a push cannot be taken back. The ids given are the whole set THIS page
+   * holds now — an empty list lets go of its own — and the store keeps every page's holds together, so a
+   * second list opening or closing cannot send what the first one still holds. Returns what is held now.
+   */
+  async untick(ids, page = "cli") {
+    await this.ensureRepo();
+    return withLock2(this.dir, async () => {
+      const want = new Set(ids);
+      const held = [];
+      for (const e of this.outbox()) {
+        const others = (e.local.untickedBy ?? []).filter((p2) => p2 !== page);
+        const by = want.has(e.record.id) ? [...others, page] : others;
+        if (by.length > 0)
+          held.push(e.record.id);
+        const had = e.local.untickedBy ?? [];
+        if (Boolean(e.local.unticked) === by.length > 0 && had.length === by.length && had.every((p2, i) => p2 === by[i]))
+          continue;
+        const local2 = { ...e.local };
+        if (by.length > 0) {
+          local2.unticked = true;
+          local2.untickedBy = by;
+        } else {
+          delete local2.unticked;
+          delete local2.untickedBy;
+        }
+        writeAtomic(join11(this.outboxDir, `${e.record.id}.json`), JSON.stringify({ ...e, local: local2 }, null, 2));
+      }
+      return held;
+    });
+  }
+  /**
    * Push every unpushed record, as one commit, and say where it went (D1–D4).
    *
    * Under the lock and within a minute overall — an agent's shell kills a
@@ -39747,16 +40090,30 @@ var SharedStore = class {
    * a record already in the store is dropped from the outbox unsent, so
    * pushing again after an uncertain push sends nothing twice.
    */
-  async push(only, who) {
+  async push(only, who, opts = {}) {
     await this.ensureRepo();
     const destination = await this.destination();
     const entry = who?.via ?? "unknown";
     return withLock2(this.dir, async () => {
       const deadline = Date.now() + 6e4;
       const wanted = only ? new Set(only) : null;
-      const entries = this.outbox().filter((e) => !wanted || wanted.has(e.record.id));
-      const stranded = await unpushedCode(entries);
+      let entries = this.outbox().filter((e) => !wanted || wanted.has(e.record.id));
+      const { warnings: stranded, commits: strandedCommits2 } = await unpushedCode(entries);
       const result = { destination, sent: [], already: [], diverged: [], warnings: stranded };
+      if (opts.auto?.length) {
+        const asked2 = new Set(opts.auto);
+        const split = autoPushOf(entries.filter((e) => asked2.has(e.record.id)), true, strandedCommits2);
+        if (split.held.length > 0) {
+          const dropped = new Set(split.held.map((h2) => h2.id));
+          entries = entries.filter((e) => !dropped.has(e.record.id));
+          result.autoHeld = split.held;
+          result.warnings = [
+            ...stranded,
+            ...split.held.map((h2) => `${h2.id} stayed on this machine: ${AUTO_PUSH_WHY[h2.why]} \u2014 auto-push sends plain notes and replies alone, so this one waits for your own Push`)
+          ];
+          logEvent("review.auto-push-held", { ids: split.held.map((h2) => `${h2.id}:${h2.why}`).join(" "), entry });
+        }
+      }
       if (entries.length === 0)
         return result;
       const failed = afterPushFailed(destination, refOf(this.pointer.branch), deadline);
@@ -39811,7 +40168,8 @@ var SharedStore = class {
         if (r.code === 0) {
           await gitOk(["update-ref", TIP, commit], { gitDir: this.gitDir });
           const records = [...cache.records, ...send.map((e2) => e2.record)];
-          writeAtomic(this.cacheFile, JSON.stringify({ ...cache, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), records }, null, 2));
+          const { anew: _anew, ...now } = cache;
+          writeAtomic(this.cacheFile, JSON.stringify({ ...now, tip: commit, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), records }, null, 2));
           for (const e2 of send)
             this.keepSent(e2.record.id);
           result.sent = send.map((e2) => e2.record.id);
@@ -39903,6 +40261,9 @@ var SharedStore = class {
           base3 = (await gitOk(["rev-parse", BASE], { gitDir: this.gitDir })).trim();
         else if (!/couldn't find remote ref/i.test(f.err))
           throw classify(f, "fetch from", this.pointer.remote);
+        const known = this.cache();
+        if (!this.served)
+          await this.isSeen(known, base3, deadline, void 0, known.moved ? { moved: known.moved } : {});
         const ls = base3 ? (await git(["ls-tree", base3, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim() : "";
         const now = ls ? (await git(["cat-file", "blob", `${base3}:.mdrev.json`], { gitDir: this.gitDir })).out : null;
         const text9 = await make2(now);
@@ -39926,8 +40287,8 @@ var SharedStore = class {
         }
         const r = await git(["-c", "advice.pushUpdateRejected=false", "push", "--quiet", "origin", `${commit}:${ref}`], { gitDir: this.gitDir, timeoutMs: Math.max(1e3, Math.min(3e4, deadline - Date.now())) });
         if (r.code === 0) {
-          if (this.pairing())
-            await this.fetchLocked(deadline).catch(() => void 0);
+          if (this.pairing() || !this.served && (known.tip || known.anew))
+            await this.fetchLocked(deadline, { right: commit }).catch(() => void 0);
           return { commit, already: false };
         }
         if (lostRace(r) && attempt < 5 && Date.now() < deadline)
@@ -39939,15 +40300,19 @@ var SharedStore = class {
     });
   }
 };
-async function codeToPush(root5, entries) {
-  const stranded = [];
+async function strandedCommits(root5, entries) {
+  const stranded = /* @__PURE__ */ new Set();
   for (const e of entries) {
     if (e.record.kind !== "note" || !e.record.commit || e.local.root !== root5)
       continue;
     const out = await git(["branch", "-r", "--contains", e.record.commit], { cwd: root5 });
     if (out.code === 0 && out.out.trim() === "")
-      stranded.push(e.record.commit);
+      stranded.add(e.record.commit);
   }
+  return stranded;
+}
+async function codeToPush(root5, entries, known) {
+  const stranded = [...known ?? await strandedCommits(root5, entries)];
   if (stranded.length === 0)
     return null;
   const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: root5 })).out.trim();
@@ -39972,16 +40337,18 @@ function formatCodeOffer(c) {
 }
 async function unpushedCode(entries) {
   const warnings = [];
+  const commits = /* @__PURE__ */ new Set();
   for (const e of entries) {
     const r = e.record;
     if (r.kind !== "note" || !r.commit)
       continue;
     const out = await git(["branch", "-r", "--contains", r.commit], { cwd: e.local.root });
     if (out.code === 0 && out.out.trim() === "") {
+      commits.add(r.commit);
       warnings.push(`${r.id} is on ${r.commit.slice(0, 8)} (${r.path}), which no remote branch has yet \u2014 push the code too, or readers cannot place it`);
     }
   }
-  return warnings;
+  return { warnings, commits };
 }
 function hiddenByWriter(records) {
   const byId = /* @__PURE__ */ new Map();
@@ -40354,6 +40721,7 @@ async function discoverSwitch(root5, opts = {}) {
           e = { remote: own12.remote, repo, ref: null, state: "none", at, asked: at, nones: known?.state === "none" ? (known.nones ?? 1) + 1 : 1 };
       } else if (!use.parsed.ok) {
         e = known && (known.state === "on" || known.state === "off") ? { ...known, remote: own12.remote, asked: at, refused: use.parsed.why } : { remote: own12.remote, repo, ref: use.ref, state: "none", at, asked: at, refused: use.parsed.why };
+      } else if (e = await keepSeen(own12.remote, use.ref, use.tip, known, at)) {
       } else {
         const same3 = known && known.ref === use.ref && known.text === use.text;
         e = {
@@ -40394,6 +40762,23 @@ async function discoverSwitch(root5, opts = {}) {
     }
   }
   return withLock2(lockDir, run6, 2e4);
+}
+async function keepSeen(remote, ref, tip, known, at) {
+  const store = new SharedStore({ remote, branch: ref, source: "switch" });
+  const was = store.cache();
+  if (!was.tip && !was.anew || was.tip === tip)
+    return null;
+  let failed;
+  try {
+    await store.fetch();
+    return null;
+  } catch (e) {
+    if (!(e instanceof NotTheStoreSeen) && !(e instanceof StoreError && e.kind === "busy"))
+      failed = e.message;
+  }
+  const kept2 = was.switch?.text ? parseSwitch(was.switch.text, ref) : null;
+  const base3 = known ?? { remote, repo: sameRepository(remote), ref, at, ...kept2?.ok ? { state: kept2.read.state, text: was.switch.text, ...was.tip ? { tip: was.tip } : {} } : { state: "unknown" } };
+  return { ...base3, remote, asked: at, ...failed ? { failed } : {} };
 }
 async function askSwitchBeforeUse(root5, opts = {}) {
   if (isCopy(root5) || readPointerOrNull(root5))
@@ -40520,6 +40905,15 @@ Changed: ${switchDifference(now, text10)}`;
           shown = notifyShown(e.tip);
           continue;
         }
+        if (e instanceof NotTheStoreSeen && o.rightStore) {
+          if (!await o.rightStore(e))
+            return { remote: own12.remote, ref, state: state2, commit: null, already: false, declined: true, ...told };
+          await store.take(e.other.to, { startsAnew: true }).catch((again) => {
+            if (!(again instanceof NotTheStoreSeen))
+              throw again;
+          });
+          continue;
+        }
         throw e;
       }
     }
@@ -40564,7 +40958,7 @@ async function writeSwitchInCopy(root5, o, who) {
   const state2 = o.off ? "off" : "on";
   const doc = {};
   const told = o.change ? await notifyFor(root5, doc, own12.remote, o.change) : {};
-  const store = new SharedStore({ remote: own12.remote, branch: NOTES_REF, source: "switch" });
+  const store = new SharedStore({ remote: own12.remote, branch: NOTES_REF, source: "switch" }, stateHome2(), true);
   const shown = copySwitch(root5);
   const kept2 = shown && "read" in shown ? shown.read.notify : void 0;
   let notifyNow;
@@ -40760,6 +41154,13 @@ async function rootOf(gitDir, ref) {
     return null;
   return r.out.split("\n").filter(Boolean).sort()[0] ?? null;
 }
+var CopyUnread = class extends StoreError {
+  ran;
+  constructor(ran, remote) {
+    super(`this computer's copy of the review store ${remote} could not be read, so nothing was sent and nothing was changed: ${ran.timedOut ? "git took too long, try again" : "try again"} (git: ${gitSaid(ran)})`, "other");
+    this.ran = ran;
+  }
+};
 async function probeStore(p2) {
   const ref = refOf(p2.branch);
   const ls = await git(["ls-remote", "--", p2.remote, ref], { timeoutMs: 15e3 }).catch(() => null);
@@ -41019,7 +41420,7 @@ function movedAwaitingPairing(store) {
 }
 async function storeFor(root5) {
   const p2 = await pointerFor(root5);
-  return p2 ? new SharedStore(p2) : null;
+  return p2 ? new SharedStore(p2, stateHome2(), isCopy(root5)) : null;
 }
 function copyOff(root5) {
   const c = copySwitch(root5);
@@ -41936,6 +42337,85 @@ async function takeBackSharedReply(source, threadId, at, who = { via: "cli" }) {
     throw new StoreError(`no entry at ${at} in '${threadId}'`, "other");
   return (await takeBackShared(source, entry.id, who)).thread;
 }
+function autoPushPath() {
+  return join11(stateHome2(), "auto-push.json");
+}
+function autoPushSettings() {
+  try {
+    const c = JSON.parse(readFileSync8(autoPushPath(), "utf8"));
+    const people = c && typeof c === "object" && !Array.isArray(c) ? c.people : null;
+    return people && typeof people === "object" && !Array.isArray(people) ? people : {};
+  } catch {
+    return {};
+  }
+}
+function autoPushOn(email) {
+  return Boolean(email && autoPushSettings()[email.toLowerCase()]?.on === true);
+}
+function setAutoPush(email, on) {
+  const people = autoPushSettings();
+  const key2 = email.trim().toLowerCase();
+  if (!key2)
+    throw new StoreError("auto-push needs the email this machine is paired as", "other");
+  if (on)
+    people[key2] = { on: true, at: (/* @__PURE__ */ new Date()).toISOString() };
+  else
+    delete people[key2];
+  const file = autoPushPath();
+  mkdirSync5(stateHome2(), { recursive: true, mode: 448 });
+  writeAtomic(file, `${JSON.stringify({ people: Object.fromEntries(Object.keys(people).sort().map((k) => [k, people[k]])) }, null, 1)}
+`);
+  logEvent("review.auto-push", { email: key2, on, file });
+  return file;
+}
+function autoPushOf(entries, on, stranded) {
+  const why = /* @__PURE__ */ new Map();
+  const notes = new Map(entries.filter((e) => e.record.kind === "note").map((e) => [e.record.id, e]));
+  for (const e of entries) {
+    const r = e.record;
+    if (e.local.unticked)
+      why.set(r.id, "unticked");
+    else if (r.kind !== "note" && r.kind !== "reply")
+      why.set(r.id, "state");
+    else if (r.agent || e.local.via === "cli")
+      why.set(r.id, "agent");
+    else if (mentionsIn(r.body).length > 0)
+      why.set(r.id, "mention");
+    else if (r.kind === "note" && r.commit && stranded.has(r.commit))
+      why.set(r.id, "code");
+    else if (r.kind === "reply") {
+      const note = notes.get(r.thread);
+      const commit = note?.record.commit;
+      if (commit && stranded.has(commit))
+        why.set(r.id, "code");
+    }
+  }
+  for (const e of entries) {
+    if (e.record.kind !== "reply" || why.has(e.record.id))
+      continue;
+    const inherited = why.get(e.record.thread);
+    if (inherited && notes.has(e.record.thread))
+      why.set(e.record.id, inherited);
+  }
+  return { on, ids: entries.filter((e) => !why.has(e.record.id)).map((e) => e.record.id), held: entries.filter((e) => why.has(e.record.id)).map((e) => ({ id: e.record.id, why: why.get(e.record.id) })) };
+}
+function formatAutoPush(a, asks = false) {
+  if (!a.on)
+    return ["auto-push: off \u2014 every record waits for Push (mdrev --review-auto-push --on turns it on for plain notes and replies)"];
+  if (asks)
+    return ["auto-push: on \u2014 nothing goes by itself until its person has said which review store is the right one (mdrev --review-status)"];
+  const lines = [`auto-push: on \u2014 ${a.ids.length} plain record${a.ids.length === 1 ? "" : "s"} go by themselves about a minute after the last save`];
+  if (a.held.length)
+    lines.push(`  ${a.held.length} wait for Push: ${a.held.map((h2) => `${h2.id} (${AUTO_PUSH_WHY[h2.why]})`).join(", ")}`);
+  return lines;
+}
+var AUTO_PUSH_WHY = {
+  agent: "an agent wrote it",
+  code: "its commit is on no remote",
+  mention: "it mentions somebody",
+  state: "it resolves, reopens or hides",
+  unticked: "you unticked it in an open push list"
+};
 var WEEK = 7 * 24 * 36e5;
 function switchSays(t) {
   try {
@@ -42056,7 +42536,8 @@ async function reviewStatus(source, opts = {}) {
     try {
       await store.fetch();
     } catch (e) {
-      fetchError = e.message;
+      if (!(e instanceof NotTheStoreSeen))
+        fetchError = e.message;
     }
   }
   const cache = store.cache();
@@ -42065,6 +42546,8 @@ async function reviewStatus(source, opts = {}) {
   const mineInStore = new Map(cache.records.filter(readable).filter((r) => pairing && r.author.email.toLowerCase() === pairing.email).map((r) => [r.id, r]));
   const arrived = [...new Set(store.takenBack())].filter((id) => mineInStore.has(id) && !hidden.has(id));
   const storeMoved = cache.moved ? await storeMovedFor(source.repoRoot, store.pointer, cache.moved) : void 0;
+  const outbox = store.outbox();
+  const stranded = await strandedCommits(source.repoRoot, outbox).catch(() => /* @__PURE__ */ new Set());
   return {
     configured: true,
     remote: store.pointer.remote,
@@ -42078,8 +42561,9 @@ async function reviewStatus(source, opts = {}) {
     ...cache.fetchedAt ? { fetchedAt: cache.fetchedAt } : {},
     ...fetchError ? { fetchError } : {},
     ...cache.rewritten ? { rewritten: cache.rewritten } : {},
+    ...cache.other ? { otherStore: cache.other } : {},
     ...storeMoved ? { storeMoved } : {},
-    pending: store.outbox().map((e) => ({
+    pending: outbox.map((e) => ({
       id: e.record.id,
       kind: e.record.kind,
       path: e.record.path ?? notes.get(e.record.thread)?.path,
@@ -42092,7 +42576,8 @@ async function reviewStatus(source, opts = {}) {
       ...e.local.for || e.local.revisedFor?.length ? { asked: e.local.for ?? e.local.revisedFor.at(-1) } : {}
     })),
     elsewhere: elsewhere2,
-    ...await codeToPush(source.repoRoot, store.outbox()).then((c) => c ? { code: c } : {}, () => ({})),
+    ...await codeToPush(source.repoRoot, outbox, stranded).then((c) => c ? { code: c } : {}, () => ({})),
+    ...pairing ? { autoPush: autoPushOf(outbox, autoPushOn(pairing.email), stranded) } : {},
     ...arrived.length ? { arrivedAfterTakeBack: arrived } : {},
     ...cache.changed?.length || cache.removed?.length ? { storeEdited: { changed: cache.changed ?? [], removed: cache.removed ?? [] } } : {},
     ...store.pointer.remoteName ? { remoteName: store.pointer.remoteName } : {},
@@ -42189,11 +42674,19 @@ async function otherOutboxes(root5, except) {
   }
   return out;
 }
+async function reviewUntick(source, ids, who, page) {
+  if (who.via === "cli")
+    throw new StoreError("auto-push is the person's own instruction: an agent does not decide what it holds (D1) \u2014 ask them to untick it in the viewer", "other");
+  const { store } = await pairedStore(source.repoRoot);
+  return store.untick(ids, page?.trim() || "cli");
+}
 async function reviewPush(source, ids, who, opts = {}) {
   if (who.via === "cli")
     throw new StoreError("agents do not push (D1): ask your person to press Push in the viewer, where they read what goes first \u2014 or, if you are the person, run mdrev --review-push in your own terminal", "other");
   const { store } = await pairedStore(source.repoRoot);
   let pushedCode;
+  if (opts.withCode)
+    await store.fetch();
   if (opts.withCode) {
     const offer = await codeToPush(source.repoRoot, store.outbox());
     if (offer) {
@@ -42206,7 +42699,7 @@ async function reviewPush(source, ids, who, opts = {}) {
       logEvent("review.code-push", { branch: offer.branch, remote: offer.remote, commits: offer.commits.length, entry: who.via });
     }
   }
-  const result = await store.push(ids, who);
+  const result = await store.push(ids, who, { auto: opts.auto });
   await store.sendQuiet(who, true).catch(() => null);
   if (opts.notify !== false) {
     const { me } = await pairedStore(source.repoRoot);
@@ -42417,9 +42910,12 @@ var LEFT_OUT = {
   "cannot-read": "can't read this repository",
   unconfirmed: "can't confirm right now that they can read this repository"
 };
-async function reviewFetch(source, who) {
+async function reviewFetch(source, who, opts = {}) {
   const { store, me } = await pairedStore(source.repoRoot);
-  const cache = await store.fetch();
+  const said2 = opts.right !== void 0;
+  if (said2 && who?.via !== "viewer" && who?.via !== "person")
+    throw new StoreError("which store is the right one is its person's to say, in the viewer or with mdrev --push in their own terminal", "other");
+  const cache = said2 ? await store.take(opts.right) : await store.fetch();
   if (!who || who.via !== "viewer" && who.via !== "person")
     return;
   if (who.via === "viewer" && !store.hasReadMarks(me.email)) {
@@ -42428,7 +42924,7 @@ async function reviewFetch(source, who) {
     await store.sendQuiet(who, true);
     return;
   }
-  await store.sendQuiet(who);
+  await store.sendQuiet(who, said2);
 }
 function subscriptionsIn(store) {
   const latest = /* @__PURE__ */ new Map();
@@ -42976,6 +43472,8 @@ function formatStatus(s2) {
     lines.push(`WARNING: you took back ${id}, but an earlier push had already delivered it \u2014 the reviewers have it; hide it in the viewer`);
   if (s2.storeMoved)
     lines.push(`WARNING: ${movedAdvice(s2.storeMoved, s2.branch ?? DEFAULT_BRANCH, s2.remote ?? "")}`);
+  if (s2.otherStore)
+    lines.push(`WARNING: ${otherStoreSays({ remote: s2.remote ?? "", branch: s2.branch ?? DEFAULT_BRANCH, source: s2.source === "default" || !s2.pointerNamed ? "switch" : "pointer" }, s2.otherStore)}`);
   if (s2.rewritten)
     lines.push(`WARNING: the store's history was rewritten (${s2.rewritten.from.slice(0, 8)} \u2192 ${s2.rewritten.to?.slice(0, 8) ?? "nothing"}); what was known before is in ${s2.rewritten.aside} \u2014 delete that file once dealt with`);
   if (s2.paired) {
@@ -42998,6 +43496,8 @@ function formatStatus(s2) {
     if (s2.fresh)
       lines.push(`new to you: ${Object.entries(s2.fresh).map(([path2, n]) => `${path2} (${n})`).join(", ")}`);
   }
+  if (s2.autoPush?.on)
+    lines.push(...formatAutoPush(s2.autoPush, s2.otherStore !== void 0));
   lines.push(...formatPending(s2.pending));
   for (const o of s2.elsewhere)
     lines.push(`${o.count} unpushed record${o.count === 1 ? "" : "s"} wait for another store, ${o.store} \u2014 the pointer has changed since`);
@@ -45450,7 +45950,7 @@ var USAGE = `mdrev-cli \u2014 mdrev's store, from the command line, for a host a
   mdrev-cli notes share NOTE --viewer [< edits]  a person's Share: the note's drafts become their records in this
                                                 device's outbox, for Push; {edits: {dft-id: words}} on stdin
   mdrev-cli notes apply --notes-dir DIR < ops   a host's: apply a joined computer's note operations to a
-                                                person's tree, in order, each once (docs/service-devices.md)
+                                                person's tree, in order, each once
   mdrev-cli notes thread ID                     a shared thread (docs/shared-review.md beside mdrev-cli), as a note
   mdrev-cli review status [--fetch]             the review store: where, as whom, what is unpushed, and what turned
                                                 shared review on (the switch in the store's ref, or .mdrev.json);
@@ -45462,13 +45962,24 @@ var USAGE = `mdrev-cli \u2014 mdrev's store, from the command line, for a host a
   mdrev-cli review notify --ids A,B             a viewer's (--viewer): tell the people a push concerns, of these landed records, each once;
                                                 --who only answers whom it would tell; --tell E,F tells nobody but these and --brief I,J, who
                                                 hear only who wrote and in which repository; --unread G,H says who of the others
-                                                can't read the repository (docs/personal-service.md)
+                                                can't read the repository
+  mdrev-cli review auto-push [--on|--off] [--unticked A,B] [--page NAME]
+                                                this person's auto-push switch (#s3523), off until they turn it on: plain shared
+                                                notes and replies then go by themselves about a minute after the last save,
+                                                gathered into one push; code, mentions, agent records and resolves still wait
+                                                for Push. An agent cannot turn it on (D1). --unticked is the whole set one
+                                                open push list has taken out, so another page does not send it; an empty
+                                                value lets go of that list's own. --page names the list's page: the store
+                                                keeps every page's holds together, and a terminal's writes share one name
   mdrev-cli review sort --ids A,B --email E --since T   a host's (--viewer), after a fetch: of records a joined computer
                                                 pushed, which are told already, E's to tell (written after T), not
-                                                in the store yet, or refused (docs/service-devices.md, s243)
+                                                in the store yet, or refused
   mdrev-cli review fetch                        bring the machine's copy of the store up to date \u2014 and, for a viewer
                                                 (--viewer) or a person at their terminal, send the read marks and
                                                 subscriptions due to go (draft 8, H7)
+  mdrev-cli review fetch --right-store TIP|none   a viewer's (--viewer): its reader says the store there now is the right one,
+                                                by the tip they were shown, or none there (#s8369); in a terminal,
+                                                mdrev --push asks
   mdrev-cli review read --ids A,B [--now]       a viewer's (--viewer): the reader has read these shared records (#s27);
                                                 --now sends the read marks at once (the page is closing)
   mdrev-cli review subscribe [--path P] [--email E]   subscribe oneself (draft 8): to the project, or to document P \u2014
@@ -45547,7 +46058,7 @@ Environment:
 Exit codes: 0 done \xB7 1 error (message on stderr) \xB7 2 no such note or document
 `;
 function parse5(argv) {
-  const o = { all: false, json: false, text: false, records: false, follow: false, headers: {}, version: false, viewer: false, fetch: false, confirm: false, prepare: false, override: false, keepName: false, quick: false, now: false, withCode: false, noNotify: false, positional: [] };
+  const o = { all: false, json: false, text: false, records: false, follow: false, headers: {}, version: false, viewer: false, fetch: false, confirm: false, prepare: false, override: false, keepName: false, quick: false, now: false, withCode: false, noNotify: false, auto: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next2 = () => {
@@ -45644,7 +46155,12 @@ function parse5(argv) {
       o.override = true;
     else if (a === "--keep-name")
       o.keepName = true;
-    else if (a === "--allow-public")
+    else if (a === "--right-store") {
+      const tip = next2();
+      if (tip !== "none" && !/^[0-9a-f]{40,64}$/.test(tip))
+        throw new UsageError("--right-store wants the tip the person was shown, or none");
+      o.rightStore = tip === "none" ? null : tip;
+    } else if (a === "--allow-public")
       o.allowPublic = true;
     else if (a === "--store")
       o.store = next2();
@@ -45656,6 +46172,12 @@ function parse5(argv) {
       o.inFile = true;
     else if (a === "--off")
       o.off = true;
+    else if (a === "--on")
+      o.on = true;
+    else if (a === "--unticked")
+      o.unticked = next2();
+    else if (a === "--page")
+      o.page = next2();
     else if (a === "--discover")
       o.discover = true;
     else if (a === "--quick")
@@ -45664,6 +46186,8 @@ function parse5(argv) {
       o.withCode = true;
     else if (a === "--no-notify")
       o.noNotify = true;
+    else if (a === "--auto")
+      o.auto = true;
     else if (a === "--header") {
       const h2 = next2();
       const colon = h2.indexOf(":");
@@ -45790,6 +46314,11 @@ async function run5(argv, out = (s2) => process.stdout.write(s2), input = readSt
     out(`${what} \xB7 ${path2}
   "${body3}"
 `);
+  };
+  const askRight = async (e) => {
+    const yes = (await (as.ask ?? askAtTerminal)(`${e.message}
+${e.other.to ? "Is the store there now the right one?" : "Start the review store anew there?"} [y/N] `)).trim().toLowerCase();
+    return yes === "y" || yes === "yes";
   };
   try {
     if (command === "conform") {
@@ -46273,7 +46802,9 @@ act on them first, then close it \u2014 mdrev --notes shows the whole thread; --
           return 0;
         }
         case "fetch": {
-          await reviewFetch(source, personal);
+          if (o.rightStore !== void 0 && !o.viewer)
+            throw new UsageError("--right-store is for a viewer's host, for its reader's press: in a terminal, mdrev --push asks");
+          await reviewFetch(source, personal, o.rightStore !== void 0 ? { right: o.rightStore } : {});
           if (o.text)
             out("fetched\n");
           else
@@ -46458,7 +46989,7 @@ Write this? [y/N] `)).trim().toLowerCase();
             return 0;
           }
           await discoverSwitch(root5).catch(() => null);
-          const w = await writeSwitch(root5, { off: o.off, change, confirm }, personal);
+          const w = await writeSwitch(root5, { off: o.off, change, confirm, ...personal.via === "person" ? { rightStore: askRight } : {} }, personal);
           if (w.declined) {
             err("nothing written\n");
             return 1;
@@ -46473,37 +47004,97 @@ Write this? [y/N] `)).trim().toLowerCase();
           const moved = await askSwitchBeforeUse(source.repoRoot);
           if (moved)
             throw new UsageError(formatSwitchMoved(moved));
-          const before = await reviewStatus(source);
+          let before = await reviewStatus(source);
           if (!before.configured)
             throw new UsageError(formatStatus(before));
+          const settled2 = async () => {
+            for (let shown = null; ; ) {
+              try {
+                await reviewFetch(source, personal, shown ? { right: shown.other.to } : {});
+                return true;
+              } catch (e) {
+                if (!(e instanceof NotTheStoreSeen))
+                  throw e;
+                if (!await askRight(e))
+                  return false;
+                shown = e;
+              }
+            }
+          };
+          const nothingPushed = () => {
+            out("nothing pushed\n");
+            return 1;
+          };
+          if (personal.via === "person" && before.otherStore) {
+            if (!await settled2())
+              return nothingPushed();
+            before = await reviewStatus(source);
+          }
+          let autoGoing = [];
           if (personal.via === "person") {
-            const listed = o.ids ? before.pending.filter((p2) => o.ids.includes(p2.id)) : before.pending;
+            const auto = before.autoPush?.on && !o.ids ? before.autoPush.ids : [];
+            const listed = auto.length ? before.pending.filter((p2) => !auto.includes(p2.id)) : o.ids ? before.pending.filter((p2) => o.ids.includes(p2.id)) : before.pending;
             out(`push to ${before.destination}
 ${formatPending(listed).join("\n")}
 `);
-            if (listed.length === 0)
+            if (auto.length) {
+              const going2 = before.pending.filter((p2) => auto.includes(p2.id));
+              out(`auto-push is on: ${auto.length} plain record${auto.length === 1 ? " goes" : "s go"} without asking
+${formatPending(going2).join("\n")}
+`);
+            }
+            if (listed.length === 0 && auto.length === 0)
               return 0;
-            o.ids = listed.map((p2) => p2.id);
-            const rl = createInterface({ input: process.stdin, output: process.stdout });
-            try {
-              const yes = (await rl.question(`Push these ${listed.length}? [y/N] `)).trim().toLowerCase();
-              if (yes !== "y" && yes !== "yes") {
-                out("nothing pushed\n");
-                return 1;
-              }
-              if (before.code) {
-                out(`your notes are on commits no remote has. ${before.code.branch} \u2192 ${before.code.remote}/${before.code.target}:
+            const go = new Set(auto);
+            autoGoing = [...auto];
+            if (listed.length > 0) {
+              const rl = createInterface({ input: process.stdin, output: process.stdout });
+              try {
+                const yes = (await rl.question(`Push these ${listed.length}? [y/N] `)).trim().toLowerCase();
+                if (yes !== "y" && yes !== "yes") {
+                  if (auto.length === 0) {
+                    out("nothing pushed\n");
+                    return 1;
+                  }
+                  out(`${listed.length} left unpushed
+`);
+                } else {
+                  for (const p2 of listed)
+                    go.add(p2.id);
+                  if (before.code) {
+                    out(`your notes are on commits no remote has. ${before.code.branch} \u2192 ${before.code.remote}/${before.code.target}:
 ${formatCodeOffer(before.code).join("\n")}
 `);
-                const code4 = (await rl.question(`Push ${before.code.branch} first, so readers have them? [y/N] `)).trim().toLowerCase();
-                if (code4 === "y" || code4 === "yes")
-                  o.withCode = true;
+                    const code4 = (await rl.question(`Push ${before.code.branch} first, so readers have them? [y/N] `)).trim().toLowerCase();
+                    if (code4 === "y" || code4 === "yes")
+                      o.withCode = true;
+                  }
+                }
+              } finally {
+                rl.close();
               }
-            } finally {
-              rl.close();
+            }
+            o.ids = before.pending.filter((p2) => go.has(p2.id)).map((p2) => p2.id);
+          }
+          const going = o.ids ?? before.pending.map((p2) => p2.id);
+          const send = () => reviewPush(source, going, personal, { withCode: o.withCode, ...o.noNotify ? { notify: false } : {}, ...o.auto ? { auto: going } : autoGoing.length ? { auto: autoGoing } : {} });
+          let pushed;
+          for (; ; ) {
+            try {
+              pushed = await send();
+              break;
+            } catch (e) {
+              if (!(e instanceof NotTheStoreSeen))
+                throw e;
+              if (personal.via !== "person") {
+                if (!o.text)
+                  emit({ otherStore: e.other });
+                throw e;
+              }
+              if (!await settled2())
+                return nothingPushed();
             }
           }
-          const pushed = await reviewPush(source, o.ids ?? before.pending.map((p2) => p2.id), personal, { withCode: o.withCode, ...o.noNotify ? { notify: false } : {} });
           if (o.text) {
             if (personal.via !== "person")
               out(`${formatPending(before.pending.filter((p2) => !o.ids || o.ids.includes(p2.id))).join("\n")}
@@ -46522,6 +47113,30 @@ ${formatCodeOffer(before.code).join("\n")}
 `);
           } else
             emit({ ...pushed, pending: before.pending });
+          return 0;
+        }
+        case "auto-push": {
+          if (o.on && o.off)
+            throw new UsageError("review auto-push takes --on or --off, not both");
+          const before = await reviewStatus(source);
+          if (!before.paired)
+            throw new UsageError("this machine is not paired with a review store: mdrev --review-pair first");
+          const email = before.paired.email;
+          if (o.on || o.off) {
+            if (personal.via === "cli")
+              throw new UsageError("auto-push is the person's own instruction: an agent does not turn it on (D1) \u2014 ask them to run mdrev --review-auto-push --on, or to tick it in the viewer");
+            setAutoPush(email, Boolean(o.on));
+          }
+          if (o.unticked !== void 0) {
+            await reviewUntick(source, o.unticked.split(",").map((x) => x.trim()).filter(Boolean), personal, o.page);
+          }
+          const s2 = await reviewStatus(source);
+          const a = s2.autoPush ?? { on: autoPushOn(email), ids: [], held: [] };
+          if (o.text)
+            out(`${formatAutoPush(a, s2.otherStore !== void 0).join("\n")}
+`);
+          else
+            emit({ ...a, email });
           return 0;
         }
         case "notify": {

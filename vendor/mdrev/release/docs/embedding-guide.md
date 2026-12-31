@@ -6,11 +6,12 @@ mdrev renders a Markdown document as a **redline** between two revisions — ins
 
 You will serve some static files, add one script to a page, implement six small JSON routes — a handful more if you want the rail, the switcher and the tree — and call one command-line program from the routes that write notes. Nothing of mdrev listens on your machine. The design behind these choices, and its measurements, is in [embedding.md](embedding.md); the exact route specification is [contract.md](contract.md). This guide walks the work in order.
 
+If your server is Node, there is a shorter way: the embedding SDK answers these routes for you, saving included, and mounts the viewer with one call. It is in this release, as `embed-sdk/`: in `mdrev-embed-1.1.109.tar.gz` on the GitHub release page, and inside the `mdrev` application Homebrew installs (§1). It is experimental, and may change in any release. [embedding-quickstart.md](embedding-quickstart.md) walks it from an empty project, also [in Chinese](embedding-quickstart.zh.md). Come back here for the viewer's own options (§4).
 
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.108/
+mdrev-embed-1.1.109/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -19,22 +20,28 @@ mdrev-embed-1.1.108/
     assets/              KaTeX fonts, fetched only by documents with formulas
   mdrev-cli            the command line your annotation routes run
   mdrev-cli.js         (its code, self-contained; the launcher above runs it with node)
+  embed-sdk/           the embedding SDK, for a Node server; experimental, may change in any release
+    dist/                server.js for your server, browser.js for your page, and their types
+    README.md            every option
+    agent-guide.md       what the server hands to a reader's agent; server.js needs it to start
+    package.json         the release's own version
   mdrev-v2             the sample host: run it against any git checkout
   mdrev-v2.js
   package.json         one line, so node reads the two .js files as ES modules
   example/             the sample host's source — the worked example, ~3,200 lines
-  docs/                this guide, the contract, the design
+  docs/                this guide, the quickstart for a Node server, the contract, the design
 ```
 
-Three things, each with one job:
+Four things, each with one job; the SDK is only for a server in Node:
 
 | | What it is | Where it runs |
 |---|---|---|
 | **the bundle** | mdrev's viewer, complete: diff, rendering, anchors, diagrams, math, highlighting, the review UI | the reader's browser, served by you as static files |
 | **`mdrev-cli`** | mdrev's note store as a program: list, add, reply, resolve, wontfix, reopen, delete — JSON in, JSON out | your server, one short-lived process per call |
+| **the embedding SDK** | the routes of §5 answered for you, saving and pairing included, over a few functions you write; and one call that mounts the bundle. Experimental | your Node server, and one file of it in the page |
 | **`mdrev-v2`** | a complete host in ~3,200 lines of TypeScript: serves a checkout, implements the contract, mints capabilities, mounts the bundle in a page of its own, and has the command line to drive it | wherever you want to see the whole thing work before writing your own |
 
-Requirements: **node 20 or newer** and **git** on the machine that runs `mdrev-cli` or `mdrev-v2`. The bundle needs a browser that loads ES modules — every current one. Nothing is installed globally; the tree runs where it is unpacked.
+Requirements: **node 20 or newer** on the machine that runs `mdrev-cli` or `mdrev-v2`, and **git** there for `mdrev-v2`, or when the documents are in a git checkout. Notes on documents you keep elsewhere, in a database say, need no git. The bundle needs a browser that loads ES modules — every current one. Nothing is installed globally; the tree runs where it is unpacked.
 
 ### How the pieces fit
 
@@ -173,22 +180,23 @@ The kit is not a formula of its own on GitHub: it ships inside the `mdrev` appli
 ```text
 $(brew --prefix mdrev)/libexec                the release tree; the kit is the part of it below
 $(brew --prefix mdrev)/libexec/bundle         the guest — copy it into your static files
+$(brew --prefix mdrev)/libexec/embed-sdk      the embedding SDK, for a Node server (experimental)
 $(brew --prefix mdrev)/libexec/example        the sample host's source
 $(brew --prefix mdrev)/libexec/docs           this guide, the contract, the design
 $(brew --prefix mdrev)/bin/mdrev-cli          the commands, on the node the application carries
 $(brew --prefix mdrev)/bin/mdrev-v2
 ```
 
-`brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current. The commands run on the node the application carries (Node 24, built for the Mac's CPU), never on Homebrew's or one from `PATH`.
+`brew pin mdrev` holds a version while you qualify the next one: the bundle, `mdrev-cli` and the embedding SDK together, which all carry the release's version. `brew info tanghong123/tap/mdrev` says which is current. The commands run on the node the application carries (Node 24, built for the Mac's CPU), never on Homebrew's or one from `PATH`.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.108`, with three tarballs: `mdrev-1.1.108-macos-arm64.tar.gz` and `mdrev-1.1.108-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.108.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.109`, with three tarballs: `mdrev-1.1.109-macos-arm64.tar.gz` and `mdrev-1.1.109-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.109.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2`, the bundle and the embedding SDK in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.108/mdrev-embed-1.1.108.tar.gz
-tar xzf mdrev-embed-1.1.108.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.108
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.109/mdrev-embed-1.1.109.tar.gz
+tar xzf mdrev-embed-1.1.109.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.109
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.108/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.109/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -197,8 +205,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.108/mdrev-cli` —
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.108.tar.gz
-cd mdrev-embed-1.1.108
+tar xzf mdrev-embed-1.1.109.tar.gz
+cd mdrev-embed-1.1.109
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…
@@ -567,7 +575,7 @@ Install the `mdrev-embed` tree on the machine that runs your server (§1, *Getti
 
 `--force` is there because a command run from your server, with no terminal, is taken for an agent's, and an agent's close of a note its person has replied to, reopened with words or edited since it last listed it is refused (exit 1), so that it acts on those words first. Your reader is closing a note they see whole in your page, so pass it.
 
-One verb has no route, because it is housekeeping rather than a reader's action: `mdrev-cli notes follow-renames [--path P] [--from OLD --to NEW] --root R` moves each note whose document was renamed into that document's sidecar (notes are read across a rename without it; this is for keeping the records where the documents are), and `--from OLD --to NEW` says two names are one document when git could not pair them. `docs/renames.md` has the rules.
+One verb has no route, because it is housekeeping rather than a reader's action: `mdrev-cli notes follow-renames [--path P] [--from OLD --to NEW] --root R` moves each note whose document was renamed into that document's sidecar (notes are read across a rename without it; this is for keeping the records where the documents are), and `--from OLD --to NEW` says two names are one document when git could not pair them.
 
 Exit codes: **0** done, **1** a bad request (message on stderr, prefixed `mdrev-cli: `), **2** no such note or document. Map them to 200/201, 400, 404. The sketch below, in Rust, is the whole of a route; `example/server.ts` has the same in TypeScript.
 
@@ -740,7 +748,7 @@ It is written for a git checkout because that is what this repository reviews it
 
 ## 11. Upgrading, and what stays stable
 
-- Upgrade the **bundle and `mdrev-cli` together**, from one release. They share the note record and the anchor format; a mismatch shows as notes that place by search instead of exactly, not as breakage. With Homebrew that is one command, `brew upgrade tanghong123/tap/mdrev`, since both are one keg; with the tarball, unpack the new version beside the old and switch your static files and your `mdrev-cli` path in the same deploy.
+- Upgrade the **bundle and `mdrev-cli` together**, from one release, and the embedding SDK with them where you use it. The first two share the note record and the anchor format; a mismatch shows as notes that place by search instead of exactly, not as breakage. The SDK's version is the release's, in `embed-sdk/package.json`; it is experimental, so its options may change in any release, and its `README.md` says what they are. With Homebrew that is one command, `brew upgrade tanghong123/tap/mdrev`, since all of it is one keg; with the tarball, unpack the new version beside the old and switch your static files and your `mdrev-cli` path in the same deploy.
 - The **sidecar is append-and-rewrite JSON lines** and has only gained fields. Notes filed by an earlier version keep working; a record a newer version writes carries fields an older reader ignores.
 - The **contract** is versioned with this guide. Routes are added, not changed; a host that passes `conform` today passes it after an upgrade until the runner says otherwise, and the runner is the definition.
 - The **edge lengths**, `--mdrev-edge-left`, `-right`, `-top` and `-bottom` (§4, **Edges**), are stable like the theme tokens: their names and their `0px` default stay.
