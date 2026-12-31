@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConversationSearch, findPath, headNote, emptyLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
 import { plainQuery } from "../src/codex-ui/view-model.js";
+import { mergedBackend } from "../src/codex-ui/merged-source.js";
 import { splitQuery } from "../../claude-replay-html/src/html/shared/search.js";
 
 const found = (sessions = [], more = {}) => ({ t: "find", days: 14, sessions, more: false, read: 3, of: 3, ...more });
@@ -65,6 +66,22 @@ test("a server without the route leaves the box as it was, and is asked again wh
   asks.shift().status(200);
   await settle();
   assert.equal(search.served, false);
+});
+
+test("over several machines, whose list doesn't pass the search on yet, the box finds names alone", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const asked = [];
+  const handle = { fetch: path => { asked.push(path); return Promise.resolve(new Response("{}")); } };
+  const merged = mergedBackend([{ machine: "a", label: "a", handle }, { machine: "b", label: "b", handle }]);
+  const search = new ConversationSearch({ fetch: (path, init) => merged.fetch(path, init), changed: () => {} });
+  search.open();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(search.served, false);
+  search.type("tide table");
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.equal(search.shown, false);
+  assert.deepEqual(asked, [], "neither machine is asked");
 });
 
 test("a pause in typing sends one ask, from two characters on", async t => {

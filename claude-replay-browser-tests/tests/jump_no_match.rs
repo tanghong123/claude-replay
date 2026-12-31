@@ -1,8 +1,9 @@
 //! ⌘K jump-to no-match wording on the app shell (desktop and 390px phone).
 //!
 //! When the sidebar jump-to dialog finds no matching agent, project, or session name:
-//! - non-empty words (e.g. `RETRY-274`) draw "No agent, project or session name matches."
-//!   and pressing Enter does nothing (keeps the dialog open and leaves in-session search empty);
+//! - words nobody said either (e.g. `RETRY-999`) draw that no name matches and no recent session says
+//!   them (#s1437; `conversations.rs` has the words somebody did say), and pressing Enter does nothing
+//!   (keeps the dialog open and leaves in-session search empty);
 //! - qualifiers-only queries (e.g. `agent:nonexistent`, `project:nonexistent`) draw
 //!   "No agent, project or session name matches.";
 //! - a name that exists, but outside the `agent:` or `project:` asked for, draws the same words,
@@ -109,9 +110,21 @@ fn drawn_no_results(tab: &headless_chrome::Tab) -> String {
     .to_string()
 }
 
+/// The one line for words that are in no name and in no recent conversation. While the search for them is
+/// out, the conversations' head says so in its place.
+fn until_nobody_said(tab: &headless_chrome::Tab) {
+    until(
+        tab,
+        "(document.querySelector('#searchResults .no-results') || {}).textContent === 'No name matches, and no session active in the last 14 days says this.'",
+        "words nobody said, with what was searched",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').innerHTML",
+    );
+}
+
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn unmatched_words_draw_name_only_message_and_enter_is_noop() {
+fn unmatched_words_draw_what_was_searched_and_enter_is_noop() {
     let _serial = serial();
     let dir = base("jump-no-match-words");
     let stores = Stores::new(&dir);
@@ -128,12 +141,8 @@ fn unmatched_words_draw_name_only_message_and_enter_is_noop() {
         "document.body.innerText.slice(0, 300)",
     );
 
-    open_jump_and_type(&tab, "RETRY-274", false);
-    assert_eq!(
-        drawn_no_results(&tab),
-        "No agent, project or session name matches.",
-        "desktop: non-empty unmatched query names the scope"
-    );
+    open_jump_and_type(&tab, "RETRY-999", false);
+    until_nobody_said(&tab);
     assert_eq!(
         eval(
             &tab,
@@ -205,10 +214,11 @@ fn unmatched_qualifiers_only_draw_name_only_message_on_desktop_and_phone() {
         }
         until_listed(&tab, "", "backoff trace");
 
+        open_jump_and_type(&tab, "RETRY-999", false);
+        until_nobody_said(&tab);
         for (query, what) in [
             ("agent:nonexistent", "agent qualifier"),
             ("project:nonexistent", "project qualifier"),
-            ("RETRY-274", "words"),
         ] {
             open_jump_and_type(&tab, query, false);
             assert_eq!(
@@ -252,12 +262,8 @@ fn empty_input_with_zero_sessions_draws_neutral_no_matches() {
         "whitespace-only input on zero sessions keeps neutral No matches"
     );
 
-    open_jump_and_type(&tab, "RETRY-274", false);
-    assert_eq!(
-        drawn_no_results(&tab),
-        "No agent, project or session name matches.",
-        "typed unmatched query on zero sessions names the scope"
-    );
+    open_jump_and_type(&tab, "RETRY-999", false);
+    until_nobody_said(&tab);
 }
 
 /// Two agents with one session each: "invoices" under Claude Code in /r, "payments" under Codex in
