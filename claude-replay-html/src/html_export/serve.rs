@@ -9459,6 +9459,36 @@ mod tests {
         live
     }
 
+    /// #s1452: a task's description comes cut at 8,191 characters, longer than the strings a cut
+    /// secret was looked for in, so one that ran into the cut kept its first part in the panel.
+    #[test]
+    fn a_task_s_cut_description_shows_none_of_a_secret() {
+        for (shape, fill) in SHAPES.iter().zip(["Zjq2", "Wxq3", "Vkq4", "Ybq5", "Gdq6"]) {
+            let secret = shaped(shape, fill);
+            let lead = "the tern flies by night ".repeat(400);
+            let left = secret.find(fill).unwrap() + 2 * fill.len();
+            let text = format!("{}\n{}…", &lead[..8190 - left], &secret[..left]);
+            assert_eq!(text.chars().count(), 8192, "{shape}: as a record cuts it");
+            let_go("described", |live, sess| {
+                let made = json!({"type": "assistant", "timestamp": "2026-07-26T10:01:00Z",
+                    "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "b1",
+                        "name": "TaskCreate", "input": {"subject": "tern", "description": text}}]}});
+                let done = json!({"type": "user", "timestamp": "2026-07-26T10:01:01Z",
+                    "message": {"role": "user", "content": [{"type": "tool_result",
+                        "tool_use_id": "b1", "content": "Task #1 created successfully: tern"}]}});
+                grow(sess, &[&made.to_string(), &done.to_string()]);
+                let mut pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
+                let plain: Value = serde_json::from_slice(&pull).unwrap();
+                let task = &plain["meta"]["tasks"][0];
+                assert!(task.to_string().contains(fill), "in the panel: {plain}");
+                super::super::mask::mask_body("application/json; charset=utf-8", &mut pull);
+                let masked = String::from_utf8(pull).unwrap();
+                serde_json::from_str::<Value>(&masked).expect("still JSON");
+                assert_eq!(shown(&masked, fill), None, "{shape}");
+            });
+        }
+    }
+
     /// Part 2 end-to-end (no HTTP): a pull whose reply carries a `committed_ext` pointer, the
     /// `/records` range read materializing exactly the committed records, the applied cursor
     /// round-tripping to an idle re-pull, and the stale-epoch 409 path.
