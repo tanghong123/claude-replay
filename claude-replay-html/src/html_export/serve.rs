@@ -255,8 +255,8 @@ struct ServeAux {
     /// finalized provisional is append-only and the committed prefix frozen, so an equal
     /// key ⇒ identical records — concurrent clients (or fast re-pulls) reuse the render
     /// instead of re-running markdown + highlighting over the whole open turn. It outlives the
-    /// session it was drawn from (a reap drops only the resident), which is safe because no two
-    /// residents share a generation (#s1442, `cache::shared::first_gen`).
+    /// session it was drawn from (a reap drops only the resident), so a generation has to name the
+    /// same open turn in the next one too (#s1442, `cache::shared::open_turn_gen`).
     prov_render: Option<((u64, u64, usize), Vec<String>)>,
 }
 
@@ -8704,7 +8704,9 @@ mod tests {
             for n in 1..=3 {
                 grow(sess, &[&asked(n), &answered(n)]);
                 live.cache.reap(0);
-                let v = pulled(live, "0.0.0.0");
+                let v: Value =
+                    serde_json::from_str(&body(live.pull_response("sid", Cursor::default())))
+                        .unwrap();
                 let open = v["provisional"].to_string();
                 assert!(open.contains(&format!("the answer {n}")), "{n}: {open}");
                 assert_eq!(v["provisional"].as_array().unwrap().len(), 2, "{open}");
@@ -8713,48 +8715,73 @@ mod tests {
     }
 
     /// The same numbers told a page that had been away (a phone asleep) that nothing had changed: a
-    /// call's result lands in the record the page holds, so neither count moves. With a turn before
-    /// it and without one, as the two started from different generations.
+    /// call's result, or how long the turn took, goes into a record the page holds, so no count
+    /// moves. Here the session is let go before every look. The page holds what a server that never
+    /// saw the session draws, ids aside (a session taken up again numbers past every id it has given,
+    /// `RecordStore::adopt`), and where nothing changed it is sent nothing: a hidden tab asks about
+    /// once a minute, and would be sent the whole open turn each time.
     #[test]
-    fn a_page_that_was_away_is_sent_the_open_turn_that_changed_meanwhile() {
-        for before in [false, true] {
-            let_go(&format!("away-{before}"), |live, sess| {
-                if before {
-                    grow(sess, &[&asked(1), &answered(1)]);
+    fn a_page_that_comes_back_holds_what_a_new_server_draws() {
+        const CALLED: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-07-26T10:02:01Z"}"#;
+        const RETURNED: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"three terns"}]},"timestamp":"2026-07-26T10:02:02Z"}"#;
+        const TOOK: &str = r#"{"type":"system","subtype":"turn_duration","durationMs":7000,"timestamp":"2026-07-26T10:02:09Z"}"#;
+        fn without_ids(v: &mut Value) {
+            match v {
+                Value::Object(o) => {
+                    o.remove("id");
+                    o.values_mut().for_each(without_ids);
                 }
-                grow(sess, &[&asked(2), CALLED]);
-                let had = pulled(live, "0.0.0.0");
-                let held = had["provisional"].as_array().unwrap().len();
-                let committed = live.cache.shared_peek("sid").unwrap().counters().2;
-                assert!(!had["provisional"].to_string().contains("three terns"));
-                grow(sess, &[RETURNED]);
-                live.cache.reap(0);
-                let cursor = format!("1.{committed}.{}.{held}", had["provisional_gen"]);
-                let v = pulled(live, &cursor);
-                assert!(
-                    v["provisional"].to_string().contains("three terns"),
-                    "a turn before it: {before}; asked with {cursor}: {v}"
-                );
-                assert!(
-                    v["committed_ext"].is_null(),
-                    "the settled part is not sent again"
-                );
-            });
+                Value::Array(a) => a.iter_mut().for_each(without_ids),
+                _ => {}
+            }
         }
+        let drawn = |page: &SimClient| {
+            let mut dom = Value::Array(page.dom.clone());
+            without_ids(&mut dom);
+            dom
+        };
+        let_go("away", |live, sess| {
+            let mut page = SimClient::default();
+            let steps = [
+                asked(1),
+                answered(1),
+                asked(2),
+                CALLED.into(),
+                RETURNED.into(),
+                answered(2),
+                TOOK.into(),
+                asked(3),
+                answered(3),
+            ];
+            for (n, line) in steps.iter().enumerate() {
+                grow(sess, &[line]);
+                live.cache.reap(0);
+                page.poll(live, "sid");
+                let mut fresh = SimClient::default();
+                let elsewhere = sess.with_file_name(format!("server-{n}"));
+                fresh.poll(&serving(sess, &elsewhere), "sid");
+                assert_eq!(drawn(&page), drawn(&fresh), "after line {n}: {line}");
+                live.cache.reap(0);
+                let quiet: Value =
+                    serde_json::from_str(&body(live.pull_response("sid", page.cursor()))).unwrap();
+                assert_eq!(quiet["provisional"], json!([]), "after line {n}: {line}");
+                assert!(quiet["meta"].is_null() && quiet["committed_ext"].is_null());
+            }
+            let held = serde_json::to_string(&page.dom).unwrap();
+            assert!(held.contains("three terns") && held.contains("the answer 3"));
+            assert!(held.contains(r#""dur":7"#), "{held}");
+        });
     }
-
-    const CALLED: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-07-26T10:01:01Z"}"#;
-    const RETURNED: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"three terns"}]},"timestamp":"2026-07-26T10:01:02Z"}"#;
 
     fn asked(n: u32) -> String {
         format!(
-            r#"{{"type":"user","cwd":"/r","message":{{"role":"user","content":[{{"type":"text","text":"the question {n}"}}]}},"timestamp":"2026-07-26T10:00:0{n}Z"}}"#
+            r#"{{"type":"user","cwd":"/r","message":{{"role":"user","content":[{{"type":"text","text":"the question {n}"}}]}},"timestamp":"2026-07-26T10:0{n}:00Z"}}"#
         )
     }
 
     fn answered(n: u32) -> String {
         format!(
-            r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"the answer {n}"}}]}},"timestamp":"2026-07-26T10:00:0{n}Z"}}"#
+            r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"the answer {n}"}}]}},"timestamp":"2026-07-26T10:0{n}:05Z"}}"#
         )
     }
 
@@ -8770,34 +8797,35 @@ mod tests {
         }
     }
 
-    fn pulled(live: &SessionService, cursor: &str) -> Value {
-        let cursor = crate::cache::Cursor::from_query(cursor);
-        serde_json::from_str(&body(live.pull_response("sid", cursor))).unwrap()
-    }
-
-    /// A live service over one made-up Claude session, for a case that lets the session go.
+    /// A live service over one made-up Claude session of one turn, for a case that lets it go.
     fn let_go(name: &str, case: impl FnOnce(&SessionService, &Path)) {
         let base = std::env::temp_dir().join(format!("cr-let-go-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let sess = base.join("sid.jsonl");
         grow(&sess, &[&asked(0), &answered(0)]);
+        case(&serving(&sess, &base), &sess);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A server of its own for the session at `sess`, with its cache under `base`.
+    fn serving(sess: &Path, base: &Path) -> SessionService {
         let live = SessionService {
             fold: FoldPolicy::default(),
             roots: std::sync::Mutex::new(vec![Root {
                 id: "sid".into(),
                 agent: Agent::CLAUDE,
-                path: sess.clone(),
+                path: sess.to_path_buf(),
                 cwd: "/r".into(),
             }]),
-            cache: test_cache(&base),
+            cache: test_cache(base),
             port: std::sync::Arc::new(std::sync::OnceLock::new()),
         };
-        live.cache
-            .register("sid", crate::Transcript::open(Agent::CLAUDE, sess.clone()));
-        case(&live, &sess);
-        drop(live);
-        let _ = std::fs::remove_dir_all(&base);
+        live.cache.register(
+            "sid",
+            crate::Transcript::open(Agent::CLAUDE, sess.to_path_buf()),
+        );
+        live
     }
 
     /// Part 2 end-to-end (no HTTP): a pull whose reply carries a `committed_ext` pointer, the
@@ -11091,8 +11119,7 @@ mod tests {
         );
         drop(live);
 
-        // Reopening the same readings keeps the token stable across cache reconstruction. The open
-        // turn has a generation of its own there (#s1442), so the reader is sent it again, once.
+        // Reopening the same readings keeps the token stable across cache reconstruction.
         let reopened = make_server();
         let unchanged: Value = serde_json::from_str(&body(service_routes(
             Some(&reopened),
@@ -11100,21 +11127,8 @@ mod tests {
             &get_request("pull", &query, true),
         )))
         .unwrap();
+        assert!(unchanged["meta"].is_null(), "{unchanged}");
         assert_eq!(unchanged["meta_gen"], old_meta);
-        assert_ne!(unchanged["provisional_gen"], first["provisional_gen"]);
-        assert_eq!(unchanged["provisional"], first["provisional"]);
-        let again = format!(
-            "session=sid&cursor=1.0.{}.2&meta={old_meta}",
-            unchanged["provisional_gen"]
-        );
-        let idle: Value = serde_json::from_str(&body(service_routes(
-            Some(&reopened),
-            &base,
-            &get_request("pull", &again, true),
-        )))
-        .unwrap();
-        assert!(idle["meta"].is_null(), "{idle}");
-        assert_eq!(idle["provisional"], json!([]));
         drop(reopened);
 
         let mut file = std::fs::OpenOptions::new()
@@ -11128,8 +11142,7 @@ mod tests {
         )).unwrap();
         drop(file);
 
-        // Both answers now fold in one advance, and the blocks are the same: the reader holds them,
-        // and is sent them once more, for it cannot know that (#s1442).
+        // Both answers now fold in one advance, but the caught-up block cursor has not changed.
         let restarted = make_server();
         let reply: Value = serde_json::from_str(&body(service_routes(
             Some(&restarted),
@@ -11140,9 +11153,9 @@ mod tests {
         assert!(!reply["meta"].is_null(), "{reply}");
         assert_ne!(reply["meta_gen"], old_meta, "{reply}");
         assert_eq!(reply["epoch"], cursor.epoch);
-        assert_ne!(reply["provisional_gen"], cursor.provisional_gen);
-        assert_eq!(reply["provisional_from"], 0);
-        assert_eq!(reply["provisional"].as_array().unwrap().len(), 2);
+        assert_eq!(reply["provisional_gen"], cursor.provisional_gen);
+        assert_eq!(reply["provisional_from"], cursor.provisional_index);
+        assert_eq!(reply["provisional"], json!([]));
         assert!(reply["committed_ext"].is_null());
         assert_eq!(
             reply["meta"]["open_turn_ans"],

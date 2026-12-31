@@ -12,9 +12,10 @@
 //!   **in-place back-patch** (the follower's `patch_floor` signal), or a **finalization
 //!   reshape** (activity grouping / thinking absorption rewriting the prefix on what was a
 //!   raw-level pure append — detected by diffing against the previous tick's finalized view,
-//!   #54). A pure append that leaves the finalized prefix intact never bumps it. It starts at
-//!   [`first_gen`], never at 0: a session let go and taken up again is another `SharedSession`,
-//!   and a number the one before it gave out must not name another open turn (#s1442).
+//!   #54). A pure append that leaves the finalized prefix intact never bumps it. It starts at the
+//!   open turn's own fingerprint ([`open_turn_gen`], #s1442), never at a small number: a session let
+//!   go and taken up again is another `SharedSession`, and whoever kept a number of the one before
+//!   it must not find it on another open turn.
 //!
 //! [`pull`](SharedSession::pull) then answers any client [`Cursor`] against the current zones.
 //!
@@ -139,7 +140,8 @@ struct Inner<S: BlockStore> {
     /// Session validity token. A client cursor with a stale `epoch` resyncs. Starts at 1 so a
     /// default (`epoch == 0`) cursor from a fresh client mismatches and resyncs on its first pull.
     epoch: u64,
-    /// The current open-turn generation — see the module docs / `super::stream`.
+    /// The current open-turn generation — see the module docs / `super::stream`. 0 until the first
+    /// tick that folds anything, which gives it the open turn's fingerprint.
     provisional_gen: u64,
     /// Opaque, JavaScript-safe fingerprint of the currently exposed answer readings.
     meta_gen: u64,
@@ -174,9 +176,9 @@ const MAX_SAFE_META_GEN: u64 = (1u64 << 53) - 1;
 
 /// A stable FNV-1a encoding, with field tags and byte lengths to frame every value.
 /// This deliberately avoids Rust's randomized hashers and platform-dependent encoding.
-struct AnswerFingerprint(u64);
+struct Fingerprint(u64);
 
-impl AnswerFingerprint {
+impl Fingerprint {
     fn new() -> Self {
         Self(0xcbf29ce484222325)
     }
@@ -190,9 +192,48 @@ impl AnswerFingerprint {
         }
     }
 
+    /// A value by its JSON, which ends itself; no JSON starts with a tag's byte.
+    fn json(&mut self, tag: u8, value: &impl serde::Serialize) {
+        self.0 = (self.0 ^ u64::from(tag)).wrapping_mul(0x100000001b3);
+        let _ = serde_json::to_writer(self, value); // the writer below takes everything
+    }
+
     fn finish(self) -> u64 {
         (self.0 & MAX_SAFE_META_GEN).max(1)
     }
+}
+
+impl std::io::Write for &mut Fingerprint {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The generation a session's open turn has when the session is taken up (#s1442): made from what
+/// the turn is drawn from, and how much is settled before it.
+///
+/// A generation names one open turn to whoever kept the number: a page's cursor, and the open turn
+/// as last drawn, which the live server keeps beside the session. Both outlive a session let go
+/// after half a minute without a reader, and a page outlives the server too. Counted from 0 each
+/// time, the numbers came to name an older open turn, so the newest one was never sent. By its
+/// content, a turn that changed meanwhile has another number, and one that didn't has the same, so
+/// a page that comes back to a quiet session is sent nothing. Half of [`Fingerprint::finish`]'s
+/// range, so that the bumps after it stay within what JavaScript holds exactly.
+fn open_turn_gen(turn: &crate::engine::StreamRead) -> u64 {
+    let mut hash = Fingerprint::new();
+    hash.field(0x00, b"open-turn-v1");
+    hash.field(0x01, &(turn.n_committed as u64).to_le_bytes());
+    hash.json(0x02, &turn.provisional);
+    hash.json(0x03, &turn.user_times);
+    hash.json(0x04, &turn.turn_durations);
+    (hash.finish() >> 1).max(1)
 }
 
 /// Hash exactly the answer-speed fields served in `meta`, in their canonical order.
@@ -213,7 +254,7 @@ fn answer_meta_gen(readings: &crate::engine::session::StreamingAnswerReadings) -
         return 0;
     }
 
-    let mut hash = AnswerFingerprint::new();
+    let mut hash = Fingerprint::new();
     hash.field(0x00, b"answer-speed-v1");
     hash.field(0x01, &(turn_count as u64).to_le_bytes());
     for (turn, speed) in turns {
@@ -245,6 +286,20 @@ impl<S: BlockStore> Inner<S> {
     fn update_answer_meta(&mut self, readings: &crate::engine::session::StreamingAnswerReadings) {
         self.meta_gen = answer_meta_gen(readings);
     }
+
+    /// Move the counters for a tick that folded something: the one rule for both ways of reading.
+    /// `moved`: the finalized open turn a reader holds is no longer a prefix of the current one.
+    fn count(&mut self, reset: bool, moved: bool) {
+        if reset {
+            self.epoch += 1;
+        }
+        if self.provisional_gen == 0 {
+            self.provisional_gen = open_turn_gen(&self.follower.open_read());
+        } else if reset || moved {
+            self.provisional_gen += 1;
+        }
+    }
+
     /// Append whatever the fold just authored. Errors are swallowed: a stream that cannot be
     /// written costs a longer resume next time, never a wrong session.
     fn record(&mut self, reset: bool) {
@@ -264,19 +319,6 @@ impl<S: BlockStore> Inner<S> {
         }
         let _ = w.meta.flush();
     }
-}
-
-/// The generation a session starts from when it is taken up: the microsecond it happens (#s1442).
-/// A generation names one open turn to whoever kept the number: a page's cursor, and the open turn
-/// as last drawn, which the live server keeps beside the session. Both outlive a session let go
-/// after half a minute without a reader, and a page outlives the server too. Counted from 0 each
-/// time, the same three numbers (epoch, generation, length) came to name an older open turn, so
-/// the newest one was never sent. Only equality is ever read from it. It stays below 2^53, so
-/// JavaScript holds it exactly, until the year 2255.
-fn first_gen() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_micros() as u64)
 }
 
 /// The live, pull-servable state of one followed session (see the module docs). `Arc`-shareable;
@@ -315,7 +357,7 @@ impl<S: BlockStore> SharedSession<S> {
             inner: Mutex::new(Inner {
                 follower: Box::new(follower),
                 epoch: 1,
-                provisional_gen: first_gen(),
+                provisional_gen: 0,
                 meta_gen,
                 n_provisional: 0,
                 prev_provisional: Vec::new(),
@@ -356,12 +398,10 @@ impl<S: BlockStore> SharedSession<S> {
                 .iter()
                 .zip(&provisional)
                 .all(|(a, b)| a == b);
-        if reset {
-            g.epoch += 1;
-            g.provisional_gen += 1;
-        } else if committed_grew || patch_floor.is_some() || !prefix_intact {
-            g.provisional_gen += 1;
-        }
+        g.count(
+            reset,
+            committed_grew || patch_floor.is_some() || !prefix_intact,
+        );
         g.n_provisional = provisional.len();
         g.prev_provisional = provisional;
         g.record(reset);
@@ -400,12 +440,10 @@ impl<S: BlockStore> SharedSession<S> {
                 .iter()
                 .zip(&r.provisional)
                 .all(|(a, b)| a == b);
-        if reset {
-            g.epoch += 1;
-            g.provisional_gen += 1;
-        } else if committed_grew || patch_floor.is_some() || !prefix_intact {
-            g.provisional_gen += 1;
-        }
+        g.count(
+            reset,
+            committed_grew || patch_floor.is_some() || !prefix_intact,
+        );
         let changed_from = if reset {
             0 // truncation/rewrite ⇒ everything changed
         } else {
@@ -744,7 +782,8 @@ impl<S: DurableStore> SharedSession<S> {
     ///
     /// `epoch` starts at 1, exactly as a cold open does. A resumed session is not a new epoch —
     /// it is the same session continuing, and a client that kept its cursor across the restart
-    /// stays caught up.
+    /// stays caught up: with the settled part always, with the open turn where that is unchanged
+    /// since it was taken up ([`open_turn_gen`]). Else it is sent the open turn once more.
     pub fn resume(
         agent: Agent,
         path: &Path,
@@ -1015,17 +1054,48 @@ mod tests {
             .committed_len()
     }
 
+    /// #s1442: whatever the open turn is drawn from moves the number it starts at, and so does what
+    /// is settled before it. Nothing else does, or a page back on a quiet session is sent it again.
+    #[test]
+    fn an_open_turn_is_numbered_by_what_it_is_drawn_from() {
+        let path = tmp();
+        append(&path, USER1);
+        append(&path, TOOL);
+        let turn = |change: &dyn Fn(&mut crate::engine::StreamRead)| {
+            let ss = SharedSession::open(Agent::CLAUDE, &path);
+            assert!(ss.advance().unwrap());
+            let mut turn = ss.inner.lock().unwrap().follower.open_read();
+            change(&mut turn);
+            open_turn_gen(&turn)
+        };
+        let same = turn(&|_| {});
+        assert_eq!(same, turn(&|_| {}), "read again");
+        assert_eq!(same, turn(&|t| t.meta = Default::default()), "its header");
+        let others = [
+            same,
+            turn(&|t| t.n_committed += 1),
+            turn(&|t| drop(t.provisional.pop())),
+            turn(&|t| t.user_times.push(None)),
+            turn(&|t| t.turn_durations[0] = Some(7)),
+        ];
+        let all: std::collections::HashSet<u64> = others.into();
+        assert_eq!(all.len(), others.len(), "{others:?}");
+    }
+
     #[test]
     fn gen_and_epoch_track_append_backpatch_commit_reset() {
         let path = tmp();
         let ss = SharedSession::open(Agent::CLAUDE, &path);
-        let g0 = ss.provisional_gen();
-        assert_eq!(ss.epoch(), 1);
-        assert!(g0 > 0 && g0 < 1 << 53, "a number JavaScript holds exactly");
+        assert_eq!((ss.epoch(), ss.provisional_gen()), (1, 0));
 
         // Open the turn (append only) — no gen bump.
         append(&path, USER1);
         assert!(ss.advance().unwrap());
+        let g0 = ss.provisional_gen(); // the first tick's: the open turn's own fingerprint
+        assert!(
+            g0 > 0 && g0 < 1 << 52,
+            "{g0}: a number JavaScript holds exactly"
+        );
         append(&path, TOOL);
         assert!(ss.advance().unwrap());
         assert_eq!(ss.provisional_gen(), g0, "pure appends don't bump gen");
@@ -1192,25 +1262,15 @@ mod tests {
             TierBStore::file(&backing).expect("create backing"),
         );
 
-        // Each counts its generations from a number of its own (#s1442): compare the count.
-        let (gm, gt) = (mem.provisional_gen(), tb.provisional_gen());
-        let counted = |r: PullReply, from: u64| PullReply {
-            provisional_gen: r.provisional_gen - from,
-            ..r
-        };
         let (mut cm, mut ct) = (Cursor::default(), Cursor::default());
         for chunk in [USER1, TOOL, RESULT, TEXT, USER2] {
             append(&path, chunk);
             mem.advance().unwrap();
             tb.advance().unwrap();
             let (rm, rt) = (mem.pull(cm), tb.pull(ct));
+            assert_eq!(rm, rt, "wire replies identical after {chunk:.20}");
             cm = rm.next_cursor();
             ct = rt.next_cursor();
-            assert_eq!(
-                counted(rm, gm),
-                counted(rt, gt),
-                "wire replies identical after {chunk:.20}"
-            );
             // A caught-up cursor equals the session's end_cursor, whose pull is idle.
             assert_eq!(cm, mem.end_cursor());
             assert!(mem.pull(mem.end_cursor()).is_idle());
@@ -1227,11 +1287,7 @@ mod tests {
         std::fs::write(&path, USER1).unwrap();
         mem.advance().unwrap();
         tb.advance().unwrap();
-        assert_eq!(
-            counted(mem.pull(cm), gm),
-            counted(tb.pull(ct), gt),
-            "post-reset resync identical"
-        );
+        assert_eq!(mem.pull(cm), tb.pull(ct), "post-reset resync identical");
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&backing);
