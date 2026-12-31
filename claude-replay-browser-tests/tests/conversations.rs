@@ -208,7 +208,7 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
     assert_eq!(
         names(&shown, "said"),
         ["Harbour import", "Winter schedule", "Depth lines"],
-        "the session last used first"
+        "the line said last first"
     );
     let rows = shown["rows"].as_array().unwrap();
     assert_eq!(
@@ -561,14 +561,14 @@ fn while_the_sessions_are_being_read_the_group_says_how_far() {
     type_in(&tab, "tide table");
     until(
         &tab,
-        &format!("/^1 of 3 sessions read/.test(JSON.parse({BOX}).none)"),
+        &format!("/1 of 3 sessions read/.test(JSON.parse({BOX}).none)"),
         "how far it has got",
         Duration::from_secs(10),
         BOX,
     );
     assert_eq!(
         read(&tab, BOX)["none"],
-        "1 of 3 sessions read. Nothing so far."
+        "No name matches. 1 of 3 sessions read, nothing so far."
     );
     eval(&tab, "window.__whole = true");
     let shown = listed(&tab, 3);

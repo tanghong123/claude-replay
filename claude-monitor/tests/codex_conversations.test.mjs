@@ -2,7 +2,7 @@
 // answers, and the group's words. The clock is node's own mock, so no case waits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ConversationSearch, findPath, headNote, emptyLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
+import { ConversationSearch, findPath, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
 import { plainQuery } from "../src/codex-ui/view-model.js";
 import { mergedBackend } from "../src/codex-ui/merged-source.js";
 import { splitQuery } from "../../claude-replay-html/src/html/shared/search.js";
@@ -213,6 +213,16 @@ test("more sessions than are listed: the head says the first ones", () => {
   const search = { failed: false, waiting: false, days: 14, answer: found([], { more: true }) };
   assert.equal(headNote(search, 40), "first 40 sessions, last 14 days");
   assert.equal(headNote({ ...search, days: null, answer: found() }, 2), "2 sessions, recent sessions");
+});
+
+test("with no name either, one line says how the search stands and what it covered", () => {
+  const search = (state, more) => ({ failed: false, waiting: false, days: 14, answer: found([], more), ...state });
+  assert.equal(nothingLine(search({ waiting: true })), "No name matches. Searching conversations…");
+  assert.equal(nothingLine(search({ waiting: true, failed: true })), "No name matches. The conversations gave no answer, trying again.");
+  assert.equal(nothingLine(search({}, { read: 1 })), "No name matches. 1 of 3 sessions read, nothing so far.");
+  assert.equal(nothingLine(search({})), "No name matches, and no session active in the last 14 days says this.");
+  assert.equal(nothingLine(search({}), true), "No name matches there, and no session active there in the last 14 days says this.", "another agent's or project's session may");
+  assert.equal(emptyLine(search({}), true), "No session active there in the last 14 days says this.");
 });
 
 test("a quoted line: who said it, its words in the middle, and how long ago", () => {

@@ -70,6 +70,10 @@ characters, and again a second later while `read` is under `of`. A closed box as
 - The last answer's rows stay as they are while the next one is out, though they answer other words. So
   Return opens none of them unless an arrow chose it: it asks at once instead (`ConversationSearch.now`),
   and nobody is taken to a row they have not seen. A click on one opens it, with the words it was found by.
+- With nothing found one line says how the search stands and what it covered (`nothingLine`), "there"
+  when `agent:` or `project:` narrowed it: a session outside may well say the words.
+- The rows go by when each line was said, the last first. The server's order, the session last used
+  first, only decides which forty come.
 - Names come first and are cut at six only while conversations stand under them (`NAMES_CUT`). A row
   is addressed by its place in the drawing, and kept across a redraw by its key, as the names are.
 - A line quoted is a transcript's own text. It is cut at the mark first and each piece escaped after,

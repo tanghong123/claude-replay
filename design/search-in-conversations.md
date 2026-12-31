@@ -15,8 +15,8 @@ want to type a few words they remember and get back to the conversation that hol
 
 The same box, with a second group. Names come first, as today, and Return still goes to the first of
 them (to the first conversation when no name matches). Below, **In conversations** lists one row per
-session: its name, who said it, the line with the words marked, and how long ago that was said. The session last
-used is first.
+session: its name, who said it, the line with the words marked, and how long ago that was said. The line said
+last is first.
 
 ![The box with both groups](search-in-conversations/one-box.png)
 

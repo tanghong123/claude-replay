@@ -17,7 +17,7 @@ import { controlState, indexState, persist as persistIndex, searchState, selecte
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
 import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
-import { ConversationSearch, headNote, emptyLine, whoSaid, quoted, agoText } from "./conversations.js";
+import { ConversationSearch, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText } from "./conversations.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
@@ -568,9 +568,10 @@ function renderGlobalSearch() {
   // Two groups once there is something to look for and a server that looks; the names alone, as before
   // #s1437, over an older one. Until the list has come neither has a session to name.
   const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
-  const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations) : "";
+  const there = jq.agents.length + jq.projects.length > 0;
+  const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there) : "";
   const html = !conversations.shown || !listCame ? html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`
-    : !from && none && !conversations.failed ? `<div class="no-results">${escapeText(none === "Nothing so far." ? `${headNote(conversations, 0)}. Nothing so far.` : `No name matches, and ${none[0].toLowerCase()}${none.slice(1)}`)}</div>`
+    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there))}</div>`
     : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
       + group("In conversations", headNote(conversations, said.length), html0.slice(from).join("") || (none ? `<div class="result-note">${escapeText(none)}</div>` : ""))
       + (said.length && conversations.answer.more ? `<div class="result-note">More sessions say this. Type more of the words to narrow them.</div>` : "");

@@ -100,11 +100,20 @@ function headNote(search, rows) {
   return `${more ? "first " : ""}${rows} ${rows === 1 ? "session" : "sessions"}, ${window_(search.days)}`;
 }
 /** The line under the head when no row is drawn, or "" while the head says it all. It names the days, so
- *  nobody reads it as "never said". */
-function emptyLine(search) {
+ *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched. */
+function emptyLine(search, there = false) {
   if (search.waiting) return "";
   if (search.answer.read < search.answer.of) return "Nothing so far.";
-  return `No session active in the ${search.days ? window_(search.days) : "days searched"} says this.`;
+  return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.`;
+}
+/** The one line of a box that has found neither a name nor a conversation. */
+function nothingLine(search, there = false) {
+  const names = `No name matches${there ? " there" : ""}`;
+  if (search.failed) return `${names}. The conversations gave no answer, trying again.`;
+  if (search.waiting) return `${names}. Searching conversations…`;
+  const { read, of } = search.answer;
+  if (read < of) return `${names}. ${read} of ${of} sessions read, nothing so far.`;
+  return `${names}, and ${emptyLine(search, there).replace(/^No/, "no")}`;
 }
 
 /** Who said a line, as it stands before it. */
@@ -124,4 +133,4 @@ function agoText(ts, now) {
   return minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
 }
 
-export { ConversationSearch, findPath, headNote, emptyLine, whoSaid, quoted, agoText };
+export { ConversationSearch, findPath, headNote, emptyLine, nothingLine, whoSaid, quoted, agoText };

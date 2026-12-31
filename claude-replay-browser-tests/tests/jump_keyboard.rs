@@ -219,8 +219,42 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         );
     }
 
+    // A conversation's row (#s1437) is whole too, its line on one line; beside the field the group's head
+    // goes, or it would take the room of the one row.
+    typed(&tab, "count nest");
+    until(
+        &tab,
+        "!!document.querySelector('#searchResults .result-said')",
+        "what was said, which is no session's name",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
+    for (room, size) in [(126u32, "small"), (48, "beside")] {
+        keyboard(&tab, room, 0, 0);
+        until_size(&tab, size);
+        let v = read(&tab);
+        assert!(
+            whole_in(&v, "input", 0.0, f64::from(room))
+                && whole_in(&v, "first", 0.0, f64::from(room)),
+            "{room}px: the field and a quoted line are whole: {v}"
+        );
+        let line = eval(&tab, "(function(){ var r = document.querySelector('.result-said'), l = r.querySelector('.result-line').getBoundingClientRect(), b = r.getBoundingClientRect(); return l.height < 20 && l.top >= b.top && l.bottom <= b.bottom; })()");
+        assert_eq!(
+            line.as_bool(),
+            Some(true),
+            "{room}px: one line, inside its row"
+        );
+    }
+
     // The words for no match are whole too, under the field and beside it.
     typed(&tab, "qqqq");
+    until(
+        &tab,
+        "/says this/.test((document.querySelector('#searchResults .no-results') || {}).textContent)",
+        "the words for no match",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
     for (room, size) in [(126u32, "small"), (48, "beside")] {
         keyboard(&tab, room, 0, 0);
         until_size(&tab, size);

@@ -305,7 +305,7 @@ fn until_listed(tab: &headless_chrome::Tab, query: &str, name: &str) {
     until(
         tab,
         &format!(
-            "[...document.querySelectorAll('#searchResults .search-result')].some(function (r) {{ return r.querySelector('.result-kind').textContent === 'session' && r.querySelector('b').textContent === {name}; }})"
+            "[...document.querySelectorAll('#searchResults .search-result')].some(function (r) {{ return (r.querySelector('.result-kind') || {{}}).textContent === 'session' && r.querySelector('b').textContent === {name}; }})"
         ),
         &format!("{query} to list the session {name}"),
         Duration::from_secs(30),
@@ -342,10 +342,12 @@ fn a_name_outside_the_qualifier_is_not_said_to_be_missing() {
 
     for query in ["agent:claude payments", "project:r payments"] {
         open_jump_and_type(&tab, query, false);
-        assert_eq!(
-            drawn_no_results(&tab),
-            "No agent, project or session name matches.",
-            "{query}: a session called payments exists outside it"
+        until(
+            &tab,
+            "(document.querySelector('#searchResults .no-results') || {}).textContent === 'No name matches there, and no session active there in the last 14 days says this.'",
+            &format!("{query}: a session called payments exists outside it"),
+            Duration::from_secs(10),
+            "document.getElementById('searchResults').innerHTML",
         );
     }
 }
@@ -364,7 +366,8 @@ fn titled(stores: &Stores, n: u32, title: &str, ago: u64) -> std::path::PathBuf 
         &sid,
         &format!(
             "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\",\"sessionId\":\"{sid}\"}}\n{}{}",
-            user_at(title, &ts),
+            // Nobody says the name, so the box lists it as a name alone (#s1437).
+            user_at("Count.", &ts),
             assistant_at("Done.", &ts)
         ),
     );
@@ -460,7 +463,7 @@ fn type_in(tab: &headless_chrome::Tab, query: &str) {
 
 /// What the dialog draws: whether it is open, its empty line, the rows' names and kinds, the chosen
 /// row's number, the results' scroll and how far they can scroll.
-const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
+const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result:not(.result-said, .result-more)')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
 
 fn dialog(tab: &headless_chrome::Tab) -> serde_json::Value {
     serde_json::from_str(eval(tab, DIALOG).as_str().unwrap_or("{}")).unwrap_or_default()
@@ -810,6 +813,13 @@ fn a_reading_that_changes_nothing_writes_nothing_in_the_dialog() {
     open_dialog(&tab);
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 3, "the three jobs");
+    until(
+        &tab,
+        "/No session active/.test(document.getElementById('searchResults').textContent)",
+        "the conversations' answer, which is drawn once",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
     eval(&tab, COUNT_WRITES);
     until(
         &tab,
