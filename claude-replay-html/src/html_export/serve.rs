@@ -1497,12 +1497,7 @@ pub fn start_server(args: &Args, paths: &[std::path::PathBuf]) -> Result<LiveSer
     // traffic, protected by one test suite, folded on the requester's own thread.
     let first = paths[0].clone();
     let title = display_title(discover::detect_agent(&first), &first);
-    std::fs::write(
-        dir.join("index.html"),
-        // Always live: a served page tails its session, full stop.
-        build_shell(&title, &root_ids[0], true, true),
-    )
-    .with_context(|| "write index.html")?;
+    write_shell(&dir, &title, &root_ids[0])?;
 
     let (port, listener) = spawn_http_server(dir.clone(), Some(live.clone()))?;
     // Hand the port to the session path, which publishes it as each session is admitted. Not a
@@ -1516,6 +1511,22 @@ pub fn start_server(args: &Args, paths: &[std::path::PathBuf]) -> Result<LiveSer
         _listener: listener,
         _live: live,
     })
+}
+
+/// The shell as a client that is sent masked records reads it (#s1448): the page names its session
+/// in its HTML, and `text/html` is not masked on the way out.
+const MASKED_SHELL: &str = "index.masked.html";
+
+/// Write the served bundle's shell, and beside it the one with its title masked.
+fn write_shell(dir: &Path, title: &str, root_id: &str) -> Result<()> {
+    let mut masked = title.to_string();
+    super::mask::Masker::default().short(&mut masked);
+    for (file, title) in [("index.html", title), (MASKED_SHELL, masked.as_str())] {
+        // Always live: a served page tails its session, full stop.
+        std::fs::write(dir.join(file), build_shell(title, root_id, true, true))
+            .with_context(|| format!("write {file}"))?;
+    }
+    Ok(())
 }
 
 /// Open `url` in the default browser (best-effort; never fails the run).
@@ -4637,7 +4648,13 @@ pub fn service_routes(
             stream: None,
         };
     }
-    match std::fs::read(static_dir.join(name)) {
+    // The shell's name in any case: macOS's disk reads `INDEX.HTML` as the same file.
+    let file = if req.masked && name.eq_ignore_ascii_case("index.html") {
+        MASKED_SHELL
+    } else {
+        name
+    };
+    match std::fs::read(static_dir.join(file)) {
         Ok(bytes) => {
             let ct = if name.ends_with(".html") {
                 "text/html; charset=utf-8"
@@ -8409,6 +8426,48 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&base);
         (String::from_utf8(records).unwrap(), replies)
+    }
+
+    /// `--html`'s shell names its session in its HTML, which is not masked on the way out: a
+    /// masked client is served the shell with the title masked, and an unmasked one the page as
+    /// it was.
+    #[test]
+    fn a_masked_client_s_shell_names_no_secret_in_its_title() {
+        let base = std::env::temp_dir().join(format!("cr-serve-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // A key behind a space, and one the title's own cut leaves short.
+        let prefix = ["sk", "ant", "api03-"].join("-");
+        let title = format!(
+            "tern {prefix}{} and {prefix}Wj4Wj4… · Claude Code",
+            "Zq7".repeat(14)
+        );
+        write_shell(&base, &title, "sid").unwrap();
+        let shell = |name: &str, masked: bool| {
+            let mut req = get_request(name, "", true);
+            req.masked = masked;
+            let reply = service_routes(None, &base, &req);
+            assert_eq!(reply.code, "200 OK", "{name}");
+            body(mask_when(reply, masked))
+        };
+        let plain = shell("index.html", false);
+        assert_eq!(
+            plain,
+            build_shell(&title, "sid", true, true),
+            "an unmasked client's page is as it was"
+        );
+        for name in ["index.html", "INDEX.HTML"] {
+            let masked = shell(name, true);
+            for piece in ["Zq7Z", "Wj4W"] {
+                assert!(!masked.contains(piece), "{name} still shows {piece}");
+            }
+            assert_eq!(masked.len(), plain.len(), "{name}: only the title's bytes");
+            assert!(
+                masked.contains("<title>tern ***") && masked.contains(" · Claude Code</title>"),
+                "{name}: the rest of the title stays"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The turn still open is sent inline in the pull reply, not by the record log: its copies

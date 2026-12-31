@@ -318,14 +318,17 @@ The turn index carries labels without the text they were cut from, so for a mask
 `turn_index_json` takes each row's label, reply context and sender from its record, masked, read
 from the log and kept nowhere. A dump masks its sidebar's labels and its title with what the
 streams' walk kept (`Masker::short`); the count it prints is of the shapes in the streams, as
-before. Unmasked bytes do not change.
+before. `--html`'s shell names its session in its HTML, which is `text/html` and so is not masked
+on the way out: a second shell is written beside it with the title masked (`write_shell`), and a
+masked client that asks for `index.html` is served that one. Unmasked bytes do not change.
 The cases: `a_label_that_glues_a_secret_to_a_word_shows_none_of_it` and
 `a_label_cut_anywhere_in_a_secret_shows_none_of_it` (serve: records, pull and index),
 `a_copy_of_a_covered_secret_is_covered_edge_or_not`, `a_cut_string_alone_is_covered_up_to_its_cut`,
 `ordinary_words_stay_in_a_cut_string`, `a_masked_body_with_cut_strings_stays_json_of_its_length`,
 `masking_many_secrets_and_their_labels_stays_linear`,
 `secrets_that_are_prefixes_of_each_other_stay_linear` (mask), `the_pull_s_open_turn_shows_none_of_a_secret_in_its_label`
-(serve) and
+and
+`a_masked_client_s_shell_names_no_secret_in_its_title` (serve) and
 `a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title` (`tests/dump_html_mask.rs`).
 
 **Every file view offers BOTH halves** (#272, the owner: "offering both for now"): showing the file
