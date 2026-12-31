@@ -334,7 +334,8 @@ newest first and 40 at most, each with its `machine` and its id written `<machin
 `read`, `of` and `missed` summed; `days` where every machine means the same ones. It adds `machines`,
 how each machine's search went, as `{machine, label, state, error}`: `searched`, `searching` (no answer
 yet), `old` (404) or `failed`. A page that asks for the same words again gets what has come since, and
-only a machine that has more to say is asked again. No server writes `machines`.
+only a machine that has more to say is asked again. It answers 404 where no machine can search, and 504
+where none has answered yet. No server writes `machines`.
 
 ## One session's records
 
