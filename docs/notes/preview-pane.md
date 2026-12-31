@@ -135,6 +135,16 @@ shows the terminal instructions on their 404. `POST review/pair` passes the read
 as `--keep-name` (1.1.33). The cases are
 `the_detached_tab_offers_shared_review_and_the_pane_does_not` (unit, and the browser case with a
 hermetic store, state dir and pairing, which also runs `conform` on the review prefix).
+Since mdrev 1.1.109 (#s1458) a store swapped for another at the notes' address is the reader's to accept:
+`review status` answers `otherStore`, which `GET review` hands on as it is, and their press is `review/fetch`
+with `{rightStore}` (the tip they were shown, or null for none), passed as `--right-store <tip>|none`; any
+other value is a 400 that runs nothing (`the_detached_tab_answers_draft_8`,
+`the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store`).
+Its auto-push is NOT offered: `review/auto-push` stays 404, after which the page draws no switch and sends
+no note by itself (read marks still go), though the reader turned it on in a terminal and the status says
+`autoPush.on` (`the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on`), and a `review/push` that
+says `auto` is a 404 that runs nothing. What the 404 also means: a record unticked in the push list here is
+not held on the machine, so mdrev's own page, open on the same checkout with auto-push on, may still send it.
 **The detached tab offers mdrev's draft 8** (#s54, mdrev 1.1.26+): per-reader read marks, subscriptions
 and notifications. Answering `review/subscribers` is how the viewer learns a host offers it (a 404
 there and it draws nothing new and no subscribing), so the review prefix answers it with
