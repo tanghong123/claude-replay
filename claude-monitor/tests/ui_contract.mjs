@@ -3365,7 +3365,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n(?:\s*\/\/.*\n)*\s*const pulled = across && moved < 0 && !this\.dragging && startTop >= this\.furthestTop\(\) - 1;\n\s*this\.pulledNow = pulled;\n\s*if \(pulled\) this\.pulledAt = performance\.now\(\);\n\s*let drift = across && \(pulled \|\| !this\.movedByReader\(p0\)\) \? 0 : moved;\n\s*if \(pulled\) this\.leaveOnEnd\(\);/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886), nor one up onto the page's end, which is the browser's whatever they did just before (#s1387)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4); what of it is the browser's is held by the rows of `madeUpPage` (#s1408)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -4523,6 +4523,30 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         const touched = standing(), deep = box(200);
         touched.takeEnd(finger(380, 1, 200, over(deep))); deep.scrollTop = 500; touched.takeEnd(finger(100, 1, 200, over(deep)));
         assert.equal(touched.following, false, "…a finger's the same, until it lifts");
+        // A push may lean for its first pixels, which say nothing yet, and bring the box to its end meanwhile: it is
+        // the box's all the same (#s1433). At its end from the first event on, the box gives the push to the page.
+        const leaning = (room, events, moves) => {
+          const vw = standing(), turn = box(room);
+          events.forEach((event, i) => { vw.takeEnd({ ...event, target: turn }); turn.scrollTop = Math.max(0, Math.min(500, turn.scrollTop + moves[i])); });
+          return vw.following;
+        };
+        const said = [];
+        for (const [say, room, events, moves, follows] of [
+          ["a wheel that leans for 9px with 6 left in the box", 6, after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 }), wheel(40), wheel(40)]), [5, 3, 40, 40], false],
+          ["a wheel 10px up in a box at its end, then down", 0, after(0, [wheel(-10), wheel(10), wheel(40), wheel(40)]), [-10, 10, 40, 40], false],
+          ["a finger that leans for 25px with 20 left in the box", 20, [finger(376, 1, 225), finger(340, 1, 225), finger(200, 1, 225)], [24, 36, 140], false],
+          ["a wheel that leans in a box at its end", 0, after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 }), wheel(40)]), [5, 3, 40], true],
+          ["a finger that leans in a box at its end", 0, [finger(376, 1, 225), finger(340, 1, 225)], [24, 36], true],
+          ["a wheel straight down in a box at its end", 0, after(0, [wheel(60)]), [60], true],
+          ["a wheel after a pause, the lean of the one before having ended the box", 6, [...after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 })]), ...after(700, [wheel(40)])], [5, 3, 40], true],
+        ]) if (leaning(room, events, moves) !== follows) said.push(`${say} ${follows ? "does not start following" : "starts following"}`);
+        assert.deepEqual(said, [], "whose a push is, is asked from its first event on (#s1433)");
+        // A key is asked press by press: the next one at the box's end is the page's, held down or not.
+        const pressed = standing(), foot = box(6);
+        pressed.takeEnd(key("ArrowDown", { target: foot })); foot.scrollTop = 500;
+        assert.equal(pressed.following, false, "a key in a box with 6px left scrolls that");
+        pressed.takeEnd(key("ArrowDown", { target: foot, repeat: true }));
+        assert.equal(pressed.following, true, "…and the next one there is the page's (#s1387)");
       } finally { globalThis.getComputedStyle = savedStyle; }
       // A finger already up the glass when the column widens starts anew from there.
       {
@@ -6520,7 +6544,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
   assert.match(engine, /const want = sat - drift;/, "…against where the placement held it (#s977)");
   assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
-  assert.match(engine, /const smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
+  assert.match(engine, /let smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
   // The commanded hold: kept while the anchor resolves at its index, released on the reader's signal.
   assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ this\.readLanding\(held\); held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); held\.width = this\.mount\.getBoundingClientRect\(\)\.width; held\.seen = performance\.now\(\); return; \}/, "a landing the reader asked for is held through every later transaction, read at its width and time as any `P` is (#s886), and at its item's height (#s979)");
   assert.match(engine, /anchorResolves\(position\) \{\n\s*if \(position\.source !== "anchor"\) return false;/, "…never through the fallback (a held model form across measures is #191 again)");
@@ -9189,4 +9213,360 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Its size is the app's toast's alone: a rule for a bare `.toast` reaches mdrev's in the preview pane.
   assert.match(productionCss, /\n\.app-mount>\.toast\{width:max-content;max-width:min\(560px,calc\(100% - 32px\)\);overflow-wrap:anywhere;border-radius:18px\}\n/, "the app's toast is as wide as its words");
   console.log("#s1423 toast time cases passed");
+}
+
+/** A page made up for the engine: rows of text (`chars` letters each) that wrap at the column's width, a clock and
+ *  frames of its own, and a browser as far as the engine asks one: scroll events, observers, a smooth scroll of 400ms
+ *  that an instant write ends, and an offset cut to the page's end whenever the layout is read. The engine is the real
+ *  one, its constructor and `transact` included (#s1432, #s1408). `close()` gives the globals back. */
+function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
+  let clock = 100000, ids = 0, tasks = [], at = 0, wide = width, known = width, flight = null, heardAt = 0;
+  const watchers = [], listeners = {}, rows = [], heights = [];
+  const kept = ["performance", "setTimeout", "clearTimeout", "ResizeObserver", "getComputedStyle", "addEventListener"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  put("performance", { now: () => clock });
+  put("setTimeout", (run, ms = 0) => { tasks.push({ id: ++ids, due: clock + ms, run }); return ids; });
+  put("clearTimeout", id => { tasks = tasks.filter(task => task.id !== id); });
+  put("ResizeObserver", class { constructor(run) { this.run = run; this.seen = new Map(); watchers.push(this); } observe(el) { this.seen.set(el, null); } disconnect() { this.seen.clear(); } });
+  put("getComputedStyle", () => ({ marginTop: "0px", marginBottom: "0px", overflowY: "visible" }));
+  put("addEventListener", () => {});
+  const HEAD = 24, tall = i => Math.ceil(chars[i] * 8 / wide) * 20;
+  const pad = () => ({ style: { height: "0px" }, get px() { return parseFloat(this.style.height) || 0; }, getBoundingClientRect() { layOut(); return { top: HEAD - at }; } });
+  const top = pad(), bottom = pad();
+  const high = () => rows.reduce((sum, row) => sum + tall(row.i), 0), end = () => Math.max(0, HEAD + top.px + high() + bottom.px - view);
+  const layOut = () => { at = Math.max(0, Math.min(at, end())); };
+  const hear = (type, event = {}) => (listeners[type] || []).forEach(fn => fn({ type, timeStamp: clock, target: {}, ...event }));
+  class Row {
+    constructor(i, key) { this.i = i; this.dataset = { unitKey: key }; this.style = {}; }
+    get nextElementSibling() { return rows[rows.indexOf(this) + 1] || null; }
+    get isConnected() { return rows.includes(this); }
+    remove() { rows.splice(rows.indexOf(this), 1); }
+    replaceWith(row) { rows.splice(rows.indexOf(this), 1, row); }
+    contains(el) { return el === this; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    getBoundingClientRect() { layOut(); const y = HEAD + top.px - at + rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + tall(row.i), 0), height = tall(this.i); return { top: y, bottom: y + height, height, width: wide }; }
+  }
+  const mount = {
+    get children() { return rows; }, get firstElementChild() { return rows[0] || null; }, contains: el => rows.includes(el),
+    insertBefore: (row, next) => rows.splice(next ? rows.indexOf(next) : rows.length, 0, row),
+    getBoundingClientRect: () => { layOut(); return { top: HEAD + top.px - at, height: high(), width: wide }; },
+  };
+  const frame = {
+    scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: event => !!event.thumb,
+    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { flight = null; at = to; } },
+    stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
+  };
+  class Page extends VirtualWindow {
+    get count() { return chars.length; }
+    identityAt(i) { return `k${i}`; }
+    heightFor(i) { return heights[i]; }
+    setHeight(i, px) { heights[i] = px; }
+    clearHeights() { heights.length = 0; }
+    scaleHeights(by) { heights.forEach((px, i) => { heights[i] = px * by; }); }
+    renderItem(i) { return new Row(i, this.identityAt(i)); }
+    remember() {} followChanged() {} afterRender() {} afterScroll() {}
+  }
+  const vw = new Page({ frame, mount: { top, window: mount, bottom }, overscan: 1500, slacks: { acquire: 2, hold: 80, heal: 80 }, userIntentMs: 300, rememberMs: 250, floors: { row: 60 }, ...options });
+  Object.assign(vw, { following: false, lastWidth: width });
+  const page = {
+    vw, hear, layOut, chars,
+    get at() { return frame.scrollTop(); }, get end() { return end(); }, get flying() { return !!flight; },
+    place: i => { const row = rows.find(one => one.i === i); return row ? Math.round(row.getBoundingClientRect().top) : null; },
+    widen(px) { wide = px; },
+    move(by) { layOut(); at += by; layOut(); },
+    /** The page's own part once its column has another width: its observer's timer (`remeasure`). */
+    relaid() { known = wide; vw.remeasure({ widthOnly: true }); },
+    /** One frame: the smooth scroll goes on, the scroll event, the observers, the timers. Answers how much of the
+     *  view had no row in it as the frame was drawn. */
+    frame() {
+      clock += 16;
+      if (flight) { const t = Math.min(1, (clock - flight.since) / 400); at = flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t); if (t === 1) flight = null; }
+      layOut();
+      if (at !== heardAt) { heardAt = at; hear("scroll"); }
+      for (let turn = 0; turn < 4; turn++) for (const watcher of watchers) {
+        const news = [...watcher.seen].filter(([el, was]) => el.getBoundingClientRect().height !== was);
+        for (const [el] of news) watcher.seen.set(el, el.getBoundingClientRect().height);
+        if (news.length) watcher.run();
+      }
+      layOut();
+      const from = Math.max(HEAD - at, 0, HEAD + top.px - at), to = Math.min(view, HEAD + top.px + high() - at);
+      if (known !== wide) { known = wide; setTimeout(() => page.relaid(), 0); }
+      for (const task of tasks.filter(task => task.due <= clock)) if (tasks.includes(task)) { tasks = tasks.filter(one => one !== task); task.run(); }
+      return Math.round(view - Math.max(0, to - from) - Math.max(0, HEAD - at));
+    },
+    frames(ms) { const bare = []; for (const till = clock + ms; clock < till;) bare.push(page.frame()); return bare; },
+    /** At rest `up` px above the session's end, not following. */
+    rest(up) { vw.follow(); page.frames(1200); hear("wheel", { deltaY: -up }); page.move(-up); page.frames(1200); },
+    close() { for (const [name, was] of kept) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name]; },
+  };
+  return page;
+}
+const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) % 2300);
+
+// #s1432: a column that narrows while a smooth step is on its way. The step's place moves far down and the rows
+// around it are mounted; the step went on over nothing at all, or to a row it met on the way.
+{
+  const said = [];
+  for (const [where, index, line] of [["the end", 119, 160], ["a row", 115, 20]]) for (const wait of [0, 80, 200]) {
+    const page = madeUpPage({ chars: unevenRows() });
+    try {
+      page.rest(900);
+      page.vw.jumpTo({ index, top: line }, { smooth: true, intent: true });
+      const bare = page.frames(wait);
+      if (!page.flying) said.push(`the step to ${where} was over before ${wait}ms`);
+      page.widen(500);
+      bare.push(...page.frames(1500));
+      const what = `the column narrows ${wait}ms into a step to ${where}`, none = bare.filter(px => px > 0);
+      if (none.length) said.push(`${what}: ${none.length} frames with up to ${Math.max(...none)}px of the view bare`);
+      const there = where === "the end" ? page.vw.following && page.at === page.end : page.place(index) === line;
+      if (!there) said.push(`${what}: it rests ${Math.round(page.end - page.at)}px above the end, its row at ${page.place(index)}`);
+    } finally { page.close(); }
+  }
+  assert.deepEqual(said, [], "a step the column narrows under ends at its place, with rows in view at every frame (#s1432)");
+  // A row in view that grows under a step up leaves the step's place where it was, and none of its rows in view.
+  const grown = madeUpPage({ chars: unevenRows() });
+  try {
+    grown.rest(100);
+    grown.vw.jumpTo({ index: 112, top: 160 }, { smooth: true, intent: true });
+    grown.frames(80);
+    grown.chars[115] += 9000;
+    const bare = grown.frames(1500).filter(px => px > 0);
+    assert.deepEqual([bare, grown.place(112)], [[], 160], "a step whose place stays put as its rows leave the view ends there at once too (#s1432)");
+  } finally { grown.close(); }
+  // Where the rows are still there the step goes on, smooth, to where its place is now.
+  const page = madeUpPage({ chars: unevenRows() });
+  try {
+    page.rest(900);
+    page.vw.jumpTo({ index: 115, top: 20 }, { smooth: true, intent: true });
+    page.frames(80);
+    page.widen(1300);
+    page.frames(48);
+    assert.ok(page.flying, "a step whose rows stay mounted as the column widens goes on (#s1432)");
+    page.frames(1500);
+    assert.equal(page.place(115), 20, "…to its row's line");
+  } finally { page.close(); }
+  console.log("#s1432 step under a narrowing cases passed");
+}
+
+// #s1408, #s1387: a column that widens near the session's end makes the page shorter, and the browser pulls the offset
+// onto the new end. What it pulled is none of the reader's move; what they moved from there is.
+{
+  /** A reader `up` px above the end, the column widens, and they move up by `by` px in the same task: "after" the pull,
+   *  as where the page's height is read in between, or "before" it. */
+  const play = (up, by, order, { finger = false, input = true, to = 1300, atOnce = false, then = () => {} } = {}) => {
+    const page = madeUpPage({ chars: unevenRows(), options: finger ? { touchGlide: true } : {} });
+    try {
+      page.rest(up);
+      const touch = y => { const one = { identifier: 1, clientX: 0, clientY: y, target: {} }; return { touches: [one], changedTouches: [one] }; };
+      const move = () => {
+        if (input && finger) { page.hear("touchstart", touch(300)); page.hear("touchmove", touch(300 + by)); }
+        else if (input) page.hear("wheel", { deltaY: -by });
+        page.move(-by);
+      };
+      const row = [...Array(120).keys()].find(i => page.place(i) >= 100), high = page.end;
+      if (order === "before") move();
+      page.widen(to);
+      if (order === "after") { page.layOut(); move(); }
+      if (atOnce) page.relaid();
+      const lost = Math.round(high - page.end);
+      page.frames(48);
+      const settled = then(page, row);
+      page.frames(1200);
+      return { lost, settled, row: page.place(row), up: Math.round(page.end - page.at), follows: page.vw.following, broken: page.vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally { page.close(); }
+  };
+  const said = [];
+  // How far above the end they were, their move, and how much further down their row is than one who made none has it.
+  // Held at their row 40 or 200px above the end, they are past the new one by 149 and 30px, which the end takes back.
+  for (const [up, by, order, further, how] of [
+    [700, 6, "after", 6], [700, 30, "after", 30], [700, 120, "after", 120], [700, 400, "after", 400],
+    [200, 6, "after", 0], [200, 120, "after", 90], [40, 6, "after", 0], [40, 120, "after", 0], [40, 400, "after", 251],
+    [700, 120, "after", 120, { finger: true }], [200, 120, "after", 90, { finger: true }],
+    [700, 120, "before", 0], [200, 120, "before", 0], [40, 6, "before", 0],
+    [200, 6, "before", 0, { finger: true }], [40, 6, "before", 0, { finger: true }], [40, 6, "after", 0, { finger: true }],
+    // A pixel is the browser's rounding, and a move with no input of theirs is the browser's too, off the end or on it.
+    [700, 1, "after", 0], [700, 6, "after", 0, { input: false }], [700, 3, "after", 0, { input: false, to: 860 }], [700, 3, "after", 3, { to: 860 }],
+    // The cost: they were never pulled, and are held short of their own move by the 260px the page's end moved past them.
+    [700, 400, "before", 140],
+  ]) {
+    const rest = play(up, 0, "after", { input: false, to: how?.to }), seen = play(up, by, order, how);
+    const what = `${how?.finger ? "a finger" : how?.input === false ? "no input, but a move" : "a wheel"} ${by}px up ${order} the ${how?.to ? "narrowing" : "pull"}, from ${up}px above the end`;
+    if (!how?.to && rest.lost <= up) said.push(`${what}: the page lost ${rest.lost}px only, and nothing was pulled`);
+    if (seen.row === null || Math.abs(seen.row - rest.row - further) > (how?.finger ? 1 : 0)) said.push(`${what}: their row is ${seen.row === null ? "gone" : `${seen.row - rest.row}px further down`}, not ${further}`);
+    if (seen.follows) said.push(`${what}: it follows`);
+    if (seen.broken.length) said.push(`${what}: broke ${seen.broken}`);
+  }
+  assert.deepEqual(said, [], "a move up in the task of a widening's pull keeps the reader their row (#s1408)");
+  // Whose the end is afterwards. Held at their row, one who moved 6px stands on it, by none of their doing.
+  const shrink = (page, row) => { page.chars[row + 1] = 100; page.frames(64); };
+  const after = (up, by, then) => { const out = play(up, by, "after", { then }); return [out.up, out.follows, out.settled]; };
+  assert.deepEqual(after(200, 6, page => { const on = page.at === page.end; page.hear("wheel", { deltaY: 40 }); return on; }), [0, true, true], "one held on the end by a pull follows once they push down there, though they had moved up after it (#s1408)");
+  assert.deepEqual(after(200, 6, shrink).slice(0, 2), [0, false], "…and not by a row that gets shorter as the page settles, in the time of that move (#s1387)");
+  assert.deepEqual(play(200, 0, "after", { input: false, atOnce: true, then: page => page.hear("wheel", { deltaY: 40 }) }).follows, true, "…so does one at rest, whose page takes its new layout before the pull's own event comes (#s1387)");
+  // A wheel down under way as the column widens, whose scroll goes on after the pull: they asked for no end that near.
+  assert.deepEqual(play(700, 0, "after", { then: page => page.move(900) }).follows, false, "a scroll that was under way before the pull starts no following at the end it finds (#s1387)");
+  assert.deepEqual(after(700, 120, page => { page.hear("wheel", { deltaY: 900 }); page.move(900); }).slice(0, 2), [0, true], "one off the end after it follows once they scroll down to it (#s1408)");
+  // At one width the page still shows where they are: a row below that gets shorter takes nothing of their move.
+  const page = madeUpPage({ chars: unevenRows() });
+  try {
+    page.rest(300);
+    page.chars[119] = 100;
+    page.layOut();
+    const row = page.place(117), lost = page.end === page.at;
+    page.hear("wheel", { deltaY: -120 });
+    page.move(-120);
+    page.frames(1200);
+    assert.deepEqual([lost, page.place(117) - row], [true, 120], "a move after a pull on a page not laid out anew counts whole (#s1408)");
+  } finally { page.close(); }
+  console.log("#s1408 move after a pull cases passed");
+}
+
+// #s1415: a finger that drags while a smooth step is on its way ends the step where it is, as a wheel does (#s1411), but
+// not where the browser loses a write under a finger, WebKit's. Played on the page's own inputs, in Chrome's order.
+{
+  const agents = {
+    android: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Mobile Safari/537.36",
+    "Safari on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    "Chrome on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/153.0.0.0 Mobile/15E148 Safari/604.1",
+    "Safari on an iPad": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
+    "the app's web view": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  /** A reader `up` px above the end, a step to a row or to the end, and a finger that lands `wait` ms into it and goes
+   *  through `moves` ([x, y] from where it landed, a frame apart). While the browser's animation runs, what the finger
+   *  moves is lost, as in Chrome. Answers what the engine wrote from the landing on, and where that left the reader. */
+  const play = ({ agent = "android", up = 900, to = { index: 115, top: 20 }, wait = 80, moves = [[0, 40], [0, 60], [0, 80], [0, 100], [0, 120]], options = { touchGlide: true }, box = null, press = {}, second = null, before = () => {}, during = () => {} } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent], maxTouchPoints: 5 }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), options });
+    try {
+      const { vw } = page, { frame } = vw, writes = [], { stopScroll, scrollTo } = frame;
+      page.rest(up);
+      if (box) { globalThis.getComputedStyle = el => ({ marginTop: "0px", marginBottom: "0px", overflowY: el === box ? "auto" : "visible" }); box.contains = el => el === box; }
+      const lifted = [], target = Object.assign(box || {}, { addEventListener: (type, fn) => { if (type === "touchend") lifted.push(fn); } });
+      const step = () => vw.jumpTo(to, { smooth: true, intent: true });
+      if (to && wait !== null) { step(); page.frames(wait); }
+      before(page, step);
+      frame.stopScroll = () => { const at = stopScroll(); writes.push({ stop: at, glide: vw.touchGlide }); return at; };
+      frame.scrollTo = (y, smooth) => { writes.push({ to: y, smooth }); scrollTo(y, smooth); };
+      const touch = (x, y, identifier = 1) => ({ identifier, target, clientX: 100 + x, clientY: 300 + y });
+      const fingers = (x, y, n) => Array.from({ length: n }, (_, i) => touch(x, i ? -y - 80 : y, i + 1));
+      const hear = (type, touches) => page.hear(type, { target, touches, changedTouches: touches.slice(-1) });
+      const start = page.at;
+      page.hear("pointerdown", { target, pointerType: "touch", ...press });
+      hear("touchstart", fingers(0, 0, 1));
+      const seen = [];
+      let last = 0, n = 1;
+      moves.forEach(([x, y], i) => {
+        during(page, step, i);
+        if (second && i === second[0]) { n = 2; page.hear("pointerdown", { target, pointerType: "touch" }); hear("touchstart", fingers(x, last, 2)); }
+        if (second && i === second[1]) n = 1;
+        page.hear("pointermove", { target, pointerType: "touch", buttons: 1 });
+        hear("touchmove", fingers(x, y, n));
+        // Chrome moves the page once the page has heard the finger, unless the animation runs.
+        if (!page.flying && n === 1) page.move(last - y);
+        last = y;
+        page.frame();
+        seen.push(page.at);
+      });
+      lifted.forEach(fn => fn({ touches: [] }));
+      const follows = vw.following, met = page.at;
+      page.frames(1500);
+      return { start, met, writes, follows, then: vw.following, at: page.at, end: page.end, row: to && page.place(to.index), top: to && to.top, losesWrites: vw.losesWrites, seen, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  const said = [], stops = out => out.writes.filter(one => "stop" in one), other = [[0, -40], [0, -60], [0, -80], [0, -100], [0, -120]];
+  const end = { index: 119, top: 160 };
+  for (const [where, how] of [["a row", {}], ["the end", { to: end }]]) for (const wait of [16, 80, 200]) for (const [way, moves] of [["down", undefined], ["up", other]]) {
+    const out = play({ ...how, wait, moves }), what = `a finger ${way} the glass ${wait}ms into a step to ${where}`;
+    if (!out.losesWrites) said.push(`${what}: setup: a touch screen's Chrome`);
+    if (stops(out).length !== 1) said.push(`${what}: ${stops(out).length} stops`);
+    else if (stops(out)[0].glide) said.push(`${what}: it stopped after the glide had begun`);
+    else {
+      // The same finger with no step under it moves the view by its own 120px: so it does from where the step stopped.
+      const from = stops(out)[0].stop, own = way === "down" ? -120 : 120;
+      if (Math.abs(out.met - from - own) > 1) said.push(`${what}: stopped at ${Math.round(from)}, and the finger's ${own}px left it ${Math.round(out.met - from)}px from there`);
+      if (Math.abs(out.at - out.met) > 1) said.push(`${what}: once the finger had lifted it went on by ${Math.round(out.at - out.met)}px`);
+    }
+    if (out.follows || out.then) said.push(`${what}: it follows`);
+    if (out.broken.length) said.push(`${what}: broke ${out.broken}`);
+  }
+  assert.deepEqual(said, [], "a finger that drags under a step ends it where it is, once, and the view goes with the finger (#s1415)");
+  // WebKit loses a write under a finger: there nothing is written, and the step runs on to its place as it did.
+  for (const agent of Object.keys(agents).filter(name => name !== "android")) for (const wait of [16, 80, 200]) for (const moves of [undefined, other]) {
+    const out = play({ agent, wait, moves });
+    assert.deepEqual([out.losesWrites, out.writes], [true, []], `in ${agent} a finger that drags ${wait}ms into a step makes the engine write nothing (#s1415)`);
+  }
+  // What leaves the step alone. Each finger's writes, and whether the step reached its row's line.
+  const flat = n => Array.from({ length: n }, () => [0, 0]), many = n => Array.from({ length: n }, (_, i) => [0, (i + 1) * 10]);
+  const boxed = (above, below) => ({ scrollTop: above, clientHeight: 100, scrollHeight: 100 + above + below });
+  for (const [say, how] of [
+    ["is laid down and lifted", { moves: [] }],
+    ["rests till the step is over", { moves: flat(40) }],
+    ["trembles", { moves: [[0, 5], [3, 8], [0, -8], [-8, 2]] }],
+    ["goes sideways", { moves: [[20, 5], [40, 10], [60, 12]] }],
+    ["goes as far sideways as down", { moves: [[20, 20], [40, 40], [60, 60]] }],
+    ["goes sideways first, then down", { moves: [[40, 5], [40, 60], [40, 120]] }],
+    ["is over what the page doesn't scroll", { options: { touchGlide: () => false } }],
+    ["goes up over a box with more below", { box: boxed(0, 300), moves: other }],
+    ["goes down over a box with more above", { box: boxed(300, 0) }],
+    ["is one of two", { second: [0, 99] }],
+    ["is one of two once it has trembled", { moves: [[0, 5], [0, 40], [0, 80]], second: [1, 99] }],
+    ["drags on when the second has lifted", { second: [0, 2] }],
+    ["is on a page that asks for no glide, so that knows no WebKit", { options: {} }],
+    ["drags once the step has come to its place", { moves: [...flat(40), ...many(4)] }],
+    ["drags with no step under it", { wait: null }],
+    ["holds the scrollbar's thumb", { press: { thumb: true } }],
+    ["drags once a key has met the step", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.hear("keydown", { key: "PageUp" }); } }],
+    ["drags once a wheel has ended the step", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.vw.frame.scrollTo(page.at), page.hear("wheel", { deltaY: -40 }); } }],
+    ["drags once a jump has put the view elsewhere under it", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.vw.jumpTo({ index: 80, top: 20 }); } }],
+  ]) assert.deepEqual(stops(play(how)), [], `a finger that ${say} ends no step, and writes nothing (#s1415)`);
+  // …and those that make the page no move of its own leave the reader at the step's place.
+  for (const how of [{ moves: [] }, { moves: flat(40) }, { moves: [[0, 5], [0, 0]] }]) { const out = play(how); assert.equal(out.row, out.top, "a step with a finger laid on it comes to its place (#s1415)"); }
+  // A box at its end hands the finger on to the page, so that finger's drag is the page's.
+  assert.equal(stops(play({ box: boxed(300, 0), moves: other })).length, 1, "a finger over a box that has no more that way ends the step (#s1415)");
+  // …and one whose first pixels bring the box to its end stays the box's, as a push does (#s1433).
+  { const box = boxed(5, 300); assert.deepEqual(stops(play({ box, moves: [[0, 6], [0, 40], [0, 80]], during: (page, step, i) => { if (i === 1) box.scrollTop = 0; } })), [], "a finger that begins in a box is the box's, past its end too (#s1415)"); }
+  // A tap in a step is over with it: the next finger finds no step, wherever the view has gone by then.
+  assert.deepEqual(stops(play({ before: page => {
+    const one = { identifier: 1, target: {}, clientX: 0, clientY: 0 };
+    page.hear("pointerdown", { pointerType: "touch" });
+    page.hear("touchstart", { touches: [one], changedTouches: [one] });
+    page.frames(1500);
+    page.move(-300);
+    page.frames(600);
+  } })), [], "a finger after one that tapped in a step has none to end (#s1415)");
+  // One write in a gesture, however long it is and whatever comes in it.
+  assert.equal(stops(play({ moves: many(30) })).length, 1, "a long drag stops the step once (#s1415)");
+  assert.equal(stops(play({ moves: many(30), during: (page, step, i) => { if (i === 10) step(); } })).length, 1, "…and leaves a step asked for in it alone");
+  assert.equal(stops(play({ wait: null, moves: [...flat(6), ...many(4)], during: (page, step, i) => { if (i === 3) step(); } })).length, 1, "a finger that rested as the step was asked for ends it once it drags (#s1415)");
+  assert.equal(stops(play({ moves: [[0, 6], ...many(4)] })).length, 1, "a finger that trembles first ends it at the move that asks (#s1415)");
+  // The stop is the engine's own: where it left the offset is what the reader's next move is read against, and the event
+  // that reports it moves no one. A step to the end took following; stopped short of it there is none to keep.
+  {
+    const page = madeUpPage({ chars: unevenRows(), options: { touchGlide: true } });
+    try {
+      const { vw } = page, finger = y => { const one = { identifier: 1, target: {}, clientX: 0, clientY: y }; return { touches: [one], changedTouches: [one] }; };
+      page.rest(900);
+      vw.jumpTo(end, { smooth: true, intent: true });
+      const asked = vw.following;
+      page.frames(80);
+      page.hear("touchstart", finger(300));
+      // The animation goes on in the compositor: the offset moves before its scroll event comes.
+      page.move(70);
+      const at = page.at;
+      vw.position = null;
+      vw.following = true;
+      page.hear("touchmove", finger(260));
+      assert.deepEqual([asked, page.flying, vw.inFlight(), vw.topSeen, vw.following], [true, false, false, at, false], "the stop's offset is the engine's belief, the write is let go of, and following with it (#s1415)");
+      vw.position = null;
+      const moved = vw.lastMovedInput;
+      page.hear("scroll");
+      assert.deepEqual([vw.lastMovedInput, vw.following], [moved, false], "…so the scroll event that reports it is no move of the reader's (#s1415)");
+    } finally { page.close(); }
+  }
+  console.log("#s1415 finger under a step cases passed");
 }

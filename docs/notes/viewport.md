@@ -19,7 +19,7 @@ seams inside them: each `reconciled` mount, every `place` (the source it wrote f
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
 back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
-that ended it on its way, #s1411), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+or finger that ended it on its way, #s1411, #s1415), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
@@ -207,7 +207,7 @@ scaling draws every mounted record again.
 Chrome goes on with such a scroll over a real wheel: the wheel moved nothing and the view ran on to the step's end, by
 1,006 to 1,727px of 1,730 on a bare page. So the engine writes the offset the view stands at (`stopFlight`;
 `flight:stopped` in the trace), and the reader's next tick moves it. A key that scrolls ends it in Chrome by itself. In
-WebKit a write under a wheel is lost, so there the step keeps its way. A finger is another gesture (#s1415).
+WebKit a write under a wheel is lost, so there the step keeps its way. A finger is another gesture (below).
 Not every wheel is the reader asking the page to move. One that goes as far sideways as up or down, one over what the
 page doesn't scroll (`glidesFrom`), and what is left of a flick made before the key leave the step alone, and the
 engine keeps its write, or the reader's own wheel after them would find no step to end. A trackpad's momentum goes on for
@@ -223,6 +223,27 @@ where an estimate is applied above; `…_a_wheel_that_ends_a_step_to_the_end_end
 `…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. The contract alone holds that such a step drops
 following: in the browser case the reader's own scroll turns it off as well. The line is for a wheel the page
 doesn't move by, over a box in a record. No real trackpad was played, nor Chrome on a Mac.
+**So does a finger that drags (#s1415).** Chrome runs the step on over a finger too: on both pages, a phone emulated, the
+view went to the step's end and what the finger moved meanwhile was lost. At the first move that asks for something
+(`gestureAsks`), up or down, the engine writes the offset the view stands at, once in a gesture (`dragMeets`), and the
+view goes with the finger from there. A finger laid down, a tap, one that goes sideways or that a box takes, and a second
+finger leave the step alone, as they did. WebKit loses a write under a finger, so there nothing changed. The test is
+`wheelGlides`, not `losesWrites`, which is true of every touch screen, Chrome's too.
+`…_a_smooth_step_yields_to_the_readers_finger` holds it on both pages against the same drag with no step under it, and
+the contract holds the rest, WebKit by four user agents. A finger whose first move asks nothing yet has begun its glide
+before the stop; Chrome kept the write there too (measured with the case changed, not held by it). One limit is left: on the app shell Chrome takes a drag that begins more sideways than down as sideways and moves
+nothing for it, while the engine reads the whole drag, so one that then goes down ends the step where it stands. Not shown: a
+real Android phone, nor anything on WebKit itself. On the app shell a step comes from a key alone, so a phone hardly meets it
+there.
+**A change that takes the rows from under a smooth step ends the step at its place (#s1432).** A column that narrows while
+`j` or `k` is on its way makes the page much taller, the step's place moves far down, and the window is mounted there.
+The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17
+frames in headless Chrome with no row in view at all (680 to 757px), until the view was still. To a head it met the rows
+there, took one of them for its place, and left the reader 21,000 to 57,000px above the head they had stepped to. So
+where no row is left in the view the placement is an instant one, and the tail doesn't wait for it as it waits under a
+reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
+to where its place is now. `…_a_column_that_narrows_under_a_step_leaves_it_at_its_place` plays both, on both pages, and
+counts the frames as drawn; the contract plays them on a page made up for the engine (`madeUpPage`), and a row that grows.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
@@ -344,8 +365,8 @@ widening had its scroll event read the shorter page: reach 0, inside the window,
 And up to 300ms after a wheel or a finger the whole pull was added to their move: a reader 46px above
 the end was held three records further up (326px on the classic page). So a reader not following
 acquires nothing by an event that meets the page laid out again since `P` was read (`relaid` in the
-trace's `scroll`), and a transaction takes a move up across a relayout that ends on the furthest
-offset as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
+trace's `scroll`), and a transaction takes the part of a move up across a relayout that lies past the page's new
+end as the browser's (`pulled`), for a glide too, not under a held thumb. Held at their row they
 still stand on the end, and each height that comes in as the page settles moves the offset once more,
 inside the window of the input before the widening: with the first half alone the row was kept and
 following came on all the same. So from a pull on, only an input that comes after it and moves the view,
@@ -366,6 +387,10 @@ sideways as down scrolls a code block, and carries a little down with it; but a 
 said only once it has gone 12px, or a finger 32 (the third review: a swipe whose first wheel leaned took nothing,
 nor did the swipes after it). One over a box with more below (`boxTakesPush`: a turn's raw text, 70vh high) is
 the box's, past the box's end too, until a wheel after a pause or another finger: they asked for the text in it.
+The first pixels of a push that leans say nothing yet and may be what brings the box to its end, so the box is asked at
+each event until the gesture has said what it asks (#s1433): asked only then, it had nothing left, and the page followed.
+Chrome moves the box before the page hears of the wheel, so a lean whose first event alone takes all that is left still
+finds the box at its end and is the page's, as is a wheel straight down that does (seen, not mended).
 A key with the focus in such a box is the box's as well, but each press is asked by itself, so the next one at the
 box's end is the page's. Whether the browser gives the rest of a real flick to the box or
 to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
@@ -380,11 +405,20 @@ pans a zoomed image on the offline page still counts as a push; it was only read
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
 `…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
-`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box. One case is left, older than all of
-this (found in the first review): where the reader moves up
-2px or more between the pull and the transaction, the view is off the end again, and the whole pull still
-counts as theirs. In Chrome that needs the page's height read in the widening's own task, which neither page's
-own controls do.
+`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box, a push that leans over it too (the
+contract also plays a wheel up and then down, and a finger).
+**A move up right after the pull counts from where the pull left the offset (#s1408).** Where something reads the page's
+height in the widening's own task, the browser pulls the offset there and then, and the reader may move up before the
+next transaction. The view was off the end again by then, so the whole pull counted as theirs: 6px up took their row 112
+to 285px further down in headless Chrome, on both pages, by a wheel and by a finger. Neither page's own controls read it
+so. Now `P`'s offset says how far the pull went (`past`: how far past the new end it lies), and only the rest of the move
+is theirs. They count as left on the end all the same (`leaveOnEnd`), since held at their row they mostly stand on it
+again, where a push makes no scroll event. The offset doesn't say which came first. A reader who moved up by more than
+`past` in that frame before the page got shorter was never pulled, and is held short of their own move by `past`: less
+than they moved, and the row after it is held. To tell the two apart by where the offset stands as the input is heard was
+tried and dropped: a real wheel has moved the view by then. The case above plays the move after the pull by 6, 30 and
+300px too, reading the height in the widening's task, and the contract's rows on `madeUpPage` hold what `transact` makes
+of a pull, that cost included, by what the page does.
 **An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
 thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a
