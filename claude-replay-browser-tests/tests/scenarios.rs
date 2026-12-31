@@ -12550,8 +12550,12 @@ fn scenario_user_turn_timestamps(tab: &headless_chrome::Tab, surface: Surface, _
         serde_json::from_str(eval(tab, times).as_str().unwrap_or("[]")).unwrap_or_default();
     assert_eq!(v.len(), 2, "the last two user turns carry a time: {v:?}");
     let (today, old) = (&v[0], &v[1]);
+    // Unless midnight has just passed: the turn was sent a moment ago, and is yesterday's then.
+    let same_day = "new Date().getDate() === new Date(Date.now() - 180000).getDate()";
     assert!(
-        regex_lite_time(today) && !today.contains("2025") && !today.contains("2026"),
+        regex_lite_time(today)
+            && (today.starts_with(|c: char| c.is_ascii_digit())
+                || eval(tab, same_day).as_bool() == Some(false)),
         "today's turn shows a bare clock time: {today:?}"
     );
     assert!(
@@ -12585,18 +12589,21 @@ fn app_shell_shows_user_turn_timestamps() {
     scenario_user_turn_timestamps(&page.tab, Surface::AppShell, &fx);
 }
 
-/// Twelve turns from today, then a turn dated in another year.
+/// Twelve turns, then one sent now and one dated in another year. The twelve carry the harness's fixed
+/// day, whose year is this one only for as long as it lasts (#s1462).
 fn time_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at("question time: one from now", &now_minus(0));
+    transcript += &assistant_at("answer time: noted too", &now_minus(0));
     transcript += &user_at("question time: an old one", "2025-03-09T10:20:00Z");
     transcript += &assistant_at("answer time: noted", "2025-03-09T10:21:00Z");
     let path = stores.claude_session(SID, &transcript);
     Fixture {
         base,
         path,
-        turns: 13,
+        turns: 14,
     }
 }
 
