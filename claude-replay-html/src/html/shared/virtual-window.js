@@ -645,6 +645,8 @@ class VirtualWindow {
     this.drag = this.met = null;
     // The instant write that ended a smooth one on its way, and how far that one still had to go (`runsOver`, #s1455).
     this.cut = null;
+    // The smooth write the browser is still drawing, kept when the engine forgets it (`markIntent`, #s1456).
+    this.sent = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -1376,13 +1378,16 @@ class VirtualWindow {
       this.recentWrites = [];
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
+      this.sent = this.wrote; this.cut = null;
       // It forgets the offset from before a clamp the engine took as its own too (#s1013): a range
       // is no offset for `readTop` to take in its place, and its path, which `ownScroll` walks, is
       // the belief now (#s1020). An instant write keeps it, as it keeps the writes before it.
       this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
-      const left = this.inFlight() ? this.wrote.to - this.wrote.last : 0;
+      // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456).
+      const left = this.sent ? this.sent.to - this.sent.last : 0;
+      this.sent = null;
       this.wrote = this.frame.scrollTop();
       this.cut = left ? { top: this.wrote, left } : null;
       this.met = null; // An instant write ends the browser's animation: no finger meets it now (#s1415).
@@ -1748,6 +1753,7 @@ class VirtualWindow {
       if (old || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || (this.glides && !this.glidesFrom(event.target))) return true;
     }
     this.wrote.last = this.frame.stopScroll();
+    this.sent = null;
     this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
     if (this.following && this.endTop() - this.wrote.last > this.slacks.acquire) {
       this.following = false;
@@ -2032,10 +2038,8 @@ class VirtualWindow {
       this.cut = null;
       return true;
     }
-    const forward = wrote.to >= wrote.from;
-    const onPath = forward ? top >= wrote.last - 1 && top <= wrote.to + 1 : top <= wrote.last + 1 && top >= wrote.to - 1;
+    const onPath = this.walks(wrote, top);
     if (!onPath) { this.forgetWrites(); return false; }
-    wrote.last = top;
     if (Math.abs(top - wrote.to) <= 1) {
       this.wrote = wrote.to;
       this.trace("arrived", { top: Math.round(top) });
@@ -2049,6 +2053,15 @@ class VirtualWindow {
       this.awaitTopRows();
     }
     return true;
+  }
+
+  /** Is `top` on the way of the smooth `write`, no further back than it was last seen? Notes that it was seen there. The
+   *  browser is done with one that has arrived, or that left its way. */
+  walks(write, top) {
+    const on = write.to >= write.from ? top >= write.last - 1 && top <= write.to + 1 : top <= write.last + 1 && top >= write.to - 1;
+    if (on) write.last = top;
+    if (this.sent === write && (!on || Math.abs(top - write.to) <= 1)) this.sent = null;
+    return on;
   }
 
   /** Is a scroll event at `top` the last of a smooth step that an instant write has just ended (#s1455)? Chrome's
@@ -2933,6 +2946,13 @@ class VirtualWindow {
     return first >= this.lo && last < this.hi;
   }
 
+  /** Is the item `position` names in the window round where the view is now? One that names none is. */
+  withinReach(position) {
+    if (!position || position.index == null) return true;
+    const { lo, hi } = this.rangeForScroll();
+    return position.index >= lo && position.index < hi;
+  }
+
   /** The window `P` asks for (framework I11): around the record it names — the anchor's, by
    *  identity, the model form's by index, the end's screenful while following — and around the
    *  raw offset only when there is no `P` at all. */
@@ -3078,6 +3098,7 @@ class VirtualWindow {
       let mounted = null;
       let quiet = false;
       let passed = false;
+      if (returning) this.sent = null; // The hide stopped the step, and no event says so (#s1456).
       if (returning) this.cameBack();
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
@@ -3115,7 +3136,9 @@ class VirtualWindow {
       // are the ones there: some of the view, or all of it, has none. So the step ends at its place at once. It went on
       // to where the place had been, over nothing at all, or took up the rows it met there for its own. The
       // reader asked for that place, so the tail doesn't wait for their hand either.
-      const stranded = shown && this.inFlight() && !this.viewportMounted();
+      // #s1456: a step to a row the window round the view doesn't reach ends there at once too. The window is mounted round
+      // the row, so the view has none, and the one mounted for the view then took the row out: the step was lost.
+      const stranded = shown && smooth && !this.viewportMounted() && (this.inFlight() || !this.withinReach(p0));
       if (stranded) smooth = false;
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
@@ -3686,8 +3709,12 @@ class VirtualWindow {
       this.afterScroll();
       return;
     }
+    // A step the engine forgot may be what moved the view: where it is now is what is left of it (#s1456).
+    if (this.sent) this.walks(this.sent, top);
     // Once: the write that puts the view back ends no step, so a second event past the place is the reader's.
-    if (this.runsOver(top)) {
+    const over = this.runsOver(top);
+    this.cut = null;
+    if (over) {
       this.trace("flight:over", { top: Math.round(top), to: Math.round(this.wrote) });
       this.transact("flight", { spontaneous: true, commanded: true });
       this.afterScroll();

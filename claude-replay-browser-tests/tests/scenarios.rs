@@ -22887,6 +22887,132 @@ fn app_shell_a_step_cut_short_by_a_row_that_grows_rests_on_its_line() {
     );
 }
 
+/// Turns of a prompt, a call or two and an answer of 4 to 110 short paragraphs, so the next head is up to 4,000px off (#s1456).
+fn tall_answers(name: &str, turns: u32) -> Fixture {
+    use harness::{assistant, tool_open, tool_result, user};
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let tall = [4, 10, 18, 26, 34, 42, 50, 62, 80, 110];
+    let mut out = String::new();
+    for i in 0..turns {
+        out += &user(&format!("question {i}"), i);
+        out += &tool_open(&format!("t{i}"), i);
+        out += &tool_result(&format!("t{i}"), i);
+        if i % 4 == 1 {
+            out += &named_tool_at(
+                &format!("w{i}"),
+                "WebFetch",
+                &format!("https://example.test/page{i}"),
+                &harness::at(&format!("{:02}:00", i % 60)),
+            );
+        }
+        let text: Vec<String> = (0..tall[i as usize * 7 % tall.len()])
+            .map(|k| format!("Line {k} of answer {i}, a paragraph of its own."))
+            .collect();
+        out += &assistant(&text.join("\\n\\n"), i);
+    }
+    let path = stores.claude_session(SID, &out);
+    Fixture { base, path, turns }
+}
+
+/// The heads `j` and `k` step through, and where the view's top edge is.
+fn step_heads(surface: Surface) -> (&'static str, &'static str) {
+    match surface {
+        Surface::Classic => (".fold-h", "0"),
+        Surface::AppShell => (
+            ".transcript button.renderer-head",
+            "s.getBoundingClientRect().top",
+        ),
+    }
+}
+
+/// #s1456, a step to a head far off. `k` with no head in focus goes to the last head mounted, up to 5,600px below. The window
+/// was mounted round the head, the view had no row, and the one mounted for the view took the head out again: the page
+/// moved by nothing and nothing was in focus. Such a step is there at once now; a nearer one glides, as it did.
+fn scenario_a_step_to_a_head_far_off_gets_there(tab: &headless_chrome::Tab, surface: Surface) {
+    let (heads, edge) = step_heads(surface);
+    let s = surface.scroller();
+    let (mut wrong, mut far_off, mut glided) = (Vec::new(), 0, 0);
+    for up in [1500, 3000, 6000, 9000, 14000, 20000] {
+        jump_to_end(tab, surface);
+        settle();
+        let mut left: i64 = up;
+        while left > 0 {
+            scroll_by(tab, surface, -left.min(3000));
+            left -= 3000;
+        }
+        settle();
+        until_engine_quiet(tab);
+        eval(
+            tab,
+            &format!(
+                r#"(function () {{
+            var s = {s}, trace = window.__viewportTrace, z = window.__s1456 = {{}};
+            if (document.activeElement) document.activeElement.blur();
+            var hs = [...document.querySelectorAll('{heads}')].filter(function (h) {{ return h.offsetParent !== null; }});
+            z.key = hs[hs.length - 1]; z.from = Math.round(s.scrollTop); z.seq = trace[trace.length - 1].seq;
+            z.top = function () {{ return Math.round(z.key.getBoundingClientRect().top - {edge}); }};
+            z.far = z.top() - 160;
+            z.since = function () {{ return trace.filter(function (e) {{ return e.seq > z.seq; }}); }};
+            z.over = function () {{ return z.since().some(function (e) {{ return e.event === 'arrived' || e.event === 'place' && !e.smooth; }}); }};
+            document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'k', bubbles: true, cancelable: true }}));
+            return 1; }})()"#
+            ),
+        );
+        until(
+            tab,
+            "window.__s1456.over()",
+            "the step to get to its head",
+            Duration::from_secs(20),
+            &format!("JSON.stringify([{s}.scrollTop, window.__s1456.from, window.__s1456.far, window.__s1456.since().slice(0, 40)])"),
+        );
+        settle();
+        until_engine_quiet(tab);
+        let seen = probe(tab, &format!("(function () {{ var z = window.__s1456, s = {s}; return {{ from: z.from, to: Math.round(s.scrollTop), left: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), far: z.far, head: z.key.isConnected ? z.top() : null, focus: document.activeElement === z.key, glides: z.since().filter(function (e) {{ return e.event === 'place'; }}).slice(0, 1).some(function (e) {{ return e.smooth; }}) }}; }})()"));
+        let what = format!("{surface:?}, {up}px above the end: {seen}");
+        eprintln!("{what}");
+        let num = |key: &str| seen[key].as_i64().unwrap_or(i64::MAX / 4);
+        let there = (num("head") - 160).abs() <= 1 || (num("left") <= 1 && num("head") > 160);
+        if !there || seen["focus"] != true {
+            wrong.push(what);
+        }
+        if seen["glides"] == true {
+            glided += 1;
+        } else {
+            far_off += 1;
+        }
+    }
+    let broken = violations(tab);
+    assert!(broken.is_empty(), "an invariant was broken: {broken:?}");
+    assert!(
+        wrong.is_empty(),
+        "a step gets to its head, 160px below the top, however far it is (#s1456):\n{}",
+        wrong.join("\n")
+    );
+    assert!(
+        far_off > 1 && glided > 0,
+        "{surface:?}: the premise: steps that were there at once ({far_off}), and nearer ones that glide ({glided})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_step_to_a_head_far_off_gets_there() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-classic", 60);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_step_to_a_head_far_off_gets_there(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_step_to_a_head_far_off_gets_there() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-app", 60);
+    let page = open_with(Surface::AppShell, &fx, 4200, "trace=viewport");
+    scenario_a_step_to_a_head_far_off_gets_there(&page.tab, Surface::AppShell);
+}
+
 /// #s1440, a follower's column that narrows just after their wheel at the end. The tail waits for their hand (#165), and
 /// the page is much longer by then. The window was mounted round the new end while the offset stayed where it was, so no
 /// row was in view until they rested: 5 to 19 frames in headless Chrome. Now the row they are on holds the view, and the

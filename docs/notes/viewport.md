@@ -256,6 +256,17 @@ contract holds the rest, WebKit's silence by two user agents. A step that ends w
 has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end. One case is left: a change that
 sends a step on, smooth, to a new place has the same frame added to its new end (6px, once in some hundred steps), and no
 event says when that animation is over.
+**A step to a row the window doesn't reach is there at once (#s1456).** `k` with no head in focus goes to the last
+head mounted, up to 5,600px below. A step is placed with the window round its row, so the view had none; the window
+was then mounted round the view, and the row went out of it. The page moved by nothing, and the head that was in focus
+was gone: from 2,270px on, on both pages. So where the view is left bare and the row lies outside the window round the
+view (`withinReach`), the placement is an instant one. A row inside it is still there after that second mount, and the
+step to it glides as before, 3,200px in one play. Under a finger, in WebKit too, it is one write, as it was when it
+was smooth. A key makes the engine forget the step on its way (`markIntent`), but not the browser, and Chrome adds
+that step's next frame to the write that ends it (#s1455): asked for 60ms into another step, the head stood 23 to 55px
+short of its line. So what the browser is still drawing is kept apart (`sent`), until an event says it has arrived or
+left its way. `…_a_step_to_a_head_far_off_gets_there` holds the step on both pages; the contract holds the rest,
+WebKit by two user agents.
 **A follower whose hand is on the view is held by the row they are on until they rest (#s1440).** The tail waits for the
 reader's hand (#165). The window was mounted round the end all the same while the offset stayed where it was, so where the
 page got much longer in that time the view was past every row mounted: a column that narrowed within 300ms of their

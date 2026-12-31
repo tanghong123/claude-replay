@@ -9649,6 +9649,64 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
   console.log("#s1455 step that runs over cases passed");
 }
 
+// #s1456: a smooth step to a row the window round the view doesn't reach. The window was mounted round the row, the view
+// had none, and the one mounted for the view took the row out again: the page moved by nothing.
+{
+  const agents = {
+    Chrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+    "Safari on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    "Safari on a Mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
+  };
+  /** A step from `up` px above the session's end to row `index`: whether it glides, the frames with some of the view bare,
+   *  where its row rests, and what was written as it was asked for and `later`. `first`: another step before it, and how
+   *  long that one had when the key for this one came. */
+  const step = (index, { agent = "Chrome", up = 6000, finger = false, runsOver = false, first = null } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent] }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), runsOver, options: { touchGlide: true } });
+    try {
+      const { vw } = page, { frame } = vw, { scrollTo } = frame, writes = [];
+      page.rest(up);
+      if (finger) {
+        const touch = y => { const one = { identifier: 1, clientX: 0, clientY: y, target: {} }; return { touches: [one], changedTouches: [one] }; };
+        page.hear("touchstart", touch(300)); page.hear("touchmove", touch(280)); page.move(20); page.frame();
+      }
+      if (first) {
+        vw.jumpTo({ index: first.index, top: 160 }, { smooth: true, intent: true });
+        page.frames(first.ms);
+        assert.ok(page.flying, "the premise: the first step is on its way");
+        page.hear("keydown", { key: "k" });
+      }
+      frame.scrollTo = (y, smooth) => { writes.push(smooth ? "glides" : "at once"); scrollTo(y, smooth); };
+      vw.jumpTo({ index, top: 160 }, { smooth: true, intent: true });
+      const asked = writes.length, glides = page.flying, bare = page.frames(1500).filter(px => px > 0).length;
+      return { glides, bare, row: page.place(index), asked, later: writes.length - asked, held: !!(vw.position && vw.position.commanded), over: !vw.sent, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  // Nobody's hand is on the view here, and rows measured for the first time may have their row put back on its line.
+  const rest = index => { const { later, ...out } = step(index); return out; };
+  for (const index of [60, 85, 94, 108, 112, 116]) assert.deepEqual(rest(index), { glides: false, bare: 0, row: 160, asked: 1, held: true, over: true, broken: [] }, `a step to row ${index}, out of the window's reach, is there at once (#s1456)`);
+  // Within its reach a step glides as it did.
+  for (const index of [96, 98, 104, 106]) assert.deepEqual(rest(index), { glides: true, bare: 0, row: 160, asked: 1, held: true, over: true, broken: [] }, `a step to row ${index}, within the window's reach, glides (#s1456)`);
+  const edge = step(98, { up: 9000 });
+  assert.deepEqual([edge.glides, edge.row], [true, 160], "…so does one to a row at the edge of it, though the window round that row leaves the view bare (#s1456)");
+  // Under a finger or after one, in WebKit too, such a step is one write, as it was when it glided, and none follows it.
+  for (const agent of ["Safari on an iPhone", "Safari on a Mac", "Chrome"]) for (const index of [60, 98, 112]) {
+    const out = step(index, { agent, finger: true });
+    assert.deepEqual([out.asked, out.later, out.row], [1, 0, 160], `${agent}, a finger on the view: the step to row ${index} is written once (#s1456)`);
+  }
+  // A key makes the engine forget the step on its way, and the browser goes on with it: its next frame is added to the
+  // write that ends it, and is no move of the reader's (#s1455).
+  for (const ms of [32, 80, 160, 240]) {
+    const out = step(70, { runsOver: true, first: { index: 98, ms } });
+    assert.deepEqual([out.row, out.held], [160, true], `a step that is there at once, ${ms}ms into another, rests on its line (#s1456)`);
+  }
+  console.log("#s1456 step out of reach cases passed");
+}
+
 // #s1440: a follower whose hand is on the view keeps the row they see when the page gets longer under it, a column that
 // narrows or a run of records that lands. The tail waits for them to rest (#165), and the view isn't bare till then.
 {
