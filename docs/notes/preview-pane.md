@@ -88,9 +88,10 @@ be served, and answers null for any other, which mdrev draws as a refusal. A pic
 climbs out of the checkout mdrev refuses itself and never asks for, even where the file is there.
 Markdown a transcript carries has no folder, so every relative picture in it is refused. The case is
 `a_picture_the_pane_cannot_show_says_so_and_names_its_file`. Since 1.1.108 (#s1428) a `resolve` or a
-picture that gets no answer, a 5xx, a 408 or a 429 is asked for again by itself for about a minute,
-and any other 4xx is final: so a refusal here is a `null` or such a 4xx, never a 5xx. One call names up
-to 500 targets in up to 256 KiB, a picture's path twice, so `resolve` has a body limit of its own
+picture that gets no answer, a 5xx, a 408 or a 429 is asked for again by itself for about a minute
+(in Safari such a picture still isn't drawn until the page is loaded again, while a `resolve` asked again
+brings its pictures), and any other 4xx is final: so a refusal here is a `null` or such a 4xx, never a
+5xx. One call names up to 500 targets in up to 256 KiB, a picture's path twice, so `resolve` has a body limit of its own
 (`RESOLVE_BODY_LIMIT`): over it every picture and link of the call reads as refused
 (`a_document_with_hundreds_of_pictures_keeps_them_and_its_links`).
 **The pane prints a Markdown document where mdrev offers no print** (#s30, the owner: "print still
