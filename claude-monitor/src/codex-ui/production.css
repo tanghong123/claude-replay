@@ -2009,6 +2009,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="small"] .result-group{padding:3px 11px;margin-top:0}
 .search-layer[data-keyboard="beside"] .result-group{display:none}
 .search-layer[data-keyboard="beside"] .no-results{height:44px;padding:0 11px;display:grid;align-content:center;text-align:left}
+/* Safari leaves 44px at times (#s1437's walk): the field, the row and the words are no taller than the list. */
+.search-layer[data-keyboard="beside"] .search-input,.search-layer[data-keyboard="beside"] .no-results{height:min(44px,calc(var(--jump-room) - 4px))}
+.search-layer[data-keyboard="beside"] .search-result{min-height:min(44px,calc(var(--jump-room) - 4px))}
+.search-layer[data-keyboard="beside"] .no-results{line-height:1.4}
+.search-layer[data-keyboard="beside"] .result-said{padding-block:0}
+.search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
 
 /* #300 — the collapsed rail's flyout: beside the 64px rail, over the transcript, holding either one
    agent's projects and sessions (the tree's own rows) or the sidebar's filter sheet. It keeps inside

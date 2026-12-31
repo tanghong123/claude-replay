@@ -133,7 +133,9 @@ the field up, and the dialog's top went off the page: the ride moves `#app` alon
 stands beside it, so it is moved back by `visualViewport.offsetTop` (not `pageTop`: on a page that really
 is scrolled the fixed layer is where it should be). Upright the dialog stands where it did and its list
 ends above the keyboard, so its last row can be reached. Under 200px it goes to the top edge with a field
-and rows of 44px; under 100px its rows stand beside its field, one row in sight. Under 44px, as in the
+and rows of 44px; under 100px its rows stand beside its field, one row in sight,
+and the field, a row and the words for no match are 4px shorter than the room where that is under 48px (Safari left 44
+on 2026-12-31, and a quoted line of 44.4px lost its letters' tails). Under 44px, as in the
 16px, no row fits: there Return puts the keyboard down and the rows show, as the find pill's Return does.
 A key of an input method's composition is left to it. A press on a row leaves the focus in the field, or
 the rows would move from under it before its release. No keyboard, a pinch or a field without the focus:
