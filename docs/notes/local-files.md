@@ -299,8 +299,9 @@ every line.
 the Markdown marks taken out, cut at 46 or 80 characters, and a shape's pass over the reply missed
 a secret in it two ways: glued to a word once the marks between them are gone (`` key`<secret>` ``),
 where no shape starts, and cut shorter than its shape's least length. A sidebar label and the
-page's title in a dumped file were not masked at all. So a JSON body is walked twice. The first walk
-covers the shapes and keeps what it covered (`Masker`). The second reads each string of 1,024 raw
+page's title in a dumped file were not masked at all. So a JSON body is walked twice (the second
+time only if something was covered or a short string is cut). The first walk covers the shapes and
+keeps what it covered (`Masker`). The second reads each string of 1,024 raw
 bytes or less: a secret kept is covered wherever it stands there, edge or not, and before each `…`
 so is the beginning of its marker and secret that reaches into the secret; then a shape that runs
 into a `…` counts however short, for a string whose whole text is not in the reply (a session's
@@ -309,9 +310,10 @@ kept secret it is part of. A `…` counts wherever it stands, since words follow
 title. What keeps ordinary words readable: a cut `sk-` or `Bearer` needs a digit or a capital in
 what is left (`sk-learn…` stays; `Bearer Token…` does not), a cut `AKIA`/`ASIA` needs four
 characters (`ASIAN…`), a URL's password of digits alone reads as a port, and a password, which has
-no shape of its own (`postgres`), is looked for only behind its `://user:`. A private key whose
+no shape of its own (`postgres`), is looked for only behind its `://user:` where it was cut. A private key whose
 footer was cut off is covered to the cut. The pass stays linear: sorted lists asked first by two
-bytes, never each secret against the whole body.
+bytes, never each secret against the whole body, and secrets that are prefixes of each other are
+climbed by jump pointers (one by one, 2,000 of them cost 24 s on 7 MB).
 The turn index carries labels without the text they were cut from, so for a masked client
 `turn_index_json` takes each row's label, reply context and sender from its record, masked, read
 from the log and kept nowhere. A dump masks its sidebar's labels and its title with what the
@@ -321,7 +323,9 @@ The cases: `a_label_that_glues_a_secret_to_a_word_shows_none_of_it` and
 `a_label_cut_anywhere_in_a_secret_shows_none_of_it` (serve: records, pull and index),
 `a_copy_of_a_covered_secret_is_covered_edge_or_not`, `a_cut_string_alone_is_covered_up_to_its_cut`,
 `ordinary_words_stay_in_a_cut_string`, `a_masked_body_with_cut_strings_stays_json_of_its_length`,
-`masking_many_secrets_and_their_labels_stays_linear` (mask) and
+`masking_many_secrets_and_their_labels_stays_linear`,
+`secrets_that_are_prefixes_of_each_other_stay_linear` (mask), `the_pull_s_open_turn_shows_none_of_a_secret_in_its_label`
+(serve) and
 `a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title` (`tests/dump_html_mask.rs`).
 
 **Every file view offers BOTH halves** (#272, the owner: "offering both for now"): showing the file
