@@ -265,6 +265,7 @@ fn the_conformance_check_passes_against_a_paired_agent_monitor() {
         "mermaid.runtime",
         "ignore.add-remove",
         "scan.shape",
+        "find.shape",
         "layout.sources",
         "writes.method",
         "writes.origin",

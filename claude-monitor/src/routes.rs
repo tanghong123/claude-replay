@@ -303,6 +303,35 @@ pub fn dispatch(backend: &Backend, front: &Frontend, req: &Request) -> HttpRespo
         // `/api/sessions` waits on it. Read from the index's counters, never its state lock, so it
         // answers while that scan holds it.
         "api/scan" => HttpResponse::json(backend.idx.scan_progress().to_json()),
+        // #s1437: the search in all conversations, over the words kept of each session the list
+        // holds. It quotes what it finds, so it is told whether this reader's replies are masked and
+        // looks no further than the masked words for one whose are.
+        "api/find" => {
+            let all = |key: &str| -> Vec<String> {
+                query
+                    .split('&')
+                    .filter_map(|pair| pair.split_once('='))
+                    .filter(|(k, v)| *k == key && !v.is_empty())
+                    .map(|(_, v)| index::percent_decode(v))
+                    .collect()
+            };
+            let ask = crate::words::Ask {
+                words: all("q").into_iter().next().unwrap_or_default(),
+                agents: all("agent"),
+                projects: all("project"),
+                limit: query_get(query, "limit")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(crate::words::LIMIT),
+                masked: req.masked,
+            };
+            let service = &backend.service;
+            match backend.idx.find(&ask, |path| {
+                service.register_root(path);
+            }) {
+                Some(found) => HttpResponse::json(found.to_string()),
+                None => HttpResponse::not_found("not served by this host"),
+            }
+        }
         // #113: toggle a hide key (`s:<sid>` / `p:<cwd>` / `a:<label>`). A GET with a query
         // param, because the loopback listener only parses the request line — no method, no
         // body (serve.rs). Persisting a local hide preference at the monitor's own root is UI

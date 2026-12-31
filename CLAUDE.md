@@ -29,6 +29,8 @@ import of a note, which would load it into every session again.
   sideways, the breakpoint, safe areas, hover on touch): `docs/notes/phone.md`
 - The compose box on a phone or a desktop, its target line, a resume: `docs/notes/compose-box.md`
 - In-session search (its query prefix, where a step lands): `docs/notes/search.md`
+- Search in all conversations (the words kept of each session, `/api/find`):
+  `docs/notes/search-in-conversations.md`
 - What a write to the page costs, and writes held under a finger: `docs/notes/page-performance.md`
 - The outline's drawers and its panes' filters: `docs/notes/outline.md`
 - The preview pane, mdrev and its pin, tabs of their own, print, shared review:

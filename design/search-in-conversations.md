@@ -1,8 +1,9 @@
 # Search in all conversations, from the left pane
 
-> **Status: PROPOSED, 2026-12-30** (#s1437). Nothing is built. The figures were measured with a
-> throwaway tool on one Mac's real store, which printed counts, sizes and times and no words. The
-> sessions in the pictures are made up.
+> **Status: ACCEPTED, 2026-12-31** (#s1437; the owner on #s1439: "Build A: one box, names first, then
+> conversations"). #s1438 is on main, and step 2 of §8 is built: `docs/notes/search-in-conversations.md`
+> says how it works now. The figures were measured with a throwaway tool on one Mac's real store, which
+> printed counts, sizes and times and no words. The sessions in the pictures are made up.
 
 ## 1. What it is for
 
@@ -118,11 +119,13 @@ own copies are 49 MB.
 The monitor already looks at each transcript's length and time when it draws the list. A file that grew
 is read from where the last look stopped, and its new words are added to the end of its copy. A file
 that was replaced or cut is read again from the start, as is one of an agent that rewrites its file.
-That is what the cost ledger does today (`claude-monitor/src/cost.rs`), so its cursor, its slices of
-32 MB and its tests are the pattern, and one read should feed both.
+That is what the cost ledger does today (`claude-monitor/src/cost.rs`), so its cursor and its tests are
+the pattern. The two stay two reads. The ledger prices every session as the monitor starts, sub-agents'
+too, and skips each line that carries no usage. The words are of two weeks' sessions, and nobody pays
+for them before the search is first opened.
 
 - On this Mac a day adds about 3 MB of words.
-- The first pass is spread over slices, newest sessions first. Until it is done the group says how far
+- The first pass takes one session at a time, newest first. Until it is done the group says how far
   it has got ("62 of 238 sessions read") and shows what it has.
 - A session that leaves the window loses its copy. One that comes back has it made again; the largest
   here, 658 MB, takes about a second.
@@ -131,13 +134,17 @@ That is what the cost ledger does today (`claude-monitor/src/cost.rs`), so its c
 ### Does the session's own search agree?
 
 A row that opens a session where the same words find nothing would be worse than no row. Checked on the
-16 sessions this Mac's monitor holds drawn, 14 of Claude Code and 2 of Qoder:
+sessions this Mac's monitor holds drawn, of Claude Code and Qoder, once step 2 was built:
 
-- Of 34,539 pieces taken from drawn prompts, commands, messages and replies, the copies lack none.
-- Of 2,226 pieces taken from the copies, the session's own search misses 60. For 48 of them the cause is
-  a phrase that crosses bold, code or a link: it reads "mast  stands" in "The **north mast** stands",
-  with two spaces. That is a fault in today's search, filed as #s1438. **It comes first.** The other 12,
-  half a percent, are of every kind and are not explained yet; the build has to.
+- Of 34,435 pieces taken from drawn prompts, messages and replies, the copies lack none.
+- Of 2,220 pieces taken from the copies, the session's own search misses 5. All 5 are of notices that
+  agent-accounts typed and signed: the check held no key to tell them by, so it took them for prompts.
+  The monitor has the key, knows them for notices and keeps none.
+- The trial's rule, which read the messages' raw text, had left 60 of 2,226. For 48 the fault was in the
+  session's own search, which lost a phrase that crosses bold, code or a link; #s1438 mended it. The
+  other 12 went once the copies were made by the page's own Markdown walk.
+- One gap is known and not in these numbers: terminal art pasted into a prompt is in the copies, and the
+  session's own search doesn't read it. Step 3 mends that search.
 - No Codex or Qwenwork session was among them. For the two largest Codex sessions the size of
   what the viewer draws and of the copy agree within 3 %.
 
@@ -176,15 +183,18 @@ A row that opens a session where the same words find nothing would be worse than
 One new optional route in `docs/backend-contract.md`; nothing that is there changes, so the contract's
 version stays.
 
-`GET /api/find?q=<words>&agent=<id>&project=<id>&limit=40` answers
+`GET /api/find?q=<words>&agent=<id>&project=<text>&limit=40` answers
 `{t: "find", days, sessions: [{id, ts, who, text, at, len, hits}], more, read, of}`:
 
 - `days` is the window, the server's number, so the page says what was covered and never assumes it.
-- `ts` is when the quoted line was written, and `who` is `user`, `agent`, `peer` or `command`.
+- `ts` is when the quoted message was written, and `who` is `user`, `agent`, `peer` or `command`.
 - `text` is the piece around the match, with `at` and `len` marking the words in it; `hits` is how many
-  lines of the session match.
+  messages of the session match.
 - `more` says there are further sessions; `read` of `of` sessions have their copy.
-- `agent` and `project` narrow before the limit counts.
+- `agent` and `project` narrow before the limit counts, and may each come more than once. The page
+  knows which agents a typed `agent:` names; what was typed after `project:` goes as it is.
+- Without words it finds nothing and has the server read what is new: what the page asks as the box
+  opens.
 
 **Without it:** the box finds names only.
 
@@ -196,6 +206,8 @@ The merged source, which today answers the list's own routes alone, asks each ma
   group, "Look further back", that asks for 90 days or for everything. On this Mac everything is the
   second table: 247 MB, 9 more seconds the first time, and 0.05 s a search. Not built until the owner
   has used the 14 days.
+- **A command's output.** `/context` and its like print reports nobody said. The search inside a session
+  covers them.
 - **Helpers' transcripts.** Their words are 36 MB more on the whole store, a seventh. But a helper's
   words are not on its parent's page, so a row for one would open on nothing. Later, once a row can
   open the helper itself.
