@@ -2121,8 +2121,9 @@ class VirtualWindow {
    *  sideways flick begins and ends with a pixel down, and a flick through a box that scrolls goes on past the box's
    *  end, where the reader asked for the text in it and not for the page's end. So what a gesture does first decides
    *  it. One that goes sideways or up, or that a box takes (`boxTakesPush`), is no push until the next: another finger,
-   *  or a wheel after a pause (`WHEEL_GESTURE_MS`). A wheel that zooms (`ctrlKey`, as a trackpad's pinch comes) is
-   *  none at all. */
+   *  or a wheel after a pause (`WHEEL_GESTURE_MS`). The box is asked at every event until the gesture has said what it
+   *  asks, as its first pixels may bring the box to its end (#s1433). A wheel that zooms (`ctrlKey`, as a trackpad's
+   *  pinch comes) is none at all. */
   pushedDown(event) {
     const wheel = event.type === "wheel";
     if (wheel ? event.ctrlKey : event.type !== "touchmove" || !event.touches || event.touches.length !== 1 || !this.push || !this.push.from) return false;
@@ -2134,8 +2135,9 @@ class VirtualWindow {
       push.y += event.deltaY;
     }
     if (push.over) return false;
+    push.box ||= boxTakesPush(event.target, this.mount);
     const asks = wheel ? gestureAsks(push.x, push.y, WHEEL_TREMBLE) : gestureAsks(event.touches[0].clientX - push.from.x, push.from.y - event.touches[0].clientY, FINGER_TREMBLE);
-    if (asks === "down" && !boxTakesPush(event.target, this.mount)) return true;
+    if (asks === "down" && !push.box) return true;
     push.over = !!asks;
     return false;
   }

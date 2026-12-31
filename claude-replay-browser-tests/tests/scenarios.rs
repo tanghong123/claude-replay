@@ -40287,7 +40287,8 @@ fn app_shell_a_push_at_the_end_after_a_widening_follows() {
 /// #s1387, a box of the transcript's own. A user turn's raw text in the app is at most 70vh high and scrolls. A
 /// reader whom a wider column left on the session's end wheels down in it: that reads on in the turn, and the
 /// page doesn't start to follow, which would carry the turn off with the next one. Nor does it once the box is
-/// at its end, by the same run of wheels. A wheel after a pause there is the page's. Only the app has such a box.
+/// at its end, by the same run of wheels, nor by a push whose first pixels lean and take the box there (#s1433). A
+/// wheel after a pause there is the page's. Only the app has such a box.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
@@ -40373,18 +40374,70 @@ fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
         (false, 0),
         "a wheel down in a turn's raw text is no push at the page's end (#s1387)"
     );
-    // One run of wheels to the box's end and past it. A gap of half a second in it would start a gesture anew, so
-    // the page counts the gaps, and a run with one says nothing.
+    // Each wheel as the page hears it: when, and what the raw text has left below. A gap of half a second in a run
+    // starts a gesture anew, so a run with one says nothing.
+    eval(tab, &format!("window.__heard = []; window.addEventListener('wheel', function (e) {{ var p = {raw}; window.__heard.push([e.timeStamp, p.scrollHeight - p.clientHeight - p.scrollTop]); }}, {{ capture: true, passive: true }}); 1"));
+    let heard = || -> Vec<(f64, f64)> {
+        serde_json::from_value(probe(tab, "window.__heard")).expect("the wheels heard")
+    };
+    let longest = |run: &[(f64, f64)]| run.windows(2).map(|w| w[1].0 - w[0].0).fold(0.0, f64::max);
+    // #s1433: 8px left in the box, and a push that leans takes them before it has said that it goes down. Chrome
+    // moves the box before the page hears of the wheel, so it takes two: by the first there is still some left.
+    let mut runs = Vec::new();
+    let told = (0..5).any(|_| {
+        left_on_the_end_by_a_widening(tab, surface, "a push that leans in a raw turn", true);
+        eval(tab, &format!("(function () {{ var p = {raw}; p.scrollTop = p.scrollHeight - p.clientHeight - 8; window.__heard = []; return 1; }})()"));
+        settle();
+        let (spot, before) = (read(), pushes_heard(tab));
+        assert!(
+            (spot[4] - 8.0).abs() < 1.5 && spot[5] == 1.0,
+            "premise: the raw text has 8px left, under the pointer: {spot:?}"
+        );
+        for (n, (x, y)) in [(6.0, 3.0), (3.0, 6.0), (0.0, 40.0)].into_iter().enumerate() {
+            wheel_across(tab, spot[0], spot[1], x, y);
+            harness::until(
+                tab,
+                &format!("window.__heard.length > {n}"),
+                "the page to hear each wheel by itself",
+                Duration::from_secs(10),
+                "JSON.stringify(window.__heard)",
+            );
+        }
+        settle();
+        let run = heard();
+        let seen = (is_following(tab, surface), pushes_heard(tab) - before);
+        runs.push(format!("(at, left) {run:?}: (following, pushes heard) {seen:?}"));
+        if longest(&run) > 450.0 || run[0].1 <= 1.0 || run[2].1 > 1.0 {
+            return false;
+        }
+        assert_eq!(
+            seen,
+            (false, 0),
+            "a push that leans at first in a raw turn near its end is the turn's (#s1433): {runs:?}"
+        );
+        true
+    });
+    eprintln!("a push that leans in the raw turn: {runs:?}");
+    assert!(told, "premise: a push that leans takes the raw text to its end as one gesture, in one of the tries: {runs:?}");
+    // One run of wheels to the box's end and past it.
     std::thread::sleep(Duration::from_millis(700));
-    eval(tab, "window.__gap = 0; window.__last = 0; window.addEventListener('wheel', function (e) { if (window.__last) window.__gap = Math.max(window.__gap, e.timeStamp - window.__last); window.__last = e.timeStamp; }, { capture: true, passive: true }); 1");
+    eval(
+        tab,
+        &format!(
+            "(function () {{ {raw}.scrollTop = {}; window.__heard = []; return 1; }})()",
+            mid[3]
+        ),
+    );
+    settle();
+    let before = pushes_heard(tab);
     for _ in 0..(mid[4] / 200.0).ceil() as usize + 6 {
         wheel_across(tab, at[0], at[1], 0.0, 200.0);
     }
     settle();
     std::thread::sleep(Duration::from_millis(400));
     let end = read();
-    let gap = eval(tab, "window.__gap").as_f64().unwrap_or(0.0);
-    let seen = (is_following(tab, surface), pushes_heard(tab));
+    let gap = longest(&heard());
+    let seen = (is_following(tab, surface), pushes_heard(tab) - before);
     eprintln!("the run past the box's end: {end:?}, longest gap {gap:.0}ms, following and pushes heard {seen:?}");
     assert!(
         end[4] <= 1.0,
@@ -40401,7 +40454,7 @@ fn app_shell_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn() {
         settle();
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(
-            (is_following(tab, surface), pushes_heard(tab)),
+            (is_following(tab, surface), pushes_heard(tab) - before),
             (true, 1),
             "…and a wheel down after a pause, over a box with nothing below, is the page's (#s1387)"
         );

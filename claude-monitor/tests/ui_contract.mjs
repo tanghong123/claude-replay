@@ -4484,6 +4484,30 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         const touched = standing(), deep = box(200);
         touched.takeEnd(finger(380, 1, 200, over(deep))); deep.scrollTop = 500; touched.takeEnd(finger(100, 1, 200, over(deep)));
         assert.equal(touched.following, false, "…a finger's the same, until it lifts");
+        // A push may lean for its first pixels, which say nothing yet, and bring the box to its end meanwhile: it is
+        // the box's all the same (#s1433). At its end from the first event on, the box gives the push to the page.
+        const leaning = (room, events, moves) => {
+          const vw = standing(), turn = box(room);
+          events.forEach((event, i) => { vw.takeEnd({ ...event, target: turn }); turn.scrollTop = Math.max(0, Math.min(500, turn.scrollTop + moves[i])); });
+          return vw.following;
+        };
+        const said = [];
+        for (const [say, room, events, moves, follows] of [
+          ["a wheel that leans for 9px with 6 left in the box", 6, after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 }), wheel(40), wheel(40)]), [5, 3, 40, 40], false],
+          ["a wheel 10px up in a box at its end, then down", 0, after(0, [wheel(-10), wheel(10), wheel(40), wheel(40)]), [-10, 10, 40, 40], false],
+          ["a finger that leans for 25px with 20 left in the box", 20, [finger(376, 1, 225), finger(340, 1, 225), finger(200, 1, 225)], [24, 36, 140], false],
+          ["a wheel that leans in a box at its end", 0, after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 }), wheel(40)]), [5, 3, 40], true],
+          ["a finger that leans in a box at its end", 0, [finger(376, 1, 225), finger(340, 1, 225)], [24, 36], true],
+          ["a wheel straight down in a box at its end", 0, after(0, [wheel(60)]), [60], true],
+          ["a wheel after a pause, the lean of the one before having ended the box", 6, [...after(0, [wheel(5, { deltaX: 6 }), wheel(3, { deltaX: 3 })]), ...after(700, [wheel(40)])], [5, 3, 40], true],
+        ]) if (leaning(room, events, moves) !== follows) said.push(`${say} ${follows ? "does not start following" : "starts following"}`);
+        assert.deepEqual(said, [], "whose a push is, is asked from its first event on (#s1433)");
+        // A key is asked press by press: the next one at the box's end is the page's, held down or not.
+        const pressed = standing(), foot = box(6);
+        pressed.takeEnd(key("ArrowDown", { target: foot })); foot.scrollTop = 500;
+        assert.equal(pressed.following, false, "a key in a box with 6px left scrolls that");
+        pressed.takeEnd(key("ArrowDown", { target: foot, repeat: true }));
+        assert.equal(pressed.following, true, "…and the next one there is the page's (#s1387)");
       } finally { globalThis.getComputedStyle = savedStyle; }
       // A finger already up the glass when the column widens starts anew from there.
       {

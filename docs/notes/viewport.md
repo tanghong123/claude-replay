@@ -366,6 +366,10 @@ sideways as down scrolls a code block, and carries a little down with it; but a 
 said only once it has gone 12px, or a finger 32 (the third review: a swipe whose first wheel leaned took nothing,
 nor did the swipes after it). One over a box with more below (`boxTakesPush`: a turn's raw text, 70vh high) is
 the box's, past the box's end too, until a wheel after a pause or another finger: they asked for the text in it.
+The first pixels of a push that leans say nothing yet and may be what brings the box to its end, so the box is asked at
+each event until the gesture has said what it asks (#s1433): asked only then, it had nothing left, and the page followed.
+Chrome moves the box before the page hears of the wheel, so a lean whose first event alone takes all that is left still
+finds the box at its end and is the page's, as is a wheel straight down that does (seen, not mended).
 A key with the focus in such a box is the box's as well, but each press is asked by itself, so the next one at the
 box's end is the page's. Whether the browser gives the rest of a real flick to the box or
 to the page was not seen: over CDP, where each wheel seems to be a gesture of its own, Chrome handed the rest to
@@ -380,7 +384,8 @@ pans a zoomed image on the offline page still counts as a push; it was only read
 `…_a_column_that_widens_just_after_a_move_keeps_the_readers_row`
 plays a wheel in the same task, 60 and 200ms before, and a finger, each against a reader at rest;
 `…_a_push_at_the_end_after_a_widening_follows` wheels down, up and sideways and a key at the end after it;
-`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box. One case is left, older than all of
+`…_a_wheel_in_a_raw_turn_after_a_widening_reads_on_in_the_turn` the box, a push that leans over it too (the
+contract also plays a wheel up and then down, and a finger). One case is left, older than all of
 this (found in the first review): where the reader moves up
 2px or more between the pull and the transaction, the view is off the end again, and the whole pull still
 counts as theirs. In Chrome that needs the page's height read in the widening's own task, which neither page's
