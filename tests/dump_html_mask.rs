@@ -99,7 +99,12 @@ fn a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title() {
             of(fill, 64)
         )
     };
-    let pad = |column: usize| "a ".repeat(column / 2);
+    // `column` characters of short words, ending in a space.
+    let pad = |column: usize| match column {
+        0 => String::new(),
+        n if n % 2 == 0 => "a ".repeat(n / 2),
+        n => format!("bb {}", "a ".repeat((n - 3) / 2)),
+    };
     let mut fills: Vec<(&str, &str)> = Vec::new();
     let mut prompts = Vec::new();
     fills.push(("a key behind code", "Zjq2"));
@@ -121,7 +126,7 @@ fn a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title() {
     fills.push(("a key cut at the label's width", "Gdq6"));
     fills.push(("a URL's password cut", "Hfq7"));
     fills.push(("a private key cut", "Lmq8"));
-    for column in (0..=46).step_by(2) {
+    for column in (0..=46).filter(|&c| c != 1) {
         prompts.push(format!("{}{}", pad(column), token("Gdq6")));
         prompts.push(format!(
             "{}https://hong:{}@tern.example/r.git",
@@ -162,6 +167,10 @@ fn a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        let err = String::from_utf8_lossy(&out.stderr);
+        if let Some(count) = err.lines().find(|l| l.starts_with("masked ")) {
+            eprintln!("{args:?}: {count}");
+        }
         String::from_utf8(out.stdout).unwrap()
     };
     let plain = run(&["--dump-html", "-"]);

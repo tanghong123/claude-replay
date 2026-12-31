@@ -8411,6 +8411,70 @@ mod tests {
         (String::from_utf8(records).unwrap(), replies)
     }
 
+    /// The turn still open is sent inline in the pull reply, not by the record log: its copies
+    /// are covered there too.
+    #[test]
+    fn the_pull_s_open_turn_shows_none_of_a_secret_in_its_label() {
+        use crate::cache::Cursor;
+        use crate::Transcript;
+        let mut prompts = Vec::new();
+        for (shape, fill) in SHAPES.iter().zip(["Zjq2", "Wxq3", "Vkq4", "Ybq5", "Gdq6"]) {
+            let secret = shaped(shape, fill);
+            prompts.push((
+                format!("{shape} behind code"),
+                format!("key`{secret}`"),
+                fill,
+            ));
+            prompts.push((
+                format!("{shape} cut"),
+                format!("{}{secret}", "a ".repeat(25)),
+                fill,
+            ));
+        }
+        let mut leaks = Vec::new();
+        for (i, (name, prompt, fill)) in prompts.iter().enumerate() {
+            let base =
+                std::env::temp_dir().join(format!("cr-serve-mask-open-{}-{i}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            let sess = base.join("sid.jsonl");
+            let line = serde_json::json!({"type": "user", "cwd": "/r", "timestamp": "2026-07-26T10:00:00Z", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}});
+            std::fs::write(&sess, format!("{line}\n")).unwrap();
+            let live = SessionService {
+                fold: FoldPolicy::default(),
+                roots: std::sync::Mutex::new(vec![Root {
+                    id: "sid".into(),
+                    agent: Agent::CLAUDE,
+                    path: sess.clone(),
+                    cwd: "/r".into(),
+                }]),
+                cache: test_cache(&base),
+                port: std::sync::Arc::new(std::sync::OnceLock::new()),
+            };
+            live.cache
+                .register("sid", Transcript::open(Agent::CLAUDE, sess.clone()));
+            let mut pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
+            let plain = String::from_utf8(pull.clone()).unwrap();
+            assert!(
+                shown(&plain, fill).is_some(),
+                "premise: {name} is in the pull reply itself: {plain}"
+            );
+            super::super::mask::mask_body("application/json; charset=utf-8", &mut pull);
+            let text = String::from_utf8(pull).unwrap();
+            serde_json::from_str::<Value>(&text).expect("still JSON");
+            if let Some(around) = shown(&text, fill) {
+                leaks.push(format!("{name}: {around}"));
+            }
+            let _ = std::fs::remove_dir_all(&base);
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks:\n{}",
+            leaks.len(),
+            leaks.join("\n")
+        );
+    }
+
     /// A made-up secret of each shape the masking knows, filled with `fill` over and over, and
     /// assembled at run time (CI runs gitleaks over every line).
     fn shaped(shape: &str, fill: &str) -> String {
