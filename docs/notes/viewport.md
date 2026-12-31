@@ -230,8 +230,11 @@ view goes with the finger from there. A finger laid down, a tap, one that goes s
 finger leave the step alone, as they did. WebKit loses a write under a finger, so there nothing changed. The test is
 `wheelGlides`, not `losesWrites`, which is true of every touch screen, Chrome's too.
 `…_a_smooth_step_yields_to_the_readers_finger` holds it on both pages against the same drag with no step under it, and
-the contract holds the rest, WebKit by four user agents. Not shown: a real Android phone, nor anything on WebKit itself.
-On the app shell a step comes from a key alone, so a phone hardly meets it there.
+the contract holds the rest, WebKit by four user agents. A finger whose first move asks nothing yet has begun its glide
+before the stop; Chrome kept the write there too (measured with the case changed, not held by it). One limit is left: on the app shell Chrome takes a drag that begins more sideways than down as sideways and moves
+nothing for it, while the engine reads the whole drag, so one that then goes down ends the step where it stands. Not shown: a
+real Android phone, nor anything on WebKit itself. On the app shell a step comes from a key alone, so a phone hardly meets it
+there.
 **A change that takes the rows from under a smooth step ends the step at its place (#s1432).** A column that narrows while
 `j` or `k` is on its way makes the page much taller, the step's place moves far down, and the window is mounted there.
 The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17
