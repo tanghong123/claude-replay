@@ -258,12 +258,18 @@ the client's own word about the list (two texts in all), and a "user" item that 
 interrupt lines is a mark: neither is counted. Not every "user" text is the person's own words (some
 were pasted or relayed to the agent), and the client says that of a long reply only the start and
 the end are kept. Both keys are in the `user` census and judged by value (`record_value_known`): the
-list where every item is of the four kinds with a text, a call exactly `{kind, id, name, input,
-text, at}` (`input` an object, `at` a whole number), the flag beside it
-(`earlierMessagesSawNoMemory`) only as `true`, both only on a compaction's summary. Anything else
-reports under the key's row, and such an item is not counted. REVISIT a kind that is none of the
-four. Measured on 2026-12-31 on one box: 1,526 records in 238 sessions, the flag `true` in every
-record looked at; the calls in 14 of those sessions. The cases:
+list where every item is of the four kinds with a text and holds its kind's other keys and no more,
+the flag beside it (`earlierMessagesSawNoMemory`) only as `true`, both only on a compaction's
+summary. A "user" may have `answers` (an id of 32 letters and digits, naming what the message
+answers) and `brief`; a "note" has none; a "reply" has `at` and may have `isCut`; a "call" has `id`,
+`name`, `input` (an object) and `at`. Anything else reports under the key's row, and such an item is
+not counted. `brief` is a text of 5 characters, one of two values, on one item of each sub-agent's
+list and on none of a main session's (49 lists); what it says is not known. `isCut` was true on all
+6 replies that had it, 2,184 to 2,467 characters long, where the 135 without were 1,764 at most: by
+that it marks a reply that was cut. Nothing is drawn of either, and a cut reply counts as a reply.
+REVISIT a kind that is none of the four, or a key or type not named here. Measured on 2026-12-31 on
+one box: 1,526 records in 238 sessions, the flag `true` in every record looked at; the calls in 14
+of those sessions. The cases:
 `a_compaction_counts_what_it_kept_beside_the_summary`, `the_kept_list_is_known_only_as_measured`,
 `a_compaction_divider_ends_with_what_it_kept` (the TUI) and the browser cases
 `classic_page_says_what_a_compaction_kept` and `app_shell_says_what_a_compaction_kept`.

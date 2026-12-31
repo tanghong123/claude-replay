@@ -483,14 +483,18 @@ fn compact_summary(s: &str) -> Option<Message> {
 }
 
 /// What a compaction's summary record says the agent was also given beside the summary (#s1469,
-/// Claude Code 2.1.358): a list of `{kind, text}` items, `kind` "user", "note", "reply" or "call".
-/// Some "user" items have `answers` too and each "reply" an `at`, neither read; a "call" is
-/// `{kind, id, name, input, text, at}`. Measured on maunakea, 2026-12-31: on records with
-/// `isCompactSummary` true. The notes are the client's own words about the list, and some "user"
-/// items are its marks for a stopped turn: neither is a message. The client says that of a long
-/// reply only the start and the end are kept, so the texts are not all whole. REVISIT: a kind that
-/// is none of the four, an item with no `text`, a call of another shape, or the list on another
-/// record.
+/// Claude Code 2.1.358): a list of items, each a `kind` and a `text`, and held to the other keys
+/// its kind was met with: a "user" may have `answers` (an id of 32 letters and digits, naming what
+/// the message answers) and `brief`; a "note" none; a "reply" has `at` and may have `isCut`; a
+/// "call" has `id`, `name`, `input` and `at`. Measured on maunakea, 2026-12-31: on records with
+/// `isCompactSummary` true. `brief` is a text of 5 characters, one of two values, on one item of
+/// each sub-agent's list and on none of a main session's; what it says is not known. `isCut` was
+/// true on each of the 6 replies that had it, each longer than any of the 135 without: by that it
+/// marks a reply that was cut. Neither is drawn, and neither changes the count. The notes are the
+/// client's own words about the list, and some "user" items are its marks for a stopped turn:
+/// neither is a message. The client says that of a long reply only the start and the end are kept,
+/// so the texts are not all whole. REVISIT: a kind that is none of the four, a key or a type not
+/// named here, or the list on another record.
 const EARLIER_MESSAGES: &str = "earlierMessages";
 
 /// Beside the list (#s1469): `true` on every record measured. What it says is not known. REVISIT
@@ -507,29 +511,41 @@ enum EarlierItem {
     Uncounted,
 }
 
-/// One `earlierMessages` item in a measured shape: an object whose `kind` is one of the four and
-/// whose `text` is text, a call with its whole shape. `None` for any other item, which is not
-/// counted and reports.
+/// One `earlierMessages` item in a measured shape: an object whose `kind` is one of the four,
+/// whose `text` is text, and which has the other keys of its kind and no more. `None` for any
+/// other item, which is not counted and reports.
 fn earlier_item(item: &Value) -> Option<EarlierItem> {
-    let text = item.get("text")?.as_str()?;
-    match item.get("kind")?.as_str()? {
-        "user" if is_interrupt_line(text) => Some(EarlierItem::Uncounted),
-        "user" => Some(EarlierItem::Message),
-        "note" => Some(EarlierItem::Uncounted),
-        "reply" => Some(EarlierItem::Reply),
-        "call" => call_as_measured(item).then_some(EarlierItem::Call),
-        _ => None,
-    }
+    let object = item.as_object()?;
+    let text = object.get("text")?.as_str()?;
+    let kind = object.get("kind")?.as_str()?;
+    // What it counts as, and the keys its kind always has beside `kind` and `text`.
+    let (counted, always): (EarlierItem, &[&str]) = match kind {
+        "user" if is_interrupt_line(text) => (EarlierItem::Uncounted, &[]),
+        "user" => (EarlierItem::Message, &[]),
+        "note" => (EarlierItem::Uncounted, &[]),
+        "reply" => (EarlierItem::Reply, &["at"]),
+        "call" => (EarlierItem::Call, &["id", "name", "input", "at"]),
+        _ => return None,
+    };
+    let measured = always.iter().all(|key| object.contains_key(*key))
+        && object.iter().all(|(key, x)| {
+            matches!(key.as_str(), "kind" | "text") || earlier_key_as_measured(kind, key, x)
+        });
+    measured.then_some(counted)
 }
 
-/// Whether a "call" item has the measured keys beside `kind` and `text`, and no other (#s1469):
-/// `id` and `name` text, `input` an object, `at` a whole number.
-fn call_as_measured(item: &Value) -> bool {
-    item.as_object().is_some_and(|call| call.len() == 6)
-        && item.get("id").is_some_and(Value::is_string)
-        && item.get("name").is_some_and(Value::is_string)
-        && item.get("input").is_some_and(Value::is_object)
-        && item.get("at").is_some_and(Value::is_u64)
+/// Whether an item of this `kind` was met with `key` holding such a value (#s1469).
+fn earlier_key_as_measured(kind: &str, key: &str, x: &Value) -> bool {
+    match (kind, key) {
+        ("user", "answers") => x
+            .as_str()
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
+        ("user", "brief") | ("call", "id" | "name") => x.is_string(),
+        ("reply", "isCut") => x.is_boolean(),
+        ("reply" | "call", "at") => x.is_u64(),
+        ("call", "input") => x.is_object(),
+        _ => false,
+    }
 }
 
 /// How many messages, replies and tool calls the record lists as kept (#s1469); `None` for none.
@@ -14268,9 +14284,11 @@ mod tests {
         let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "SKUA",
             "input": {"command": "SKUA"}, "text": "SKUA kept", "at": 4});
         let mut answered = item("user");
-        answered["answers"] = "SKUA an answer".into();
+        answered["answers"] = "a1".repeat(16).into();
+        answered["brief"] = "SKUA".into();
         let mut reply = item("reply");
         reply["at"] = 4.into();
+        reply["isCut"] = true.into();
         let mut other_call = call.clone();
         other_call["at"] = "4".into();
         let marks = [
@@ -14344,9 +14362,12 @@ mod tests {
         };
         let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "Bash",
             "input": {"command": "ls"}, "text": "f", "at": 4});
+        let id = "a1".repeat(16);
         let measured = serde_json::json!([
             {"kind": "user", "text": "a"},
-            {"kind": "user", "text": "b", "answers": "c"},
+            {"kind": "user", "text": "b", "answers": id},
+            {"kind": "user", "text": "b", "brief": "c"},
+            {"kind": "reply", "text": "e", "at": 4, "isCut": true},
             {"kind": "user", "text": "[Request interrupted by user]"},
             {"kind": "note", "text": "d"},
             {"kind": "reply", "text": "e", "at": 4},
@@ -14379,6 +14400,42 @@ mod tests {
             (
                 "an item with no text",
                 serde_json::json!([{"kind": "note"}]),
+            ),
+            (
+                "a user's item with a key more",
+                serde_json::json!([{"kind": "user", "text": "a", "seen": true}]),
+            ),
+            (
+                "a note with a key more",
+                serde_json::json!([{"kind": "note", "text": "d", "brief": "c"}]),
+            ),
+            (
+                "a reply with a key more",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": 4, "answers": id}]),
+            ),
+            (
+                "a reply with no time",
+                serde_json::json!([{"kind": "reply", "text": "e"}]),
+            ),
+            (
+                "a reply's time that is no whole number",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": "4"}]),
+            ),
+            (
+                "an isCut that is no true or false",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": 4, "isCut": "yes"}]),
+            ),
+            (
+                "a brief that is no text",
+                serde_json::json!([{"kind": "user", "text": "a", "brief": 1}]),
+            ),
+            (
+                "an answers that is no id",
+                serde_json::json!([{"kind": "user", "text": "a", "answers": "c"}]),
+            ),
+            (
+                "an answers of 32 that are not letters and digits",
+                serde_json::json!([{"kind": "user", "text": "a", "answers": "-".repeat(32)}]),
             ),
             ("a call's id that is no text", changed("id", 4.into())),
             (

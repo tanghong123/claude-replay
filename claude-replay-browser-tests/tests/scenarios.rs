@@ -38199,12 +38199,14 @@ fn compaction_kept_fixture(name: &str) -> Fixture {
     let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "Bash",
         "input": {"command": "echo PROBE-S1469"}, "text": "PROBE-S1469 call", "at": 4});
     let mark = serde_json::json!({"kind": "user", "text": "[Request interrupted by user]"});
+    let mut reply = item("reply");
+    reply["at"] = 4.into();
     // Two marks and eight notes among them, which the line does not count.
     let kept: Vec<serde_json::Value> = [
         (item("note"), 8),
         (item("user"), 5),
         (mark, 2),
-        (item("reply"), 2),
+        (reply, 2),
         (call, 5),
     ]
     .into_iter()

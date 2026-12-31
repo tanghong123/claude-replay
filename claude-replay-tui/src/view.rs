@@ -4050,6 +4050,7 @@ mod tests {
                 .flat_map(|(kind, n)| {
                     let more = match *kind {
                         "call" => r#","id":"toolu_k","name":"Bash","input":{},"at":1"#,
+                        "reply" => r#","at":1"#,
                         _ => "",
                     };
                     let item = format!(r#"{{"kind":"{kind}","text":"SKUA"{more}}}"#);
