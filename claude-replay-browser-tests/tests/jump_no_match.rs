@@ -30,7 +30,16 @@ const SID: &str = "5e5510a1-0000-4000-8000-000000003225";
 const DRAWER_OPEN: &str = "(function(){ var s = document.querySelector('#app > .sidebar').getBoundingClientRect(); return !document.getElementById('app').classList.contains('mobile-detail') && Math.abs(s.left) <= 1; })()";
 const DRAWER_STATE: &str = "(function(){ var s = document.querySelector('#app > .sidebar').getBoundingClientRect(); return document.getElementById('app').className + ' | sidebar ' + Math.round(s.left) + '..' + Math.round(s.right); })()";
 
+/// Taps `sel` once it has stopped moving and a tap at its middle would meet it: the drawer counts as open
+/// once it has slid in, while its rows may still be folding open (#s1445).
 fn phone_tap(tab: &headless_chrome::Tab, sel: &str) {
+    until(
+        tab,
+        &format!("(function(){{ var b = document.querySelector('{sel}'); if (!b) return false; var r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && b.contains(hit) && !document.getAnimations().some(function (a) {{ var t = a.effect && a.effect.target; return a.playState === 'running' && !!t && t.contains(b); }}); }})()"),
+        "a place to tap, holding still",
+        Duration::from_secs(10),
+        DRAWER_STATE,
+    );
     let mut last = String::new();
     for _ in 0..10 {
         match tab.find_element(sel).and_then(|e| e.click().map(|_| ())) {
@@ -423,6 +432,11 @@ fn open_dialog(tab: &headless_chrome::Tab) {
         "document.getElementById('searchLayer').className",
     );
 }
+
+/// The drawer's rows folded away, with their glide open held off for 3s: what a tap meets while the rows
+/// are still folding open. `FOLD_LEFT` puts the drawer's own styles back.
+const FOLD_HELD: &str = "(function(){ var app = document.getElementById('app'), nav = document.querySelector('#app > .sidebar > .nav'); nav.style.setProperty('--nav-h', (nav.scrollHeight + 16) + 'px'); nav.style.transition = 'none'; app.classList.add('nav-sliding', 'nav-away'); nav.getBoundingClientRect(); nav.style.transition = ''; nav.style.transitionDelay = '3s'; nav.getBoundingClientRect(); app.classList.remove('nav-away'); return true; })()";
+const FOLD_LEFT: &str = "(function(){ var nav = document.querySelector('#app > .sidebar > .nav'); nav.style.transitionDelay = ''; document.getElementById('app').classList.remove('nav-sliding'); return true; })()";
 
 /// Search in the phone's drawer, which is opened first where it is not.
 fn open_dialog_on_a_phone(tab: &headless_chrome::Tab) {
@@ -1032,8 +1046,19 @@ fn a_finger_on_the_results_keeps_its_row_until_its_click() {
     until_opened(&tab, &sid_of(2), "the pressed row's session opens");
 
     // A second finger that comes and goes: the first is still down, so the rows still stay. Both
-    // fingers are made in the page, since CDP lifts no one finger of two.
+    // fingers are made in the page, since CDP lifts no one finger of two. The drawer is open with its
+    // rows yet to fold open as it is asked for Search (#s1445).
+    phone_tap(&tab, "#drawerHandle");
+    until(
+        &tab,
+        DRAWER_OPEN,
+        "the drawer",
+        Duration::from_secs(5),
+        DRAWER_STATE,
+    );
+    assert_eq!(eval(&tab, FOLD_HELD).as_bool(), Some(true));
     open_dialog_on_a_phone(&tab);
+    assert_eq!(eval(&tab, FOLD_LEFT).as_bool(), Some(true));
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 15, "the list with the new job");
     hold_a_newer_job(&tab, &stores, 42, "job-second", 35);
