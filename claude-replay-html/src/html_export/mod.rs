@@ -3497,6 +3497,10 @@ pub(super) fn child_info(
     })
 }
 
+/// Begins the stand-in for a held file's href. In a record's JSON it reads `\u001f`, which no
+/// masking rule touches.
+const HELD: char = '\u{1f}';
+
 // The asset sink for the offline bundle — populated by the block emitter (render),
 // constructed by `bundle`.
 /// De-conflicting writer for embedded attachments in an offline bundle: materializes each
@@ -3505,6 +3509,12 @@ pub(super) fn child_info(
 pub(super) struct AssetSink {
     dir: std::path::PathBuf,
     used: std::collections::HashMap<String, usize>,
+    /// `Some` for a masked dump (#s1451): a file waits here, under its name, until its stream is
+    /// masked, so that what the stream shows to be a secret is covered in it too (`bundle`).
+    held: Option<Vec<(String, Vec<u8>)>>,
+    /// Of a masked dump: the secrets covered in the files, and the files written as they are.
+    secrets: usize,
+    as_they_are: Vec<String>,
 }
 
 impl AssetSink {
@@ -3514,11 +3524,15 @@ impl AssetSink {
         Ok(Self {
             dir,
             used: std::collections::HashMap::new(),
+            held: None,
+            secrets: 0,
+            as_they_are: Vec::new(),
         })
     }
 
     /// Write `content` under a unique name derived from `name`/`path`; return the
-    /// `assets/<file>` href, or `None` if the bytes couldn't be written.
+    /// `assets/<file>` href, or `None` if the bytes couldn't be written. A masked dump holds the
+    /// file instead and returns a stand-in for the href, which `write_held` replaces.
     fn materialize(
         &mut self,
         name: &str,
@@ -3546,6 +3560,14 @@ impl AssetSink {
                 }
             }
         }
+        if let Some(held) = &mut self.held {
+            held.push((base, bytes));
+            return Some(format!("{HELD}{}", held.len() - 1));
+        }
+        self.write(base, &bytes)
+    }
+
+    fn write(&mut self, base: String, bytes: &[u8]) -> Option<String> {
         // De-conflict: first use keeps the name, later ones get `-N` before the extension.
         let n = self.used.entry(base.clone()).or_insert(0);
         let fname = if *n == 0 {
@@ -3557,7 +3579,7 @@ impl AssetSink {
             }
         };
         *n += 1;
-        std::fs::write(self.dir.join(&fname), &bytes).ok()?;
+        std::fs::write(self.dir.join(&fname), bytes).ok()?;
         Some(format!("assets/{fname}"))
     }
 }

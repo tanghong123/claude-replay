@@ -225,14 +225,9 @@ pub fn mask_text_bytes(bytes: &mut [u8]) -> usize {
 /// Mask one message's own words, as the page covers them in a record (#s1448): the shapes, and in a
 /// short message the copies of what they covered (a token named, then used in an `Authorization`
 /// header). What quotes a message calls this before it cuts, since a quote may hold the bare copy
-/// alone.
-pub fn mask_message(text: &mut [u8]) {
-    let mut noted = Noted::default();
-    mask_shapes(text, Some(&mut noted));
-    if text.len() <= SHORT {
-        noted.sort();
-        noted.copies(text, false);
-    }
+/// alone. Returns the count of the shapes found.
+pub fn mask_message(text: &mut [u8]) -> usize {
+    Masker::default().message(text)
 }
 
 /// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
@@ -355,6 +350,39 @@ impl Masker {
             }
         });
         masked
+    }
+
+    /// [`mask_message`], for a text that goes out beside a body, as a bundle's file does (#s1451):
+    /// what was covered before is covered in it too when it is short, and what it covers is
+    /// remembered.
+    pub fn message(&mut self, text: &mut [u8]) -> usize {
+        let masked = mask_shapes(text, Some(&mut self.noted));
+        if text.len() <= SHORT {
+            self.noted.sort();
+            self.noted.copies(text, false);
+        }
+        masked
+    }
+
+    /// Remember what `message` would cover in `text` without covering it, so that a body masked
+    /// first covers its copies.
+    pub fn note(&mut self, text: &[u8]) {
+        mask_shapes(&mut text.to_vec(), Some(&mut self.noted));
+    }
+
+    /// Mask a file's name, and remember what was covered (#s1451). `-` and `_` join the words of a
+    /// name, so a shape is looked for after each of them too, where a body's pass sees none.
+    pub fn name(&mut self, name: &mut String) {
+        let mut bytes = std::mem::take(name).into_bytes();
+        for from in 0..bytes.len() {
+            if from == 0 || matches!(bytes[from - 1], b'-' | b'_') {
+                mask_shapes(&mut bytes[from..], Some(&mut self.noted));
+            }
+        }
+        self.noted.sort();
+        self.noted.copies(&mut bytes, false);
+        // Only ASCII bytes are ever replaced, so the text is still UTF-8.
+        *name = String::from_utf8(bytes).unwrap_or_default();
     }
 
     /// Mask a short plain text taken from a body's: a sidebar label, a page's title.

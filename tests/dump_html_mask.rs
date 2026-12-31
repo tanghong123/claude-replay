@@ -220,3 +220,314 @@ fn a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title() {
     }
     assert!(read >= 2, "the page and its stream");
 }
+
+/// Base64, for the made-up session's one text image.
+fn base64(bytes: &[u8]) -> String {
+    let abc: Vec<char> = ('A'..='Z')
+        .chain('a'..='z')
+        .chain('0'..='9')
+        .chain(['+', '/'])
+        .collect();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0, |n, (i, b)| n | usize::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                abc[n >> (18 - 6 * i) & 63]
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Every file under `root`: its name from there, and its bytes.
+fn folder(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let name = path.strip_prefix(root).unwrap().display().to_string();
+                files.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// #s1451: a masked directory bundle shows no piece of a secret in any file or file name, the
+/// attachments it writes into `assets/` included, and its records still link them. A file that is
+/// not text is written as it is, and named. Without the flag the folder is as it was.
+#[test]
+fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("cr-dump-assets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sid = "0f0e0d0c-0000-4000-8000-000000001451";
+    std::fs::create_dir_all(dir.join(sid).join("subagents")).unwrap();
+    // Assembled here, so no line of this source is a whole key (CI runs gitleaks over it).
+    let key = |fill: &str| format!("{}{}", ["sk", "ant", "api03-"].join("-"), of(fill, 40));
+    let fills = [
+        ("a key in the prompt", "Aqv1"),
+        ("a key in a short text file", "Bqv2"),
+        ("a key in a file's name", "Cqv3"),
+        ("a key in a second file's name", "Dqv4"),
+        ("a key in a sub-agent's description", "Eqv5"),
+        ("a key in a sub-agent's prompt", "Fqv6"),
+        ("a key in a plan", "Gqv7"),
+        ("a key in a plan file", "Hqv8"),
+        ("a key in a long text file", "Jqv9"),
+        ("a key in an SVG", "Kqw1"),
+        ("a key in a sub-agent's file", "Lqw2"),
+        (
+            "a token used in the prompt, bare in a file and its name",
+            "Mqw3",
+        ),
+        ("a key joined to a file's name by _", "Pqw5"),
+        ("a token used in a file, bare in the prompt", "Nqw4"),
+        (
+            "a key in the name of a file that is only referred to",
+            "Rqw6",
+        ),
+    ];
+    let [in_prompt, short, name, second, described, asked, plan, plan_file, long, svg, childs] =
+        std::array::from_fn(|i| key(fills[i].1));
+    let joined = key("Pqw5");
+    let referred = key("Rqw6");
+    let [token, other] = [of("Mqw3", 32), of("Nqw4", 32)];
+    let at = "2026-10-02T00:00:00Z";
+    let file = |name: &str, content: &str| {
+        json!({"type": "attachment", "timestamp": at, "attachment": {
+            "type": "file", "filename": format!("/w/{name}"), "displayPath": name,
+            "content": {"type": "text",
+                "file": {"filePath": format!("/w/{name}"), "content": content}}}})
+    };
+    let tool = |id: &str, tool: &str, input: serde_json::Value| {
+        json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": tool, "input": input}]}})
+    };
+    let drawing = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text>{svg}</text></svg>");
+    // The eight bytes a PNG starts with: not UTF-8.
+    let png = "iVBORw0KGgo=";
+    let image = |mime: &str, data: &str| json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}});
+    let text_files = [
+        ("notes.md", format!("export TERN_KEY={short}\n")),
+        (
+            "long.md",
+            format!(
+                "{}export TERN_KEY={long}\n",
+                "a line of the log\n".repeat(80)
+            ),
+        ),
+        (&*format!("notes-{name}.txt"), "the first\n".to_string()),
+        (&*format!("notes-{second}.txt"), "the second\n".to_string()),
+        (&*format!("key_{joined}.txt"), "the third\n".to_string()),
+        (
+            &*format!("{token}.txt"),
+            format!("the bare one is {token}\n"),
+        ),
+        (
+            "curl.sh",
+            format!("curl -H 'Authorization: Bearer {other}'\n"),
+        ),
+    ]
+    .map(|(name, content)| (name.to_string(), content));
+    let mut lines = vec![json!({"type": "user", "cwd": "/w", "sessionId": sid,
+    "version": "2.1.300", "timestamp": at, "message": {"role": "user", "content": [
+        {"type": "text", "text": format!(
+            "the key is {in_prompt}, run curl -H 'Authorization: Bearer {token}' and keep \
+             {other} by")},
+        image("image/png", png),
+        image("image/svg+xml", &base64(drawing.as_bytes())),
+    ]}})];
+    lines.extend(text_files.iter().map(|(name, content)| file(name, content)));
+    lines.push(
+        json!({"type": "attachment", "timestamp": at, "attachment": {
+        "type": "compact_file_reference", "filename": format!("/w/ref-{referred}.txt"),
+        "displayPath": format!("ref-{referred}.txt")}}),
+    );
+    lines.push(
+        json!({"type": "attachment", "timestamp": at, "attachment": {
+        "type": "plan_file_reference", "planFilePath": "/p/the-plan.md",
+        "planContent": format!("# the plan\n{plan_file}\n")}}),
+    );
+    lines.push(tool(
+        "ep1",
+        "ExitPlanMode",
+        json!({"plan": format!("# to do\n{plan}\n")}),
+    ));
+    lines.push(tool(
+        "toolu_A",
+        "Agent",
+        json!({"subagent_type": "gp", "description": format!("dig {described}"),
+            "prompt": format!("use {asked}")}),
+    ));
+    lines.push(json!({"type": "user", "timestamp": at,
+        "toolUseResult": {"agentId": "a1", "status": "async_launched"},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_A",
+            "content": "async_launched"}]}}));
+    let stream =
+        |lines: &[serde_json::Value]| lines.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let path = dir.join(format!("{sid}.jsonl"));
+    std::fs::write(&path, stream(&lines)).unwrap();
+    std::fs::write(
+        dir.join(sid).join("subagents").join("agent-a1.jsonl"),
+        stream(&[
+            json!({"type": "user", "timestamp": at, "message": {"content": format!("use {asked}")}}),
+            file("child.md", &format!("{childs}\n")),
+        ]),
+    )
+    .unwrap();
+
+    let dump = |out: &str, extra: &[&str]| {
+        let run = Command::new(env!("CARGO_BIN_EXE_agent-replay"))
+            .arg(&path)
+            .args(["--dump-all-html", out])
+            .args(extra)
+            .env("CLAUDE_REPLAY_CACHE", dir.join("cache"))
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "{err}");
+        (folder(&dir.join(out)), err)
+    };
+    let shows = |files: &std::collections::BTreeMap<String, Vec<u8>>, fill: &str| {
+        files.iter().find_map(|(name, bytes)| {
+            shown(name, fill)
+                .map(|_| format!("the name {name}"))
+                .or_else(|| {
+                    shown(&String::from_utf8_lossy(bytes), fill)
+                        .map(|around| format!("in {name}: {around}"))
+                })
+        })
+    };
+    // The files each stream's records link, by their `att_href`.
+    let linked = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+        let mut linked = Vec::new();
+        for (name, bytes) in files {
+            if name.ends_with(".jsonl") {
+                for line in String::from_utf8_lossy(bytes).lines() {
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                    if let Some(href) = record["head"]["att_href"].as_str() {
+                        linked.push(href.to_string());
+                    }
+                }
+            }
+        }
+        linked.sort();
+        linked
+    };
+    let assets = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+        files
+            .keys()
+            .filter(|name| name.starts_with("assets/"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    let (plain, err) = dump("plain", &[]);
+    for (what, fill) in &fills {
+        assert!(shows(&plain, fill).is_some(), "premise: {what}");
+    }
+    assert_eq!(linked(&plain), assets(&plain), "each file is linked");
+    for (name, content) in &text_files {
+        assert_eq!(
+            plain[&format!("assets/{name}")],
+            content.as_bytes(),
+            "without the flag a file is as it was: {name}"
+        );
+    }
+    assert_eq!(plain["assets/image.svg+xml"], drawing.as_bytes());
+    let said: Vec<&str> = err.lines().collect();
+    assert!(
+        said.len() == 2 && said[0].starts_with("wrote ") && said[1].starts_with("  serve it:"),
+        "without the flag nothing more is said: {err}"
+    );
+
+    let (masked, err) = dump("masked", &["--mask-secrets"]);
+    let leaks: Vec<String> = fills
+        .iter()
+        .filter_map(|(what, fill)| shows(&masked, fill).map(|at| format!("{what}: {at}")))
+        .collect();
+    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+    assert_eq!(
+        assets(&masked).len(),
+        assets(&plain).len(),
+        "no file is lost"
+    );
+    assert_eq!(linked(&masked), assets(&masked), "each link names its file");
+    let covered = |n: usize| "_".repeat(n);
+    let stars = |n: usize| "*".repeat(n);
+    for (file, content) in [
+        (
+            format!("notes-{}.txt", covered(name.len())),
+            "the first\n".into(),
+        ),
+        (
+            format!("notes-{}-1.txt", covered(second.len())),
+            "the second\n".into(),
+        ),
+        (
+            format!("key_{}.txt", covered(joined.len())),
+            "the third\n".into(),
+        ),
+        (
+            format!("{}.txt", covered(32)),
+            format!("the bare one is {}\n", stars(32)),
+        ),
+        (
+            "notes.md".into(),
+            format!("export TERN_KEY={}\n", stars(short.len())),
+        ),
+    ] {
+        let found = masked.get(&format!("assets/{file}"));
+        assert_eq!(
+            found.map(|b| String::from_utf8_lossy(b).into_owned()),
+            Some(content),
+            "{file}: {:?}",
+            assets(&masked)
+        );
+    }
+    assert_eq!(masked["assets/image.png"], plain["assets/image.png"]);
+    let unread: Vec<&str> = err
+        .lines()
+        .filter(|l| l.contains("covers text alone"))
+        .collect();
+    assert!(
+        unread.len() == 1 && unread[0].contains("1 file(s)") && unread[0].ends_with(": image.png"),
+        "the image is named, and only it: {err}"
+    );
+    assert!(err.contains("secret(s) in assets/"), "{err}");
+    // The one-file page names the same files, and writes none of them.
+    let one = Command::new(env!("CARGO_BIN_EXE_agent-replay"))
+        .arg(&path)
+        .args(["--dump-html", "-", "--mask-secrets"])
+        .env("CLAUDE_REPLAY_CACHE", dir.join("cache"))
+        .output()
+        .unwrap();
+    let page = String::from_utf8_lossy(&one.stdout);
+    assert!(page.contains("ref-"), "premise: the page names the file");
+    for fill in ["Cqv3", "Dqv4", "Pqw5", "Rqw6"] {
+        assert_eq!(shown(&page, fill), None, "a name, in the one-file page");
+    }
+    // A text image is in its file alone, never as base64 in a stream, where no mask would read it.
+    let head = &base64(drawing.as_bytes())[..40];
+    for (name, bytes) in &masked {
+        assert!(
+            !String::from_utf8_lossy(bytes).contains(head),
+            "{name} holds the drawing's base64"
+        );
+    }
+}
