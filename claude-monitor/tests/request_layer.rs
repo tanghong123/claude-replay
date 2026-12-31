@@ -65,8 +65,18 @@ const NAMED: &[(&str, &str, &str)] = &[
     ),
     (
         "codex-ui/merged-source.js",
-        "const SESSIONS = \"/api/sessions\", LAYOUT = \"/api/layout\", IGNORE = \"/api/ignore\";",
+        "const SESSIONS = \"/api/sessions\", LAYOUT = \"/api/layout\", IGNORE = \"/api/ignore\", FIND = \"/api/find\";",
         "the routes the merged source answers in the page, and asks each machine's handle for by name",
+    ),
+    (
+        "codex-ui/conversations.js",
+        "return `/api/find?${",
+        "a path for the fetcher the search is given: the box's, over the mount's handle or the merged source",
+    ),
+    (
+        "codex-ui/conversations.js",
+        "this.ask(\"/api/find\", this.warm)",
+        "a path for the same fetcher, as above",
     ),
     (
         "codex-ui/native-menu.js",

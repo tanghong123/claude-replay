@@ -1220,7 +1220,10 @@ mod tests {
             ("icons.js", include_str!("codex-ui/icons.js")),
             ("preview.js", include_str!("codex-ui/preview.js")),
             ("jump-query.js", include_str!("codex-ui/jump-query.js")),
-            ("conversations.js", include_str!("codex-ui/conversations.js")),
+            (
+                "conversations.js",
+                include_str!("codex-ui/conversations.js"),
+            ),
             ("toast-time.js", include_str!("codex-ui/toast-time.js")),
             ("mdrev-pane.js", include_str!("codex-ui/mdrev-pane.js")),
             ("detached.js", include_str!("codex-ui/detached.js")),
