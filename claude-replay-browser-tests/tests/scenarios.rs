@@ -3893,6 +3893,47 @@ fn classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_t
     assert_eq!(bar_top(), 0, "no pan");
 }
 
+/// A finger on another button of the bar while it rides the keyboard (#s1446) opens what the button
+/// opens. The press takes the field's focus before the click comes, and a bar put back at once left
+/// the click to the transcript under the finger (Simulator: a tap on Scope fell on a line of code). The
+/// bar is back at the layout's top by the time the button is heard, so the task panel lies below it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_keyboard_is_up() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-bar-taps-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    harness::touch_screen(tab, true);
+    eval(tab, "window.__clicks = []; addEventListener('click', function (e) { var b = e.target.closest('[id]'); window.__clicks.push(b ? b.id : e.target.tagName); }, true); 1");
+    assert_eq!(harness::search(tab, Surface::Classic, "needle"), 2);
+    for (id, opened) in [("qscope", "qscopemenu"), ("btn-tools", "toolmenu")] {
+        eval(tab, "(function(){ document.getElementById('q').blur(); document.getElementById('q').focus(); window.__clicks = []; return 1; })()");
+        shadow_visual_viewport(tab, 376, 286);
+        let at = eval(tab, &format!("(function(){{ visualViewport.dispatchEvent(new Event('scroll')); var r = document.getElementById('{id}').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); }})()"));
+        let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+        assert!(at.len() == 2 && at[1] > 286.0, "{id} rides: {at:?}");
+        harness::finger_tap_late_click(tab, at[0], at[1], Duration::from_millis(30));
+        let met = eval(tab, &format!("JSON.stringify([window.__clicks, document.getElementById('{opened}').classList.contains('on'), Math.round(document.getElementById('topbar').getBoundingClientRect().top)])"));
+        assert_eq!(
+            met.as_str(),
+            Some(format!(r#"[["{id}"],true,0]"#).as_str()),
+            "the finger meets {id}, its menu is open, and the bar is back"
+        );
+        eval(tab, "(function(){ document.body.click(); return 'ok'; })()");
+    }
+    // A press that ends in no click lets the bar go too.
+    eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); document.getElementById('btn-tools').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); q.blur(); return 'ok'; })()");
+    harness::until(
+        tab,
+        "document.getElementById('topbar').style.transform === ''",
+        "the bar back after a press with no click",
+        std::time::Duration::from_secs(5),
+        "document.getElementById('topbar').style.transform",
+    );
+}
+
 /// Zoomed in by a pinch, a search step lands its hit inside the visible band (#s1001). Chrome
 /// measures rects from the layout viewport's top, and the zoomed-in visible part starts
 /// `offsetTop` below it; the landing line was `GOTO_Y` (120) from the layout top, above a band
