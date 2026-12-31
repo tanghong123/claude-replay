@@ -249,6 +249,25 @@ draws nothing, since the call's own result says the same in `permissionDecision`
 11 records on denali, all in one scripted project, none on maunakea or hong-devserver. The case:
 `a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
 
+**What a compaction kept beside its summary is counted** (#s1469, Claude Code 2.1.358). The record
+a compaction's summary fills (`isCompactSummary`) lists, in `earlierMessages`, what the agent was
+also given: items with a `kind` and a `text`. The opened divider ends with a count of the messages
+("user"), replies and tool calls ("call") (`kept_line`, a `note` part on the pages; FOLD_VERSION
+164, RECORD_SCHEMA 50); none of the texts is kept, and `--dump - --json` is unchanged. A "note" is
+the client's own word about the list (two texts in all), and a "user" item that is one of its two
+interrupt lines is a mark: neither is counted. Not every "user" text is the person's own words (some
+were pasted or relayed to the agent), and the client says that of a long reply only the start and
+the end are kept. Both keys are in the `user` census and judged by value (`record_value_known`): the
+list where every item is of the four kinds with a text, a call exactly `{kind, id, name, input,
+text, at}` (`input` an object, `at` a whole number), the flag beside it
+(`earlierMessagesSawNoMemory`) only as `true`, both only on a compaction's summary. Anything else
+reports under the key's row, and such an item is not counted. REVISIT a kind that is none of the
+four. Measured on 2026-12-31 on one box: 1,526 records in 238 sessions, the flag `true` in every
+record looked at; the calls in 14 of those sessions. The cases:
+`a_compaction_counts_what_it_kept_beside_the_summary`, `the_kept_list_is_known_only_as_measured`,
+`a_compaction_divider_ends_with_what_it_kept` (the TUI) and the browser cases
+`classic_page_says_what_a_compaction_kept` and `app_shell_says_what_a_compaction_kept`.
+
 **A background hook's answer is known only as a failure** (#s1467, Claude Code 2.1.358). A hook
 set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not
 in `ATTACHMENT_TYPES_KNOWN`: `hook_note` claims a record whose `response` is an empty object,

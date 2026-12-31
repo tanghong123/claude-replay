@@ -1076,7 +1076,7 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                 out.push(line);
             }
         }
-        Block::Compaction { summary, .. } => {
+        Block::Compaction { summary, kept, .. } => {
             // The rule, then the continuation summary the agent wrote — the whole point of
             // expanding an epoch divider is reading what survived the cut. Same `⎿` body
             // idiom (and the same 4-column gutter) as every other block's body, so the prose
@@ -1085,6 +1085,10 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
             for (i, line) in summary.lines().enumerate() {
                 let prefix = if i == 0 { "⎿ " } else { "  " };
                 out.push(Line::styled(format!("  {prefix}{line}"), theme::result()));
+            }
+            // #s1469: what the agent was also given beside the summary, counted.
+            if let Some(line) = kept.and_then(crate::present::kept_line) {
+                out.push(Line::styled(format!("    {line}"), theme::dim()));
             }
         }
     }
@@ -1645,11 +1649,11 @@ fn own_len(b: &Block) -> usize {
         Block::Command { output, .. } => output.iter().map(|c| c.lines().count()).sum(),
         // The summary prose beneath the rule; a summary-less boundary folds to nothing, so
         // `foldable`'s divider shows no `⋯ N folded` affordance it can't honour.
-        Block::Compaction { summary, .. } => {
+        Block::Compaction { summary, kept, .. } => {
             if summary.is_empty() {
                 0
             } else {
-                summary.lines().count()
+                summary.lines().count() + usize::from(kept.is_some())
             }
         }
     }
@@ -3439,6 +3443,7 @@ mod tests {
             post_tokens: 18_000,
             summary: "This session is being continued…\nsecond line".into(),
             cause: None,
+            kept: None,
         };
         let t = texts(&render_one(&block, 80, Hl::Styled));
         assert_eq!(
@@ -3484,6 +3489,7 @@ mod tests {
                 post_tokens: 18_000,
                 summary: "This session is being continued…".into(),
                 cause: Some(cause),
+                kept: None,
             };
             let t = texts(&render_one(&block, 120, Hl::Styled));
             assert_eq!(t[0], rule);
@@ -3547,6 +3553,7 @@ mod tests {
             post_tokens: 0,
             summary: String::new(),
             cause: None,
+            kept: None,
         };
         let t = texts(&render_one(&block, 80, Hl::Styled));
         assert_eq!(

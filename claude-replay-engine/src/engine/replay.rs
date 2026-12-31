@@ -986,6 +986,7 @@ impl<'a> Replayer<'a> {
                         post_tokens: *post_tokens,
                         summary: String::new(),
                         cause: None,
+                        kept: None,
                     });
                 }
                 Message::CompactUsage {
@@ -1010,7 +1011,7 @@ impl<'a> Replayer<'a> {
                         }
                     }
                 }
-                Message::CompactSummary { text } => {
+                Message::CompactSummary { text, kept } => {
                     // The prose half joins the boundary it directly follows — a back-reference
                     // reaching exactly ONE block, so it can neither pin the frontier nor find
                     // an unrelated older divider. Every compaction on this machine (65/65) is
@@ -1018,8 +1019,13 @@ impl<'a> Replayer<'a> {
                     // shape and stays an ordinary system-note block.
                     let last_logical = (self.base + self.out.len()).checked_sub(1);
                     match self.out.last_mut() {
-                        Some(Block::Compaction { summary, .. }) if summary.is_empty() => {
+                        Some(Block::Compaction {
+                            summary,
+                            kept: listed,
+                            ..
+                        }) if summary.is_empty() => {
                             *summary = text.clone();
+                            *listed = *kept;
                             // A block already handed to a reader just changed: without this the
                             // divider would expand to nothing until some later edit forced a
                             // re-render (the #54/#61 failure class).

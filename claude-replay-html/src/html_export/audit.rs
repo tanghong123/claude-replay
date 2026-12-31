@@ -564,6 +564,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
             post_tokens: 18_000,
             summary: "The audit derives its corpus from BlockKind and the emitter's parts.".into(),
             cause: None,
+            kept: None,
         }],
         // Built as the fold builds it, past the signature: the corpus is the block, not the
         // transcript, and the parts are the emitter's.

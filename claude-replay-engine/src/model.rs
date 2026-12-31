@@ -808,7 +808,23 @@ pub enum Block {
         /// such notice follows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<CompactCause>,
+        /// What the agent was also given beside the summary (#s1469): how many earlier messages,
+        /// replies and tool calls. `None` where the summary's record lists none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<KeptMessages>,
     },
+}
+
+/// How much of the earlier conversation a compaction gave the agent beside its summary (#s1469,
+/// Claude Code 2.1.358). Counts alone: each already stands where it was said or run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptMessages {
+    /// Messages to the agent: the person's own, and what was pasted or relayed to it.
+    pub messages: u32,
+    /// The agent's replies.
+    pub replies: u32,
+    /// Tool calls.
+    pub calls: u32,
 }
 
 /// Why the client compacted on its own other than for a full context (#s828), from the tag of

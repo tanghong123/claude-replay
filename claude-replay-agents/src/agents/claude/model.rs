@@ -478,7 +478,82 @@ fn compact_summary(s: &str) -> Option<Message> {
     let cleaned = cleaned.trim();
     (!cleaned.is_empty()).then(|| Message::CompactSummary {
         text: cleaned.to_string(),
+        kept: None,
     })
+}
+
+/// What a compaction's summary record says the agent was also given beside the summary (#s1469,
+/// Claude Code 2.1.358): a list of `{kind, text}` items, `kind` "user", "note", "reply" or "call".
+/// Some "user" items have `answers` too and each "reply" an `at`, neither read; a "call" is
+/// `{kind, id, name, input, text, at}`. Measured on maunakea, 2026-12-31: on records with
+/// `isCompactSummary` true. The notes are the client's own words about the list, and some "user"
+/// items are its marks for a stopped turn: neither is a message. The client says that of a long
+/// reply only the start and the end are kept, so the texts are not all whole. REVISIT: a kind that
+/// is none of the four, an item with no `text`, a call of another shape, or the list on another
+/// record.
+const EARLIER_MESSAGES: &str = "earlierMessages";
+
+/// Beside the list (#s1469): `true` on every record measured. What it says is not known. REVISIT
+/// when it arrives `false`, and look at that record before knowing it.
+const EARLIER_MESSAGES_SAW_NO_MEMORY: &str = "earlierMessagesSawNoMemory";
+
+/// What the divider's line counts one `earlierMessages` item as (#s1469).
+#[derive(Debug, Clone, Copy)]
+enum EarlierItem {
+    Message,
+    Reply,
+    Call,
+    /// Known, and no message: a note of the client's, or its mark for a stopped turn.
+    Uncounted,
+}
+
+/// One `earlierMessages` item in a measured shape: an object whose `kind` is one of the four and
+/// whose `text` is text, a call with its whole shape. `None` for any other item, which is not
+/// counted and reports.
+fn earlier_item(item: &Value) -> Option<EarlierItem> {
+    let text = item.get("text")?.as_str()?;
+    match item.get("kind")?.as_str()? {
+        "user" if is_interrupt_line(text) => Some(EarlierItem::Uncounted),
+        "user" => Some(EarlierItem::Message),
+        "note" => Some(EarlierItem::Uncounted),
+        "reply" => Some(EarlierItem::Reply),
+        "call" => call_as_measured(item).then_some(EarlierItem::Call),
+        _ => None,
+    }
+}
+
+/// Whether a "call" item has the measured keys beside `kind` and `text`, and no other (#s1469):
+/// `id` and `name` text, `input` an object, `at` a whole number.
+fn call_as_measured(item: &Value) -> bool {
+    item.as_object().is_some_and(|call| call.len() == 6)
+        && item.get("id").is_some_and(Value::is_string)
+        && item.get("name").is_some_and(Value::is_string)
+        && item.get("input").is_some_and(Value::is_object)
+        && item.get("at").is_some_and(Value::is_u64)
+}
+
+/// How many messages, replies and tool calls the record lists as kept (#s1469); `None` for none.
+fn kept_messages(record: &Value) -> Option<KeptMessages> {
+    let mut kept = KeptMessages::default();
+    let items = record.get(EARLIER_MESSAGES)?.as_array()?;
+    for item in items.iter().filter_map(earlier_item) {
+        match item {
+            EarlierItem::Message => kept.messages += 1,
+            EarlierItem::Reply => kept.replies += 1,
+            EarlierItem::Call => kept.calls += 1,
+            EarlierItem::Uncounted => {}
+        }
+    }
+    (kept != KeptMessages::default()).then_some(kept)
+}
+
+/// A compaction summary's message with what its record says was kept (#s1469); any other
+/// message as it is.
+fn with_kept(mut message: Message, record: &Value) -> Message {
+    if let Message::CompactSummary { kept, .. } = &mut message {
+        *kept = kept_messages(record);
+    }
+    message
 }
 
 /// The reminder Claude Code puts on a compaction summary's second paragraph (#s831): the line
@@ -560,12 +635,15 @@ fn compact_cause(v: &Value) -> Option<CompactCause> {
 /// fold's `CompactSummary` arm: fill the divider it directly follows, else stand alone as a
 /// system-note block.
 #[cfg(test)]
-fn push_compact_summary(s: &str, out: &mut Vec<Block>) {
-    let Some(Message::CompactSummary { text }) = compact_summary(s) else {
+fn push_compact_summary(s: &str, record: &Value, out: &mut Vec<Block>) {
+    let Some(Message::CompactSummary { text, .. }) = compact_summary(s) else {
         return;
     };
     match out.last_mut() {
-        Some(Block::Compaction { summary, .. }) if summary.is_empty() => *summary = text,
+        Some(Block::Compaction { summary, kept, .. }) if summary.is_empty() => {
+            *summary = text;
+            *kept = kept_messages(record);
+        }
         _ => out.push(Block::ToolResult(text)),
     }
 }
@@ -2394,6 +2472,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             "turnPosition",
             "isVisibleInTranscriptOnly",
             "isCompactSummary",
+            // #s1469: what a compaction gave the agent beside its summary, and a flag beside that;
+            // each known only as measured (`record_value_known`, whose constants have the shape).
+            EARLIER_MESSAGES,
+            EARLIER_MESSAGES_SAW_NO_MEMORY,
             // #s88 (client 2.1.296): an array of prompt uuids on a compact summary (the
             // continuation a compaction writes, `isCompactSummary` and `isVisibleInTranscriptOnly`
             // beside it). Measured 2026-10-12: on 1 of the 12 compact summaries 2.1.296 wrote on
@@ -3600,6 +3682,15 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|text| delivery_reads(record, true, text)),
         YIELD_CALL_ID => yield_named(record),
+        // #s1469: on the record a compaction's summary fills, every item as measured.
+        EARLIER_MESSAGES => {
+            injection_of(record) == Injected::CompactSummary
+                && x.as_array()
+                    .is_some_and(|items| items.iter().all(|item| earlier_item(item).is_some()))
+        }
+        EARLIER_MESSAGES_SAW_NO_MEMORY => {
+            injection_of(record) == Injected::CompactSummary && x == &Value::Bool(true)
+        }
         _ => true,
     }
 }
@@ -3728,9 +3819,14 @@ fn is_interrupt(record: &Value) -> bool {
         Some([only]) => only.get("text").and_then(Value::as_str),
         _ => None,
     };
+    text.is_some_and(is_interrupt_line)
+}
+
+/// Whether a text is one of the client's two interrupt lines, whole.
+fn is_interrupt_line(text: &str) -> bool {
     matches!(
         text,
-        Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+        "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
     )
 }
 
@@ -8123,6 +8219,7 @@ fn decode_record(
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
+                    let m = with_kept(m, v);
                     let m = retry_note(v, injected, s, refused_note(v, injected, m));
                     // #s997: recognised from `content`, drawn as the agent was sent it.
                     match (drawn_as_sent(v, injected, m), told) {
@@ -8175,7 +8272,7 @@ fn decode_record(
                             if let Some(t) = blk.get("text").and_then(|t| t.as_str()) {
                                 if !t.trim().is_empty() {
                                     if let Some(m) = classify_user_array_text(t, injected) {
-                                        msgs.push(m);
+                                        msgs.push(with_kept(m, v));
                                     }
                                 }
                             }
@@ -10257,6 +10354,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         post_tokens,
                         summary: String::new(),
                         cause: None,
+                        kept: None,
                     });
                 }
             }
@@ -10372,7 +10470,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 if let Some(s) = content.as_str() {
                     let at = out.len();
                     if injection == Injected::CompactSummary {
-                        push_compact_summary(s, &mut out);
+                        push_compact_summary(s, &v, &mut out);
                     } else if is_skill_body(s) && attach_skill_body(&mut out, last_skill, s) {
                         // Nested into its `Skill` block above — no loose result block.
                     } else if injected {
@@ -10478,7 +10576,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 if let Some(t) = blk.get("text").and_then(|t| t.as_str()) {
                                     if !t.trim().is_empty() {
                                         if injection == Injected::CompactSummary {
-                                            push_compact_summary(t, &mut out);
+                                            push_compact_summary(t, &v, &mut out);
                                         } else if is_skill_body(t)
                                             && attach_skill_body(&mut out, last_skill, t)
                                         {
@@ -14130,6 +14228,176 @@ mod tests {
         }
     }
 
+    /// #s1469 (client 2.1.358): the summary's record lists what the agent was also given beside it
+    /// (`earlierMessages`). The divider keeps how many messages, replies and tool calls, and none
+    /// of the texts. The client's notes about the list and its marks for a stopped turn are not
+    /// counted, nor is an item outside the measured shapes; a list with nothing to count, and no
+    /// list, leave the block as it was. Both parse paths agree.
+    #[test]
+    fn a_compaction_counts_what_it_kept_beside_the_summary() {
+        let block = |kept: Option<Value>| {
+            let mut summary = serde_json::json!({"type": "user", "isCompactSummary": true,
+                "isVisibleInTranscriptOnly": true, "timestamp": "2026-12-31T01:00:02.000Z",
+                "message": {"role": "user", "content": "This session is being continued."}});
+            if let Some(kept) = kept {
+                summary["earlierMessages"] = kept;
+                summary["earlierMessagesSawNoMemory"] = true.into();
+            }
+            let boundary = serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "timestamp": "2026-12-31T01:00:01.000Z",
+                "compactMetadata": {"trigger": "auto", "preTokens": 9000, "postTokens": 100}});
+            let blocks = both_paths(&format!("{boundary}\n{summary}\n"));
+            serde_json::to_value(&blocks[0]).unwrap()
+        };
+        let item = |kind: &str| serde_json::json!({"kind": kind, "text": "SKUA kept"});
+        let mark = |text: &str| serde_json::json!({"kind": "user", "text": text});
+        let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "SKUA",
+            "input": {"command": "SKUA"}, "text": "SKUA kept", "at": 4});
+        let mut answered = item("user");
+        answered["answers"] = "SKUA an answer".into();
+        let mut reply = item("reply");
+        reply["at"] = 4.into();
+        let mut other_call = call.clone();
+        other_call["at"] = "4".into();
+        let marks = [
+            mark("[Request interrupted by user]"),
+            mark("[Request interrupted by user for tool use]"),
+        ];
+        let counted = block(Some(serde_json::json!([
+            item("note"),
+            item("user"),
+            answered,
+            marks[0],
+            marks[1],
+            item("note"),
+            reply,
+            call,
+            call,
+            call,
+            other_call,
+            item("hunch"),
+        ])));
+        assert_eq!(
+            counted["Compaction"]["kept"],
+            serde_json::json!({"messages": 2, "replies": 1, "calls": 3})
+        );
+        assert!(
+            !counted.to_string().contains("SKUA"),
+            "nothing of the texts is kept: {counted}"
+        );
+        let plain = block(None);
+        assert!(plain["Compaction"].get("kept").is_none(), "{plain}");
+        for (what, list) in [
+            ("an empty list", serde_json::json!([])),
+            (
+                "only a kind not measured",
+                serde_json::json!([item("hunch")]),
+            ),
+            (
+                "only notes and marks",
+                serde_json::json!([item("note"), marks[0], marks[1]]),
+            ),
+        ] {
+            assert_eq!(block(Some(list)), plain, "{what}: as with no list");
+        }
+    }
+
+    /// #s1469: `earlierMessages` and `earlierMessagesSawNoMemory` are known only as measured, on
+    /// the record a compaction's summary fills: a list of objects, each a "user", "note" or
+    /// "reply" with a `text`, or a "call" in its whole shape, and `true`. Anything else reports
+    /// under the key's own row.
+    #[test]
+    fn the_kept_list_is_known_only_as_measured() {
+        let reported = |summary: bool, list: Value, saw: Value| -> Vec<String> {
+            let mut record = serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "continued"},
+                "earlierMessages": list, "earlierMessagesSawNoMemory": saw});
+            if summary {
+                record["isCompactSummary"] = true.into();
+            }
+            let mut keys: Vec<String> = unknown_record_keys(&record, "user", &[])
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            keys.sort();
+            keys
+        };
+        let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "Bash",
+            "input": {"command": "ls"}, "text": "f", "at": 4});
+        let measured = serde_json::json!([
+            {"kind": "user", "text": "a"},
+            {"kind": "user", "text": "b", "answers": "c"},
+            {"kind": "user", "text": "[Request interrupted by user]"},
+            {"kind": "note", "text": "d"},
+            {"kind": "reply", "text": "e", "at": 4},
+            call,
+        ]);
+        let none = Vec::<String>::new();
+        assert_eq!(reported(true, measured.clone(), true.into()), none);
+        assert_eq!(reported(true, serde_json::json!([]), true.into()), none);
+        let changed = |key: &str, value: Value| {
+            let mut c = call.clone();
+            c[key] = value;
+            serde_json::json!([c])
+        };
+        let without = |key: &str| {
+            let mut c = call.clone();
+            c.as_object_mut().unwrap().remove(key);
+            serde_json::json!([c])
+        };
+        for (what, list) in [
+            (
+                "a kind not measured",
+                serde_json::json!([{"kind": "note", "text": "d"}, {"kind": "hunch", "text": "f"}]),
+            ),
+            ("no list", serde_json::json!({"kind": "note", "text": "d"})),
+            ("an item that is no object", serde_json::json!(["d"])),
+            (
+                "a kind that is no text",
+                serde_json::json!([{"kind": 1, "text": "d"}]),
+            ),
+            (
+                "an item with no text",
+                serde_json::json!([{"kind": "note"}]),
+            ),
+            ("a call's id that is no text", changed("id", 4.into())),
+            (
+                "a call's name that is no text",
+                changed("name", Value::Null),
+            ),
+            (
+                "a call's input that is no object",
+                changed("input", "ls".into()),
+            ),
+            ("a call's text that is no text", changed("text", 4.into())),
+            (
+                "a call's time that is no whole number",
+                changed("at", 4.5.into()),
+            ),
+            ("a call with a key more", changed("answers", "c".into())),
+            ("a call with no time", without("at")),
+            ("a call with no input", without("input")),
+        ] {
+            assert_eq!(
+                reported(true, list, true.into()),
+                ["earlierMessages"],
+                "{what}"
+            );
+        }
+        for saw in [Value::Bool(false), "true".into()] {
+            assert_eq!(
+                reported(true, measured.clone(), saw.clone()),
+                ["earlierMessagesSawNoMemory"],
+                "{saw}"
+            );
+        }
+        assert_eq!(
+            reported(false, measured, true.into()),
+            ["earlierMessages", "earlierMessagesSawNoMemory"],
+            "on a record no compaction's summary fills"
+        );
+    }
+
     /// #108: Claude records a compaction as TWO adjacent events — a `system` /
     /// `compact_boundary` carrying the metadata, then a `user` event flagged
     /// `isCompactSummary` carrying the prose. Before this, the boundary was dropped
@@ -14160,6 +14428,7 @@ mod tests {
             post_tokens,
             summary,
             cause,
+            kept: None,
         }) = blocks
             .iter()
             .find(|b| matches!(b, Block::Compaction { .. }))
@@ -26649,7 +26918,8 @@ mod tests {
         // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's), and
         // `a_refused_call_carries_the_warning_its_prompt_showed` and
         // `a_denial_by_the_person_is_known_only_as_measured` (#s1397, #s1399, a refused call's one
-        // failed result).
+        // failed result), and `the_kept_list_is_known_only_as_measured` (#s1469, a compaction
+        // summary's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
@@ -26664,6 +26934,8 @@ mod tests {
             YIELD_CALL_ID,
             TOOL_DENIAL_NOTE,
             TOOL_DENIAL_BY_PERSON,
+            EARLIER_MESSAGES,
+            EARLIER_MESSAGES_SAW_NO_MEMORY,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();

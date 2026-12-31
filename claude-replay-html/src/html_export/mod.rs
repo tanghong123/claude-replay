@@ -21,9 +21,9 @@ use crate::model::{
     ReplyResponse, TaskDelivery, ToolStatus,
 };
 use crate::present::{
-    compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes, write_content,
-    NotApplied, WRITE_PREVIEW,
+    compaction_summary, display_name, edit_summary, kept_line, not_applied, run_changes,
+    spawn_chip, thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes,
+    write_content, NotApplied, WRITE_PREVIEW,
 };
 use crate::{discover, Agent, Transcript};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -1827,6 +1827,7 @@ impl Emitter<'_> {
                 post_tokens,
                 summary,
                 cause,
+                kept,
             } => {
                 let id = self.block_id();
                 let text = compaction_summary(*trigger, *cause, *pre_tokens, *post_tokens);
@@ -1850,6 +1851,10 @@ impl Emitter<'_> {
                 self.turns.push(SideEntry::epoch(id, text));
                 if !summary.is_empty() {
                     body.push(json!({ "p": "md", "h": md_html(summary) }));
+                }
+                // #s1469: what the agent was also given beside the summary, counted.
+                if let Some(line) = kept.and_then(kept_line) {
+                    body.push(json!({ "p": "note", "x": line }));
                 }
             }
             Block::Thinking {
@@ -7859,6 +7864,7 @@ mod tests {
                 post_tokens: 18_000,
                 summary: "continued…".into(),
                 cause: None,
+                kept: None,
             },
             Block::UserText("after".into()),
         ];
@@ -7931,6 +7937,7 @@ mod tests {
                     post_tokens: 18_000,
                     summary: "continued…".into(),
                     cause: Some(cause),
+                    kept: None,
                 },
             ];
             let (jsonl, _) = build_jsonl(

@@ -3,8 +3,29 @@
 //! summaries, …). Pure text over `crate::model::{Block, SubAgent}`; no ratatui/theme.
 
 use crate::model::{
-    Block, CompactCause, CompactTrigger, SubAgent, ToolDuration, ToolExecution, ToolStatus,
+    Block, CompactCause, CompactTrigger, KeptMessages, SubAgent, ToolDuration, ToolExecution,
+    ToolStatus,
 };
+
+/// The line that ends an opened compaction divider (#s1469): `Kept beside the summary: 5
+/// messages, 2 replies, 5 tool calls`, a count of 0 left out; `None` when all are 0. Shared by the
+/// TUI and the HTML emitter, so `--dump` and both pages say the same thing.
+pub fn kept_line(kept: KeptMessages) -> Option<String> {
+    let count = |n: u32, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let parts: Vec<String> = [
+        count(kept.messages, "message", "messages"),
+        count(kept.replies, "reply", "replies"),
+        count(kept.calls, "tool call", "tool calls"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| format!("Kept beside the summary: {}", parts.join(", ")))
+}
 
 /// The compaction divider's one-line text — `context compacted · auto · 725k → 7.0k` (#108),
 /// and with its cause where the client named one, `context compacted · auto · while away ·

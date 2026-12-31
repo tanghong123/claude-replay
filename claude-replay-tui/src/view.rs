@@ -4038,6 +4038,86 @@ mod tests {
         );
     }
 
+    /// #s1469: an opened compaction divider ends with one line counting what the agent was also
+    /// given beside the summary; a count of 0 is left out, the client's notes are not counted,
+    /// and with nothing to count there is no line. Parsed
+    /// through the public path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn a_compaction_divider_ends_with_what_it_kept() {
+        let rows = |case: &str, kinds: &[(&str, usize)]| {
+            let items: Vec<String> = kinds
+                .iter()
+                .flat_map(|(kind, n)| {
+                    let more = match *kind {
+                        "call" => r#","id":"toolu_k","name":"Bash","input":{},"at":1"#,
+                        _ => "",
+                    };
+                    let item = format!(r#"{{"kind":"{kind}","text":"SKUA"{more}}}"#);
+                    std::iter::repeat_n(item, *n)
+                })
+                .collect();
+            let list = match items.is_empty() {
+                true => String::new(),
+                false => format!(r#","earlierMessages":[{}]"#, items.join(",")),
+            };
+            let lines = [
+                r#"{"type":"user","cwd":"/w","timestamp":"2026-12-31T01:00:00.000Z","message":{"role":"user","content":"count the nests"}}"#.to_string(),
+                r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-31T01:00:01.000Z","compactMetadata":{"trigger":"auto","preTokens":9000,"postTokens":100}}"#.to_string(),
+                format!(r#"{{"type":"user","isCompactSummary":true,"timestamp":"2026-12-31T01:00:02.000Z","message":{{"role":"user","content":"Forty nests so far."}}{list}}}"#),
+            ];
+            let path =
+                std::env::temp_dir().join(format!("cr-s1469-{case}-{}.jsonl", std::process::id()));
+            std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+            let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+                .unwrap()
+                .blocks();
+            let _ = std::fs::remove_file(&path);
+            let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+            let buf = draw(&mut v, 120, 40);
+            (0..buf.area.height)
+                .map(|y| {
+                    row(&buf, y)
+                        .trim()
+                        .trim_start_matches('▌')
+                        .trim()
+                        .to_string()
+                })
+                .collect::<Vec<String>>()
+        };
+        let line = |rows: &[String]| {
+            let at = rows
+                .iter()
+                .position(|r| r.contains("Forty nests so far."))
+                .unwrap_or_else(|| panic!("no summary: {rows:#?}"));
+            rows[at + 1].clone()
+        };
+        for (case, kinds, says) in [
+            (
+                "many",
+                &[("user", 5), ("note", 8), ("reply", 2), ("call", 5)][..],
+                "5 messages, 2 replies, 5 tool calls",
+            ),
+            (
+                "one",
+                &[("user", 1), ("note", 1), ("reply", 1), ("call", 1)][..],
+                "1 message, 1 reply, 1 tool call",
+            ),
+            ("replies", &[("reply", 2)][..], "2 replies"),
+        ] {
+            let drawn = rows(case, kinds);
+            assert_eq!(
+                line(&drawn),
+                format!("Kept beside the summary: {says}"),
+                "{case}: {drawn:#?}"
+            );
+            assert!(!drawn.iter().any(|r| r.contains("SKUA")), "{drawn:#?}");
+        }
+        for (case, kinds) in [("none", &[][..]), ("notes", &[("note", 2)][..])] {
+            let drawn = rows(case, kinds);
+            assert_eq!(line(&drawn), "", "{case}, no line: {drawn:#?}");
+        }
+    }
+
     fn draw(v: &mut View, w: u16, h: u16) -> Buffer {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| v.draw(f)).unwrap();

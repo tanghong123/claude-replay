@@ -38107,6 +38107,146 @@ fn app_shell_says_why_a_compaction_ran() {
     scenario_a_compaction_says_why_the_client_ran_it(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a compaction says what it kept beside its summary (#s1469)
+
+/// Claude Code 2.1.358 also gives the agent, beside a compaction's summary, earlier messages,
+/// replies and tool calls. The opened divider ends with one line counting them, seen below the
+/// summary on both pages, and draws none of their texts. A compaction with no list says nothing
+/// new.
+fn scenario_a_compaction_says_what_it_kept(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_everything(tab, surface);
+    settle();
+    // Each divider: its words, and its note measured against its summary and hit-tested, so a line
+    // that is only in the page's text, folded away or covered does not count as seen.
+    let read = "(function(){ \
+        var cards = [...document.querySelectorAll('#stream .fold[data-kind=\"compaction\"], .renderer')] \
+          .filter(function (c) { var h = c.querySelector('.fold-h, .renderer-head'); return h && /context compacted/i.test(h.textContent); }) \
+          .map(function (c) { \
+            var out = { text: c.innerText.replace(/\\s+/g, ' ').trim(), below: false, seen: false }; \
+            var summary = [...c.querySelectorAll('p')].filter(function (e) { return e.textContent.indexOf('nests so far') >= 0; })[0]; \
+            var note = c.querySelector('.note, .renderer-note'); \
+            if (!summary || !note) return out; \
+            var words = [...note.querySelectorAll('p, span')].pop() || note; \
+            words.scrollIntoView({ block: 'center' }); \
+            var n = words.getBoundingClientRect(), s = summary.getBoundingClientRect(); \
+            var hit = document.elementFromPoint(n.left + 4, n.top + n.height / 2); \
+            out.below = s.height > 0 && n.top >= s.bottom - 1; \
+            out.seen = n.height > 0 && n.width > 0 && !!hit && words.contains(hit); \
+            return out; \
+          }); \
+        return JSON.stringify({ cards: cards, texts: document.body.innerText.indexOf('PROBE-S1469') >= 0 }); \
+      })()";
+    let measure = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, read).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let seen = measure();
+    let cards = seen["cards"].as_array().cloned().unwrap_or_default();
+    assert_eq!(cards.len(), 2, "{surface:?}: two dividers drawn: {seen}");
+    let text = |i: usize| cards[i]["text"].as_str().unwrap_or("");
+    assert!(
+        text(0).ends_with("Kept beside the summary: 5 messages, 2 replies, 5 tool calls"),
+        "{surface:?}: the opened divider ends with the counts: {seen}"
+    );
+    assert_eq!(
+        (&cards[0]["below"], &cards[0]["seen"]),
+        (&serde_json::json!(true), &serde_json::json!(true)),
+        "{surface:?}: the line stands after the summary and is seen: {seen}"
+    );
+    assert!(
+        text(1).contains("nests so far") && !text(1).contains("Kept beside the summary"),
+        "{surface:?}: no list, no line: {seen}"
+    );
+    assert_eq!(
+        seen["texts"], false,
+        "{surface:?}: none of the texts is drawn: {seen}"
+    );
+    // The divider closed again: the same look must now find nothing seen.
+    let shut = "(function(){ \
+        var c = [...document.querySelectorAll('#stream .fold[data-kind=\"compaction\"], .renderer')] \
+          .filter(function (c) { var h = c.querySelector('.fold-h, .renderer-head'); return h && /context compacted/i.test(h.textContent); })[0]; \
+        c.querySelector('.fold-h, button.renderer-head').click(); })()";
+    eval(tab, shut);
+    settle();
+    let closed = measure();
+    assert_eq!(
+        closed["cards"][0]["seen"],
+        serde_json::json!(false),
+        "{surface:?}: a closed divider's line is not seen: {closed}"
+    );
+}
+
+/// Twelve plain turns, then three more with two compactions between them: the first one's summary
+/// record lists what was kept beside it, as Claude Code 2.1.358 writes it, the second lists
+/// nothing.
+fn compaction_kept_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let summary = |ts: &str, list: Option<serde_json::Value>| {
+        let mut record = serde_json::json!({"type": "user", "isCompactSummary": true,
+            "isVisibleInTranscriptOnly": true, "timestamp": ts,
+            "message": {"role": "user", "content": "Forty nests so far."}});
+        if let Some(list) = list {
+            record["earlierMessages"] = list;
+            record["earlierMessagesSawNoMemory"] = true.into();
+        }
+        format!("{record}\n")
+    };
+    let item = |kind: &str| serde_json::json!({"kind": kind, "text": "PROBE-S1469 kept"});
+    let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "Bash",
+        "input": {"command": "echo PROBE-S1469"}, "text": "PROBE-S1469 call", "at": 4});
+    let mark = serde_json::json!({"kind": "user", "text": "[Request interrupted by user]"});
+    // Two marks and eight notes among them, which the line does not count.
+    let kept: Vec<serde_json::Value> = [
+        (item("note"), 8),
+        (item("user"), 5),
+        (mark, 2),
+        (item("reply"), 2),
+        (call, 5),
+    ]
+    .into_iter()
+    .flat_map(|(item, n)| std::iter::repeat_n(item, n))
+    .collect();
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the tern nests.", &now_minus(300));
+    t += &assistant_at("Forty nests on the north shore.", &now_minus(295));
+    t += &harness::compaction_at(&now_minus(200));
+    t += &summary(&now_minus(200), Some(kept.into()));
+    t += &user_at("And the skua burrows?", &now_minus(120));
+    t += &assistant_at("Twelve burrows.", &now_minus(115));
+    t += &harness::compaction_at(&now_minus(100));
+    t += &summary(&now_minus(100), None);
+    t += &user_at("And the petrels?", &now_minus(60));
+    t += &assistant_at("Nine petrels.", &now_minus(55));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 15,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_says_what_a_compaction_kept() {
+    let _serial = serial();
+    let fx = compaction_kept_fixture("scenario-compaction-kept-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "mountall=1");
+    scenario_a_compaction_says_what_it_kept(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_says_what_a_compaction_kept() {
+    let _serial = serial();
+    let fx = compaction_kept_fixture("scenario-compaction-kept-app");
+    let page = open_with(Surface::AppShell, &fx, 9497, "mountall=1");
+    scenario_a_compaction_says_what_it_kept(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a reply the safety classifier stopped is marked (#s378)
 
 /// Claude Code keeps a reply the safety classifier stopped (its thinking alone), records the
