@@ -1464,7 +1464,8 @@ mod tests {
             "another pane is its own"
         );
         drop(held);
-        assert!(pane_lock(&dir, &addr, Duration::from_millis(300))
+        // Not at once: `a_child_not_yet_running_holds_a_lock_let_go`.
+        assert!(pane_lock(&dir, &addr, Duration::from_secs(10))
             .unwrap()
             .is_some());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1913,9 +1914,8 @@ mod tests {
             assert_eq!(kept().len(), 1, "nothing found, nothing kept");
             let o = repeat(&ledger, &key, &record(status), |k, r| {
                 assert_eq!((k, r["sid"].as_str()), (&key, Some("s")));
-                let lock = std::fs::File::open(dir.join("relayed.jsonl.lock"));
                 assert!(
-                    lock.is_err() || lock.unwrap().try_lock().is_ok(),
+                    can_be_taken(&dir),
                     "another relay can take the ledger while this one reads"
                 );
                 true
@@ -1945,6 +1945,57 @@ mod tests {
             "delivered"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s1453: a lock is let go when the last copy of its file is closed, and a child that another
+    /// test starts has a copy of every open file from its fork to its exec. So a lock just let go
+    /// may be held for a moment more: a look at whether it is free waits that long, as the relay's
+    /// own do. The child here stands still between the two until it is told to go on.
+    #[test]
+    fn a_child_not_yet_running_holds_a_lock_let_go() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let dir = scratch("child");
+        let ledger = Ledger::in_state(&dir);
+        let lock = ledger.lock().unwrap();
+        let (mut here, forked) = std::io::pipe().unwrap();
+        let (told, mut go) = std::io::pipe().unwrap();
+        let child = std::thread::spawn(move || {
+            let (here, go) = (forked.as_raw_fd(), told.as_raw_fd());
+            let mut cmd = std::process::Command::new("true");
+            // SAFETY: only `write` and `read`, which may be called between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let mut b = [0u8; 1];
+                    libc::write(here, b.as_ptr().cast(), 1);
+                    libc::read(go, b.as_mut_ptr().cast(), 1);
+                    Ok(())
+                })
+            };
+            let done = cmd.status();
+            drop((forked, told));
+            done
+        });
+        here.read_exact(&mut [0u8; 1]).unwrap();
+        drop(lock);
+        let at_once = std::fs::File::open(dir.join("relayed.jsonl.lock"))
+            .unwrap()
+            .try_lock();
+        go.write_all(&[1]).unwrap(); // before any assert, so that no child is left waiting
+        assert!(
+            matches!(at_once, Err(std::fs::TryLockError::WouldBlock)),
+            "{at_once:?}"
+        );
+        assert!(can_be_taken(&dir), "once the child runs");
+        assert!(child.join().unwrap().unwrap().success());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Whether another relay can take the ledger's lock.
+    fn can_be_taken(dir: &Path) -> bool {
+        let lock = take_lock_within(&dir.join("relayed.jsonl.lock"), Duration::from_secs(10));
+        lock.unwrap().is_some()
     }
 
     /// #s1215: a trim (#s1203) before the repeat, while it reads the transcript or after it kept what it

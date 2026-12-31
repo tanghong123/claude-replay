@@ -153,3 +153,11 @@ The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the
 `a_relays_last_record_lets_a_delivered_one_stand`,
 `a_message_is_looked_for_in_the_look_back_and_since_the_typing` and
 `a_transcript_line_records_a_relays_message_only_as_a_prompt`.
+
+**A lock just let go can be held for a moment more** (#s1453). A child process has a copy of every open file
+from its fork to its exec, a lock's file too, and the lock is free only once the last copy is closed. The
+tests of one binary start children all the time, so one that asked with `try_lock` right after a lock was let
+go failed now and then. Such a test asks as the relay does, within a time limit
+(`a_child_not_yet_running_holds_a_lock_let_go` holds a child still between the two). A relay by itself hardly
+meets it: it waits for each child it starts to be running before it goes on, the ledger's lock is waited for,
+and a pane's for 60 s, so the most a person could see is a relay that starts some milliseconds later.
