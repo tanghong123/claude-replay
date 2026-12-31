@@ -3348,7 +3348,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /const gap = this\.gapToBottom\(\);\n\s*if \(!this\.readerOwnsPosition\(\)\) \{\n\s*if \(!this\.unheard\) this\.unheard = \{ at: performance\.now\(\) \};\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*const spring = this\.springsBack\(top\);\n\s*const verdict = spring \? "none" : classifyScroll\(true, true, gap, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, top < belief && !this\.echoesAfterInput\(top\) && !this\.pinching\);/, "…classified as the late event would classify it while the reader is moving the view, a spring-back keeping it whatever the gap (#s631) and a pinch's move judged within the hold (#s1028); otherwise the late event decides, its stamp being the move's (#s481)");
   assert.match(src, /tailWaits\(options\) \{\n\s*return !options\.commanded && \(this\.readerOwnsPosition\(\) \|\| !!this\.unheard\);/, "…and until it does, the tail waits");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\);/, "…which `placeAfter` asks");
-  assert.match(src, /&& !!this\.unheard && !options\.commanded && !this\.dragging && !this\.inFlight\(\);\n(?:\s*\/\/.*\n)*\s*if \(holdTail\) p0 = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…while the follower is held by what is on screen until the event comes: a prepend under an unheard move left the reader on turn 7 of 60 (#s431); never under a held thumb (I14) or a smooth write in flight (§4.10), and a measure that heard nothing new stays quiet for it too (#127)");
+  assert.match(src, /&& this\.tailWaits\(options\) && !this\.dragging && !this\.inFlight\(\);\n(?:\s*(?:\/\/|const anew).*\n)*\s*if \(holdTail\) p0 = \(!anew && this\.captureDomAnchor\(\)\) \|\| this\.modelAnchor\(\);/, "…while the follower is held by what is on screen until the event comes, or they rest (#s1440): a prepend under an unheard move left the reader on turn 7 of 60 (#s431); never under a held thumb (I14) or a smooth write in flight (§4.10), and a measure that heard nothing new stays quiet for it too (#127)");
   assert.match(src, /if \(holdTail && placed !== "quiet"\) \{\n\s*this\.defer\("tail"\);/, "…queuing the tail only where it held");
   assert.match(src, /if \(this\.unheard && this\.following\) \{\n\s*const wait = UNHEARD_MS - \(performance\.now\(\) - this\.unheard\.at\);\n\s*if \(wait > 0\) \{ clearTimeout\(this\.restTimer\); this\.restTimer = setTimeout\(\(\) => this\.rest\(\), wait \+ 1\); return; \}/, "…on the rest timer, bounded by the wait's own age, never spinning");
   assert.match(src, /if \(!this\.following \|\| this\.dragging \|\| this\.inFlight\(\)\) return;/, "…and never while a smooth write travels, where the offset is the engine's own");
@@ -9641,4 +9641,54 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
     assert.deepEqual([bare[bare.length - 1], page.vw.following], [0, true], "a step that ends where no row is has them mounted there (#s1455)");
   } finally { page.close(); }
   console.log("#s1455 step that runs over cases passed");
+}
+
+// #s1440: a follower whose hand is on the view keeps the row they see when the page gets longer under it, a column that
+// narrows or a run of records that lands. The tail waits for them to rest (#165), and the view isn't bare till then.
+{
+  const chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36";
+  const safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15";
+  const play = (agent, hand, wait, what) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agent }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), options: { touchGlide: true } });
+    try {
+      const { vw } = page, { frame } = vw, { scrollTo } = frame;
+      vw.follow();
+      page.frames(1200);
+      const inGlide = [];
+      frame.scrollTo = (y, smooth) => { if (vw.gliding()) inGlide.push(Math.round(y)); scrollTo(y, smooth); };
+      const touch = y => { const one = { identifier: 1, clientX: 0, clientY: y, target: {} }; return { touches: [one], changedTouches: [one] }; };
+      if (hand === "finger") { page.hear("touchstart", touch(300)); page.hear("touchmove", touch(296)); } else page.hear("wheel", { deltaY: hand });
+      page.frames(wait);
+      // The row the view's top is in.
+      const on = () => [...Array(page.chars.length).keys()].filter(i => page.place(i) !== null && page.place(i) <= 0).pop(), row = on(), shows = () => page.place(row) !== null && page.place(row) < 600 && !(on() > row);
+      if (what === "narrows") page.widen(500);
+      else vw.recordsChanged(() => { const from = page.chars.length; for (let i = 0; i < 12; i++) page.chars.push(40000); return from; });
+      let bare = 0, gone = 0, early = 0;
+      for (let t = 32 + wait; t < 290; t += 16) {
+        bare += page.frame() > 0;
+        gone += !shows();
+        early += Math.abs(page.end - page.at) <= 1;
+      }
+      const rest = page.frames(1500).filter(px => px > 0).length;
+      return { bare: bare + rest, gone, early, inGlide: inGlide.length, follows: vw.following, there: Math.abs(page.end - page.at) <= 1, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  const said = [];
+  for (const [name, agent] of [["Chrome", chrome], ["Safari", safari]]) for (const hand of [40, -20, "finger"]) for (const wait of [0, 80, 200]) for (const what of ["narrows", "gets twelve records"]) {
+    const out = play(agent, hand, wait, what), where = `${name}, a follower's page ${what} ${wait}ms after ${hand === "finger" ? "their finger" : `a wheel of ${hand}px`}`;
+    if (out.bare) said.push(`${where}: ${out.bare} frames with some of the view bare`);
+    if (out.gone) said.push(`${where}: the row they were on was out of view, or above it, in ${out.gone} frames`);
+    if (out.early) said.push(`${where}: the tail was placed under their hand, ${out.early} frames`);
+    if (agent === safari && out.inGlide) said.push(`${where}: ${out.inGlide} writes in a glide`);
+    // The finger is never lifted here, and the tail waits for it.
+    if (!out.follows || out.there === (hand === "finger")) said.push(`${where}: it ${out.follows ? "follows" : "doesn't follow"}, ${out.there ? "" : "not "}at the end`);
+    if (out.broken.length) said.push(`${where}: broke ${out.broken}`);
+  }
+  assert.deepEqual(said, [], "a follower whose hand is on the view keeps their row as the page gets longer, and the tail waits for them (#s1440)");
+  console.log("#s1440 follower's hand cases passed");
 }
