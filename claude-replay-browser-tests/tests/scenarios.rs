@@ -22676,6 +22676,123 @@ fn app_shell_a_column_that_narrows_under_a_step_leaves_it_at_its_place() {
     );
 }
 
+/// #s1455, a step cut short. A row that grows while `k` glides can take the step's place, or the rows in view, out of the
+/// window: the step ends at its place at once (#s1432). Chrome adds the animation's next frame to that write, and its
+/// event was taken for the reader's own scroll, so the head was left short of its line or past it: 65px on the classic
+/// page, up to 270px on the app's. `between` grows a row between the view and the head by 3,000px, `last` the last row
+/// mounted by 300px. Answers what went wrong, and whether a write of the engine's ended the step.
+fn scenario_a_step_cut_short_by_a_row_that_grows_rests_on_its_line(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    grows: &str,
+    up: i64,
+) -> (Option<String>, bool) {
+    let (units, edge) = match surface {
+        Surface::Classic => ("#stream [data-unit-key]", "0"),
+        Surface::AppShell => (
+            ".virtual-window > [data-unit-key]",
+            "s.getBoundingClientRect().top",
+        ),
+    };
+    let s = surface.scroller();
+    jump_to_end(tab, surface);
+    settle();
+    scroll_by(tab, surface, -up);
+    settle();
+    until_engine_quiet(tab);
+    // Past the time in which a scroll is the reader's.
+    std::thread::sleep(Duration::from_millis(700));
+    eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var s = {s}, trace = window.__viewportTrace, out = window.__s1455 = {{ from: Math.round(s.scrollTop), seq: trace[trace.length - 1].seq }};
+        if (document.activeElement) document.activeElement.blur();
+        // `k` with no head in focus: to the last head mounted.
+        document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'k', bubbles: true, cancelable: true }}));
+        var head = document.activeElement, home = head.closest('{units}'), rows = [...document.querySelectorAll('{units}')];
+        out.top = function () {{ return Math.round(document.activeElement.getBoundingClientRect().top - {edge}); }};
+        out.steps = function () {{ return trace.filter(function (e) {{ return e.seq > out.seq && e.event === 'place'; }}); }};
+        out.far = out.top();
+        setTimeout(function () {{
+            var foot = {edge} + s.clientHeight;
+            var row = '{grows}' === 'last' ? rows[rows.length - 1] : rows.find(function (e) {{ return e.getBoundingClientRect().top > foot && rows.indexOf(e) < rows.indexOf(home); }});
+            out.at = Math.round(s.scrollTop); out.short = out.top();
+            row.style.paddingBottom = '{grows}' === 'last' ? '300px' : '3000px'; out.grown = row.dataset.unitKey;
+        }}, 60);
+        return 1; }})()"#
+        ),
+    );
+    until(
+        tab,
+        &format!("(function () {{ var z = window.__s1455, s = {s}; if (!z.grown) return false; var last = z.steps().slice(-1)[0], still = z.was === s.scrollTop; z.was = s.scrollTop; return !!last && still && (!last.smooth || Math.abs(s.scrollTop - last.to) <= 4); }})()"),
+        "the row to have grown and the step to be over",
+        Duration::from_secs(20),
+        "JSON.stringify(window.__s1455).slice(0, 400)",
+    );
+    until_engine_quiet(tab);
+    let seen = probe(tab, "(function () { var z = window.__s1455; return { from: z.from, far: z.far, at: z.at, short: z.short, grown: z.grown, head: z.top(), ended: z.steps().filter(function (e) { return !e.smooth; }).length, over: (window.__viewportTrace || []).filter(function (e) { return e.seq > z.seq && e.event === 'flight:over'; }).length }; })()");
+    let what = format!("{surface:?}, {grows} row grows, {up}px above the end: {seen}");
+    eprintln!("{what}");
+    let num = |key: &str| seen[key].as_i64().unwrap_or(i64::MAX / 4);
+    assert!(
+        num("short") - 160 > 100,
+        "the premise: the row grows while the step is on its way: {what}"
+    );
+    let wrong = (num("head") - 160).abs() > 1;
+    (wrong.then_some(what), num("ended") > 0)
+}
+
+fn step_cut_short_plays(surface: Surface, port: u16, plays: &[(&str, i64)]) {
+    let (mut wrong, mut cut) = (Vec::new(), 0);
+    for (n, (grows, up)) in plays.iter().enumerate() {
+        // A page of its own for each: a row grown before would be there.
+        let fx = fixture(&format!("scenario-s1455-{surface:?}-{n}"), 120);
+        let page = open_with(surface, &fx, port, "trace=viewport");
+        let (bad, ended) = scenario_a_step_cut_short_by_a_row_that_grows_rests_on_its_line(
+            &page.tab, surface, grows, *up,
+        );
+        cut += i32::from(ended);
+        wrong.extend(bad);
+        let broken = violations(&page.tab);
+        if !broken.is_empty() {
+            wrong.push(format!("an invariant was broken: {broken:?}"));
+        }
+    }
+    assert!(
+        cut > 0,
+        "{surface:?}: the premise: a row's growth cut a step short"
+    );
+    assert!(
+        wrong.is_empty(),
+        "a step cut short by a row that grows rests with its head 160px below the top (#s1455):\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The last row's 300px never cut a step short on the classic page: that play is a guard, green before the mend.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_step_cut_short_by_a_row_that_grows_rests_on_its_line() {
+    let _serial = serial();
+    step_cut_short_plays(
+        Surface::Classic,
+        0,
+        &[("between", 1300), ("between", 1100), ("last", 1900)],
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_step_cut_short_by_a_row_that_grows_rests_on_its_line() {
+    let _serial = serial();
+    step_cut_short_plays(
+        Surface::AppShell,
+        4175,
+        &[("between", 1300), ("between", 1500), ("last", 2300)],
+    );
+}
+
 /// #s1411, a flick's last wheels. A trackpad's momentum goes on after the fingers have lifted, each wheel smaller than
 /// the last. A reader who steps with a key in it has asked for the step last: the wheels still coming don't end it, and
 /// its head lands. One much larger is their own again, and ends the step where it meets it. The key is pressed in a
