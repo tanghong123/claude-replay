@@ -393,6 +393,28 @@ fn a_masked_reader_finds_no_part_of_a_secret() {
     assert!(masked("key is sk-").is_empty());
 }
 
+/// A notice agent-accounts typed into the pane and signed is nobody's words (#s754): the session's own
+/// page draws it as a notice. One it did not sign is what the page shows, a prompt.
+#[test]
+fn a_signed_notice_is_not_found() {
+    let world = World::new("notice");
+    claude_replay_core::claude_notice::install_key_source(|| Some(vec![0; 32]));
+    let element = "<agent-accounts v=\"1\" kind=\"resume\" at=\"2026-11-29T07:18:00+08:00\" \
+        id=\"aa-1-000001\" on=\"A\" sig=\"-\">\n<headline>The mast has room again.</headline>\n\
+        <ask>Carry on.</ask>\n</agent-accounts>";
+    let pasted = |notice: &str| {
+        format!("<pasted_content id=\"a1\">\n{notice}\n</pasted_content id=\"a1\">\n")
+    };
+    let signed = claude_replay_core::claude_notice::sign_for_test(&[0; 32], element);
+    world.write(
+        "signed",
+        &[prompt(300, &pasted(&signed)), reply(200, "Going on.")],
+    );
+    world.write("not signed", &[prompt(300, &pasted(element))]);
+    assert_eq!(world.ids("mast has room"), ["not signed"]);
+    assert_eq!(world.ids("Going on"), ["signed"]);
+}
+
 /// Until the first pass is over, an answer says how far it has got and shows what there is.
 #[test]
 fn a_search_during_the_first_pass_says_how_far_it_has_got() {

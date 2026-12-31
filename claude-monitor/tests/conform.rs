@@ -140,6 +140,19 @@ fn monitor(base: &Path, run: &Path) -> Command {
     cmd
 }
 
+/// The status line `GET /<name>` gets from the monitor when nobody signs in.
+fn status_without_a_token(port: u16, name: &str) -> String {
+    use std::io::{BufRead, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let ask =
+        format!("GET /{name} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    s.write_all(ask.as_bytes()).unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(s).read_line(&mut line).unwrap();
+    line
+}
+
 /// Every file under `dir` but those under `cache/` (the durable session cache, which a pull is
 /// meant to write), relative to `dir`, with its bytes: what the check may not have changed.
 fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
@@ -208,6 +221,11 @@ fn the_conformance_check_passes_against_a_paired_agent_monitor() {
     let token = token.trim().to_string();
     let bearer = format!("Authorization: Bearer {token}");
     let before = snapshot(&base);
+    // Without the token, the search in every conversation (#s1437) is refused as a session is.
+    for name in ["pull?session=s", "api/find", "api/find?q=the"] {
+        let refused = status_without_a_token(port, name);
+        assert!(refused.contains(" 401 "), "{name}: {refused}");
+    }
 
     let url = format!("http://127.0.0.1:{port}/");
     let Some(out) = conform_kit::run(&url, &["--header", &bearer, "--session", sid]) else {
@@ -310,6 +328,12 @@ fn the_conformance_check_passes_against_a_paired_agent_monitor() {
             "the session holds a {kind} record: {kinds}"
         );
     }
+    // The search in every conversation found the session, so its rows were looked at.
+    let found = out.result("find.shape")["detail"].to_string();
+    assert!(
+        found.contains(" rows, ") && !found.contains("\"0 rows"),
+        "{found}"
+    );
     // A bearer token is not a cookie a browser withholds: the check cannot see the monitor's
     // SameSite=Strict cookie refuse another site's request, and says so rather than failing it.
     assert_eq!(out.result("request.cross-site")["status"], "skip");

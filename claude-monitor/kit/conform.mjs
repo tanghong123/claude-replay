@@ -1784,7 +1784,14 @@ async function main() {
       served("/api/find", false);
       return skip("404: not served (the search finds sessions by their names only)");
     }
-    replies.push(await ask("GET", `api/find?q=${words}&limit=5`));
+    // Fewer read than there are: the server is still reading, and the page asks again.
+    let last;
+    for (let i = 0; i < 40; i++) {
+      last = await ask("GET", `api/find?q=${words}&limit=5`);
+      if (last.status !== 200 || !(last.json()?.read < last.json()?.of)) break;
+      await new Promise(done => setTimeout(done, 250));
+    }
+    replies.push(last);
     const problems = [];
     let rows = 0;
     for (const reply of replies) {
