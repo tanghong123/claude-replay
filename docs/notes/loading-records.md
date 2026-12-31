@@ -38,13 +38,30 @@ its old turns above the new ones; `/records`, `/turn-index` and `/search` took i
 - So a session that was only appended to is never drawn from the start again for its number. A page that a
   version before this one served with `--no-cache` is, once.
 
-A file rewritten with its first line as it was can still be taken for one that was appended to. Where it is no
-shorter than the point a resume starts at, `recover` (`cache/admit.rs`) goes on from the old settled turns, and
-a page opened now is sent them as well: no number helps. And where the cache is gone too, a page that was away
-keeps its old turns, as it did before.
+**A file written anew under its first line** was taken for one that had only grown, where it was no shorter
+than the point a resume starts at, and a page opened then was sent the old settled turns above the new ones
+(#s1461). So each write of an entry's stream keeps, on its last resume point, a digest of the 64 KiB below that
+point (`window_at`; `Resume::window`), and both ways back to a session compare it: `recover`, and the witness of
+a session let go and still resident (`stream_unchanged`, `cache/admit.rs`). One that differs starts cold.
+- It costs one read of at most 64 KiB of the transcript for each write that commits, not one a record (#222
+  took that out), one when a session is resumed, and one when a session let go is taken up again. That last
+  also looks for the point in the stream's last 64 KiB, and further back only where it isn't there.
+- A record without it resumes by the first line and the length, as every entry from before it does. A version
+  before this one reads past the field.
+- Not covered: a file rewritten while its session is resident and being followed. The follower reads on from
+  where it was (a cut, or another first line, is what resets it), and the next write keeps the digest of the
+  new file, so a later resume takes it. A rewrite that leaves the 64 KiB below the point as they were passes
+  too, and so does an entry with no window.
+- Qwenwork's mirrors don't meet the plain case: one built again over the old file begins with a head record
+  dated then (`write_mirror`, `agents/qoderwork/opencode.rs`). One written where no file stands, after its
+  mirror was removed or its chat moved, is dated by its first record, and begins as the first did.
+And where the cache is gone too, a page that was away keeps its old turns, as it did before.
 `a_page_away_while_the_file_was_rewritten_holds_what_a_fresh_one_does`,
 `a_page_from_before_a_reset_a_lost_cache_or_another_fold_starts_over` and
 `a_session_only_appended_to_is_not_drawn_from_the_start_again`, in `serve.rs`.
+For the rewrite: `a_file_rewritten_under_its_first_line_is_drawn_from_its_start`,
+`a_session_only_appended_to_is_resumed_every_time`, in `serve.rs`, and
+`a_resume_compares_the_window_where_the_stream_kept_one` (`cache/admit.rs`).
 
 **What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
 block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood

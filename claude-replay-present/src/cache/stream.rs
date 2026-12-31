@@ -263,6 +263,7 @@ mod tests {
                 pending_ts: None,
                 pre: serde_json::Value::Null,
                 metrics_state: serde_json::Value::Null,
+                window: None,
             }),
             ..Default::default()
         }
