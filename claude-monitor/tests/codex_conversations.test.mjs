@@ -130,6 +130,17 @@ test("words composed within the pause take back the ask that was waiting", async
   assert.equal(asks.length, 0);
 });
 
+test("sessions the list holds no row for are counted, never passed off as not said", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide"); await tick(250);
+  asks.shift().json(found([{ id: "s1" }], { missed: 2 }));
+  await settle();
+  assert.equal(emptyLine(search, false, 1), "1 session that says this isn't in the list.");
+  assert.equal(nothingLine(search, false, 2), "No name matches. 2 sessions that say this aren't in the list.");
+  assert.equal(headNote(search, 3, 1), "3 sessions, last 14 days, 1 not in the list, 2 not readable");
+  assert.equal(headNote(search, 0, 1), "last 14 days, 2 not readable");
+});
+
 test("an answer that breaks off is no older server: the group stays and the words are asked for again", async t => {
   const { search, asks, tick } = await opened(t);
   search.type("tide"); await tick(250);

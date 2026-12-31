@@ -113,31 +113,37 @@ class ConversationSearch {
 const window_ = days => (days ? `last ${days} days` : "recent sessions");
 /** What stands at the right of the group's head: how far the search is, or what it covered. `rows` is how
  *  many of its rows are drawn. */
-function headNote(search, rows) {
+function headNote(search, rows, unlisted = 0) {
   if (search.composing) return "Waiting for your words…";
   if (search.failed) return "no answer, trying again";
   if (search.waiting) return "Searching…";
   const { read, of, more, missed } = search.answer;
   if (read < of) return `${read} of ${of} sessions read`;
   // Said beside rows too: the line looked for may be in one of those.
-  const past = missed ? `, ${missed} not readable` : "";
+  const past = (unlisted && rows ? `, ${unlisted} not in the list` : "") + (missed ? `, ${missed} not readable` : "");
   if (!rows) return window_(search.days) + past;
   return `${more ? "first " : ""}${rows} ${rows === 1 ? "session" : "sessions"}, ${window_(search.days)}${past}`;
 }
+/** Sessions that say the words and have no row in the list (#s1450): one just begun, or one of a machine
+ *  whose list did not come. */
+const unlistedLine = count => (count === 1 ? "1 session that says this isn't in the list" : `${count} sessions that say this aren't in the list`);
 /** The line under the head when no row is drawn, or "" while the head says it all. It names the days, so
- *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched. */
-function emptyLine(search, there = false) {
+ *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched.
+ *  `unlisted` is how many of the sessions found the list doesn't hold. */
+function emptyLine(search, there = false, unlisted = 0) {
   if (search.waiting) return "";
+  if (unlisted) return `${unlistedLine(unlisted)}.`;
   if (search.answer.read < search.answer.of || some(search.answer, "searching")) return "Nothing so far.";
   const { missed } = search.answer;
   return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.${missed ? ` ${missed} could not be read.` : ""}`;
 }
 /** The one line of a box that has found neither a name nor a conversation. */
-function nothingLine(search, there = false) {
+function nothingLine(search, there = false, unlisted = 0) {
   const names = `No name matches${there ? " there" : ""}`;
   if (search.composing) return `${names}. Waiting for your words…`;
   if (search.failed) return `${names}. The conversations gave no answer, trying again.`;
   if (search.waiting) return `${names}. Searching conversations…`;
+  if (unlisted) return `${names}. ${emptyLine(search, there, unlisted)}`;
   const { read, of } = search.answer;
   if (read < of) return `${names}. ${read} of ${of} sessions read, nothing so far.`;
   if (some(search.answer, "searching")) return `${names}, and nothing in the conversations so far.`;

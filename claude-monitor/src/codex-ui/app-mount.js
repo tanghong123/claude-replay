@@ -314,6 +314,8 @@ function placeListPart(part, node) {
 function indexArrived() {
   // Once ⌘K has a list to match, it keeps one (#s1424).
   listCame ||= listHasCome(indexState.machines);
+  // `agent:` is asked by the ids the list knows, which it may only now have (#s1450).
+  if (conversations.isOpen && !conversations.composing) askConversations();
   redrawJump();
   if (indexState.selected && indexState.selectedWasRow && !selectedRow()) sessionGone();
   // The view follows the index: its top bar, its compose box, and the open session's workers.
@@ -505,7 +507,8 @@ function jumpRules(jq) {
   return { agentAsked, projectAsked, concealed, trouble, on, ts };
 }
 /** ⌘K's second group (#s1437): the sessions whose conversations hold the words, the line said last first,
- *  each with that line. The list's own row names a session; one the list doesn't hold is not drawn. */
+ *  each with that line. The list's own row names a session; one the list doesn't hold is not drawn, and
+ *  is counted instead (`unlistedSaid`, #s1450). */
 function saidRows(jq) {
   const { answer } = conversations;
   if (!conversations.shown || !answer) return [];
@@ -517,6 +520,13 @@ function saidRows(jq) {
     rows.push({ key: `said ${session.id}`, kind: "said", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: found.ts ?? ts(session), why: concealed(session, project), trouble: trouble(session), found, words: answer.words, stale: conversations.waiting });
   }
   return rows.sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
+}
+/** How many of the sessions found the list holds no row for (#s1450): the box must not say that no
+ *  session says the words. */
+function unlistedSaid() {
+  if (!conversations.shown || !conversations.answer) return 0;
+  const listed = new Set(listHandle.grouped().flatMap(agent => agent.projects.flatMap(project => project.sessions.map(session => session.id))));
+  return conversations.answer.sessions.filter(found => !listed.has(found.id)).length;
 }
 /** What the reader typed, told to the search in all conversations. It takes agents by their ids, which
  *  the list knows; a name no agent has is passed on, and finds nothing. */
@@ -570,11 +580,12 @@ function renderGlobalSearch() {
   const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
   const there = jq.agents.length + jq.projects.length > 0;
   const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
-  const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there) : "";
+  const unlisted = unlistedSaid();
+  const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there, unlisted) : "";
   const html = !conversations.shown || !listCame ? html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`
-    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there) + (apart && ` ${apart}.`))}</div>`
+    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there, unlisted) + (apart && ` ${apart}.`))}</div>`
     : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
-      + group("In conversations", headNote(conversations, said.length), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
+      + group("In conversations", headNote(conversations, said.length, unlisted), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
       + (said.length && conversations.answer.more ? `<div class="result-note">More sessions say this. Type more of the words to narrow them.</div>` : "");
   // Written only when it reads differently: the list is read every few seconds, and a write replaces
   // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
