@@ -29,6 +29,70 @@ const TOOL_KINDS: [&str; 6] = ["bash", "read", "write", "edit", "skill", "tool"]
 /// The record kinds that open a turn (`buildUnits`).
 const TURN_KINDS: [&str; 3] = ["user", "command", "peer"];
 
+/// The keys of a turn's row that hold words of its record.
+const WORD_KEYS: [&str; 3] = ["label", "reply_context", "head"];
+
+/// The turn a record opens, if it opens one: the record trimmed to what a Turns pane row reads.
+fn turn_row(record: &Value) -> Option<Map<String, Value>> {
+    let kind = record.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !TURN_KINDS.contains(&kind) {
+        return None;
+    }
+    let mut row = Map::new();
+    for k in ["kind", "id", "turn", "label", "ts", "reply_context"] {
+        if let Some(v) = record.get(k) {
+            row.insert(k.into(), v.clone());
+        }
+    }
+    if kind == "peer" {
+        let head = record.get("head").unwrap_or(&Value::Null);
+        let mut h = Map::new();
+        for k in ["from", "mode"] {
+            if let Some(v) = head.get(k) {
+                h.insert(k.into(), v.clone());
+            }
+        }
+        row.insert("head".into(), Value::Object(h));
+    }
+    Some(row)
+}
+
+/// Make each turn's row of a reply say what its record says to a client that is sent masked
+/// records (#s1448). A row carries a label without the text it was cut from, so masking the reply
+/// cannot find a secret the label glued to a word; masking the record can. Each row's record is
+/// read from `log` again and nothing is kept; a row whose record cannot be read says none of
+/// its words.
+pub(crate) fn mask_rows(reply: &mut Value, log: &Path) {
+    let Some(turns) = reply.get_mut("turns").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut reader = std::fs::File::open(log).ok().map(std::io::BufReader::new);
+    let mut line = Vec::new();
+    for row in turns {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        let o = row.get("o").and_then(Value::as_u64);
+        for k in WORD_KEYS {
+            row.remove(k);
+        }
+        let read = reader.as_mut().zip(o).is_some_and(|(r, o)| {
+            line.clear();
+            r.seek(SeekFrom::Start(o)).is_ok() && r.read_until(b'\n', &mut line).is_ok()
+        });
+        if !read || line.pop() != Some(b'\n') {
+            continue;
+        }
+        super::mask::mask_json_bytes(&mut line);
+        if let Some(turn) = serde_json::from_slice::<Value>(&line)
+            .ok()
+            .and_then(|r| turn_row(&r))
+        {
+            row.extend(turn);
+        }
+    }
+}
+
 /// One line of the sidecar: one committed record.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
 pub(crate) struct Entry {
@@ -138,25 +202,7 @@ impl Entry {
         e.c = kind == "assistant"
             && record.get("phase").and_then(Value::as_str) == Some("commentary");
         e.id = first_str(record, &["id"]).to_string();
-        if TURN_KINDS.contains(&kind) {
-            let mut row = Map::new();
-            for k in ["kind", "id", "turn", "label", "ts", "reply_context"] {
-                if let Some(v) = record.get(k) {
-                    row.insert(k.into(), v.clone());
-                }
-            }
-            if kind == "peer" {
-                let head = record.get("head").unwrap_or(&Value::Null);
-                let mut h = Map::new();
-                for k in ["from", "mode"] {
-                    if let Some(v) = head.get(k) {
-                        h.insert(k.into(), v.clone());
-                    }
-                }
-                row.insert("head".into(), Value::Object(h));
-            }
-            e.turn = Some(row);
-        }
+        e.turn = turn_row(record);
         if kind == "compaction" {
             let head = record.get("head").unwrap_or(&Value::Null);
             let mut c = Map::new();
@@ -599,6 +645,35 @@ mod tests {
         }
         std::fs::write(&path, &bytes).unwrap();
         (path, at)
+    }
+
+    /// A masked client's row says its record's words, and none where the record can't be read: the
+    /// index's own words were never masked.
+    #[test]
+    fn a_masked_row_that_cannot_be_read_says_none_of_its_words() {
+        let dir = tmp("masked-rows");
+        let (path, _) = log(&dir, &records());
+        let len = std::fs::metadata(&path).unwrap().len();
+        let mut ix = IndexFile::open(dir.join("records.index"), &path, len);
+        let plain = ix.reply(&path, len, 1, 100);
+        let mut same = plain.clone();
+        mask_rows(&mut same, &path);
+        assert_eq!(same, plain, "no secret: the same rows");
+        for (what, bytes) in [("empty", ""), ("cut", "{\"t\": \"bl")] {
+            std::fs::write(&path, bytes).unwrap();
+            let mut reply = plain.clone();
+            mask_rows(&mut reply, &path);
+            for row in reply["turns"].as_array().unwrap() {
+                for k in WORD_KEYS {
+                    assert!(row.get(k).is_none(), "{what}: {k} of {row}");
+                }
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+        let mut reply = plain.clone();
+        mask_rows(&mut reply, &path);
+        assert!(reply["turns"][0].get("label").is_none(), "{reply}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What the page's `buildUnits` groups by, per record below `upto` — so it lays out the units a

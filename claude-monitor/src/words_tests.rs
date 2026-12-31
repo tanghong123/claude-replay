@@ -520,6 +520,60 @@ fn a_masked_reader_finds_no_part_of_a_secret() {
     assert!(masked("key is sk-").is_empty());
 }
 
+/// A secret that one message holds twice, once where no shape reads it, is covered in both places, as
+/// the page covers it (#s1448).
+#[test]
+fn a_masked_reader_finds_no_bare_copy_of_a_covered_secret() {
+    let token = "k7".repeat(16);
+    let key = ["sk-", "ant-", "api03-", &"k7".repeat(20)].concat();
+    let other = ["sk-", "ant-", "api03-", &"m4".repeat(20)].concat();
+    let pier = ["sk-", "ant-", "api03-", &"p3".repeat(20)].concat();
+    let messages = [
+        format!("the token is {token} so run curl -H 'Authorization: Bearer {token}'"),
+        format!("the token is `{token}`:\n\n```\ncurl -H 'Authorization: Bearer {token}'\n```"),
+        format!("the token is {key}, or in a file the token is my{key}"),
+        // With a key that only an edge shows, so the words keep a covered text too (#s1454).
+        format!(
+            "the token is {token} so run curl -H 'Authorization: Bearer {token}', and the \
+             key`{other}` is new"
+        ),
+        format!(
+            "the token is `{token}` so run curl -H 'Authorization: Bearer {token}', and the \
+             key`{other}` is new"
+        ),
+    ];
+    // Each message, words its row is found by, and a piece of its secret.
+    let messages = messages
+        .map(|message| (message, "token is", "k7k7k7k7"))
+        .into_iter()
+        // A key that only an edge shows, and a copy of it glued to a word (#s1454).
+        .chain([(
+            format!("the pier key`{pier}` is new, in the file it reads my{pier}"),
+            "pier key",
+            "p3p3p3p3",
+        )]);
+    let mut shown = Vec::new();
+    for (i, (message, near, piece)) in messages.enumerate() {
+        let world = World::new(&format!("bare{i}"));
+        world.write("one", &[prompt(300, &message)]);
+        let masked = |words: &str| {
+            world.answer(&Ask {
+                masked: true,
+                ..ask(words)
+            })["sessions"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(world.find(piece).len(), 1, "the owner's: {message}");
+        let row = masked(near)[0]["text"].as_str().unwrap().to_string();
+        if !masked(piece).is_empty() || row.contains(&piece[..4]) {
+            shown.push(format!("{message}\n  -> {row}"));
+        }
+    }
+    assert!(shown.is_empty(), "{shown:#?}");
+}
+
 /// A notice agent-accounts typed into the pane and signed is nobody's words (#s754): the session's own
 /// page draws it as a notice. One it did not sign is what the page shows, a prompt.
 #[test]

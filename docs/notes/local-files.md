@@ -289,11 +289,56 @@ terminal code (`\u001b[32m`, a progress bar's `\r\u001b[K`, `ESC ( B`, ESC print
 a diff's `-`, or a key alone on a line went out whole (#s288) — replacing the secret with `*` of
 the SAME length — `/records` range-reads by byte offset, and a JSON string stays one — never
 touching an escape (a backslash and the byte after it, or a whole `\uXXXX`: a colour code inside a
-private key's span once read `\u****`, which is not JSON, #s286), nor a `data:` URI or a long base64
+private key's span once read `\u****`, which is not JSON, #s286), nor a base64 `data:` URI or a long base64
 run (a pasted image).
 The cases are `a_phone_over_the_tailnet_sees_secrets_masked_and_the_desktop_does_not` and
 `tests/dump_html_mask.rs`; their fake keys are assembled at run time because CI runs gitleaks over
 every line.
+
+**A shorter copy of a text gets a second look** (#s1448). A turn's label is its prompt's words with
+the Markdown marks taken out, cut at 46 or 80 characters, and a shape's pass over the reply missed
+a secret in it two ways: glued to a word once the marks between them are gone (`` key`<secret>` ``),
+where no shape starts, and cut shorter than its shape's least length. A sidebar label and the
+page's title in a dumped file were not masked at all. So a JSON body is walked twice (the second
+time only if something was covered or a short string is cut). The first walk covers the shapes and
+keeps what it covered (`Masker`). The second reads each string of 1,024 raw
+bytes or less: a secret kept is covered wherever it stands there, edge or not, and before each `…`
+so is the beginning of its marker and secret that reaches into the secret; then a shape that runs
+into a `…` counts however short, for a string whose whole text is not in the reply (a session's
+title in the list). That order matters: covering a cut shape first (a JWT's second part) breaks the
+kept secret it is part of. A `…` counts wherever it stands, since words follow one in a page's
+title. What keeps ordinary words readable: a cut `sk-` or `Bearer` needs a digit or a capital in
+what is left (`sk-learn…` stays; `Bearer Token…` does not), a cut `AKIA`/`ASIA` needs four
+characters (`ASIAN…`), digits after `://name:` read as a port where nothing, a mark that ends an address or a
+character that is not ASCII follows, and a password, which has
+no shape of its own (`postgres`), is looked for only behind its `://user:` where it was cut. A private key whose
+footer was cut off is covered to the cut. The pass stays linear: sorted lists asked first by two
+bytes, never each secret against the whole body, and secrets that are prefixes of each other are
+climbed by jump pointers (one by one, 2,000 of them cost 24 s on 7 MB).
+The turn index carries labels without the text they were cut from, so for a masked client
+`turn_index_json` takes each row's label, reply context and sender from its record, masked, read
+from the log and kept nowhere. A dump masks its sidebar's labels and its title with what the
+streams' walk kept (`Masker::short`); the count it prints is of the shapes found whole in
+the streams. `--html`'s shell names its session in its HTML, which is `text/html` and so is not masked
+on the way out: a second shell is written beside it with the title masked (`write_shell`), and a
+masked client that asks for `index.html` is served that one. Unmasked bytes do not change.
+A directory dump writes its attachments into `assets/`, and with the flag covers those that are text
+as it covers a message, and their names with `_`; an image or other bytes that are no text are
+written as they are and named on stderr. Files already in `assets/` that the run did not write stay
+as they are, and stderr says how many. In either dump a key joined to an attachment's name by `-` or
+`_`, which a body's pass does not see, is covered too where it has a digit or a capital letter
+(`sk-learn-…` stays). A Google key with `-` or `_` right after it is not seen, in a name as in a body:
+its length is fixed, so it reads as part of a longer word (#s1451,
+`a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder`, `a_names_words_are_no_key`).
+The cases: `a_label_that_glues_a_secret_to_a_word_shows_none_of_it` and
+`a_label_cut_anywhere_in_a_secret_shows_none_of_it` (serve: records, pull and index),
+`a_copy_of_a_covered_secret_is_covered_edge_or_not`, `a_cut_string_alone_is_covered_up_to_its_cut`,
+`ordinary_words_stay_in_a_cut_string`, `a_masked_body_with_cut_strings_stays_json_of_its_length`,
+`masking_many_secrets_and_their_labels_stays_linear`,
+`secrets_that_are_prefixes_of_each_other_stay_linear` (mask), `the_pull_s_open_turn_shows_none_of_a_secret_in_its_label`
+and
+`a_masked_client_s_shell_names_no_secret_in_its_title` (serve) and
+`a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title` (`tests/dump_html_mask.rs`).
 
 **Every file view offers BOTH halves** (#272, the owner: "offering both for now"): showing the file
 in the page — or downloading it, for bytes the page does not show (`/file`'s `Content-Disposition:

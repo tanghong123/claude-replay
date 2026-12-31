@@ -3,6 +3,7 @@
 //! Thin orchestration — parse each transcript via the library `parse_session*`, render
 //! through `super`'s block/stream helpers, and write the files.
 
+use super::mask::Masker;
 use super::{
     build_bundle_shell, build_html, child_info, display_title, render_agent_stream,
     render_snapshot, session_id, AgentInfo, AssetSink, ChildRef, PageStore,
@@ -47,18 +48,122 @@ fn build_stream(
 }
 
 /// The stream with its secrets masked when `--mask-secrets` asks (#365): JSON-aware, the same
-/// length, so the file is the same shape with `*` where a key was.
-fn masked(args: &Args, jsonl: String) -> String {
+/// length, so the file is the same shape with `*` where a key was. `masker` remembers what it
+/// covered, for the labels and the title the page holds outside the stream (#s1448).
+fn masked(args: &Args, masker: &mut Masker, jsonl: String) -> String {
     if !args.mask_secrets {
         return jsonl;
     }
+    note_names(masker, &jsonl);
     let mut bytes = jsonl.into_bytes();
-    let n = super::mask::mask_json_bytes(&mut bytes);
+    let n = masker.json(&mut bytes);
     if n > 0 {
         eprintln!("masked {n} secret(s)");
     }
     // Only ASCII bytes are ever replaced, so the text is still UTF-8.
     String::from_utf8(bytes).unwrap_or_default()
+}
+
+/// Remember the secrets that the names of a stream's attachments hold (#s1451), so that the
+/// stream's pass covers them: `-` and `_` join the words of a name, where a body's pass sees no
+/// shape.
+fn note_names(masker: &mut Masker, jsonl: &str) {
+    for line in jsonl.lines().filter(|line| line.contains("\"att_name\":")) {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+        if let Some(name) = record["head"]["att_name"].as_str() {
+            masker.name(&mut name.to_string());
+        }
+    }
+}
+
+/// A masked dump's files (#s1451): covered as the page covers a message, the text ones, and
+/// written once their stream is masked. What is not text goes as it is and is named at the end.
+impl AssetSink {
+    /// Before the stream is masked: what the held files show to be secrets, so that the
+    /// stream's copies of them are covered.
+    fn note(&self, masker: &mut Masker) {
+        for (_, bytes) in self.held.iter().flatten() {
+            if std::str::from_utf8(bytes).is_ok() {
+                masker.note(bytes);
+            }
+        }
+    }
+
+    /// After it is: cover and write the held files, and give their records the names they got.
+    fn write_held(&mut self, masker: &mut Masker, jsonl: String) -> String {
+        let held = self.held.as_mut().map(std::mem::take).unwrap_or_default();
+        if held.is_empty() {
+            return jsonl;
+        }
+        let hrefs: Vec<Option<String>> = held
+            .into_iter()
+            .map(|(name, mut bytes)| {
+                let text = std::str::from_utf8(&bytes).is_ok();
+                let found = if text { masker.message(&mut bytes) } else { 0 };
+                // A covered character of a name is `_`, and the record links the covered name.
+                let mut covered = name.clone();
+                masker.name(&mut covered);
+                let name: String = covered
+                    .chars()
+                    .zip(name.chars())
+                    .map(|(now, was)| if now == was { was } else { '_' })
+                    .collect();
+                // A file that could not be written has a null href: no link, to the page.
+                let href = self.write(name, &bytes);
+                if let Some(file) = href.as_deref().and_then(|h| h.strip_prefix("assets/")) {
+                    self.secrets += found;
+                    self.written.insert(file.into());
+                    if !text {
+                        self.as_they_are.push(file.to_string());
+                    }
+                }
+                href
+            })
+            .collect();
+        // The stand-ins, in one walk: `"att_href":"\u001f<n>"`, which only a record's own field
+        // reads as, since a quote inside a string is escaped.
+        let mut parts = jsonl.split("\"att_href\":\"\\u001f");
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            let (n, rest) = part.split_once('"').unwrap_or_default();
+            let href = n.parse::<usize>().ok().and_then(|n| hrefs.get(n)?.as_ref());
+            out.push_str("\"att_href\":");
+            out.push_str(&serde_json::json!(href).to_string());
+            out.push_str(rest);
+        }
+        out
+    }
+
+    /// What was covered in the files, which were left as they are, and how many files in
+    /// `assets/` are not this run's, as an earlier dump's into the same folder are not. None of
+    /// those is touched.
+    fn report(&self) {
+        if self.secrets > 0 {
+            eprintln!("masked {} secret(s) in assets/", self.secrets);
+        }
+        if !self.as_they_are.is_empty() {
+            eprintln!(
+                "not masked in assets/, since masking covers text alone: {} file(s): {}",
+                self.as_they_are.len(),
+                self.as_they_are.join(", ")
+            );
+        }
+        if self.held.is_some() {
+            let others = std::fs::read_dir(&self.dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| !entry.path().is_dir())
+                .filter(|entry| !self.written.contains(&entry.file_name()))
+                .count();
+            if others > 0 {
+                eprintln!(
+                    "assets/ also holds {others} file(s) that this run did not write; \
+                     they are left as they are"
+                );
+            }
+        }
+    }
 }
 
 /// The store a dumped page keeps its state in: memory under `--no-storage` (#s124).
@@ -76,10 +181,17 @@ pub fn dump_html(args: &Args, path: &Path) -> Result<()> {
     let agent = discover::detect_agent(path);
     let fold = args.page_fold_policy();
     let reveal = false;
-    let (jsonl, turns) = build_stream(agent, path, &fold, reveal)?;
-    let jsonl = masked(args, jsonl);
+    let (jsonl, mut turns) = build_stream(agent, path, &fold, reveal)?;
+    let mut masker = Masker::default();
+    let jsonl = masked(args, &mut masker, jsonl);
     // The page title identifies the session in a browser tab; files are named by session id.
-    let title = display_title(agent, path);
+    let mut title = display_title(agent, path);
+    if args.mask_secrets {
+        for turn in &mut turns {
+            masker.short(&mut turn.label);
+        }
+        masker.short(&mut title);
+    }
 
     // `--dump-html -` streams the page to stdout (pipes / tests); never live.
     let stem = match args.dump_html.as_ref().and_then(|o| o.as_deref()) {
@@ -184,6 +296,7 @@ pub fn dump_all_html(args: &Args, path: &Path) -> Result<()> {
     let title = display_title(agent, path);
     let root_id = session_id(path);
     let mut sink = AssetSink::new(&out_dir).with_context(|| "create assets dir")?;
+    sink.held = args.mask_secrets.then(Vec::new);
 
     // BFS over sources from the root; each agent's stream is parsed from its OWN source,
     // its direct children discovered and queued (grandchildren surface when a child runs).
@@ -197,13 +310,16 @@ pub fn dump_all_html(args: &Args, path: &Path) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     let mut count = 0usize;
     let mut has_mermaid = false;
+    let mut masker = Masker::default();
     while let Some(info) = queue.pop_front() {
         if !seen.insert(info.id.clone()) || !info.source.exists() {
             continue;
         }
         let (jsonl, children) = agent_stream(agent, &fold, &cwd, false, &info, Some(&mut sink))?;
         has_mermaid |= super::mermaid::contains_diagram(&jsonl);
-        let jsonl = masked(args, jsonl);
+        sink.note(&mut masker);
+        let jsonl = masked(args, &mut masker, jsonl);
+        let jsonl = sink.write_held(&mut masker, jsonl);
         std::fs::write(
             out_dir.join(format!("{}.jsonl", info.id)),
             format!("{jsonl}\n"),
@@ -216,12 +332,17 @@ pub fn dump_all_html(args: &Args, path: &Path) -> Result<()> {
             }
         }
     }
+    let mut shell_title = title;
+    if args.mask_secrets {
+        masker.short(&mut shell_title);
+    }
     std::fs::write(
         out_dir.join("index.html"),
-        build_bundle_shell(&title, &root_id, has_mermaid, page_store(args)),
+        build_bundle_shell(&shell_title, &root_id, has_mermaid, page_store(args)),
     )
     .with_context(|| "write index.html")?;
 
+    sink.report();
     eprintln!(
         "wrote {} — {count} agent stream(s) + index.html",
         out_dir.display()
