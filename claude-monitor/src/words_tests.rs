@@ -527,6 +527,7 @@ fn a_masked_reader_finds_no_bare_copy_of_a_covered_secret() {
     let token = "k7".repeat(16);
     let key = ["sk-", "ant-", "api03-", &"k7".repeat(20)].concat();
     let other = ["sk-", "ant-", "api03-", &"m4".repeat(20)].concat();
+    let pier = ["sk-", "ant-", "api03-", &"p3".repeat(20)].concat();
     let messages = [
         format!("the token is {token} so run curl -H 'Authorization: Bearer {token}'"),
         format!("the token is `{token}`:\n\n```\ncurl -H 'Authorization: Bearer {token}'\n```"),
@@ -541,10 +542,20 @@ fn a_masked_reader_finds_no_bare_copy_of_a_covered_secret() {
              key`{other}` is new"
         ),
     ];
+    // Each message, words its row is found by, and a piece of its secret.
+    let messages = messages
+        .map(|message| (message, "token is", "k7k7k7k7"))
+        .into_iter()
+        // A key that only an edge shows, and a copy of it glued to a word (#s1454).
+        .chain([(
+            format!("the pier key`{pier}` is new, in the file it reads my{pier}"),
+            "pier key",
+            "p3p3p3p3",
+        )]);
     let mut shown = Vec::new();
-    for (i, message) in messages.iter().enumerate() {
+    for (i, (message, near, piece)) in messages.enumerate() {
         let world = World::new(&format!("bare{i}"));
-        world.write("one", &[prompt(300, message)]);
+        world.write("one", &[prompt(300, &message)]);
         let masked = |words: &str| {
             world.answer(&Ask {
                 masked: true,
@@ -554,9 +565,9 @@ fn a_masked_reader_finds_no_bare_copy_of_a_covered_secret() {
                 .unwrap()
                 .clone()
         };
-        assert_eq!(world.find("k7k7k7k7").len(), 1, "the owner's: {message}");
-        let row = masked("token is")[0]["text"].as_str().unwrap().to_string();
-        if !masked("k7k7k7k7").is_empty() || row.contains("k7k7") {
+        assert_eq!(world.find(piece).len(), 1, "the owner's: {message}");
+        let row = masked(near)[0]["text"].as_str().unwrap().to_string();
+        if !masked(piece).is_empty() || row.contains(&piece[..4]) {
             shown.push(format!("{message}\n  -> {row}"));
         }
     }

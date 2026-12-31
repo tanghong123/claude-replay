@@ -306,6 +306,14 @@ mod tests {
                 shown.push(words);
             }
         }
+        // A key that only an edge shows, and a copy of it glued to a word: the edge's pass finds the
+        // key, and covers the copy.
+        let pier = ["sk-", "ant-", "api03-", &"w5".repeat(20)].concat();
+        let src = format!("the pier key`{pier}` is new, in the file it reads my{pier}");
+        let words = masked(said(&Message::AssistantText(src)).unwrap());
+        if words.contains("w5w5") {
+            shown.push(words);
+        }
         assert!(shown.is_empty(), "{shown:#?}");
         // Nothing more to cover: nothing more is kept.
         let plain = said(&Message::AssistantText(format!("a **key** `{ant}`"))).unwrap();
