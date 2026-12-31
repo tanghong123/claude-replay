@@ -105,7 +105,7 @@ impl<R: BufRead> LineSource<R> {
                         self.elided.elided_lines += 1;
                         self.elided.elided_bytes += elided;
                     }
-                    if self.trimmed_len() == 0 {
+                    if self.is_blank() {
                         continue; // blank — every consumer skips these (or excuses them)
                     }
                     return Ok(Some((start, self.body())));
@@ -148,15 +148,8 @@ impl<R: BufRead> LineSource<R> {
         Ok(())
     }
 
-    fn trimmed_len(&self) -> usize {
-        let mut b: &[u8] = &self.out;
-        if b.last() == Some(&b'\n') {
-            b = &b[..b.len() - 1];
-        }
-        if b.last() == Some(&b'\r') {
-            b = &b[..b.len() - 1];
-        }
-        b.iter().filter(|c| !c.is_ascii_whitespace()).count()
+    fn is_blank(&self) -> bool {
+        self.out.iter().all(u8::is_ascii_whitespace)
     }
 
     /// The current line's body, newline-stripped. Invalid UTF-8 (never produced by an

@@ -535,6 +535,11 @@ impl<S: BlockStore> FollowParser<S> {
         self.builder.open_finalized()
     }
 
+    /// How long each turn took, one entry per turn.
+    pub fn turn_durations(&self) -> Vec<Option<u64>> {
+        self.builder.turn_durations()
+    }
+
     /// The maintained live header for the current tail (committed meta + open turn) — O(turn).
     pub fn session_meta(&self) -> crate::engine::session::SessionMeta {
         self.builder.session_meta()

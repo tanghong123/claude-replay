@@ -202,6 +202,53 @@ impl Elider {
         }
     }
 
+    /// Feed `bytes`, as [`push`](Self::push) feeds each of them in turn.
+    fn push_all(&mut self, mut bytes: &[u8], out: &mut Vec<u8>) {
+        while !bytes.is_empty() {
+            let run = self.plain_run(bytes);
+            if run > 0 {
+                self.take_plain_run(&bytes[..run], out);
+            } else {
+                self.push(bytes[0], out);
+            }
+            bytes = &bytes[run.max(1)..];
+        }
+    }
+
+    /// How many of `bytes` are plain characters inside the current string that may be taken together:
+    /// none outside a string, in an escape, in a key, or where the string may outgrow its size.
+    fn plain_run(&self, bytes: &[u8]) -> usize {
+        if !self.in_string || self.escaped || self.esc_unit > 0 {
+            return 0;
+        }
+        let most = if self.passthrough || self.eliding {
+            bytes.len()
+        } else if self.string_is_value {
+            bytes
+                .len()
+                .min((ELIDE_STRING_BYTES + 1).saturating_sub(self.pending.len()))
+        } else {
+            0
+        };
+        first_of(&bytes[..most], b'"', b'\\').unwrap_or(most)
+    }
+
+    fn take_plain_run(&mut self, run: &[u8], out: &mut Vec<u8>) {
+        self.pos += run.len() as u64;
+        if self.passthrough {
+            out.extend_from_slice(run);
+        } else if self.eliding {
+            self.content_len += run.len() as u64;
+            // Only the last of them can still be there when the string ends.
+            let tail = &run[run.len().saturating_sub(RING_CAP)..];
+            let over = (self.ring.len() + tail.len()).saturating_sub(RING_CAP);
+            self.ring.drain(..over);
+            self.ring.extend(tail.iter().map(|b| (*b, true)));
+        } else {
+            self.pending.extend_from_slice(run);
+        }
+    }
+
     fn push(&mut self, b: u8, out: &mut Vec<u8>) {
         let p = self.pos;
         self.pos += 1;
@@ -463,6 +510,24 @@ impl Elider {
     }
 }
 
+/// Where the first `one` or `other` of `bytes` stands. Looked for a block at a time, which the compiler
+/// turns into one comparison of the whole block: every byte of every transcript passes here
+/// (#s1437).
+#[inline(never)]
+fn first_of(bytes: &[u8], one: u8, other: u8) -> Option<usize> {
+    const BLOCK: usize = 32;
+    let without = |block: &&[u8; BLOCK]| {
+        !block
+            .iter()
+            .fold(false, |any, b| any | (*b == one) | (*b == other))
+    };
+    let blocks = bytes.as_chunks::<BLOCK>().0;
+    let whole = blocks.iter().take_while(without).count() * BLOCK;
+    let rest = &bytes[whole..];
+    let at = rest.iter().position(|b| *b == one || *b == other)?;
+    Some(whole + at)
+}
+
 /// Read one line, eliding oversized string values per `policy`. `out` is cleared and filled
 /// with the (possibly elided) line **including** its trailing newline. `line_start` is the
 /// absolute file offset of the line's first byte — the base every emitted marker indexes.
@@ -496,7 +561,7 @@ pub fn read_line_elided<R: BufRead>(
                 }
                 return Ok(LineOutcome::Torn { raw_len });
             }
-            match avail.iter().position(|&b| b == b'\n') {
+            match first_of(avail, b'\n', b'\n') {
                 Some(i) => (i + 1, true),
                 None => (avail.len(), false),
             }
@@ -508,20 +573,14 @@ pub fn read_line_elided<R: BufRead>(
             if skipped {
                 // Past the ceiling: consume to the newline, keep nothing.
             } else if let Some(e) = elider.as_mut() {
-                for &b in chunk {
-                    e.push(b, out);
-                }
+                e.push_all(chunk, out);
             } else if raw_len as usize + chunk_len > SCAN_THRESHOLD {
                 // Threshold crossed: switch on the filter and re-feed the verbatim prefix
                 // through it so its state — positions and key stack included — is correct.
                 let prefix = std::mem::take(out);
                 let mut e = Elider::new(line_start, policy);
-                for &b in &prefix {
-                    e.push(b, out);
-                }
-                for &b in chunk {
-                    e.push(b, out);
-                }
+                e.push_all(&prefix, out);
+                e.push_all(chunk, out);
                 elider = Some(e);
             } else {
                 out.extend_from_slice(chunk);
@@ -557,6 +616,73 @@ mod tests {
         let mut out = Vec::new();
         let outcome = read_line_elided(&mut r, &mut out, 0, policy).unwrap();
         (String::from_utf8_lossy(&out).into_owned(), outcome)
+    }
+
+    /// Bytes taken in runs come out as bytes taken one at a time, wherever a chunk ends: strings on both
+    /// sides of the size that elides, kept and elided, keys that long, and escapes at every place near
+    /// a cut.
+    #[test]
+    fn a_run_of_bytes_is_taken_as_its_bytes_are() {
+        const E: usize = ELIDE_STRING_BYTES;
+        let mut lines = Vec::new();
+        for len in [0, 1, 31, 32, 33, E - 1, E, E + 1, E + RING_CAP + 1, 3 * E] {
+            let ascii = "~".repeat(len);
+            let wide = "é~x".repeat(len / 4 + 1);
+            for plain in [&ascii[..], &wide[..wide.floor_char_boundary(len)]] {
+                for tail in [
+                    "",
+                    "\\\"",
+                    "\\u00e9",
+                    "\\\\",
+                    "\\u00e9abc",
+                    "\\n\\\"tail of the string",
+                ] {
+                    lines.push(format!(
+                    r#"{{"image_url":"{plain}{tail}","kept":["{tail}{plain}",{{"k":"{plain}{tail}{plain}"}}],"n":-1.5e3,"{plain}{tail}":"{tail}"}}"#
+                ));
+                }
+            }
+        }
+        for policy in [
+            Elision::None,
+            Elision::Aggressive,
+            Elision::Keys(&[&["image_url"]]),
+        ] {
+            for line in &lines {
+                // Whole, cut short inside its strings, and with no end to a string.
+                for line in [&line[..], &line[..line.floor_char_boundary(line.len() / 3)]] {
+                    let mut one = Elider::new(1000, policy);
+                    let mut want = Vec::new();
+                    for b in line.bytes() {
+                        one.push(b, &mut want);
+                    }
+                    one.finish(&mut want);
+                    for chunk in [line.len(), 1 << 16, 4099, 67] {
+                        let mut runs = Elider::new(1000, policy);
+                        let mut got = Vec::new();
+                        for chunk in line.as_bytes().chunks(chunk.max(1)) {
+                            runs.push_all(chunk, &mut got);
+                        }
+                        runs.finish(&mut got);
+                        assert!(got == want, "{} bytes in {chunk}", line.len());
+                        assert_eq!((runs.pos, runs.removed), (one.pos, one.removed));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The first of the two bytes, at every place around a block's edge, and none.
+    #[test]
+    fn the_first_byte_is_found_wherever_it_stands() {
+        for len in [0, 1, 31, 32, 33, 64, 80] {
+            let mut bytes = vec![b'x'; len];
+            assert_eq!(first_of(&bytes, b'"', b'\\'), None);
+            for at in (0..len).rev() {
+                bytes[at] = if at % 2 == 0 { b'"' } else { b'\\' };
+                assert_eq!(first_of(&bytes, b'"', b'\\'), Some(at));
+            }
+        }
     }
 
     fn read_one(input: &str) -> (String, LineOutcome) {

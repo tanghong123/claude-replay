@@ -518,11 +518,11 @@ letters) stays the page's. The page already reads the box into a structured quer
 wanted class mask, and the resolved tools as `[{name, prefix}]`. So the server needs only the matching
 half of `shared/search.js`: `directMask`, `ownTextParts`, `recordTextParts`, `stripTags`, `wholeAt`,
 `countOcc`, `toolMatches`, `partWanted`, `countRecord` and `recordHasTool`. It is ported literally,
-traps included (five sequential entity replaces, so `&amp;lt;` reads `<`; JavaScript truthiness on
+traps included (five entities, `&amp;` last since #s1438, so one written out in code reads as shown; JavaScript truthiness on
 head fields; `String(undefined)` for a part with no text; the whole-word classes `\p{L}\p{N}\p{M}_`
 from `regex-syntax`'s Unicode tables, already shipped through syntect; the unscoped total counted over the whole text,
-not summed from the parts). Where the two pages strip HTML differently, the server matches the app
-shell's (`stripTags`): stage 3 serves only the app shell.
+not summed from the parts). Both pages strip HTML by that `stripTags` since #s1438; before it the
+classic page had a rule of its own.
 
 ### 7.2 The route
 

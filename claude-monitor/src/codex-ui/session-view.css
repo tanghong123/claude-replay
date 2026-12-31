@@ -1801,6 +1801,10 @@
 :where(#sessionView) .work-task-meta{display:block;margin-top:2px;font-size:11px;color:var(--faint);overflow-wrap:anywhere}
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head>.renderer-target{white-space:pre-wrap;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 :where(#sessionView) .renderer-target:has(mark.search-mark){text-overflow:clip}
+:where(#sessionView) .search-mark-more{padding:1px 0;border-radius:3px;background:#fff0a8;color:inherit}
+:where(#sessionView) .search-mark-more.current{background:#ffc861;box-shadow:0 0 0 2px color-mix(in srgb,#ffc861 25%,transparent)}
+:where(#sessionView)[data-theme="dark"] .search-mark-more{background:#655623}
+:where(#sessionView)[data-theme="dark"] .search-mark-more.current{background:#967423}
 :where(#sessionView) .command-card .renderer-result{margin:2px 0 0;font:12px/1.7 var(--mono);color:var(--sub)}
 :where(#sessionView) .command-card .renderer-result pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:0;border:0;background:none}
 :where(#sessionView) .session-info-label{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:0;background:transparent;text-align:left;cursor:pointer;font-family:inherit}

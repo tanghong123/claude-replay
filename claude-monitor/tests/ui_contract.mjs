@@ -14,7 +14,7 @@ import { fleetGroups } from "../../claude-replay-html/src/html/shared/fleet.js";
 import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "../../claude-replay-html/src/html/shared/runtime.js";
 import { snipId } from "../../claude-replay-html/src/html/shared/ids.js";
 import { relayHead, relayOf } from "../../claude-replay-html/src/html/shared/inbox.js";
-import { recordTextSize, LIVE_SEARCH_LIMIT, recordText, recordTextParts, parsePrefix, scopeLetters, activeLetters, scopeMask, stripTags, countOcc, wholeAt, directMask, CLASS_BIT } from "../../claude-monitor/src/codex-ui/shared/search.js";
+import { recordTextSize, LIVE_SEARCH_LIMIT, recordText, recordTextParts, parsePrefix, scopeLetters, activeLetters, scopeMask, stripTags, countOcc, wholeAt, hitsUnder, directMask, CLASS_BIT } from "../../claude-monitor/src/codex-ui/shared/search.js";
 import { fmtTime, fmtDur } from "../../claude-monitor/src/codex-ui/shared/time.js";
 import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/shared/parts.js";
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
@@ -3532,9 +3532,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
 // #111: the haystack is the record's text, shared; every hit in the window is marked.
 {
-  const record = { kind: "assistant", id: "b1", head: { name: "Bash", target: "echo hi" }, body: [{ p: "md", h: "<p>the <b>needle</b> &amp; more</p>" }, { p: "blocks", items: [{ kind: "bash", head: {}, body: [{ p: "pre", x: "needle in output" }] }] }] };
-  assert.equal(recordText(record, stripTags).replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim(), "Bash\necho hi\nthe needle & more\nneedle in output", "heads, stripped markdown and nested parts; never JSON field names");
+  const record = { kind: "assistant", id: "b1", head: { name: "Bash", target: "echo hi" }, body: [{ p: "md", h: "<p>the <strong>needle</strong> &amp; more</p>" }, { p: "blocks", items: [{ kind: "bash", head: {}, body: [{ p: "pre", x: "needle in output" }] }] }] };
+  assert.equal(recordText(record, stripTags).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim(), "Bash\necho hi\nthe needle & more\nneedle in output", "heads, stripped markdown and nested parts; never JSON field names");
   assert.equal(countOcc(recordText(record, stripTags).toLowerCase(), "needle", false), 2);
+  assert.equal(recordText({ kind: "user", body: [{ p: "md", h: "so:" }, { p: "raw", x: "│ up │" }] }, stripTags), "so:\n│ up │", "terminal art pasted into a prompt is searched too (#s1437)");
   assert.equal(countOcc("needles needle", "needle", true), 1, "whole words");
   assert.equal(countOcc("diagram source", "", false), 0, "clearing search must terminate with zero matches");
   assert.equal(countOcc("", "", true), 0, "an empty whole-word query also terminates");
@@ -3545,11 +3546,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const vm = readFileSync(new URL("../../claude-monitor/src/codex-ui/view-model.js", import.meta.url), "utf8");
   assert.match(vm, /export const plainText = record => recordText\(recordForSearch\(record\), stripTags\)/, "the app shell searches the record's text");
   const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
-  assert.match(viewSrc, /if \(root\.parentElement\?\.closest\("\[data-block-index\]"\)\) continue;\n\s+const index = Number\(root\.dataset\.blockIndex\);\n\s+if \(!Number\.isInteger\(index\) \|\| !matched\.has\(index\)\) \{\n\s+if \(searchMarked\.has\(root\) \|\| root\.querySelector\("mark\.search-mark"\)\) unmarkRoot\(root\);/, "every matched top-level record in the window is marked, and one that left the hits is unmarked");
-  assert.match(viewSrc, /if \(was && was\.key === key && was\.marks === root\.querySelectorAll\("mark\.search-mark"\)\.length && was\.text === root\.textContent\) continue;/, "#s760: a record whose marks would come out the same is left as it is");
+  assert.match(viewSrc, /if \(root\.parentElement\?\.closest\("\[data-block-index\]"\)\) continue;\n\s+const index = Number\(root\.dataset\.blockIndex\);\n\s+if \(!Number\.isInteger\(index\) \|\| !matched\.has\(index\)\) \{\n\s+if \(searchMarked\.has\(root\) \|\| root\.querySelector\(SEARCH_MARKS\)\) unmarkRoot\(root\);/, "every matched top-level record in the window is marked, and one that left the hits is unmarked");
+  assert.match(viewSrc, /if \(was && was\.key === key && was\.marks === root\.querySelectorAll\(SEARCH_MARKS\)\.length && was\.text === root\.textContent\) continue;/, "#s760: a record whose marks would come out the same is left as it is");
   assert.ok(viewSrc.includes("tools = queryTools().map(t => `${t.prefix ? \"^\" : \"=\"}${t.name}`).join(\"\\u0001\");") && viewSrc.includes("const key = `${index}\\u0000${needle}\\u0000${whole}\\u0000${wanted}\\u0000${tools}\\u0000${index === current}`;"), "#s760: the o(…) tools are in a record's key, since they decide which of its texts a scope marks");
   assert.ok(viewSrc.includes("afterRender: () => { applyFilters(); paintCodeBars(); markSearch();") && viewSrc.includes("drawn: root => { paintCodeBars(root); markRoots(root); },"), "#s760: the code bars are painted before the marks, in the window and in a unit just drawn alike");
-  assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
+  assert.ok(viewSrc.includes('mark.className = (piece ? "search-mark-more" : "search-mark") + (index === current && !hit ? " current" : "");'), "…the current record's first hit stronger, every piece of it");
   assert.ok(viewSrc.includes("const lowered = (place ? place.left : was.left) > end + 1 && left >= end - 1;\n  seen.reader = lowered ? !!place && readerScrolled(block, false) : readerScrolled(block);\n  if (!seen.reader) {\n    if (!place) was.left = left;\n    return;\n  }"), "#s1083: a sideways scroll that follows no input of the reader's (a turn's settle, a widening, the page's own write) records no place of the reader's, and leaves a place they set as they set it; one of theirs on the block that lands at the line's end where their place lay past it is a place at the end (#s1083 review)");
   assert.ok(viewSrc.includes("function readerMoves(event) {\n  const target = event.target, type = event.type;\n  noteReaderInput(event);") && /\|\| \(!!input && readerWindowOpen\(input\.at, now\) && \(\(keys && input\.key\) \|\| block\.contains\(input\.target\)\)\);/.test(viewSrc), "#s1083: the reader's input counts for a block's scroll only on that block (a key names none), and only shortly before it");
   assert.match(viewSrc, /function revealSideways\(mark\) \{[^]*?const want = Math\.max\(0, block\.scrollLeft \+ m\.left - b\.left - Math\.min\(48, b\.width \/ 4\)\);\n\s+block\.scrollLeft = want;\n(?:\s*\/\/.*\n)*\s+stepPlace\(block, want\);\n\s+return;/, "#s1083: a step's sideways move is a place of the reader's, written as one rather than let in as their input, so a block drawn anew is put back where the step moved it and a held step's landing opens no input window");
@@ -3782,8 +3783,46 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /data-scope-count="\$\{key\}"/, "the scope rows carry counts");
   assert.match(viewSrc, /function applyScopeFromMenu\(\) \{/, "the buttons rewrite the box's prefix");
   const search = readFileSync(new URL("../../claude-replay-html/src/html/shared/search.js", import.meta.url), "utf8");
-  assert.match(search, /^export \{ CLASS_BIT, CLASS_ORDER, MIN_NEEDLE, directMask, ownTextParts, recordText, recordTextParts, recordTextSize, LIVE_SEARCH_LIMIT, parsePrefix, scopeLetters, activeLetters, scopeMask, RESERVED_TOOLS, toolLetters, resolveTools, splitQuery, querySpans, toolMatches, recordHasTool, zeroCounts, countRecord, countLabel, prefixOf, writePrefix, stripTags, WORD_LEFT, WORD_RIGHT, wholeAt, countOcc \};\s*$/m);
+  assert.match(search, /^export \{ CLASS_BIT, CLASS_ORDER, MIN_NEEDLE, directMask, ownTextParts, recordText, recordTextParts, recordTextSize, LIVE_SEARCH_LIMIT, parsePrefix, scopeLetters, activeLetters, scopeMask, RESERVED_TOOLS, toolLetters, resolveTools, splitQuery, querySpans, toolMatches, recordHasTool, zeroCounts, countRecord, countLabel, prefixOf, writePrefix, stripTags, wholeAt, countOcc, hitsUnder, markHits \};\s*$/m);
   console.log("#101 scope cases passed");
+}
+
+// #s1438: a phrase is found across bold, code, a link and highlighted tokens, in the text both pages
+// search and in the page they mark, and never across two paragraphs, items or cells.
+{
+  assert.equal(stripTags('<p>The <strong>north <em>mast</em></strong> stands by <code>quay 4</code>, <a href="/x" target="_blank">past</a> <del>the</del> light.</p>'), "\nThe north mast stands by quay 4, past the light.\n");
+  assert.equal(stripTags("one<br>two</p><p>three<td>four<hr>five"), "one two\n\nthree\nfour\nfive", "a line break is a gap, any other tag ends the line");
+  assert.equal(stripTags("a<abbr>b</abbr><b>c</b>"), "a\nb\n\nc\n", "by the whole name of a tag the renderer writes");
+  assert.equal(stripTags("<code>&amp;lt;b&amp;gt; &amp;amp;</code> &lt;b&gt; &quot;&#39;"), "&lt;b&gt; &amp; <b> \"'", "an entity written out in code is read as the page shows it");
+  // A stand-in for the page's nodes: a string is a text node, [tag, class, ...children] an element.
+  const node = (made, parent = null) => {
+    if (typeof made === "string") return { nodeType: 3, nodeValue: made, length: made.length, parentElement: parent };
+    const [tag, className, ...children] = made, e = { nodeType: 1, tagName: tag.toUpperCase(), className, classList: { contains: c => className.split(" ").includes(c) }, parentElement: parent };
+    const kids = children.map(c => node(c, e));
+    kids.forEach((k, i) => { k.nextSibling = kids[i + 1] || null; });
+    e.firstChild = kids[0] || null;
+    return e;
+  };
+  const found = (made, words, whole = false, admits = () => true) => hitsUnder(node(["div", "", ...made]), words, whole, admits).map(pieces => pieces.map(p => p.node.nodeValue.slice(p.from, p.to)));
+  const line = [["p", "", "The ", ["strong", "", "north ", ["em", "", "mast"]], " stands by ", ["code", "", "quay 4"], ", north."]];
+  assert.deepEqual(found(line, "north mast stands"), [["north ", "mast", " stands"]], "one hit, a piece in each text it crosses");
+  assert.deepEqual(found(line, "north"), [["north "].map(t => t.trim()), ["north"]], "a hit inside one text is one piece");
+  assert.deepEqual(found(line, "quay 4, n"), [["quay 4", ", n"]]);
+  assert.deepEqual(found([["p", "", "MAST", ["strong", "", "mast"], "mast"]], "mast"), [["MAST"], ["mast"], ["mast"]], "hits that touch are told apart");
+  assert.deepEqual(found([["p", "", "a", ["em", "", "ba"], "bab"]], "abab"), [["a", "ba", "b"]], "and none overlaps the one before it");
+  assert.deepEqual(found([["p", "", "one", ["br", ""], "two"]], "one two"), [["one", "two"]], "a line break reads as a gap and is no piece");
+  assert.deepEqual(found([["p", "", "tern"], ["p", "", "heron"]], "ternheron"), [], "no hit across two paragraphs");
+  assert.deepEqual(found([["p", "", "tern"], " ", ["p", "", "heron"]], "tern heron"), []);
+  assert.deepEqual(found([["span", "gut", "12"], ["span", "codecell", ["span", "kw", "let"], " x"]], "12let"), [], "a gutter's number and the code beside it are not one word");
+  assert.deepEqual(found([["span", "gut", "12"], ["span", "codecell", ["span", "kw", "let"], " x"]], "let x"), [["let", " x"]], "the highlighter's tokens are one line");
+  assert.deepEqual(found([["div", "mermaid-diagram", "tern"], ["style", "", "tern"], ["script", "", "tern"], "tern"], "tern"), [["tern"]], "a diagram's labels and a style's text are no words of the transcript");
+  assert.deepEqual(found([["p", "", "re", ["strong", "", "moor"], " moor"]], "moor", true), [["moor"]], "whole words are judged across a mark: 'remoor' holds none");
+  assert.deepEqual(found([["p", "", "tern ", ["em", "", "tern"]], ["p", "", "tern"]], "tern", false, n => n.nodeValue === "tern "), [["tern"], ["tern"]], "a run is asked about once, by its first text");
+  assert.deepEqual(found([["p", "", ["strong", "", "\u0130\u0130"], " north ", ["em", "", "mast"], " \u0130x"]], "north mast"), [["north ", "mast"]], "a letter that lowercases to two units moves no mark after it");
+  assert.deepEqual(found([["p", "", "a\u0130b"]], "\u0130".toLowerCase()), [["\u0130"]], "and is marked whole itself");
+  assert.deepEqual(found(line, ""), [], "an empty query marks nothing");
+  assert.ok(wholeAt("\u{1F600}mast", 2, 4) && !wholeAt("\u{20000}mast", 2, 4) && !wholeAt("mast\u{20000}", 0, 4), "a character of two units on either side is read whole");
+  console.log("#s1438 phrases across marks passed");
 }
 
 // #104: above the shared haystack limit both pages search on Enter.
@@ -4114,7 +4153,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // `e:` and marked nowhere.
   assert.match(viewSrc, /const mask = directMask\(row\?\.dataset\.recordKind \|\| ""\);\n\s*if \(!\(mask & wanted\)\) return false;/);
   assert.match(viewSrc, /return !\(mask & CLASS_BIT\.o\) \|\| toolMatches\(row\?\.dataset\.searchTool \|\| "", queryTools\(\)\);/, "…and a tool row's marks honour `o(…)` (#367)");
-  assert.match(viewSrc, /kindInScope\(walker\.currentNode\.parentElement\.closest\("\[data-record-kind\]"\), wanted\)/);
+  assert.match(viewSrc, /kindInScope\(node\.parentElement\.closest\("\[data-record-kind\]"\), wanted\)/);
   const comp118 = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
   assert.match(comp118, /data-record-kind="\$\{escapeText\(view\.raw\?\.kind \|\| view\.renderer\)\}"/, "every renderer row carries its record kind");
   assert.match(comp118, /class="turn user" data-kind="user" data-record-kind="user"/);
@@ -7339,7 +7378,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // ⌘K reads its own query (codex-ui/jump-query.js) — `agent:` and `project:`, and names for the rest.
 // Nothing in it comes from the in-session grammar, so the session box's filters are plain text here.
 {
-  const q = raw => parseJumpQuery(raw);
+  // `words` is what conversations are searched for (#s1437): the text, as it was typed.
+  const q = raw => { const { words, ...rest } = parseJumpQuery(raw); assert.equal(words.toLowerCase(), rest.text); return rest; };
+  assert.equal(parseJumpQuery(" agent:codex Tide  Table ").words, "Tide  Table");
   assert.deepEqual(q("knack"), { agents: [], projects: [], text: "knack" }, "plain words are plain words");
   assert.deepEqual(q("project:knack"), { agents: [], projects: ["knack"], text: "" }, "a qualifier alone");
   assert.deepEqual(q("agent:codex project:knack notes"), { agents: ["codex"], projects: ["knack"], text: "notes" },

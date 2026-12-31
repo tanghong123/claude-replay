@@ -2,7 +2,7 @@
 // markup and the expansion memory — one implementation with the classic page.
 import { capSplit, capLabel, preLines, toLineOf, numRowsHtml, diffRowsHtml, capOpenHas, contextReportHtml } from "./shared/parts.js";
 import { blockIds } from "./shared/block-moves.js";
-import { recordText, stripTags } from "./shared/search.js";
+import { recordText, splitQuery, stripTags } from "./shared/search.js";
 // A head's state is the shared module's reading of its chips (#117, shared/tool-head.js): the
 // display name, failed / running / completed from the words the server writes, and the exit
 // code and duration as facts — one vocabulary with the classic page's chips.
@@ -95,6 +95,13 @@ export function recordForSearch(record) {
   return { ...record, body: texts.filter(Boolean).map(x => ({ p: "pre", x })) };
 }
 export const plainText = record => recordText(recordForSearch(record), stripTags).replace(/\s+/g, " ").trim();
+
+/** What to put in a session's search box to look for `words` as they are (#s1437): a leading `:` goes in
+ *  front of words the box would read as a filter there (`ua:`). */
+export function plainQuery(words) {
+  const text = String(words ?? "").trim(), read = splitQuery(text);
+  return read.set || read.needle !== text ? `:${text}` : text;
+}
 
 /** The user-turn index the reader is AT: the last user turn at or before the unit `atKey`
  *  (the unit at the viewport top), or -1 when none is. DOM-free — the outline's focus (#52)

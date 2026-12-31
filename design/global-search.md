@@ -18,8 +18,10 @@ bar's search.
 1. **⌘K is a jump-to** over agents, projects and sessions. Finding text inside the open session is
    the top bar's job.
 2. **The Transcript tab is removed**, with its note.
-3. **Cross-session content search is on hold.** When it comes, it is a mode of its own whose
-   results land in a session with the same query already in the top bar.
+3. ~~Cross-session content search is on hold.~~ **Built 2026-12-31** (#s1437, the owner on #s1439: "one
+   box, names first, then conversations"). It is a second group in this box, not a mode of its own as
+   was planned here, and its results land in a session with the same query already in the top bar:
+   `design/search-in-conversations.md`.
 4. ~~It shares the in-session grammar.~~ **Reversed 2026-09-28** (owner: "we should decouple mac-K
    from the shared grammar entirely"). Sharing meant ⌘K called the session box's parser to strip
    its filters, so a change to the session grammar (#302) changed what ⌘K found. ⌘K now reads its

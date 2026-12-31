@@ -17,6 +17,7 @@ import { controlState, indexState, persist as persistIndex, searchState, selecte
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
 import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
+import { ConversationSearch, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "./conversations.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
@@ -44,6 +45,9 @@ let listHandle = null;
 // written into the results, whether an arrow moved the choice since the box was last typed in, and
 // the press the results wait for. Module-wide, since the list's options reach them.
 let listCame = false, resultsWritten = null, jumpMoved = false;
+// …and (#s1437) the search in all conversations behind its second group, and whether the reader asked for
+// the names past the sixth.
+let conversations = null, namesOpen = false;
 let jumpHeld = false, jumpWanted = false, jumpRelease = 0;
 // Whether the page holds the web app already: it is drawn once per page and never taken away.
 let appMounted = false;
@@ -386,11 +390,12 @@ function parentShown(parentId) {
   synthesizedFor = indexState.selected;
 }
 function openGlobalSearch() {
-  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; jumpFromTop(); page.byId("searchInput").focus();
+  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; conversations.open(); jumpFromTop(); page.byId("searchInput").focus();
 }
+function closeGlobalSearch() { page.byId("searchLayer").classList.remove("production-open"); conversations.close(); }
 /** The box was just opened or typed in: the choice is the first row, and the results show it. */
 function jumpFromTop() {
-  jumpMoved = false; renderGlobalSearch();
+  jumpMoved = false; namesOpen = false; renderGlobalSearch();
   const list = page.byId("searchResults"); if (list.scrollTop) list.scrollTop = 0;
 }
 /** Under these heights of what a touch keyboard leaves of the page, the jump-to is laid out small at its
@@ -434,13 +439,41 @@ function fitJumpTo() {
  *  The query: plain words match names; `agent:` and `project:` narrow, the same `key:value` shape
  *  as the in-session `tool:`. An in-session scope prefix and `tool:` tokens mean nothing here and
  *  are dropped rather than matched as text. */
-function globalRows(raw) {
-  // ⌘K's own query (jump-query.js): `agent:` and `project:`, the rest matched against names. It
-  // shares nothing with the session box's grammar, whose filters mean nothing here (owner).
-  const jq = parseJumpQuery(raw);
-  const agentQ = { values: jq.agents }, projectQ = { values: jq.projects };
-  const text = jq.text;
+function globalRows(jq) {
+  const { agentAsked, projectAsked, concealed, trouble, on, ts } = jumpRules(jq);
+  const rows = [];
+  for (const agent of listHandle.grouped()) {
+    const agentSessions = agent.projects.flatMap(project => project.sessions);
+    const newest = list => [...list].sort((a, b) => ts(b) - ts(a))[0];
+    const projectOf = new Map(agent.projects.flatMap(project => project.sessions.map(session => [session.id, project])));
+    // A `project:` query is about projects and what is in them, so the agent row is not an answer
+    // to it — listing it would put a row above the rows the reader narrowed to.
+    if (agentAsked(agent) && !jq.projects.length) {
+      const top = newest(agentSessions);
+      if (top) rows.push({ key: `agent ${agent.id}`, kind: "agent", label: agent.name, meta: `${agent.projects.length} project${agent.projects.length === 1 ? "" : "s"}`, sid: top.id, ts: ts(top), why: concealed(top, projectOf.get(top.id)) });
+    }
+    for (const project of agent.projects) {
+      if (!projectAsked(project) || !agentAsked(agent)) continue;
+      // A project row lands on its OWN most recent session (owner, 2026-09-26): the project is the
+      // address, its newest session is where the reader means to be.
+      const top = newest(project.sessions);
+      if (top) rows.push({ key: `project ${agent.id} ${project.id}`, kind: "project", label: project.name, meta: `${agent.name}${on(top)}`, sid: top.id, ts: ts(top), why: concealed(top, project), trouble: trouble(top) });
+      for (const session of project.sessions) {
+        rows.push({ key: `session ${session.id}`, kind: "session", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: ts(session), why: concealed(session, project), trouble: trouble(session) });
+      }
+    }
+  }
+  const match = row => !jq.text || `${row.label} ${row.meta}`.toLowerCase().includes(jq.text);
+  // Most recently active first — the list opens on what the reader was just doing — and a row with
+  // no activity stamp sorts by name rather than by chance.
+  return rows.filter(match).sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
+}
+/** What both groups of ⌘K read of a row: whether the box's `agent:` and `project:` ask for it, why the
+ *  sidebar isn't showing it, and what its machine says. */
+function jumpRules(jq) {
   const now = Date.now() / 1000;
+  const agentAsked = agent => !jq.agents.length || jq.agents.some(v => agent.name.toLowerCase().includes(v) || agent.id.toLowerCase().includes(v));
+  const projectAsked = project => !jq.projects.length || jq.projects.some(v => project.name.toLowerCase().includes(v) || (project.path || "").toLowerCase().includes(v));
   // Why the sidebar is not showing a session right now, in the words of its own controls: "hidden"
   // (the reader hid it, or its project) and the filter bucket the reader has unticked ("idle").
   // Empty when the sidebar shows it. The row is listed either way, dimmed, with these words.
@@ -469,66 +502,87 @@ function globalRows(raw) {
     if (entry?.state !== "stale") return null;
     return { note: machineNote({ ...entry, error: null }), words: `${machineShortLabel(entry.label, labels)}: ${machineNote(entry)}` };
   };
-  const rows = [];
-  for (const agent of listHandle.grouped()) {
-    const agentSessions = agent.projects.flatMap(project => project.sessions);
-    const newest = list => [...list].sort((a, b) => ts(b) - ts(a))[0];
-    const projectOf = new Map(agent.projects.flatMap(project => project.sessions.map(session => [session.id, project])));
-    const agentAsked = !agentQ.values.length || agentQ.values.some(v => agent.name.toLowerCase().includes(v) || agent.id.toLowerCase().includes(v));
-    // A `project:` query is about projects and what is in them, so the agent row is not an answer
-    // to it — listing it would put a row above the rows the reader narrowed to.
-    if (agentAsked && !projectQ.values.length) {
-      const top = newest(agentSessions);
-      if (top) rows.push({ key: `agent ${agent.id}`, kind: "agent", label: agent.name, meta: `${agent.projects.length} project${agent.projects.length === 1 ? "" : "s"}`, sid: top.id, ts: ts(top), why: concealed(top, projectOf.get(top.id)) });
-    }
-    for (const project of agent.projects) {
-      if (projectQ.values.length && !projectQ.values.some(v => project.name.toLowerCase().includes(v) || (project.path || "").toLowerCase().includes(v))) continue;
-      if (!agentAsked) continue;
-      // A project row lands on its OWN most recent session (owner, 2026-09-26): the project is the
-      // address, its newest session is where the reader means to be.
-      const top = newest(project.sessions);
-      if (top) rows.push({ key: `project ${agent.id} ${project.id}`, kind: "project", label: project.name, meta: `${agent.name}${on(top)}`, sid: top.id, ts: ts(top), why: concealed(top, project), trouble: trouble(top) });
-      for (const session of project.sessions) {
-        rows.push({ key: `session ${session.id}`, kind: "session", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: ts(session), why: concealed(session, project), trouble: trouble(session) });
-      }
-    }
-  }
-  const match = row => !text || `${row.label} ${row.meta}`.toLowerCase().includes(text);
-  // Most recently active first — the list opens on what the reader was just doing — and a row with
-  // no activity stamp sorts by name rather than by chance.
-  return rows.filter(match).sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
+  return { agentAsked, projectAsked, concealed, trouble, on, ts };
 }
+/** ⌘K's second group (#s1437): the sessions whose conversations hold the words, the line said last first,
+ *  each with that line. The list's own row names a session; one the list doesn't hold is not drawn. */
+function saidRows(jq) {
+  const { answer } = conversations;
+  if (!conversations.shown || !answer) return [];
+  const { agentAsked, projectAsked, concealed, trouble, on, ts } = jumpRules(jq), rows = [];
+  const held = new Map(answer.sessions.map(found => [found.id, found]));
+  for (const agent of listHandle.grouped()) for (const project of agent.projects) for (const session of project.sessions) {
+    const found = held.get(session.id);
+    if (!found || !agentAsked(agent) || !projectAsked(project)) continue;
+    rows.push({ key: `said ${session.id}`, kind: "said", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: found.ts ?? ts(session), why: concealed(session, project), trouble: trouble(session), found, words: answer.words, stale: conversations.waiting });
+  }
+  return rows.sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));
+}
+/** What the reader typed, told to the search in all conversations. It takes agents by their ids, which
+ *  the list knows; a name no agent has is passed on, and finds nothing. */
+function askConversations() {
+  const jq = parseJumpQuery(page.byId("searchInput").value);
+  const { agentAsked } = jumpRules(jq), agents = jq.agents.length ? listHandle.grouped().filter(agentAsked).map(agent => agent.id) : [];
+  conversations.type(jq.words, agents.length ? agents : jq.agents, jq.projects);
+}
+/** Names are cut here while conversations are listed under them, or a common word fills the box. */
+const NAMES_CUT = 6;
 function renderGlobalSearch() {
-  const query = page.byId("searchInput").value.trim();
-  const rows = globalRows(query).slice(0, 80);
+  const query = page.byId("searchInput").value.trim(), jq = parseJumpQuery(query);
+  const names = globalRows(jq), said = saidRows(jq);
+  const chosen = searchState.globalResults[searchState.globalIndex]?.key;
+  // A reader already past the sixth name keeps them all when conversations arrive under them.
+  if (said.length && jumpMoved && names.findIndex(row => row.key === chosen) >= NAMES_CUT) namesOpen = true;
+  const cut = said.length && !namesOpen && names.length > NAMES_CUT + 1;
+  const rows = [
+    ...names.slice(0, cut ? NAMES_CUT : said.length && namesOpen ? names.length : 80),
+    ...(cut ? [{ key: "more names", kind: "more", label: `${names.length - NAMES_CUT} more names`, why: [] }] : []),
+    ...said,
+  ];
   // The list can change under an open dialog (#s1424). A reader who moved the choice chose a ROW, so
   // it stays on that row wherever it now is (by its key: two rows can open one session), or on the
   // nearest number when it is gone. One who has only typed chose nothing: the choice stays on the
   // FIRST row, not on the row that was first, so Enter goes to the best match of what is shown.
   let at = 0;
   if (jumpMoved) {
-    const chosen = searchState.globalResults[searchState.globalIndex]?.key;
     at = rows.findIndex(row => row.key === chosen);
     if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
   }
   // A row may hold the focus: which one is read by its key, before the rows are replaced.
   const results = page.byId("searchResults"), focused = page.active();
-  const held = focused?.parentElement === results ? searchState.globalResults[focused.dataset.globalIndex].key : null;
+  const held = results.contains(focused) ? searchState.globalResults[focused.dataset.globalIndex]?.key ?? null : null;
   searchState.globalResults = rows; searchState.globalIndex = at;
-  const html = rows.map((row, index) => {
+  const drawn = (row, index) => {
+    if (row.kind === "more") return `<button class="search-result result-more ${index === at ? "active" : ""}" data-global-index="${index}">${row.label}</button>`;
     // A machine not answering (#s603) is said first, then what hides the row in the sidebar.
     const title = [row.trouble?.words, row.why.length ? `The sidebar is not showing this (${row.why.join(", ")}) — opening it shows it there again` : ""].filter(Boolean).join(" · ");
-    // The machine's note in the list's amber, the sidebar's words beside it kept faint.
-    const why = [row.trouble ? `<span class="result-machine-note">${escapeText(row.trouble.note)}</span>` : "", escapeText(row.why.join(" · "))].filter(Boolean).join(" · ");
-    return `<button class="search-result ${index === searchState.globalIndex ? "active" : ""}${row.why.length ? " search-result-stale" : ""}${row.trouble ? " search-result-machine-stale" : ""}" data-global-index="${index}"${title ? ` title="${escapeText(title)}"` : ""}><span class="result-copy"><b>${escapeText(row.label)}</b><small>${escapeText(row.meta)}</small></span>${why ? `<span class="result-why">${why}</span>` : ""}<span class="result-kind">${escapeText(row.kind)}</span></button>`;
-  }).join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`;
+    // The machine's note in the list's amber, the sidebar's words beside it kept faint, then how long
+    // ago a quoted line was said.
+    const why = [row.trouble ? `<span class="result-machine-note">${escapeText(row.trouble.note)}</span>` : "", escapeText(row.why.join(" · ")), row.kind === "said" && row.ts ? agoText(row.ts, Date.now() / 1000) : ""].filter(Boolean).join(" · ");
+    const name = `<b>${escapeText(row.label)}</b><small>${escapeText(row.meta)}</small>`;
+    // The line is a transcript's own text: each of its three pieces is escaped by itself.
+    const line = row.kind === "said" ? quoted(row.found).map(escapeText) : null;
+    const copy = line ? `<span class="result-top">${name}</span><small class="result-line">${whoSaid(row.found.who)}${line[0]}<mark>${line[1]}</mark>${line[2]}</small>` : name;
+    return `<button class="search-result ${index === at ? "active" : ""}${line ? " result-said" : ""}${row.why.length ? " search-result-stale" : ""}${row.trouble ? " search-result-machine-stale" : ""}" data-global-index="${index}"${title ? ` title="${escapeText(title)}"` : ""}><span class="result-copy">${copy}</span>${why ? `<span class="result-why">${why}</span>` : ""}${line ? "" : `<span class="result-kind">${escapeText(row.kind)}</span>`}</button>`;
+  };
+  // Two groups once there is something to look for and a server that looks; the names alone, as before
+  // #s1437, over an older one. Until the list has come neither has a session to name.
+  const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
+  const there = jq.agents.length + jq.projects.length > 0;
+  const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
+  const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there) : "";
+  const html = !conversations.shown || !listCame ? html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`
+    : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there) + (apart && ` ${apart}.`))}</div>`
+    : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
+      + group("In conversations", headNote(conversations, said.length), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
+      + (said.length && conversations.answer.more ? `<div class="result-note">More sessions say this. Type more of the words to narrow them.</div>` : "");
   // Written only when it reads differently: the list is read every few seconds, and a write replaces
   // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
   // since nothing is laid out between the old rows and the new.
   if (html === resultsWritten) return;
   results.innerHTML = html; resultsWritten = html;
   // The same row gets the focus back, or the box when that row is gone.
-  if (held !== null) (results.children[rows.findIndex(row => row.key === held)] || page.byId("searchInput")).focus({ preventScroll: true });
+  if (held !== null) (results.querySelector(`[data-global-index="${rows.findIndex(row => row.key === held)}"]`) || page.byId("searchInput")).focus({ preventScroll: true });
 }
 /** Draw ⌘K again for what the list now holds (#s1424). Closed, nothing is computed. Under a press it
  *  is only wanted: a row replaced between a finger's touch, or a button's press, and its click gets
@@ -548,18 +602,36 @@ function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
 page.byId("searchResults").addEventListener("pointerdown", holdJump);
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
 for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
+// The box says what it searches once the server has said that it searches conversations.
+const namesHint = page.byId("searchInput").placeholder;
+conversations = new ConversationSearch({
+  fetch: (path, init) => (merged || options.backend).fetch(path, init),
+  changed: () => {
+    const hint = conversations.served ? "Search names and conversations…" : namesHint;
+    if (page.byId("searchInput").placeholder !== hint) page.byId("searchInput").placeholder = hint;
+    redrawJump();
+  },
+});
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
-page.byId("searchInput").oninput = jumpFromTop;
+// An input method's letters are not words yet: what they become is asked for once it commits them, which
+// Chrome says after the last input and Safari before it.
+page.byId("searchInput").oninput = event => { if (!event.isComposing) askConversations(); jumpFromTop(); };
+page.byId("searchInput").addEventListener("compositionend", () => { askConversations(); jumpFromTop(); });
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {
   const row = searchState.globalResults[index]; if (!row) return;
-  page.byId("searchLayer").classList.remove("production-open");
+  // The rest of the names, the choice on the first of them.
+  if (row.kind === "more") { namesOpen = jumpMoved = true; searchState.globalIndex = index; renderGlobalSearch(); return; }
+  closeGlobalSearch();
   // A row the sidebar is not showing: opening it clears what hides it — the bucket filter to All
   // (owner, 2026-09-26), and Include hidden for a hidden one — or the reader lands in a session
   // the list beside them does not show.
   if (row.why.includes("hidden")) { indexState.showHidden = true; listHandle.redraw(); }
   if (row.why.some(why => why !== "hidden")) listHandle.setBuckets(FILTER_BUCKETS);
   if (row.sid) selectSession(row.sid, true);
+  // A quoted line (#s1437): the session, open already or not, is searched for the same words, and lands
+  // on that line. The view is asked for afresh, since another machine's session mounts a new one.
+  if (row.kind === "said" && viewHandle.session() && viewHandle.session() === place(row.sid)?.id) viewHandle.find(row.words, { ts: row.found.ts, who: row.found.who });
 }
 page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
 // A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
@@ -582,20 +654,26 @@ page.byId("searchInput").onkeydown = event => {
     const list = page.byId("searchResults"), active = list.querySelector(".search-result.active");
     if (active) {
       const r = active.getBoundingClientRect(), l = list.getBoundingClientRect();
-      if (r.top < l.top) list.scrollTop -= l.top - r.top;
+      // The first row brings its group's head with it.
+      if (!searchState.globalIndex) list.scrollTop = 0;
+      else if (r.top < l.top) list.scrollTop -= l.top - r.top;
       else if (r.bottom > l.bottom) list.scrollTop += r.bottom - l.bottom;
     }
   } else if (event.key === "Enter") {
     event.preventDefault();
     // Where the keyboard leaves no room for a row (Safari held sideways, its tab bar and a keyboard's
     // candidates shown: 16px), Return puts it down and the rows show, as the find pill's does (#s287).
-    if (jumpRoom && jumpRoom < JUMP_ROW) page.byId("searchInput").blur(); else chooseGlobal(searchState.globalIndex);
+    if (jumpRoom && jumpRoom < JUMP_ROW) { page.byId("searchInput").blur(); return; }
+    // Nothing found yet, or lines that answer the words before these: Return asks at once, and opens
+    // nothing the reader has not seen.
+    const row = searchState.globalResults[searchState.globalIndex];
+    if (row && !(row.stale && !jumpMoved)) chooseGlobal(searchState.globalIndex); else conversations.now();
   }
 };
 for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener(type, fitJumpTo);
 // Focus may come or go with no resize: the dialog opened with the keyboard up, a viewport that stays short.
 for (const type of ["focusin", "focusout"]) page.byId("searchLayer").addEventListener(type, fitJumpTo);
-page.byId("searchLayer").onclick = event => { if (event.target === page.byId("searchLayer")) page.byId("searchLayer").classList.remove("production-open"); };
+page.byId("searchLayer").onclick = event => { if (event.target === page.byId("searchLayer")) closeGlobalSearch(); };
 // The theme is the app's: its chrome reads it on the page's root, and the list and the view, which
 // each carry their own on their element (#s430 stage 3, #s429 stage 5b), are told together, one value.
 const tellTheme = theme => { listHandle.setTheme(theme); viewHandle?.setTheme(theme); };
@@ -1258,7 +1336,7 @@ function keyAction(action) {
 // A key with no action here (a control a host switched off) is left to the page, as the view's own
 // binding leaves it; every action the keymap names has one in the app, so nothing changes for it.
 bindKeymap(document, target => (target?.closest?.(".tree-row") ? "list" : "view"), (action, event) => { const run = keyAction(action); return run ? run(event) : false; });
-addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape") page.byId("searchLayer").classList.remove("production-open"); });
+addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape") closeGlobalSearch(); });
 
 arrangeList();
 listHandle.start();

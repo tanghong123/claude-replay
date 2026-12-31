@@ -1052,6 +1052,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    not a class the search writes: a redraw draws the marks too, so the unit stays equal (#s755). */
 .renderer-target:has(mark.search-mark){text-overflow:clip}
 
+/* #s1438: the rest of a hit that crosses bold, code or a link, painted as its first piece is
+   (`.search-mark`). A class of its own, so a hit is one `.search-mark` whatever it crosses. */
+.search-mark-more{padding:1px 0;border-radius:3px;background:#fff0a8;color:inherit}
+.search-mark-more.current{background:#ffc861;box-shadow:0 0 0 2px color-mix(in srgb,#ffc861 25%,transparent)}
+[data-theme="dark"] .search-mark-more{background:#655623}
+[data-theme="dark"] .search-mark-more.current{background:#967423}
+
 /* A slash command's output is OUTPUT (#130): the same ⎿ body as any other result, in the
    command card's own measure — not the bordered code block `.markdown pre` would give it. */
 .command-card .renderer-result{margin:2px 0 0;font:12px/1.7 var(--mono);color:var(--sub)}
@@ -1966,6 +1973,22 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-result-machine-stale .result-copy b,.search-result-machine-stale .result-copy small{opacity:.55}
 .search-result-machine-stale .result-kind{opacity:.5}
 .result-machine-note{color:var(--amber)}
+/* #s1437 — ⌘K's two groups, the names and what was said in the conversations: a head for each, and a
+   row that is a session with the line that holds the words, two lines of it at most. */
+.result-group{display:flex;align-items:baseline;gap:8px;padding:12px 11px 5px;color:var(--faint);font-size:11px}
+.result-group:first-child{padding-top:2px}
+.result-group:not(:first-child){border-top:1px solid var(--line);margin-top:6px}
+.result-group b{font-weight:600}
+.result-group small{margin-left:auto;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.result-said{align-items:flex-start}
+.result-said .result-top{display:flex;align-items:baseline;gap:8px;min-width:0}
+.result-said .result-top b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-said .result-top small{flex:0 1000 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-said .result-copy .result-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;color:var(--ink);font-size:12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.result-line mark{padding:0 1px;border-radius:2px;background:color-mix(in srgb,var(--amber) 38%,transparent);color:inherit}
+.search-result.result-more{min-height:0;padding:7px 11px;color:var(--primary);font-size:12px}
+.result-note{padding:0 11px 8px;color:var(--faint);font-size:11.5px}
+.result-said~.result-note{padding-top:8px}
 /* #s1427 — the jump-to over a touch keyboard (`fitJumpTo`): moved back over iOS's scroll, its list ending
    above the keyboard. Held sideways (`small`) it goes to the top edge, smaller; where not even its field
    and one row fit under each other (`beside`, 48px in Safari with its tab bar) the rows stand beside it. */
@@ -1979,9 +2002,18 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="beside"] .searchbox{display:flex}
 .search-layer[data-keyboard="beside"] .search-input{flex:0 0 42%}
 .search-layer[data-keyboard="beside"] .kbd{display:none}
-.search-layer[data-keyboard="beside"] .search-result{padding:2px 11px}
+.search-layer[data-keyboard="beside"] .search-result{padding:0 11px}
 .search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:calc(var(--jump-room) - 4px);padding:0 8px 0 0}
-.search-layer[data-keyboard="beside"] .no-results{height:44px;padding:0 11px;display:grid;align-content:center;text-align:left}
+/* …where a quoted line keeps to one line, and the groups' heads and notes go where one row is all there is. */
+.search-layer:is([data-keyboard="small"],[data-keyboard="beside"]) .result-line{-webkit-line-clamp:1;margin-top:0}
+.search-layer[data-keyboard="small"] .result-group{padding:3px 11px;margin-top:0}
+.search-layer[data-keyboard="beside"] :is(.result-group,.result-note){display:none}
+.search-layer[data-keyboard="beside"] .no-results{padding:0 11px;display:grid;align-content:center;text-align:left;line-height:1.4}
+/* Safari leaves 44px at times (#s1437's walk): the field, a row and the words are as tall as the list. Words
+   of more lines, which name the machines not searched, begin at its top and scroll. */
+.search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}
+.search-layer[data-keyboard="beside"] :is(.search-result,.no-results){min-height:min(44px,calc(var(--jump-room) - 4px))}
+.search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
 
 /* #300 — the collapsed rail's flyout: beside the 64px rail, over the transcript, holding either one
    agent's projects and sessions (the tree's own rows) or the sidebar's filter sheet. It keeps inside

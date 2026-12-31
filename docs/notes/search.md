@@ -159,6 +159,28 @@ sat past its block's right edge while the vertical landing was exact (the owner'
 step inside one 175,539 px agent process, at the right offset) — `landOnCurrentMark` now scrolls
 the mark's own horizontally scrolling block (its `scrollLeft`, never the transcript's offset).
 
+**A phrase is found as it reads, whatever it crosses** (#s1438). "The **north mast** stands" holds
+"north mast stands". Both pages and the server read a record by one rule (`stripTags` in
+`shared/search.js`, `strip_str` in `search_match.rs`, held to each other by `parity_with_the_page`): a
+tag inside a line of words (bold, italics, struck-out words, code, a link, the highlighter's spans)
+leaves nothing, a line break a space, and every other tag a newline, which no query holds, so no hit
+joins two paragraphs, items or cells. Before, the app shell and the server read a space for every tag
+and missed the phrase, in code as well ("fn main(" in a highlighted file); the classic page read a
+scratch element's text, which found it, joined a paragraph's last word to the next one's first, and
+marked nothing, since both pages marked inside one text at a time. `&amp;` is decoded last, so an entity
+written out in code (`&lt;b&gt;`) is found as the page shows it; decoded first, as the app shell and the
+server had it, it was counted as `<b>` and never marked. A new inline tag in the renderer goes into
+`INLINE` and `tag_leaves`, a new class of the highlighter into `RUN_CLASSES`
+(`a_line_of_words_is_the_same_on_the_page`). The pages mark through the shared `markHits`: a hit is looked
+for in the run of texts that read on from one another, which ends where the text's line does and at
+any element the page itself names by a class (a gutter's number and its code are not one word). A hit
+is ONE `mark.search-mark` (`mark.hl` on the classic page), on its first piece, and each later piece is
+a `-more` mark painted with it, so what counts or steps by marks counts hits; what asks whether a hit
+is in sight sideways asks of all its pieces (`hitRect`). Raw view shows a prompt's own stars, so there a
+phrase across them is counted and not marked. The cases are
+`{classic_page,app_shell}_finds_a_phrase_across_marks`. On this Mac's own sessions, 60 of 2,226 phrases
+taken from prompts and replies were not found before, 12 after (2026-12-30).
+
 **The hits a search marks come into sight sideways as they are marked** (#s1056), as typed and
 after every render, not only the current one a step lands on. The box searches as the reader types
 and moves the transcript only on a step, so a hit far along an unwrapped line (an output, a file

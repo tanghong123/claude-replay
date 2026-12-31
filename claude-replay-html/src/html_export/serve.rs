@@ -254,7 +254,9 @@ struct ServeAux {
     /// Rendered open-turn records, keyed by `(epoch, gen, len)` (#85): within a gen the
     /// finalized provisional is append-only and the committed prefix frozen, so an equal
     /// key ⇒ identical records — concurrent clients (or fast re-pulls) reuse the render
-    /// instead of re-running markdown + highlighting over the whole open turn.
+    /// instead of re-running markdown + highlighting over the whole open turn. It outlives the
+    /// session it was drawn from (a reap drops only the resident), so a generation has to name the
+    /// same open turn in the next one too (#s1442, `cache::shared::open_turn_gen`).
     prov_render: Option<((u64, u64, usize), Vec<String>)>,
 }
 
@@ -8692,6 +8694,145 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// #s1442: a session is let go half a minute after its last reader and taken up again by the
+    /// next, as another resident whose counters used to start from the same numbers. The open turn
+    /// as last drawn is kept beside the session, so after the session had grown by a turn a fresh
+    /// reader was sent the turn before it, and on every look after that.
+    #[test]
+    fn a_session_let_go_and_taken_up_again_sends_its_newest_turn() {
+        let_go("newest", |live, sess| {
+            for n in 1..=3 {
+                grow(sess, &[&asked(n), &answered(n)]);
+                live.cache.reap(0);
+                let v: Value =
+                    serde_json::from_str(&body(live.pull_response("sid", Cursor::default())))
+                        .unwrap();
+                let open = v["provisional"].to_string();
+                assert!(open.contains(&format!("the answer {n}")), "{n}: {open}");
+                assert_eq!(v["provisional"].as_array().unwrap().len(), 2, "{open}");
+            }
+        });
+    }
+
+    /// The same numbers told a page that had been away (a phone asleep) that nothing had changed: a
+    /// call's result, or how long the turn took, goes into a record the page holds, so no count
+    /// moves. A page that stayed went without the length too, until something else moved the count.
+    /// Here one session is let go before every look, and one never is. Either page holds what a
+    /// server that never saw the session draws, ids aside (a session taken up again numbers past
+    /// every id it has given, `RecordStore::adopt`). Where nothing changed a page is sent nothing: a
+    /// hidden tab asks about once a minute, and would be sent the whole open turn each time.
+    #[test]
+    fn a_page_that_comes_back_holds_what_a_new_server_draws() {
+        const CALLED: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-07-26T10:02:01Z"}"#;
+        const RETURNED: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"three terns"}]},"timestamp":"2026-07-26T10:02:02Z"}"#;
+        const TOOK: &str = r#"{"type":"system","subtype":"turn_duration","durationMs":7000,"timestamp":"2026-07-26T10:02:09Z"}"#;
+        fn without_ids(v: &mut Value) {
+            match v {
+                Value::Object(o) => {
+                    o.remove("id");
+                    o.values_mut().for_each(without_ids);
+                }
+                Value::Array(a) => a.iter_mut().for_each(without_ids),
+                _ => {}
+            }
+        }
+        let drawn = |page: &SimClient| {
+            let mut dom = Value::Array(page.dom.clone());
+            without_ids(&mut dom);
+            dom
+        };
+        let_go("away", |live, sess| {
+            let mut page = SimClient::default();
+            let kept = serving(sess, &sess.with_file_name("kept"));
+            let mut stayed = SimClient::default();
+            let steps = [
+                asked(1),
+                answered(1),
+                asked(2),
+                CALLED.into(),
+                RETURNED.into(),
+                answered(2),
+                TOOK.into(),
+                asked(3),
+                answered(3),
+            ];
+            for (n, line) in steps.iter().enumerate() {
+                grow(sess, &[line]);
+                live.cache.reap(0);
+                page.poll(live, "sid");
+                let mut fresh = SimClient::default();
+                let elsewhere = sess.with_file_name(format!("server-{n}"));
+                fresh.poll(&serving(sess, &elsewhere), "sid");
+                assert_eq!(drawn(&page), drawn(&fresh), "after line {n}: {line}");
+                stayed.poll(&kept, "sid");
+                assert_eq!(drawn(&stayed), drawn(&fresh), "stayed, line {n}: {line}");
+                live.cache.reap(0);
+                let quiet: Value =
+                    serde_json::from_str(&body(live.pull_response("sid", page.cursor()))).unwrap();
+                assert_eq!(quiet["provisional"], json!([]), "after line {n}: {line}");
+                assert!(quiet["meta"].is_null() && quiet["committed_ext"].is_null());
+            }
+            let held = serde_json::to_string(&page.dom).unwrap();
+            assert!(held.contains("three terns") && held.contains("the answer 3"));
+            assert!(held.contains(r#""dur":7"#), "{held}");
+        });
+    }
+
+    fn asked(n: u32) -> String {
+        format!(
+            r#"{{"type":"user","cwd":"/r","message":{{"role":"user","content":[{{"type":"text","text":"the question {n}"}}]}},"timestamp":"2026-07-26T10:0{n}:00Z"}}"#
+        )
+    }
+
+    fn answered(n: u32) -> String {
+        format!(
+            r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"the answer {n}"}}]}},"timestamp":"2026-07-26T10:0{n}:05Z"}}"#
+        )
+    }
+
+    fn grow(sess: &Path, lines: &[&str]) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(sess)
+            .unwrap();
+        for line in lines {
+            writeln!(f, "{line}").unwrap();
+        }
+    }
+
+    /// A live service over one made-up Claude session of one turn, for a case that lets it go.
+    fn let_go(name: &str, case: impl FnOnce(&SessionService, &Path)) {
+        let base = std::env::temp_dir().join(format!("cr-let-go-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let sess = base.join("sid.jsonl");
+        grow(&sess, &[&asked(0), &answered(0)]);
+        case(&serving(&sess, &base), &sess);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A server of its own for the session at `sess`, with its cache under `base`.
+    fn serving(sess: &Path, base: &Path) -> SessionService {
+        let live = SessionService {
+            fold: FoldPolicy::default(),
+            roots: std::sync::Mutex::new(vec![Root {
+                id: "sid".into(),
+                agent: Agent::CLAUDE,
+                path: sess.to_path_buf(),
+                cwd: "/r".into(),
+            }]),
+            cache: test_cache(base),
+            port: std::sync::Arc::new(std::sync::OnceLock::new()),
+        };
+        live.cache.register(
+            "sid",
+            crate::Transcript::open(Agent::CLAUDE, sess.to_path_buf()),
+        );
+        live
+    }
+
     /// Part 2 end-to-end (no HTTP): a pull whose reply carries a `committed_ext` pointer, the
     /// `/records` range read materializing exactly the committed records, the applied cursor
     /// round-tripping to an idle re-pull, and the stale-epoch 409 path.
@@ -10967,13 +11108,8 @@ mod tests {
             provisional_index: first["provisional"].as_array().unwrap().len(),
         };
         assert_eq!(
-            (
-                cursor.epoch,
-                cursor.committed_id,
-                cursor.provisional_gen,
-                cursor.provisional_index
-            ),
-            (1, 0, 0, 2)
+            (cursor.epoch, cursor.committed_id, cursor.provisional_index),
+            (1, 0, 2)
         );
         let old_meta = first["meta_gen"].as_u64().unwrap();
         assert!((1..=(1u64 << 53) - 1).contains(&old_meta));

@@ -66,6 +66,17 @@ fn whole_in(v: &serde_json::Value, part: &str, top: f64, room: f64) -> bool {
         && v[part]["hit"] == true
 }
 
+/// Until the dialog is laid out for `room`: two rooms can share a size.
+fn until_room(tab: &headless_chrome::Tab, room: u32) {
+    until(
+        tab,
+        &format!("document.getElementById('searchLayer').style.getPropertyValue('--jump-room') === '{room}px'"),
+        "the dialog follows the keyboard's room",
+        Duration::from_secs(5),
+        "document.getElementById('searchLayer').style.cssText",
+    );
+}
+
 /// A keyboard that leaves `room` px of the page, iOS having moved the visual viewport `off` px down it,
 /// the page itself scrolled by `page`: the same for the app's page, which has nothing to scroll.
 fn keyboard(tab: &headless_chrome::Tab, room: u32, off: u32, page: u32) {
@@ -219,11 +230,48 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         );
     }
 
-    // The words for no match are whole too, under the field and beside it.
-    typed(&tab, "qqqq");
-    for (room, size) in [(126u32, "small"), (48, "beside")] {
+    // A conversation's row (#s1437) is whole too, its line on one line; beside the field the group's head
+    // goes, or it would take the room of the one row.
+    typed(&tab, "count nest");
+    until(
+        &tab,
+        "!!document.querySelector('#searchResults .result-said')",
+        "what was said, which is no session's name",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
+    // Safari leaves 44px at times, where a row of 44.4px lost the tails of its quoted line's letters.
+    for (room, size) in [(126u32, "small"), (48, "beside"), (44, "beside")] {
         keyboard(&tab, room, 0, 0);
         until_size(&tab, size);
+        until_room(&tab, room);
+        let v = read(&tab);
+        assert!(
+            whole_in(&v, "input", 0.0, f64::from(room))
+                && whole_in(&v, "first", 0.0, f64::from(room)),
+            "{room}px: the field and a quoted line are whole: {v}"
+        );
+        let line = eval(&tab, "(function(){ var r = document.querySelector('.result-said'), l = r.querySelector('.result-line').getBoundingClientRect(), b = r.getBoundingClientRect(), s = document.getElementById('searchResults').getBoundingClientRect(); return JSON.stringify({ ok: l.height < 20 && l.top >= b.top && l.bottom <= b.bottom + 0.1 && l.bottom <= s.bottom + 0.1, line: [l.top, l.bottom], row: [b.top, b.bottom], list: [s.top, s.bottom] }); })()");
+        let line = line.as_str().unwrap_or_default().to_owned();
+        assert!(
+            line.starts_with("{\"ok\":true"),
+            "{room}px: one line, inside its row and what the list shows: {line}"
+        );
+    }
+
+    // The words for no match are whole too, under the field and beside it.
+    typed(&tab, "qqqq");
+    until(
+        &tab,
+        "/says this/.test((document.querySelector('#searchResults .no-results') || {}).textContent)",
+        "the words for no match",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
+    for (room, size) in [(126u32, "small"), (48, "beside"), (44, "beside")] {
+        keyboard(&tab, room, 0, 0);
+        until_size(&tab, size);
+        until_room(&tab, room);
         let v = read(&tab);
         assert!(
             whole_in(&v, "none", 0.0, f64::from(room)),
