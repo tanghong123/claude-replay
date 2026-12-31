@@ -33461,9 +33461,9 @@ fn scenario_a_hook_that_failed_in_the_background_is_noted_after_its_call() {
                  .map(function(e){ return Number(e.dataset.turn); }); \
                return JSON.stringify({ order: [ \
                  at('echo petrel-s1467'), \
-                 at('PostToolUse:Bash failed in the background (exit 128): /r/hooks/tern.sh: fork: Resource temporarily unavailable'), \
+                 at('PostToolUse:Bash failed (exit 128) in the background: /r/hooks/tern.sh: fork: Resource temporarily unavailable'), \
                  at('echo skua-s1467'), \
-                 at('PostToolUse:Bash failed in the background (exit 1)') ], turns: turns }); })()",
+                 at('PostToolUse:Bash failed (exit 1) in the background') ], turns: turns }); })()",
         )
         .as_str()
         .and_then(|s| serde_json::from_str(s).ok())

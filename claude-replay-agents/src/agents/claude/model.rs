@@ -11213,14 +11213,15 @@ fn added_context_note(hook: &str, text: &str) -> Option<String> {
 }
 
 /// The words for a hook that failed (#236, #s1467): `<hook> failed (exit N): <first line>`, the
-/// line from its stderr, else from its stdout. `ran` follows "failed" where how the hook ran is
-/// worth saying.
+/// line from its stderr, else from its stdout. `ran` follows the exit code where how the hook ran
+/// is worth saying, so that a narrow page still shows the code.
 fn failed_hook_note(a: &Value, hook: &str, ran: &str) -> String {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
-    let mut out = format!("{hook} failed{ran}");
+    let mut out = format!("{hook} failed");
     if let Some(code) = a.get("exitCode").and_then(Value::as_i64) {
         out.push_str(&format!(" (exit {code})"));
     }
+    out.push_str(ran);
     let detail = if s("stderr").is_empty() {
         s("stdout")
     } else {
@@ -15047,8 +15048,8 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "PostToolUse:Bash failed in the background (exit 1)",
-                "PostToolUseFailure:Bash failed in the background (exit 128): /repo/hooks/tern.sh: fork: Resource temporarily unavailable",
+                "PostToolUse:Bash failed (exit 1) in the background",
+                "PostToolUseFailure:Bash failed (exit 128) in the background: /repo/hooks/tern.sh: fork: Resource temporarily unavailable",
             ]
         );
     }

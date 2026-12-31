@@ -292,7 +292,7 @@ browser cases above.
 set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not
 in `ATTACHMENT_TYPES_KNOWN`: `hook_note` claims a record whose `response` is an empty object,
 `stdout` is empty, `stderr` is text, `showsHookName` is true and `exitCode` is a number other than 0
-(`background_hook_failed`), and draws `<hook> failed in the background (exit N): <first line of
+(`background_hook_failed`), and draws `<hook> failed (exit N) in the background: <first line of
 stderr>`, a note in record order, since the record names no call (FOLD_VERSION 164). Anything else
 reports, and draws nothing: the hooks documentation says such a hook can return `additionalContext`
 and `systemMessage`, which would be a record to judge on its own. Measured on 2026-12-31: 21 records
