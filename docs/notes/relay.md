@@ -158,6 +158,7 @@ The cases, in `tests/relay.rs`, where the stand-in herdr or its server kills the
 from its fork to its exec, a lock's file too, and the lock is free only once the last copy is closed. The
 tests of one binary start children all the time, so one that asked with `try_lock` right after a lock was let
 go failed now and then. Such a test asks as the relay does, within a time limit
-(`a_child_not_yet_running_holds_a_lock_let_go` holds a child still between the two). A relay by itself hardly
+(`a_child_not_yet_running_holds_a_lock_let_go` holds a child still between the two, and tells it to go on
+before anything in the test can panic: left waiting, it would outlive the test, #s1472). A relay by itself hardly
 meets it: it waits for each child it starts to be running before it goes on, the ledger's lock is waited for,
 and a pane's for 60 s, so the most a person could see is a relay that starts some milliseconds later.
