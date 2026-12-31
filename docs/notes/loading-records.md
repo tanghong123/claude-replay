@@ -10,6 +10,16 @@ becomes `[…, queue"third", user"second"]`. Record ids are `b{n}` from a positi
 after that rewrite the SAME id names a DIFFERENT record — an anchor held across it resolves, to
 the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
 viewport anchor, a height cache, an incremental index) has to survive this.
+**A session is let go half a minute after its last reader** (`TAIL_TTL_MS`) **and taken up again by the
+next** (#s1442). What it had settled is read back from its files; its counters start anew. The open turn's
+generation starts at the microsecond it is taken up (`first_gen`, `cache/shared.rs`), so that no two of its
+lives give out the same number. When each started from 0, a session that had grown by a turn of the same
+length while nobody looked was opened with the turn before it, since the server keeps the open turn as last
+drawn beside the session, by those numbers; and a page back from half a minute away was told that nothing
+had changed. Such a page is now sent the open turn once more, and the settled part is not sent again.
+`a_session_let_go_and_taken_up_again_sends_its_newest_turn` and
+`a_page_that_was_away_is_sent_the_open_turn_that_changed_meanwhile`, in `serve.rs`.
+
 **What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
 block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood
 between become one group once it goes, and edits drawn as cards become rows of a group when another

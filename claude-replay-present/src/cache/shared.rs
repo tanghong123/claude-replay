@@ -12,7 +12,9 @@
 //!   **in-place back-patch** (the follower's `patch_floor` signal), or a **finalization
 //!   reshape** (activity grouping / thinking absorption rewriting the prefix on what was a
 //!   raw-level pure append — detected by diffing against the previous tick's finalized view,
-//!   #54). A pure append that leaves the finalized prefix intact never bumps it.
+//!   #54). A pure append that leaves the finalized prefix intact never bumps it. It starts at
+//!   [`first_gen`], never at 0: a session let go and taken up again is another `SharedSession`,
+//!   and a number the one before it gave out must not name another open turn (#s1442).
 //!
 //! [`pull`](SharedSession::pull) then answers any client [`Cursor`] against the current zones.
 //!
@@ -264,6 +266,19 @@ impl<S: BlockStore> Inner<S> {
     }
 }
 
+/// The generation a session starts from when it is taken up: the microsecond it happens (#s1442).
+/// A generation names one open turn to whoever kept the number: a page's cursor, and the open turn
+/// as last drawn, which the live server keeps beside the session. Both outlive a session let go
+/// after half a minute without a reader, and a page outlives the server too. Counted from 0 each
+/// time, the same three numbers (epoch, generation, length) came to name an older open turn, so
+/// the newest one was never sent. Only equality is ever read from it. It stays below 2^53, so
+/// JavaScript holds it exactly, until the year 2255.
+fn first_gen() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64)
+}
+
 /// The live, pull-servable state of one followed session (see the module docs). `Arc`-shareable;
 /// all methods take `&self`. Generic over the follower's [`BlockStore`] `S` (default
 /// [`InMemoryStore`]): a live server opens its residents with a tier-b store so committed block
@@ -300,7 +315,7 @@ impl<S: BlockStore> SharedSession<S> {
             inner: Mutex::new(Inner {
                 follower: Box::new(follower),
                 epoch: 1,
-                provisional_gen: 0,
+                provisional_gen: first_gen(),
                 meta_gen,
                 n_provisional: 0,
                 prev_provisional: Vec::new(),
@@ -1004,36 +1019,42 @@ mod tests {
     fn gen_and_epoch_track_append_backpatch_commit_reset() {
         let path = tmp();
         let ss = SharedSession::open(Agent::CLAUDE, &path);
-        assert_eq!((ss.epoch(), ss.provisional_gen()), (1, 0));
+        let g0 = ss.provisional_gen();
+        assert_eq!(ss.epoch(), 1);
+        assert!(g0 > 0 && g0 < 1 << 53, "a number JavaScript holds exactly");
 
         // Open the turn (append only) — no gen bump.
         append(&path, USER1);
         assert!(ss.advance().unwrap());
         append(&path, TOOL);
         assert!(ss.advance().unwrap());
-        assert_eq!(ss.provisional_gen(), 0, "pure appends don't bump gen");
+        assert_eq!(ss.provisional_gen(), g0, "pure appends don't bump gen");
         assert_eq!(committed_len(&ss), 0, "turn still open");
 
         // tool_result back-patches the already-emitted ToolUse ⇒ gen bumps.
         append(&path, RESULT);
         assert!(ss.advance().unwrap());
-        assert_eq!(ss.provisional_gen(), 1, "back-patch bumps gen");
+        assert_eq!(ss.provisional_gen(), g0 + 1, "back-patch bumps gen");
 
         // More append ⇒ no bump.
         append(&path, TEXT);
         assert!(ss.advance().unwrap());
-        assert_eq!(ss.provisional_gen(), 1, "append after back-patch: still 1");
+        assert_eq!(
+            ss.provisional_gen(),
+            g0 + 1,
+            "append after back-patch: no bump"
+        );
 
         // A second user turn commits the first ⇒ committed grows, gen bumps.
         append(&path, USER2);
         assert!(ss.advance().unwrap());
-        assert_eq!(ss.provisional_gen(), 2, "commit bumps gen");
+        assert_eq!(ss.provisional_gen(), g0 + 2, "commit bumps gen");
         assert!(committed_len(&ss) > 0, "turn 1 committed");
         assert_eq!(ss.epoch(), 1, "no reset yet");
 
         // Idle tick: nothing advances, counters unchanged.
         assert!(!ss.advance().unwrap());
-        assert_eq!((ss.epoch(), ss.provisional_gen()), (1, 2));
+        assert_eq!((ss.epoch(), ss.provisional_gen()), (1, g0 + 2));
 
         // Truncate/rewrite ⇒ reset ⇒ epoch bumps.
         std::fs::write(&path, USER1).unwrap();
@@ -1171,15 +1192,25 @@ mod tests {
             TierBStore::file(&backing).expect("create backing"),
         );
 
+        // Each counts its generations from a number of its own (#s1442): compare the count.
+        let (gm, gt) = (mem.provisional_gen(), tb.provisional_gen());
+        let counted = |r: PullReply, from: u64| PullReply {
+            provisional_gen: r.provisional_gen - from,
+            ..r
+        };
         let (mut cm, mut ct) = (Cursor::default(), Cursor::default());
         for chunk in [USER1, TOOL, RESULT, TEXT, USER2] {
             append(&path, chunk);
             mem.advance().unwrap();
             tb.advance().unwrap();
             let (rm, rt) = (mem.pull(cm), tb.pull(ct));
-            assert_eq!(rm, rt, "wire replies identical after {chunk:.20}");
             cm = rm.next_cursor();
             ct = rt.next_cursor();
+            assert_eq!(
+                counted(rm, gm),
+                counted(rt, gt),
+                "wire replies identical after {chunk:.20}"
+            );
             // A caught-up cursor equals the session's end_cursor, whose pull is idle.
             assert_eq!(cm, mem.end_cursor());
             assert!(mem.pull(mem.end_cursor()).is_idle());
@@ -1196,7 +1227,11 @@ mod tests {
         std::fs::write(&path, USER1).unwrap();
         mem.advance().unwrap();
         tb.advance().unwrap();
-        assert_eq!(mem.pull(cm), tb.pull(ct), "post-reset resync identical");
+        assert_eq!(
+            counted(mem.pull(cm), gm),
+            counted(tb.pull(ct), gt),
+            "post-reset resync identical"
+        );
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&backing);

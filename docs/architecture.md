@@ -766,7 +766,8 @@ numbers — `Cursor { epoch, committed_id, provisional_gen, provisional_index }`
   client's position within it. Within a generation the served open turn is append-only; a
   back-patch or a finalization reshape bumps the gen, telling the client to replace the
   whole (small) zone. This is the reshape-detection invariant from §4 surfacing on the
-  wire.
+  wire. A generation is never used twice: a session let go and taken up again, or a server
+  started again, goes on from a number of its own, and the client is sent the open turn once more.
 - **`epoch`** — session validity: a truncation/rewrite bumps it, and any stale cursor
   resyncs from zero — served from the cache's retained copy, never by re-parsing.
 

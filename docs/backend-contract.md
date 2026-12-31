@@ -340,7 +340,7 @@ written is **provisional**. A reply is one of:
   | `epoch` | number | the log's epoch; a new one means start again |
   | `committed_from` | record index | where the committed records this reply points at begin |
   | `committed_ext` | `{offset, len}` in bytes, or null | where they are in the log; the reader reads them with `/records` |
-  | `provisional_gen` | number | the open turn's generation |
+  | `provisional_gen` | number | the open turn's generation, compared only for equality and never given out twice: once the server has let the session go, or was started again, a reader from before is sent the open turn once more |
   | `meta_gen` | number | opaque, JavaScript-safe answer-speed revision; returned on idle replies too |
   | `provisional_from` | number | where the provisional records below begin, within that zone |
   | `provisional` | record[] | the open turn's records, inline |
