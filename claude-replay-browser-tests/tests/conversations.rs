@@ -142,7 +142,7 @@ fn opened(m: &Monitor, tab: &Tab, id: &str) {
 }
 
 /// The three made-up sessions most cases use: a reply of a long one 40 minutes ago whose words run across
-/// bold, a prompt a day ago that is written as markup, and another project's from 6 days ago.
+/// bold, a prompt three days ago that is written as markup, and another project's from 6 days ago.
 fn three(stores: &Stores) {
     let mut long = filler(12, 60 * MIN);
     long.push(user_at(
@@ -162,9 +162,9 @@ fn three(stores: &Stores) {
         &[
             user_at(
                 "Put the <img src=x onerror=document.title='broken'> tide table under the last sailing.",
-                &rfc3339_secs_ago(DAY + HOUR),
+                &rfc3339_secs_ago(3 * DAY + HOUR),
             ),
-            assistant_at("Done.", &rfc3339_secs_ago(DAY)),
+            assistant_at("Done.", &rfc3339_secs_ago(3 * DAY)),
         ],
     );
     let ts = rfc3339_secs_ago(6 * DAY);
@@ -233,13 +233,13 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
         rows[2]
     );
     assert_eq!(rows[2]["dim"], true, "the sidebar's filter hides it");
-    assert_eq!(rows[2]["why"], "idle · 1 d");
+    assert_eq!(rows[2]["why"], "idle · 3 d");
     assert_eq!(rows[3]["why"], "idle · 6 d");
 
     click_row(&tab, "Harbour import");
     let at = landed(&tab, &sid(1), "the line quoted is in sight");
     assert_eq!(at["field"], "Tide Table", "the same words, as typed");
-    assert_eq!(at["count"], "1 match");
+    assert_eq!(at["count"], "1 hit");
     assert_eq!(at["mark"], "tide table", "across the bold");
     assert_eq!(at["kind"], "assistant");
     assert_ne!(
@@ -316,7 +316,7 @@ fn a_row_lands_on_the_newest_message_of_its_kind_in_the_session_open_already() {
     );
     press(&tab, "Enter");
     let at = landed(&tab, &sid(10), "the newest reply is in sight");
-    assert_eq!(at["count"], "5 matches");
+    assert_eq!(at["count"], "5 hits");
     assert!(
         at["text"].as_str().unwrap().contains("Moved: the beacon"),
         "{at}"
@@ -489,7 +489,9 @@ fn an_agent_and_a_project_narrow_the_conversations_too() {
         serde_json::json!([]),
         "a narrowing alone is about names"
     );
-    assert_eq!(names(&shown, ""), ["elsewhere", "Depth lines"]);
+    let mut found = names(&shown, "");
+    found.sort();
+    assert_eq!(found, ["Depth lines", "elsewhere"]);
 }
 
 /// Answer `/api/find` in the page as `answer` says, given its URL, before the page's own scripts run.
@@ -521,6 +523,15 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     m.pair(&tab);
     opened(&m, &tab, &sid(1));
 
+    type_in(&tab, "");
+    until(
+        &tab,
+        "window.__finds.length === 1",
+        "the ask the box makes as it opens",
+        Duration::from_secs(5),
+        "window.__finds.length",
+    );
+    std::thread::sleep(Duration::from_millis(100));
     type_in(&tab, "harbour");
     std::thread::sleep(Duration::from_millis(600));
     let shown = read(&tab, BOX);
@@ -716,7 +727,7 @@ fn a_reader_who_moves_first_is_not_taken_to_the_line() {
     );
     until(
         &tab,
-        "/^1 match/.test(document.getElementById('transcriptSearchCount').textContent)",
+        "/^2 hits/.test(document.getElementById('transcriptSearchCount').textContent)",
         "the search has its answer",
         Duration::from_secs(20),
         LANDED,

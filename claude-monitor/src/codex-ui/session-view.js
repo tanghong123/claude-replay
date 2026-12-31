@@ -2945,7 +2945,8 @@ function landSaid() {
   const ask = saidAsk;
   if (!ask) return;
   if (ask.session !== recordState.session || viewport.readerLeft(ask.at) || recordState.landed != null) { saidAsk = null; return; }
-  if (heldTurnJump || !recordState.units.length) return;
+  // A session just opened still shows the one before it until its first records come.
+  if (heldTurnJump || !recordState.units.length || unitsSession !== recordState.session) return;
   const turn = ask.ts == null ? { from: 0, to: Infinity } : turnAt(ask.ts);
   if (!turn) return;
   const records = recordState.records, matches = recordState.matches, facts = owedIndex()?.facts;
