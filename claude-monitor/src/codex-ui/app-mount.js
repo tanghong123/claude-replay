@@ -532,10 +532,10 @@ function renderGlobalSearch() {
   const names = globalRows(jq), said = saidRows(jq);
   const chosen = searchState.globalResults[searchState.globalIndex]?.key;
   // A reader already past the sixth name keeps them all when conversations arrive under them.
-  if (jumpMoved && names.findIndex(row => row.key === chosen) >= NAMES_CUT) namesOpen = true;
+  if (said.length && jumpMoved && names.findIndex(row => row.key === chosen) >= NAMES_CUT) namesOpen = true;
   const cut = said.length && !namesOpen && names.length > NAMES_CUT + 1;
   const rows = [
-    ...names.slice(0, cut ? NAMES_CUT : namesOpen ? names.length : 80),
+    ...names.slice(0, cut ? NAMES_CUT : said.length && namesOpen ? names.length : 80),
     ...(cut ? [{ key: "more names", kind: "more", label: `${names.length - NAMES_CUT} more names`, why: [] }] : []),
     ...said,
   ];

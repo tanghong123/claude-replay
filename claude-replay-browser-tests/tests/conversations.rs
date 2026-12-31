@@ -1,13 +1,13 @@
 //! The search in all conversations (#s1437, `docs/notes/search-in-conversations.md`): the second group of
 //! ⌘K's box, and where a row of it lands. The app shell alone: the offline page holds one session.
 //!
-//! Ports 3401 to 3409.
+//! Ports 3401 to 3409, and 3412 to 3416.
 
 mod harness;
 
 use harness::{
-    assistant_at, base, chrome_tab, command_at, eval, phone, queue_the_head, rfc3339_secs_ago,
-    serial, until, user_at, Kind, Monitor, Stores,
+    assistant_at, base, chrome_tab, command_at, eval, hold_pulls, phone, queue_the_head,
+    rfc3339_secs_ago, serial, until, user_at, Kind, Monitor, Stores,
 };
 use headless_chrome::Tab;
 use std::time::Duration;
@@ -816,4 +816,255 @@ fn on_a_phone_a_tap_lands_on_the_line_without_the_keyboard() {
     assert_eq!(at["kind"], "assistant");
     assert_ne!(at["typing"], "transcriptSearchInput");
     assert_ne!(at["typing"], "searchInput");
+}
+
+/// Beside the field, where one row is all there is, that row is a quoted line, whatever stands over it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn beside_a_keyboard_the_one_row_in_sight_is_a_row() {
+    let _serial = serial();
+    let dir = base("conversations-beside");
+    let stores = Stores::new(&dir);
+    session(&stores, &sid(98), "Night watch", &filler(3, MIN));
+    let m = Monitor::spawn(Kind::V1, 3416, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    // As the merged source answers over two machines, one of them older.
+    let answer = format!(
+        "function () {{ return new Response(JSON.stringify({{ t: 'find', days: 14, more: false, read: 1, of: 1, sessions: window.__none ? [] : [{{ id: '{}', ts: 1, who: 'user', text: 'the lantern', at: 4, len: 7, hits: 1 }}], machines: [{{ label: 'studio', state: 'searched' }}, {{ label: 'attic', state: 'old' }}] }}), {{ status: 200 }}); }}",
+        sid(98)
+    );
+    answer_find(&tab, &answer);
+    phone(&tab, 844, 390);
+    m.pair(&tab);
+    opened(&m, &tab, &sid(98));
+    type_in(&tab, "lantern");
+    listed(&tab, 1);
+    eval(&tab, "(function(){ document.getElementById('searchInput').focus(); [['height', 48], ['offsetTop', 0], ['pageTop', 0]].forEach(function (p) { Object.defineProperty(visualViewport, p[0], { configurable: true, get: function () { return p[1]; } }); }); visualViewport.dispatchEvent(new Event('resize')); return true; })()");
+    let at = read(&tab, "(function(){ var r = document.querySelector('.result-said').getBoundingClientRect(); return JSON.stringify({ size: document.getElementById('searchLayer').dataset.keyboard, top: r.top, bottom: r.bottom }); })()");
+    assert_eq!(at["size"], "beside");
+    assert!(
+        at["top"].as_f64().unwrap() >= 0.0 && at["bottom"].as_f64().unwrap() <= 48.5,
+        "the quoted line is whole over the keyboard: {at}"
+    );
+    // Nothing found, over machines one of which was not searched: more lines than the room, from the first.
+    eval(&tab, "window.__none = true");
+    type_in(&tab, "quagmire");
+    until(
+        &tab,
+        "/Not searched: attic/.test((document.querySelector('#searchResults .no-results') || {}).textContent)",
+        "the words for no match name the machine",
+        Duration::from_secs(10),
+        BOX,
+    );
+    let at = read(&tab, "(function(){ var none = document.querySelector('.no-results'), text = document.createRange(); text.selectNodeContents(none); var r = text.getBoundingClientRect(), list = document.getElementById('searchResults').getBoundingClientRect(); return JSON.stringify({ size: document.getElementById('searchLayer').dataset.keyboard, top: r.top, tall: r.height, list: [list.top, list.bottom] }); })()");
+    assert_eq!(at["size"], "beside");
+    assert!(
+        at["tall"].as_f64().unwrap() > 48.0
+            && at["top"].as_f64().unwrap() >= at["list"][0].as_f64().unwrap() - 0.5,
+        "its first line is in sight: {at}"
+    );
+}
+
+/// A long session with an anchor in one early turn and a lantern in another.
+fn night(stores: &Stores, n: u32) {
+    let mut lines = filler(20, 120 * MIN);
+    lines.push(user_at(
+        "Where is the anchor?",
+        &rfc3339_secs_ago(115 * MIN),
+    ));
+    lines.push(assistant_at(
+        "The anchor is stowed.",
+        &rfc3339_secs_ago(114 * MIN),
+    ));
+    lines.extend(filler(10, 100 * MIN));
+    lines.push(user_at("What of the lantern?", &rfc3339_secs_ago(95 * MIN)));
+    lines.push(assistant_at(
+        "The lantern is lit at dusk.",
+        &rfc3339_secs_ago(94 * MIN),
+    ));
+    lines.extend(filler(80, 2 * MIN));
+    session(stores, &sid(n), "Night watch", &lines);
+    session(stores, &sid(n + 1), "Day watch", &filler(3, MIN));
+}
+
+fn drawn(tab: &Tab) {
+    until(
+        tab,
+        "!!document.querySelector('.virtual-window .turn') && !!document.querySelector('.tree-row')",
+        "the session and the list are drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+}
+
+/// From the short session, choose the long one's row for `words`, up to its end drawn and its index asked for.
+fn choose_night(m: &Monitor, tab: &Tab, n: u32, words: &str) {
+    m.pair(tab);
+    m.open(
+        tab,
+        &format!("?ui=app&session={}&tailBudget=9000", sid(n + 1)),
+    );
+    drawn(tab);
+    eval(tab, "window.__tailFrom = null");
+    type_in(tab, words);
+    listed(tab, 1);
+    click_row(tab, "Night watch");
+    until(
+        tab,
+        "window.__heldIndex.length > 0 && !!document.querySelector('.virtual-window .turn')",
+        "the session's end, its index asked for",
+        Duration::from_secs(20),
+        LANDED,
+    );
+}
+
+/// A row of another session, and at once a row of the one that is still drawn.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn two_rows_chosen_quickly_the_second_of_the_session_still_drawn() {
+    let _serial = serial();
+    let dir = base("conversations-twice");
+    let stores = Stores::new(&dir);
+    let mut lines = filler(8, 60 * MIN);
+    lines.push(user_at("What of the lantern?", &rfc3339_secs_ago(50 * MIN)));
+    lines.push(assistant_at(
+        "The lantern is lit at dusk.",
+        &rfc3339_secs_ago(49 * MIN),
+    ));
+    lines.extend(filler(14, 2 * MIN));
+    session(&stores, &sid(80), "Night watch", &lines);
+    let mut other = filler(8, 60 * MIN);
+    other.push(user_at("Buy a lantern.", &rfc3339_secs_ago(50 * MIN)));
+    other.extend(filler(14, 3 * MIN));
+    session(&stores, &sid(81), "Day watch", &other);
+    let m = Monitor::spawn(Kind::V1, 3412, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    hold_pulls(&tab);
+    m.pair(&tab);
+    opened(&m, &tab, &sid(80));
+    eval(&tab, "window.__holdPull = true");
+    type_in(&tab, "lantern");
+    listed(&tab, 2);
+    click_row(&tab, "Day watch");
+    type_in(&tab, "lantern");
+    listed(&tab, 2);
+    click_row(&tab, "Night watch");
+    std::thread::sleep(Duration::from_millis(300));
+    eval(&tab, "window.__holdPull = false; window.__releasePulls()");
+    let at = landed(&tab, &sid(80), "the line of the row chosen last");
+    assert!(
+        at["text"].as_str().unwrap().contains("The lantern is lit"),
+        "{at}"
+    );
+}
+
+/// The reader types something else in the session's own search while the page waits for the line.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn typing_in_the_sessions_search_ends_the_wait() {
+    let _serial = serial();
+    let dir = base("conversations-typing");
+    let stores = Stores::new(&dir);
+    night(&stores, 82);
+    let m = Monitor::spawn(Kind::V1, 3413, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    queue_the_head(&tab, true);
+    choose_night(&m, &tab, 82, "lantern");
+    eval(&tab, "window.__holdSearch = true; window.__releaseIndex()");
+    until(
+        &tab,
+        "window.__heldSearch.length > 0",
+        "the server is asked",
+        Duration::from_secs(20),
+        LANDED,
+    );
+    eval(&tab, "(function(){ var e = document.getElementById('transcriptSearchInput'); e.focus(); e.value = 'ferry'; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    std::thread::sleep(Duration::from_millis(200));
+    let from_end = "Math.round(document.querySelector('.transcript').scrollHeight - document.querySelector('.transcript').scrollTop - document.querySelector('.transcript').clientHeight)";
+    let before = eval(&tab, from_end).as_f64().unwrap();
+    eval(
+        &tab,
+        "window.__releaseSearch(); setInterval(function () { window.__release(1); }, 30)",
+    );
+    std::thread::sleep(Duration::from_millis(5000));
+    let at = read(&tab, LANDED);
+    let after = eval(&tab, from_end).as_f64().unwrap();
+    assert!(
+        (after - before).abs() < 200.0,
+        "a reader typing other words was moved: {before} to {after} from the end, {at}"
+    );
+}
+
+/// A second line of the same session chosen while the first one's turn is still on its way.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_second_line_of_the_same_session_is_the_one_landed_on() {
+    let _serial = serial();
+    let dir = base("conversations-second");
+    let stores = Stores::new(&dir);
+    night(&stores, 84);
+    let m = Monitor::spawn(Kind::V1, 3414, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    queue_the_head(&tab, true);
+    choose_night(&m, &tab, 84, "lantern");
+    eval(&tab, "window.__releaseIndex()");
+    until(
+        &tab,
+        "/Still loading/.test(document.getElementById('toast').textContent)",
+        "the page says it goes there",
+        Duration::from_secs(20),
+        LANDED,
+    );
+    type_in(&tab, "anchor");
+    listed(&tab, 1);
+    click_row(&tab, "Night watch");
+    std::thread::sleep(Duration::from_millis(500));
+    eval(
+        &tab,
+        "setInterval(function () { window.__release(1); }, 30)",
+    );
+    std::thread::sleep(Duration::from_millis(6000));
+    let at = read(&tab, LANDED);
+    assert!(
+        at["seen"] == true
+            && at["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("The anchor is stowed"),
+        "the line chosen last: {at}"
+    );
+}
+
+/// An older monitor with many sessions: the arrows change what is listed no more than they did.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn over_an_older_monitor_the_arrows_add_no_rows() {
+    let _serial = serial();
+    let dir = base("conversations-arrows");
+    let stores = Stores::new(&dir);
+    for n in 0..100 {
+        session(
+            &stores,
+            &sid(200 + n),
+            &format!("nest {n}"),
+            &filler(1, u64::from(n + 1) * MIN),
+        );
+    }
+    let m = Monitor::spawn(Kind::V1, 3415, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    answer_find(
+        &tab,
+        "function () { return new Response('not found', { status: 404 }); }",
+    );
+    m.pair(&tab);
+    opened(&m, &tab, &sid(200));
+    type_in(&tab, "nest");
+    std::thread::sleep(Duration::from_millis(500));
+    let rows = "document.querySelectorAll('#searchResults .search-result').length";
+    let before = eval(&tab, rows).as_i64();
+    for _ in 0..7 {
+        press(&tab, "ArrowDown");
+    }
+    let after = eval(&tab, rows).as_i64();
+    assert_eq!(before, after, "rows before and after seven arrows");
 }

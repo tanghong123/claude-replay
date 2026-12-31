@@ -181,12 +181,12 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     each.out = Promise.resolve()
       .then(() => part.handle.fetch(path, stop ? { cache: "no-store", signal: stop.signal } : { cache: "no-store" }))
       .then(async response => {
-        // A host may answer a path it doesn't know with a page of its own.
-        const reply = response.ok ? await response.json().catch(() => null) : null;
+        // A host may answer a path it doesn't know with a page of its own; an answer that breaks off is none.
+        const reply = response.ok ? await response.json().catch(error => { if (error?.name === "SyntaxError") return null; throw error; }) : null;
         const found = reply?.t === "find" && Array.isArray(reply.sessions);
         if (!found && !response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
         part.finds = found;
-        Object.assign(each, found ? { reply, error: null } : { old: true });
+        Object.assign(each, found ? { reply, error: null } : { old: true, error: null });
       })
       .catch(error => { each.error = gaveUp ? `no answer in ${seconds(hold)}` : String(error?.message || error || "no answer"); })
       .finally(() => { clearTimeout(timer); each.out = each.stop = null; });

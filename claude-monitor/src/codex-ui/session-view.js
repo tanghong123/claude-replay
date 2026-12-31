@@ -1277,6 +1277,8 @@ let stepWhenFound = null;
 // #s1437: a line of this session that the search in all conversations quoted, until the page has landed
 // on it (`landSaid`): when it was written and by whom, never a record's number, which a rewrite moves.
 let saidAsk = null;
+/** The reader went on to something else: the line is not gone to, nor is the jump it waits by. */
+function dropSaid() { if (saidAsk) { saidAsk = null; heldTurnJump = null; } }
 /** `older`: `update` is a snapshot taken before any the touch's hold may hold (a still view's). */
 function updateRecords(update, older = false) {
   const join = held => !held ? update : older ? merged(update, held) : merged(held, update);
@@ -1592,7 +1594,7 @@ function dropFar() {
  *  lands at once on its placeholder; a record inside one waits for its unit, unless the reader
  *  moves first. */
 function jumpOrFetch(r, reveal) {
-  heldTurnJump = null;
+  heldTurnJump = null; saidAsk = null;
   const landed = jumpToRecord(r, reveal);
   // Whether it must wait is the unit's to say — owed records, read or not yet taken — never the
   // store's alone, which knows nothing of a piece waiting to go in.
@@ -2723,7 +2725,7 @@ function updateSearch(reset) {
   if (reset) {
     recordState.pendingSearch = false;
     stepWhenFound = null;
-    saidAsk = null;
+    dropSaid();
     if (remoteSearch?.found?.failed) remoteSearch = null;
     if (remoteFilter?.found?.failed) { remoteFilter = null; refilter = true; }
   } else if (recordState.pendingSearch) return;
@@ -2855,7 +2857,7 @@ function activeMatches() {
   return queryTools().length ? recordState.filterMatches || [] : [];
 }
 function stepSearch(delta) {
-  saidAsk = null;
+  dropSaid();
   // #s278: while the server's answer for the search or the filter is out, the hits here are only the
   // tail's — a step now would skip every earlier one; it steps once that answer lands (`askRemote`).
   const waitingOn = recordState.search ? remoteSearch : queryTools().length ? remoteFilter : null;
@@ -2945,8 +2947,9 @@ function landSaid() {
   const ask = saidAsk;
   if (!ask) return;
   if (ask.session !== recordState.session || viewport.readerLeft(ask.at) || recordState.landed != null) { saidAsk = null; return; }
-  // A session just opened still shows the one before it until its first records come.
-  if (heldTurnJump || !recordState.units.length || unitsSession !== recordState.session) return;
+  // A session just opened still shows the one before it until its first records come, and that may be
+  // this session itself: another was chosen, and then this one again.
+  if (heldTurnJump || lastRecordCount < 0 || !recordState.units.length || unitsSession !== recordState.session) return;
   const turn = ask.ts == null ? { from: 0, to: Infinity } : turnAt(ask.ts);
   if (!turn) return;
   const records = recordState.records, matches = recordState.matches, facts = owedIndex()?.facts;
@@ -3604,6 +3607,7 @@ function askRemote(mine, q, head, owed) {
 byId("transcriptSearchInput").oninput = () => {
   if (searchIsLive()) { recordState.pendingSearch = false; updateSearch(true); return; }
   recordState.pendingSearch = true;
+  dropSaid();
   setText(byId("transcriptSearchCount"), byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "");
 };
 byId("transcriptSearchInput").onkeydown = event => {
@@ -6683,14 +6687,17 @@ return fenced({
   /** …and reads its records. */
   open(id) { recordState.session = id; saidAsk = null; queueTurn(null); viewport.beginSession(id); recordStore.open(id); },
   /** Search the open session for `words`, as they are, and land on the message of it that holds them
-   *  (#s1437): the one written at `ts` (epoch seconds; left out, the newest) by `who` (`user`,
-   *  `command`, `peer` or `agent`, as `/api/find` names them). The words go in the view's own box, in
-   *  place of what it held, and the field takes no focus: a phone would raise its keyboard. */
+   *  (#s1437): the one written at `ts` (epoch seconds, null where the transcript does not say) by `who`
+   *  (`user`, `command`, `peer` or `agent`), both as `/api/find` gives them. The words go in the view's
+   *  own box, in place of what it held, and the field takes no focus: a phone would raise its keyboard.
+   *  The app's own: the kit does not declare it to hosts. */
   find(words, { ts = null, who = "" } = {}) {
     byId("transcriptSearchInput").value = plainQuery(words);
     uiState.chips = { scope: "", tools: [] };
     updateSearch(true);
     fitSearchField();
+    // A jump still waiting for its records was asked for before this one.
+    heldTurnJump = null;
     saidAsk = { session: recordState.session, ts, who, at: performance.now() };
     landSaid();
   },

@@ -20,7 +20,8 @@ function rig(t) {
       asks.push({
         path, signal,
         json: body => resolve({ status: 200, ok: true, json: async () => body }),
-        status: status => resolve({ status, ok: status >= 200 && status < 300, json: async () => { throw new Error("no JSON"); } }),
+        status: status => resolve({ status, ok: status >= 200 && status < 300, json: async () => { throw new SyntaxError("no JSON"); } }),
+        cut: () => resolve({ status: 200, ok: true, json: async () => { throw new TypeError("network"); } }),
         fail: () => reject(new TypeError("network")),
       });
     }),
@@ -79,6 +80,30 @@ test("a server without the route leaves the box as it was, and is asked again wh
   assert.equal(search.served, false);
 });
 
+test("a server upgraded since the last opening is asked for words typed before it has said so", async t => {
+  const { search, asks, tick } = rig(t);
+  search.open();
+  asks.shift().status(404);
+  await settle();
+  search.close(); search.open();
+  search.type("tide");
+  asks.shift().json(found());
+  await settle();
+  await tick(250);
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tide"]);
+});
+
+test("an answer that breaks off is no older server: the group stays and the words are asked for again", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide"); await tick(250);
+  asks.shift().cut();
+  await settle();
+  assert.equal(search.shown, true);
+  assert.equal(headNote(search, 0), "no answer, trying again");
+  await tick(3000);
+  assert.equal(asks.length, 1);
+});
+
 // ── over several machines (merged-source.js) ─────────────────────────────────────────────────
 
 /** A search over the merged source of `names`, each machine's asks held apart and answered by the case. */
@@ -87,7 +112,7 @@ function several(t, ...names) {
   const asks = Object.fromEntries(names.map(name => [name, []]));
   const machine = name => ({ machine: name, label: `${name}.tail1.ts.net`, handle: { fetch: (path, { signal }) => new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(new DOMException("gone", "AbortError")));
-    asks[name].push({ path, signal, json: body => resolve({ status: 200, ok: true, json: async () => body }), status: status => resolve({ status, ok: false }), fail: () => reject(new TypeError("network")) });
+    asks[name].push({ path, signal, json: body => resolve({ status: 200, ok: true, json: async () => body }), status: status => resolve({ status, ok: false }), cut: () => resolve({ status: 200, ok: true, json: async () => { throw new TypeError("network"); } }), fail: () => reject(new TypeError("network")) });
   }) } });
   const merged = mergedBackend(names.map(machine));
   const search = new ConversationSearch({ fetch: (path, init) => merged.fetch(path, init), changed: () => {} });
@@ -246,6 +271,22 @@ test("several machines: one that gives no answer is named and tried again, alone
   await tick(0);
   assert.deepEqual(ids(), ["b/s2"]);
   assert.equal(machinesLine(search), "");
+});
+
+test("several machines: an answer that breaks off is no answer, and one that then turns out too old is named so", async t => {
+  const { asks, search, tick } = await severalOpened(t, "a", "b");
+  search.type("tide");
+  await tick(250);
+  asks.a.shift().json(found([line("s1", 30)]));
+  asks.b.shift().cut();
+  await tick(0);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Not searched: b (no answer)");
+  await tick(3000);
+  asks.b.shift().status(404);
+  await tick(0);
+  assert.equal(machinesLine(search, label => label.split(".")[0]), "Not searched: b (its agent-monitor is too old)");
+  await tick(10000);
+  assert.equal(asks.b.length, 0, "not asked again");
 });
 
 test("several machines, none answering: the group says so and tries again; an answer that comes late is kept", async t => {

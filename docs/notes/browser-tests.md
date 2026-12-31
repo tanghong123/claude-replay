@@ -81,7 +81,7 @@ two-surface vocabulary (`Surface::{Classic, AppShell}`, `turn_at_top`, `at_tail`
 structural cases (the html server's viewport contract; `the_app_shell_*` on ports 2831–2836). `tests/files.rs` holds #272's file affordances on the app shell (2811–2814) and #374's handed
 files on a phone (2933), `tests/jump_no_match.rs` the ⌘K jump-to's empty line and how the open
 dialog follows the session list (3225–3232, 3256 and 3257), `tests/conversations.rs` that box's search
-in all conversations and where its rows land (3401–3409), and
+in all conversations and where its rows land (3401–3409 and 3412–3416), and
 `tests/unsigned.rs` the unstamped-path case on both pages (2815) — its own binary, because the
 signing key is read once per process and that case needs none; a case
 that clicks a reveal wraps the page's `fetch` so `/__reveal` is recorded, never sent — `open -R`

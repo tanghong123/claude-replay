@@ -141,7 +141,7 @@ A key of an input method's composition is left to it. A press on a row leaves th
 the rows would move from under it before its release. No keyboard, a pinch or a field without the focus:
 nothing is written, and the dialog is as its rules draw it (`tests/jump_keyboard.rs`; the classic page has
 no such dialog). A conversation's row (#s1437) quotes two lines at most, and one under 200px; under 100px
-the groups' heads go, so the one row in sight is a row.
+the groups' heads and notes go, so the one row in sight is a row.
 
 **The transcript moves up and down only** (#s1186, Hong, on his iPhone: "The whole transcript can be
 dragged sideways", about a third of the screen blank). It was `overflow:auto` on both axes, so one

@@ -29,6 +29,9 @@ class ConversationSearch {
   open() {
     this.close();
     this.isOpen = true;
+    // One that didn't search may have been upgraded: not known again, or words typed before it has
+    // answered would be asked by nobody.
+    this.served ||= null;
     this.warm = new AbortController();
     this.ask("/api/find", this.warm);
   }
@@ -72,7 +75,10 @@ class ConversationSearch {
       const response = await this.fetch(path, { cache: "no-store", signal: stop.signal });
       status = response.status;
       if (response.ok) reply = await response.json();
-    } catch (_) { /* no answer: `status` says so */ }
+    } catch (error) {
+      // An answer that breaks off is none; one that is no JSON is a page of the host's own.
+      if (error?.name !== "SyntaxError") status = 0;
+    }
     // Typed on since, or closed.
     if (stop.signal.aborted) return;
     const found = reply?.t === "find" && Array.isArray(reply.sessions);
