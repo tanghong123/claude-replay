@@ -178,7 +178,11 @@ is ONE `mark.search-mark` (`mark.hl` on the classic page), on its first piece, a
 a `-more` mark painted with it, so what counts or steps by marks counts hits; what asks whether a hit
 is in sight sideways asks of all its pieces (`hitRect`). Raw view shows a prompt's own stars, so there a
 phrase across them is counted and not marked. The cases are
-`{classic_page,app_shell}_finds_a_phrase_across_marks`. On this Mac's own sessions, 60 of 2,226 phrases
+`{classic_page,app_shell}_finds_a_phrase_across_marks`.
+A command's note begins with the name of a file it changed, as a link with a class (the app shell's
+`renderer-note-file`, the classic page's `tool-path note-file`), so both are in `RUN_CLASSES` too: a
+phrase that began with the name was counted and not marked (#s1441). A head's path has `tool-path`
+alone and stays apart from the words beside it. The same two cases hold it, with a contract row. On this Mac's own sessions, 60 of 2,226 phrases
 taken from prompts and replies were not found before, 12 after (2026-12-30).
 
 **The hits a search marks come into sight sideways as they are marked** (#s1056), as typed and

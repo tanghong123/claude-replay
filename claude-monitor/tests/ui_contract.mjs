@@ -3821,6 +3821,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(found([["p", "", ["strong", "", "\u0130\u0130"], " north ", ["em", "", "mast"], " \u0130x"]], "north mast"), [["north ", "mast"]], "a letter that lowercases to two units moves no mark after it");
   assert.deepEqual(found([["p", "", "a\u0130b"]], "\u0130".toLowerCase()), [["\u0130"]], "and is marked whole itself");
   assert.deepEqual(found(line, ""), [], "an empty query marks nothing");
+  // #s1441: a note's words begin with the changed file's name, a link with a class of each page's own.
+  for (const [tag, className] of [["span", "renderer-note-file"], ["a", "tool-path note-file"]]) {
+    assert.deepEqual(found([["p", "", [tag, className, "a.rs"], " changed"]], "a.rs changed"), [["a.rs", " changed"]], `${className} reads on into the note's words`);
+    assert.deepEqual(found([["p", "", [tag, className, "a.rs"]], ["p", "", "changed"]], "a.rschanged"), [], `${className} takes no run across two lines`);
+  }
+  assert.deepEqual(found([["div", "", ["a", "tool-path", "src/a.rs"], " changed"]], "a.rs changed"), [], "a head's path is no part of the words beside it");
   assert.ok(wholeAt("\u{1F600}mast", 2, 4) && !wholeAt("\u{20000}mast", 2, 4) && !wholeAt("mast\u{20000}", 0, 4), "a character of two units on either side is read whole");
   console.log("#s1438 phrases across marks passed");
 }

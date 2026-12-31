@@ -12366,6 +12366,13 @@ fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: 
             );
         }
     }
+    // #s1441: a changed file's name leads a command's note as a link, and the note reads on from it.
+    let (count, marks) = search("ledger.txt · Added");
+    assert_eq!(
+        (count, plain(&marks)),
+        (1, vec!["ledger.txt| · Added".to_string()]),
+        "a phrase that begins with the file's name is marked whole"
+    );
     search("");
     assert_eq!(
         eval(tab, &texts),
@@ -12392,6 +12399,20 @@ fn app_shell_finds_a_phrase_across_marks() {
     scenario_a_phrase_across_marks_is_found(&page.tab, Surface::AppShell);
 }
 
+/// A turn whose command changed one file, so its note begins with the file's name, a link.
+fn changed_file_turn(base: &std::path::Path) -> String {
+    let file = base.join("ledger.txt");
+    std::fs::write(&file, "a new row\n").unwrap();
+    let path = file.display().to_string();
+    let call = serde_json::json!({"type": "assistant", "timestamp": now_minus(44), "message": {"role": "assistant",
+        "content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "tidy"}}]}});
+    let result = serde_json::json!({"type": "user", "timestamp": now_minus(43), "toolUseResult": {"stdout": "done", "stderr": "",
+        "bashEditDiff": {"moreFiles": 0, "changedFiles": [path], "files": [{"filePath": path, "hunks": [{"oldStart": 1, "oldLines": 1,
+            "newStart": 1, "newLines": 1, "lines": ["-an old row", "+a new row"]}]}]}},
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b1", "content": "done"}]}});
+    format!("{}{call}\n{result}\n", user_at("tidy up", &now_minus(45)))
+}
+
 /// The words of [`phrase_fixture`]'s long line of code, each a string the highlighter colours.
 const PHRASE_BIRDS: [&str; 15] = [
     "gull", "skua", "eider", "plover", "curlew", "godwit", "avocet", "knot", "dunlin", "egret",
@@ -12405,6 +12426,7 @@ fn phrase_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
+    transcript += &changed_file_turn(&base);
     transcript += &user_at(
         "Where is the mast\\nand its light?\\n\\n╭─────────╮\\n│ dusk  6 │\\n╰─────────╯",
         &now_minus(40),

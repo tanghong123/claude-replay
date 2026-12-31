@@ -195,8 +195,9 @@
       // #s28: a file a shell command changed leads its note as an offered path, as a head's is.
       var x = p.x || "";
       if (p.file && p.file.path && p.file.name && x.indexOf(p.file.name) === 0) {
-        var line = el("span", null);
-        line.appendChild(toolPathLink(p.file, p.file.name));
+        var line = el("span", null), name = toolPathLink(p.file, p.file.name);
+        name.classList.add("note-file"); // its words read on into the note's (`hitsUnder`, #s1441)
+        line.appendChild(name);
         line.appendChild(document.createTextNode(x.slice(p.file.name.length)));
         note.appendChild(line);
       } else {
