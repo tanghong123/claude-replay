@@ -14621,7 +14621,7 @@ mod tests {
         assert_eq!(loose, ["the summary"], "with no list the text is as it was");
     }
 
-    /// #108: Claude records a compaction as TWO adjacent events — a `system` /
+    /// #108: Claude records a compaction as TWO events — a `system` /
     /// `compact_boundary` carrying the metadata, then a `user` event flagged
     /// `isCompactSummary` carrying the prose. Before this, the boundary was dropped
     /// entirely (no `system` arm existed) and the summary folded into a generic system

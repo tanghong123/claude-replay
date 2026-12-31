@@ -98,7 +98,10 @@ fn a_late_summary_reports_the_divider_it_fills() {
                    "filename": format!("/w/{name}"), "displayPath": name}}),
         )
     };
+    // A finished turn ahead, so that the divider's place in the session is not its place among the
+    // blocks still open.
     let mut lines = vec![prompt("Count the tern nests.", 1), answer("Forty.", 2)];
+    lines.extend([prompt("And the petrels?", 3), answer("Nine.", 4)]);
     lines.extend(compaction(None, 10).into_iter().take(1));
     lines.push(file("nests.md", 11));
     lines.push(file("burrows.md", 12));
@@ -116,6 +119,7 @@ fn a_late_summary_reports_the_divider_it_fills() {
         .position(|b| matches!(b, Block::Compaction { .. }))
         .unwrap();
     assert_eq!(divider + 3, before.len(), "two files after it: {before:#?}");
+    assert_eq!(acc.committed_len(), 2, "the first turn is durable");
 
     let floor = acc.advance_at(offset, &summary);
     assert_eq!(
