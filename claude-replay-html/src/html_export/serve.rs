@@ -1264,20 +1264,37 @@ impl SessionService {
 
     /// The turn index for a page still waiting for records `[0, upto)` (#s276): their turns,
     /// compactions, tool counts, artifacts and offered files, read under the session lock and
-    /// refused (**409**) when `epoch` is not the log's, as `/records` is.
+    /// refused (**409**) when `epoch` is not the log's, as `/records` is. `masked`: the client is
+    /// sent masked records (#365), so each turn's row is taken from its record, masked (#s1448),
+    /// read outside the session lock and the epoch asked again, as a search is.
     pub fn turn_index_json(
         &self,
         id: &str,
         epoch: u64,
         upto: usize,
+        masked: bool,
     ) -> Result<Vec<u8>, StaleEpoch> {
         let ss = self.cache.shared_peek(id).ok_or(StaleEpoch)?;
-        ss.store_read(|cur_epoch, store| {
+        let (mut reply, path, len) = ss.store_read(|cur_epoch, store| {
             if cur_epoch != epoch {
                 return Err(StaleEpoch);
             }
-            Ok(store.turn_index(epoch, upto).to_string().into_bytes())
-        })
+            Ok((
+                store.turn_index(epoch, upto),
+                store.log_path().to_path_buf(),
+                store.log_len(),
+            ))
+        })?;
+        if masked {
+            super::turn_index::mask_rows(&mut reply, &path);
+            ss.store_read(|cur_epoch, store| {
+                if cur_epoch != epoch || store.log_len() < len {
+                    return Err(StaleEpoch);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(reply.to_string().into_bytes())
     }
 
     /// Search and the filter for a page still waiting for records `[0, upto)` (#s278,
@@ -4421,7 +4438,7 @@ pub fn service_routes(
         if id.is_empty() || id.contains('/') || id.contains("..") {
             return HttpResponse::not_found("no such agent");
         }
-        return match live.turn_index_json(id, num("epoch"), num("upto") as usize) {
+        return match live.turn_index_json(id, num("epoch"), num("upto") as usize, req.masked) {
             Ok(bytes) => HttpResponse::ok("application/json; charset=utf-8", bytes),
             Err(StaleEpoch) => HttpResponse {
                 code: "409 Conflict",
@@ -8311,6 +8328,220 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// What a phone is sent of a session whose prompts are `prompts`: the committed records, the
+    /// pull reply and the turn index, each as the listener finishes it for a masked client. With
+    /// them the committed records unmasked, for a case's premise.
+    fn phone_replies(name: &str, prompts: &[String]) -> (String, Vec<(&'static str, String)>) {
+        use crate::cache::Cursor;
+        use crate::Transcript;
+        let base = std::env::temp_dir().join(format!("cr-serve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let sess = base.join("sid.jsonl");
+        let at = |i: usize| {
+            format!(
+                "2026-07-26T{:02}:{:02}:{:02}Z",
+                i / 3600,
+                i / 60 % 60,
+                i % 60
+            )
+        };
+        let mut transcript = String::new();
+        // One more turn after the last, so every prompt's record is committed.
+        for (i, text) in prompts
+            .iter()
+            .map(String::as_str)
+            .chain(["that is all"])
+            .enumerate()
+        {
+            transcript += &serde_json::json!({"type": "user", "cwd": "/r", "timestamp": at(i * 2), "message": {"role": "user", "content": [{"type": "text", "text": text}]}}).to_string();
+            transcript += "\n";
+            transcript += &serde_json::json!({"type": "assistant", "timestamp": at(i * 2 + 1), "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}).to_string();
+            transcript += "\n";
+        }
+        std::fs::write(&sess, transcript).unwrap();
+        let live = SessionService {
+            fold: FoldPolicy::default(),
+            roots: std::sync::Mutex::new(vec![Root {
+                id: "sid".into(),
+                agent: Agent::CLAUDE,
+                path: sess.clone(),
+                cwd: "/r".into(),
+            }]),
+            cache: test_cache(&base),
+            port: std::sync::Arc::new(std::sync::OnceLock::new()),
+        };
+        live.cache
+            .register("sid", Transcript::open(Agent::CLAUDE, sess.clone()));
+        let v: Value =
+            serde_json::from_str(&body(live.pull_response("sid", Cursor::default()))).unwrap();
+        let end = v["committed_ext"]["offset"].as_u64().unwrap()
+            + v["committed_ext"]["len"].as_u64().unwrap();
+        let epoch = v["epoch"].as_u64().unwrap();
+        let records = live.records_bytes("sid", 0, end, epoch).unwrap();
+        let query = format!("session=sid&epoch={epoch}&upto=1000000");
+        let index = |masked: bool| {
+            let mut req = get_request("turn-index", &query, true);
+            req.masked = masked;
+            let reply = service_routes(Some(&live), &base, &req);
+            assert!(reply.code.starts_with("200"), "{}", reply.code);
+            mask_when(reply, masked).body
+        };
+        let pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
+        let plain_index: Value = serde_json::from_slice(&index(false)).unwrap();
+        assert_eq!(
+            plain_index["turns"].as_array().unwrap().len(),
+            prompts.len(),
+            "premise: every prompt's turn is in the index"
+        );
+        let mut replies = vec![("turn index", String::from_utf8(index(true)).unwrap())];
+        for (what, plain) in [("records", records.clone()), ("pull", pull)] {
+            let mut bytes = plain.clone();
+            super::super::mask::mask_body("application/json; charset=utf-8", &mut bytes);
+            assert_eq!(bytes.len(), plain.len(), "{what}: the same length");
+            replies.push((what, String::from_utf8(bytes).unwrap()));
+        }
+        for (what, text) in &replies {
+            for line in text.lines() {
+                serde_json::from_str::<Value>(line)
+                    .unwrap_or_else(|e| panic!("{what} is still JSON ({e}): {line}"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        (String::from_utf8(records).unwrap(), replies)
+    }
+
+    /// A made-up secret of each shape the masking knows, filled with `fill` over and over, and
+    /// assembled at run time (CI runs gitleaks over every line).
+    fn shaped(shape: &str, fill: &str) -> String {
+        let of = |n: usize| fill.repeat(n / fill.len() + 1)[..n].to_string();
+        match shape {
+            "token" => format!("{}{}", ["sk", "ant", "api03-"].join("-"), of(40)),
+            "jwt" => format!("eyJ{}.eyJ{}.{}", of(21), of(21), of(24)),
+            "bearer" => format!("Bearer {}", of(32)),
+            "url" => format!("https://hong:{}@tern.example/r.git", of(15)),
+            "private key" => {
+                let tail = ["PRIVATE", "KEY-----"].join(" ");
+                format!(
+                    "-----BEGIN RSA {tail}\n{}\n{}\n-----END RSA {tail}",
+                    of(33),
+                    of(33)
+                )
+            }
+            _ => unreachable!("{shape}"),
+        }
+    }
+
+    const SHAPES: [&str; 5] = ["token", "jwt", "bearer", "url", "private key"];
+
+    /// Every four letters in a row of `fill` over and over: what may be nowhere in a masked reply.
+    fn pieces_of(fill: &str) -> Vec<String> {
+        let twice = fill.repeat(8);
+        (0..fill.len())
+            .map(|i| twice[i..i + 4].to_string())
+            .collect()
+    }
+
+    /// Where `text` still shows a piece of `fill`, with a little around it.
+    fn shown(text: &str, fill: &str) -> Option<String> {
+        let at = pieces_of(fill).iter().find_map(|p| text.find(p.as_str()))?;
+        let from = (0..=at.saturating_sub(40))
+            .rev()
+            .find(|&i| text.is_char_boundary(i))
+            .unwrap_or(0);
+        Some(text[from..].chars().take(100).collect())
+    }
+
+    /// #s1448: a turn's label is its prompt with the marks taken out, so a key behind a word with
+    /// a mark between them (code, bold, a link) stands glued to the word there, where no shape
+    /// starts. The body and the source are covered and the label showed the key whole. Every
+    /// copy a phone reads is covered now: the record, the pull reply and the turn index, which
+    /// carries the labels without the text they were cut from.
+    #[test]
+    fn a_label_that_glues_a_secret_to_a_word_shows_none_of_it() {
+        type Form = fn(&str) -> String;
+        let forms: [(&str, Form); 3] = [
+            ("code", |s| format!("key`{s}` please")),
+            ("bold", |s| format!("glued**{s}** now")),
+            ("link", |s| format!("see[{s}](https://tern.example/x)")),
+        ];
+        let mut cases = Vec::new();
+        for (f, (form, of)) in forms.iter().enumerate() {
+            for (s, shape) in SHAPES.iter().enumerate() {
+                // A private key's lines cannot stand inside a link's text or bold on one line;
+                // its cut is the other case's.
+                if *shape == "private key" {
+                    continue;
+                }
+                let fill = format!("{}q{}", ["Zj", "Wx", "Vk"][f], s + 2);
+                cases.push((
+                    format!("{shape} behind {form}"),
+                    of(&shaped(shape, &fill)),
+                    fill,
+                ));
+            }
+        }
+        let prompts: Vec<String> = cases.iter().map(|c| c.1.clone()).collect();
+        let (plain, replies) = phone_replies("mask-glued", &prompts);
+        let mut leaks = Vec::new();
+        for (name, _, fill) in &cases {
+            assert!(
+                shown(&plain, fill).is_some(),
+                "premise: {name} is in the log"
+            );
+            for (what, text) in &replies {
+                if let Some(around) = shown(text, fill) {
+                    leaks.push(format!("{name}, in the {what}: {around}"));
+                }
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks:\n{}",
+            leaks.len(),
+            leaks.join("\n")
+        );
+    }
+
+    /// #s1448: a label is cut at 80 characters (the Turns pane's at 46), and a secret that runs
+    /// into the cut may be shorter than its shape's least length. A secret is put at every column
+    /// of the label, of every shape.
+    #[test]
+    fn a_label_cut_anywhere_in_a_secret_shows_none_of_it() {
+        // `column` characters of short words, ending in a space.
+        let pad = |column: usize| match column {
+            0 => String::new(),
+            n if n % 2 == 0 => "a ".repeat(n / 2),
+            n => format!("bb {}", "a ".repeat((n - 3) / 2)),
+        };
+        let fills = ["Zjq2", "Wxq3", "Vkq4", "Ybq5", "Gdq6"];
+        let mut prompts = Vec::new();
+        for (shape, fill) in SHAPES.iter().zip(fills) {
+            for column in (0..=90).filter(|&c| c != 1) {
+                prompts.push(format!("{}{}", pad(column), shaped(shape, fill)));
+            }
+        }
+        let (plain, replies) = phone_replies("mask-cut", &prompts);
+        let mut leaks = Vec::new();
+        for (shape, fill) in SHAPES.iter().zip(fills) {
+            assert!(
+                shown(&plain, fill).is_some(),
+                "premise: {shape} is in the log"
+            );
+            for (what, text) in &replies {
+                if let Some(around) = shown(text, fill) {
+                    leaks.push(format!("{shape}, in the {what}: {around}"));
+                }
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks:\n{}",
+            leaks.len(),
+            leaks.join("\n")
+        );
+    }
+
     /// #s1221: a background command's output is masked like any other output wherever it leaves
     /// the machine: in the records, a search's answer and the turn index, mid-turn and between
     /// turns. The secrets are made up, and assembled at run time (CI runs gitleaks over every
@@ -8381,7 +8612,7 @@ mod tests {
         // not yet committed, and the turn index.
         let upto = plain.lines().count();
         let pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
-        let index = live.turn_index_json("sid", epoch, upto).unwrap();
+        let index = live.turn_index_json("sid", epoch, upto, true).unwrap();
         let mut replies = vec![("records", masked)];
         for (what, mut bytes) in [("pull", pull), ("turn index", index)] {
             super::super::mask::mask_body("application/json; charset=utf-8", &mut bytes);
@@ -8479,7 +8710,8 @@ mod tests {
         // The page waits for the records up to the third turn's second record.
         let upto = opens[2] + 1;
         let ix: Value =
-            serde_json::from_slice(&live.turn_index_json("sid", epoch, upto).unwrap()).unwrap();
+            serde_json::from_slice(&live.turn_index_json("sid", epoch, upto, false).unwrap())
+                .unwrap();
         assert_eq!(
             (ix["epoch"].as_u64(), ix["upto"].as_u64()),
             (Some(epoch), Some(upto as u64))
@@ -8512,12 +8744,12 @@ mod tests {
 
         // A stale epoch is refused, as `/records` refuses it.
         assert_eq!(
-            live.turn_index_json("sid", epoch + 1, upto),
+            live.turn_index_json("sid", epoch + 1, upto, false),
             Err(StaleEpoch)
         );
 
         // Masked like any reply a phone reads.
-        let mut piece = live.turn_index_json("sid", epoch, upto).unwrap();
+        let mut piece = live.turn_index_json("sid", epoch, upto, false).unwrap();
         assert!(String::from_utf8_lossy(&piece).contains(&"Q".repeat(40)));
         super::super::mask::mask_body("application/json; charset=utf-8", &mut piece);
         assert!(!String::from_utf8_lossy(&piece).contains("QQQQQQQQ"));
