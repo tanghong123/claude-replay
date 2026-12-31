@@ -124,6 +124,8 @@ the pattern. The two stay two reads. The ledger prices every session as the moni
 too, and skips each line that carries no usage. The words are of two weeks' sessions, and nobody pays
 for them before the search is first opened.
 
+- As built, over 235 sessions: 35 MB of copies, the first pass 16 s of one core, and a search 5 to 14 ms,
+  with 45 ms the middle for a masked reader and a word that is everywhere.
 - On this Mac a day adds about 3 MB of words.
 - The first pass takes one session at a time, newest first. Until it is done the group says how far
   it has got ("62 of 238 sessions read") and shows what it has.
@@ -145,8 +147,9 @@ sessions this Mac's monitor holds drawn, of Claude Code and Qoder, once step 2 w
   other 12 went once the copies were made by the page's own Markdown walk.
 - One gap is known and not in these numbers: terminal art pasted into a prompt is in the copies, and the
   session's own search doesn't read it. Step 3 mends that search.
-- No Codex or Qwenwork session was among them. For the two largest Codex sessions the size of
-  what the viewer draws and of the copy agree within 3 %.
+- That monitor held no Codex, Qwenwork or Antigravity session drawn, so 18 more sessions (6 of Codex, 6
+  of Qoder, 5 of Qwenwork, 1 of Antigravity) were checked against the pages the viewer writes. Of 2,922
+  pieces of the copies the pages lack none, and of 89,098 drawn pieces the copies lack none.
 
 ## 4. Who may see what
 
