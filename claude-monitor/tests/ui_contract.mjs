@@ -9762,3 +9762,30 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
   assert.deepEqual([left.at, left.rests, left.broken], [160, 460, []], "a wheel right after such a step is kept (#s1456)");
   console.log("#s1456 step past the heads mounted cases passed");
 }
+
+// #s1466: a line quoted from another conversation, where the session's own search gave up (#s1450). Its
+// server searched none of the turns before the boundary, so a line written in one of them goes to its
+// turn. A turn at or after the boundary was searched whole on the page: with no match of its own the
+// line goes to the nearest of its kind, as with a search that answered.
+{
+  const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
+  const at = viewSrc.indexOf("function landSaid("), source = viewSrc.slice(at, viewSrc.indexOf("\n}\n", at) + 2);
+  assert.ok(at >= 0 && source.length > 2, "landSaid is found in the view");
+  const make = new Function("turn", "failed", `
+    const went = [], records = Array.from({ length: 12 }, (_, i) => ({ kind: i % 2 ? "assistant" : "user" }));
+    let saidAsk = { session: "s", ts: 100, who: "agent", at: 0 }, heldTurnJump = null, lastRecordCount = 12, unitsSession = "s";
+    const recordState = { session: "s", units: [{}], records, matches: [11], match: -1, landed: null };
+    const viewport = { readerLeft: () => false }, recordStore = { head: null }, remoteSearch = { found: { failed } };
+    const owedIndex = () => ({ upto: 4, facts: [] }), turnAt = () => turn;
+    const jumpOrFetch = index => went.push("turn " + index);
+    const landMatch = () => { went.push("match " + recordState.matches[recordState.match]); recordState.landed = 1; };
+    ${source}
+    landSaid();
+    return went;
+  `);
+  const owed = { from: 2, to: 4 }, held = { from: 4, to: 6 };
+  assert.deepEqual([make(owed, true), make(held, true), make(owed, false), make(held, false)],
+    [["turn 2"], ["match 11"], ["match 11"], ["match 11"]],
+    "only a turn the failed search never reached is gone to by itself (#s1450)");
+  console.log("#s1466 landing where the search gave up cases passed");
+}
