@@ -3,6 +3,7 @@
 //! Thin orchestration — parse each transcript via the library `parse_session*`, render
 //! through `super`'s block/stream helpers, and write the files.
 
+use super::mask::Masker;
 use super::{
     build_bundle_shell, build_html, child_info, display_title, render_agent_stream,
     render_snapshot, session_id, AgentInfo, AssetSink, ChildRef, PageStore,
@@ -47,13 +48,14 @@ fn build_stream(
 }
 
 /// The stream with its secrets masked when `--mask-secrets` asks (#365): JSON-aware, the same
-/// length, so the file is the same shape with `*` where a key was.
-fn masked(args: &Args, jsonl: String) -> String {
+/// length, so the file is the same shape with `*` where a key was. `masker` remembers what it
+/// covered, for the labels and the title the page holds outside the stream (#s1448).
+fn masked(args: &Args, masker: &mut Masker, jsonl: String) -> String {
     if !args.mask_secrets {
         return jsonl;
     }
     let mut bytes = jsonl.into_bytes();
-    let n = super::mask::mask_json_bytes(&mut bytes);
+    let n = masker.json(&mut bytes);
     if n > 0 {
         eprintln!("masked {n} secret(s)");
     }
@@ -76,10 +78,17 @@ pub fn dump_html(args: &Args, path: &Path) -> Result<()> {
     let agent = discover::detect_agent(path);
     let fold = args.page_fold_policy();
     let reveal = false;
-    let (jsonl, turns) = build_stream(agent, path, &fold, reveal)?;
-    let jsonl = masked(args, jsonl);
+    let (jsonl, mut turns) = build_stream(agent, path, &fold, reveal)?;
+    let mut masker = Masker::default();
+    let jsonl = masked(args, &mut masker, jsonl);
     // The page title identifies the session in a browser tab; files are named by session id.
-    let title = display_title(agent, path);
+    let mut title = display_title(agent, path);
+    if args.mask_secrets {
+        for turn in &mut turns {
+            masker.short(&mut turn.label);
+        }
+        masker.short(&mut title);
+    }
 
     // `--dump-html -` streams the page to stdout (pipes / tests); never live.
     let stem = match args.dump_html.as_ref().and_then(|o| o.as_deref()) {
@@ -197,13 +206,14 @@ pub fn dump_all_html(args: &Args, path: &Path) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     let mut count = 0usize;
     let mut has_mermaid = false;
+    let mut masker = Masker::default();
     while let Some(info) = queue.pop_front() {
         if !seen.insert(info.id.clone()) || !info.source.exists() {
             continue;
         }
         let (jsonl, children) = agent_stream(agent, &fold, &cwd, false, &info, Some(&mut sink))?;
         has_mermaid |= super::mermaid::contains_diagram(&jsonl);
-        let jsonl = masked(args, jsonl);
+        let jsonl = masked(args, &mut masker, jsonl);
         std::fs::write(
             out_dir.join(format!("{}.jsonl", info.id)),
             format!("{jsonl}\n"),
@@ -216,9 +226,13 @@ pub fn dump_all_html(args: &Args, path: &Path) -> Result<()> {
             }
         }
     }
+    let mut shell_title = title;
+    if args.mask_secrets {
+        masker.short(&mut shell_title);
+    }
     std::fs::write(
         out_dir.join("index.html"),
-        build_bundle_shell(&title, &root_id, has_mermaid, page_store(args)),
+        build_bundle_shell(&shell_title, &root_id, has_mermaid, page_store(args)),
     )
     .with_context(|| "write index.html")?;
 
