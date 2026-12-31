@@ -94,17 +94,20 @@ const window_ = days => (days ? `last ${days} days` : "recent sessions");
 function headNote(search, rows) {
   if (search.failed) return "no answer, trying again";
   if (search.waiting) return "Searching…";
-  const { read, of, more } = search.answer;
+  const { read, of, more, missed } = search.answer;
   if (read < of) return `${read} of ${of} sessions read`;
-  if (!rows) return window_(search.days);
-  return `${more ? "first " : ""}${rows} ${rows === 1 ? "session" : "sessions"}, ${window_(search.days)}`;
+  // Said beside rows too: the line looked for may be in one of those.
+  const past = missed ? `, ${missed} not readable` : "";
+  if (!rows) return window_(search.days) + past;
+  return `${more ? "first " : ""}${rows} ${rows === 1 ? "session" : "sessions"}, ${window_(search.days)}${past}`;
 }
 /** The line under the head when no row is drawn, or "" while the head says it all. It names the days, so
  *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched. */
 function emptyLine(search, there = false) {
   if (search.waiting) return "";
   if (search.answer.read < search.answer.of) return "Nothing so far.";
-  return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.`;
+  const { missed } = search.answer;
+  return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.${missed ? ` ${missed} could not be read.` : ""}`;
 }
 /** The one line of a box that has found neither a name nor a conversation. */
 function nothingLine(search, there = false) {

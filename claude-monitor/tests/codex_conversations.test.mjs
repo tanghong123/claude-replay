@@ -213,6 +213,10 @@ test("more sessions than are listed: the head says the first ones", () => {
   const search = { failed: false, waiting: false, days: 14, answer: found([], { more: true }) };
   assert.equal(headNote(search, 40), "first 40 sessions, last 14 days");
   assert.equal(headNote({ ...search, days: null, answer: found() }, 2), "2 sessions, recent sessions");
+  const missed = { ...search, answer: found([], { missed: 1 }) };
+  assert.equal(headNote(missed, 2), "2 sessions, last 14 days, 1 not readable", "sessions the server could not read are said");
+  assert.equal(headNote(missed, 0), "last 14 days, 1 not readable");
+  assert.equal(emptyLine(missed), "No session active in the last 14 days says this. 1 could not be read.");
 });
 
 test("with no name either, one line says how the search stands and what it covered", () => {
