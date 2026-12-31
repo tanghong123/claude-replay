@@ -3050,15 +3050,11 @@ class VirtualWindow {
       // of the session's earlier turns (#314) while a wheel's event was late left the reader on turn
       // 7 of 60 once the event came (#s431). Never under a held thumb (I14) or a smooth write in
       // flight (its destination is `P`, §4.10), and a measure that heard nothing new stays quiet
-      // (#127). So is one whose tail waits for rest under the reader's hand (#165, #s1440): the window was
-      // mounted round the end while the offset stayed where it was, so where the page had got much longer, a
-      // column that narrows or a run of records that lands, the view showed no row until they rested.
+      // (#127). A tail that waits for rest under the reader's hand is left as #165 left it.
       const holdTail = !!p0 && p0.source === "tail" && shown && !returning && this.count > 0
-        && this.tailWaits(options) && !this.dragging && !this.inFlight();
+        && !!this.unheard && !options.commanded && !this.dragging && !this.inFlight();
       // Read at the transaction's start, so the drift above (none, for the tail) stays right.
-      // On a page laid out anew the old offset shows another row: theirs is read from the sums, not remeasured yet.
-      const anew = holdTail && (options.relaid || (!!this.lastWidth && Math.abs(this.mount.getBoundingClientRect().width - this.lastWidth) >= 0.5));
-      if (holdTail) p0 = (!anew && this.captureDomAnchor()) || this.modelAnchor();
+      if (holdTail) p0 = this.captureDomAnchor() || this.modelAnchor();
       // A placement while a smooth write travels is issued smooth again, toward the recomputed
       // destination: growth above a target mid-flight re-targets the animation rather than
       // cancelling it with an instant write. Not where that leaves the view with no rows (`stranded`).
@@ -3149,10 +3145,10 @@ class VirtualWindow {
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, stranded ? { ...options, commanded: true } : options, drift, smooth);
       if (holdTail && placed !== "quiet") {
         this.defer("tail");
-        this.trace("tail:deferred", { held: !!this.unheard });
+        this.trace("tail:deferred", { held: true });
         // The hold may have written the offset the late event will report: that event is still the
         // move's, to classify, not the engine's own write (`onScroll`).
-        if (this.unheard) this.unheard.held = true;
+        this.unheard.held = true;
       }
       if (options.range && p0 && p0.source !== "tail" && placed === "placed" && !this.viewportMounted()) {
         // The window was chosen from the sums before the mutation; the placement moved the offset
