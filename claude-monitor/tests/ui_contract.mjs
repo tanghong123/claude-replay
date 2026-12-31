@@ -9380,3 +9380,152 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
   } finally { page.close(); }
   console.log("#s1408 move after a pull cases passed");
 }
+
+// #s1415: a finger that drags while a smooth step is on its way ends the step where it is, as a wheel does (#s1411), but
+// not where the browser loses a write under a finger, WebKit's. Played on the page's own inputs, in Chrome's order.
+{
+  const agents = {
+    android: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Mobile Safari/537.36",
+    "Safari on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    "Chrome on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/153.0.0.0 Mobile/15E148 Safari/604.1",
+    "Safari on an iPad": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
+    "the app's web view": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  /** A reader `up` px above the end, a step to a row or to the end, and a finger that lands `wait` ms into it and goes
+   *  through `moves` ([x, y] from where it landed, a frame apart). While the browser's animation runs, what the finger
+   *  moves is lost, as in Chrome. Answers what the engine wrote from the landing on, and where that left the reader. */
+  const play = ({ agent = "android", up = 900, to = { index: 115, top: 20 }, wait = 80, moves = [[0, 40], [0, 60], [0, 80], [0, 100], [0, 120]], options = { touchGlide: true }, box = null, press = {}, second = null, before = () => {}, during = () => {} } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent], maxTouchPoints: 5 }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), options });
+    try {
+      const { vw } = page, { frame } = vw, writes = [], { stopScroll, scrollTo } = frame;
+      page.rest(up);
+      if (box) { globalThis.getComputedStyle = el => ({ marginTop: "0px", marginBottom: "0px", overflowY: el === box ? "auto" : "visible" }); box.contains = el => el === box; }
+      const lifted = [], target = Object.assign(box || {}, { addEventListener: (type, fn) => { if (type === "touchend") lifted.push(fn); } });
+      const step = () => vw.jumpTo(to, { smooth: true, intent: true });
+      if (to && wait !== null) { step(); page.frames(wait); }
+      before(page, step);
+      frame.stopScroll = () => { const at = stopScroll(); writes.push({ stop: at, glide: vw.touchGlide }); return at; };
+      frame.scrollTo = (y, smooth) => { writes.push({ to: y, smooth }); scrollTo(y, smooth); };
+      const touch = (x, y, identifier = 1) => ({ identifier, target, clientX: 100 + x, clientY: 300 + y });
+      const fingers = (x, y, n) => Array.from({ length: n }, (_, i) => touch(x, i ? -y - 80 : y, i + 1));
+      const hear = (type, touches) => page.hear(type, { target, touches, changedTouches: touches.slice(-1) });
+      const start = page.at;
+      page.hear("pointerdown", { target, pointerType: "touch", ...press });
+      hear("touchstart", fingers(0, 0, 1));
+      const seen = [];
+      let last = 0, n = 1;
+      moves.forEach(([x, y], i) => {
+        during(page, step, i);
+        if (second && i === second[0]) { n = 2; page.hear("pointerdown", { target, pointerType: "touch" }); hear("touchstart", fingers(x, last, 2)); }
+        if (second && i === second[1]) n = 1;
+        page.hear("pointermove", { target, pointerType: "touch", buttons: 1 });
+        hear("touchmove", fingers(x, y, n));
+        // Chrome moves the page once the page has heard the finger, unless the animation runs.
+        if (!page.flying && n === 1) page.move(last - y);
+        last = y;
+        page.frame();
+        seen.push(page.at);
+      });
+      lifted.forEach(fn => fn({ touches: [] }));
+      const follows = vw.following, met = page.at;
+      page.frames(1500);
+      return { start, met, writes, follows, then: vw.following, at: page.at, end: page.end, row: to && page.place(to.index), top: to && to.top, losesWrites: vw.losesWrites, seen, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  const said = [], stops = out => out.writes.filter(one => "stop" in one), other = [[0, -40], [0, -60], [0, -80], [0, -100], [0, -120]];
+  const end = { index: 119, top: 160 };
+  for (const [where, how] of [["a row", {}], ["the end", { to: end }]]) for (const wait of [16, 80, 200]) for (const [way, moves] of [["down", undefined], ["up", other]]) {
+    const out = play({ ...how, wait, moves }), what = `a finger ${way} the glass ${wait}ms into a step to ${where}`;
+    if (!out.losesWrites) said.push(`${what}: setup: a touch screen's Chrome`);
+    if (stops(out).length !== 1) said.push(`${what}: ${stops(out).length} stops`);
+    else if (stops(out)[0].glide) said.push(`${what}: it stopped after the glide had begun`);
+    else {
+      // The same finger with no step under it moves the view by its own 120px: so it does from where the step stopped.
+      const from = stops(out)[0].stop, own = way === "down" ? -120 : 120;
+      if (Math.abs(out.met - from - own) > 1) said.push(`${what}: stopped at ${Math.round(from)}, and the finger's ${own}px left it ${Math.round(out.met - from)}px from there`);
+      if (Math.abs(out.at - out.met) > 1) said.push(`${what}: once the finger had lifted it went on by ${Math.round(out.at - out.met)}px`);
+    }
+    if (out.follows || out.then) said.push(`${what}: it follows`);
+    if (out.broken.length) said.push(`${what}: broke ${out.broken}`);
+  }
+  assert.deepEqual(said, [], "a finger that drags under a step ends it where it is, once, and the view goes with the finger (#s1415)");
+  // WebKit loses a write under a finger: there nothing is written, and the step runs on to its place as it did.
+  for (const agent of Object.keys(agents).filter(name => name !== "android")) for (const wait of [16, 80, 200]) for (const moves of [undefined, other]) {
+    const out = play({ agent, wait, moves });
+    assert.deepEqual([out.losesWrites, out.writes], [true, []], `in ${agent} a finger that drags ${wait}ms into a step makes the engine write nothing (#s1415)`);
+  }
+  // What leaves the step alone. Each finger's writes, and whether the step reached its row's line.
+  const flat = n => Array.from({ length: n }, () => [0, 0]), many = n => Array.from({ length: n }, (_, i) => [0, (i + 1) * 10]);
+  const boxed = (above, below) => ({ scrollTop: above, clientHeight: 100, scrollHeight: 100 + above + below });
+  for (const [say, how] of [
+    ["is laid down and lifted", { moves: [] }],
+    ["rests till the step is over", { moves: flat(40) }],
+    ["trembles", { moves: [[0, 5], [3, 8], [0, -8], [-8, 2]] }],
+    ["goes sideways", { moves: [[20, 5], [40, 10], [60, 12]] }],
+    ["goes as far sideways as down", { moves: [[20, 20], [40, 40], [60, 60]] }],
+    ["goes sideways first, then down", { moves: [[40, 5], [40, 60], [40, 120]] }],
+    ["is over what the page doesn't scroll", { options: { touchGlide: () => false } }],
+    ["goes up over a box with more below", { box: boxed(0, 300), moves: other }],
+    ["goes down over a box with more above", { box: boxed(300, 0) }],
+    ["is one of two", { second: [0, 99] }],
+    ["is one of two once it has trembled", { moves: [[0, 5], [0, 40], [0, 80]], second: [1, 99] }],
+    ["drags on when the second has lifted", { second: [0, 2] }],
+    ["is on a page that asks for no glide, so that knows no WebKit", { options: {} }],
+    ["drags once the step has come to its place", { moves: [...flat(40), ...many(4)] }],
+    ["drags with no step under it", { wait: null }],
+    ["holds the scrollbar's thumb", { press: { thumb: true } }],
+    ["drags once a key has met the step", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.hear("keydown", { key: "PageUp" }); } }],
+    ["drags once a wheel has ended the step", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.vw.frame.scrollTo(page.at), page.hear("wheel", { deltaY: -40 }); } }],
+    ["drags once a jump has put the view elsewhere under it", { moves: [...flat(2), ...many(4)], during: (page, step, i) => { if (i === 1) page.vw.jumpTo({ index: 80, top: 20 }); } }],
+  ]) assert.deepEqual(stops(play(how)), [], `a finger that ${say} ends no step, and writes nothing (#s1415)`);
+  // …and those that make the page no move of its own leave the reader at the step's place.
+  for (const how of [{ moves: [] }, { moves: flat(40) }, { moves: [[0, 5], [0, 0]] }]) { const out = play(how); assert.equal(out.row, out.top, "a step with a finger laid on it comes to its place (#s1415)"); }
+  // A box at its end hands the finger on to the page, so that finger's drag is the page's.
+  assert.equal(stops(play({ box: boxed(300, 0), moves: other })).length, 1, "a finger over a box that has no more that way ends the step (#s1415)");
+  // …and one whose first pixels bring the box to its end stays the box's, as a push does (#s1433).
+  { const box = boxed(5, 300); assert.deepEqual(stops(play({ box, moves: [[0, 6], [0, 40], [0, 80]], during: (page, step, i) => { if (i === 1) box.scrollTop = 0; } })), [], "a finger that begins in a box is the box's, past its end too (#s1415)"); }
+  // A tap in a step is over with it: the next finger finds no step, wherever the view has gone by then.
+  assert.deepEqual(stops(play({ before: page => {
+    const one = { identifier: 1, target: {}, clientX: 0, clientY: 0 };
+    page.hear("pointerdown", { pointerType: "touch" });
+    page.hear("touchstart", { touches: [one], changedTouches: [one] });
+    page.frames(1500);
+    page.move(-300);
+    page.frames(600);
+  } })), [], "a finger after one that tapped in a step has none to end (#s1415)");
+  // One write in a gesture, however long it is and whatever comes in it.
+  assert.equal(stops(play({ moves: many(30) })).length, 1, "a long drag stops the step once (#s1415)");
+  assert.equal(stops(play({ moves: many(30), during: (page, step, i) => { if (i === 10) step(); } })).length, 1, "…and leaves a step asked for in it alone");
+  assert.equal(stops(play({ wait: null, moves: [...flat(6), ...many(4)], during: (page, step, i) => { if (i === 3) step(); } })).length, 1, "a finger that rested as the step was asked for ends it once it drags (#s1415)");
+  assert.equal(stops(play({ moves: [[0, 6], ...many(4)] })).length, 1, "a finger that trembles first ends it at the move that asks (#s1415)");
+  // The stop is the engine's own: where it left the offset is what the reader's next move is read against, and the event
+  // that reports it moves no one. A step to the end took following; stopped short of it there is none to keep.
+  {
+    const page = madeUpPage({ chars: unevenRows(), options: { touchGlide: true } });
+    try {
+      const { vw } = page, finger = y => { const one = { identifier: 1, target: {}, clientX: 0, clientY: y }; return { touches: [one], changedTouches: [one] }; };
+      page.rest(900);
+      vw.jumpTo(end, { smooth: true, intent: true });
+      const asked = vw.following;
+      page.frames(80);
+      page.hear("touchstart", finger(300));
+      // The animation goes on in the compositor: the offset moves before its scroll event comes.
+      page.move(70);
+      const at = page.at;
+      vw.position = null;
+      vw.following = true;
+      page.hear("touchmove", finger(260));
+      assert.deepEqual([asked, page.flying, vw.inFlight(), vw.topSeen, vw.following], [true, false, false, at, false], "the stop's offset is the engine's belief, the write is let go of, and following with it (#s1415)");
+      vw.position = null;
+      const moved = vw.lastMovedInput;
+      page.hear("scroll");
+      assert.deepEqual([vw.lastMovedInput, vw.following], [moved, false], "…so the scroll event that reports it is no move of the reader's (#s1415)");
+    } finally { page.close(); }
+  }
+  console.log("#s1415 finger under a step cases passed");
+}

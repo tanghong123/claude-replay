@@ -19,7 +19,7 @@ seams inside them: each `reconciled` mount, every `place` (the source it wrote f
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
 back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
-that ended it on its way, #s1411), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+or finger that ended it on its way, #s1411, #s1415), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
@@ -207,7 +207,7 @@ scaling draws every mounted record again.
 Chrome goes on with such a scroll over a real wheel: the wheel moved nothing and the view ran on to the step's end, by
 1,006 to 1,727px of 1,730 on a bare page. So the engine writes the offset the view stands at (`stopFlight`;
 `flight:stopped` in the trace), and the reader's next tick moves it. A key that scrolls ends it in Chrome by itself. In
-WebKit a write under a wheel is lost, so there the step keeps its way. A finger is another gesture (#s1415).
+WebKit a write under a wheel is lost, so there the step keeps its way. A finger is another gesture (below).
 Not every wheel is the reader asking the page to move. One that goes as far sideways as up or down, one over what the
 page doesn't scroll (`glidesFrom`), and what is left of a flick made before the key leave the step alone, and the
 engine keeps its write, or the reader's own wheel after them would find no step to end. A trackpad's momentum goes on for
@@ -223,6 +223,15 @@ where an estimate is applied above; `…_a_wheel_that_ends_a_step_to_the_end_end
 `…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. The contract alone holds that such a step drops
 following: in the browser case the reader's own scroll turns it off as well. The line is for a wheel the page
 doesn't move by, over a box in a record. No real trackpad was played, nor Chrome on a Mac.
+**So does a finger that drags (#s1415).** Chrome runs the step on over a finger too: on both pages, a phone emulated, the
+view went to the step's end and what the finger moved meanwhile was lost. At the first move that asks for something
+(`gestureAsks`), up or down, the engine writes the offset the view stands at, once in a gesture (`dragMeets`), and the
+view goes with the finger from there. A finger laid down, a tap, one that goes sideways or that a box takes, and a second
+finger leave the step alone, as they did. WebKit loses a write under a finger, so there nothing changed. The test is
+`wheelGlides`, not `losesWrites`, which is true of every touch screen, Chrome's too.
+`…_a_smooth_step_yields_to_the_readers_finger` holds it on both pages against the same drag with no step under it, and
+the contract holds the rest, WebKit by four user agents. Not shown: a real Android phone, nor anything on WebKit itself.
+On the app shell a step comes from a key alone, so a phone hardly meets it there.
 **A change that takes the rows from under a smooth step ends the step at its place (#s1432).** A column that narrows while
 `j` or `k` is on its way makes the page much taller, the step's place moves far down, and the window is mounted there.
 The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17

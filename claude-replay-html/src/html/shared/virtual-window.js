@@ -430,10 +430,11 @@ function itemHeight(element) {
 /** Does a box around `target` take a push down itself (#s1387, `takeEnd`, `pushedDown`)? One inside the rows, or beside
  *  them, that scrolls and has more below: a turn's raw text. At its end it hands the push on to the page, and
  *  a code block that only scrolls sideways has nothing below, though its `overflow-y` reads as auto too. The
- *  walk ends at the first element that holds the rows, so what the frame scrolls is never asked. */
-function boxTakesPush(target, rows) {
+ *  walk ends at the first element that holds the rows, so what the frame scrolls is never asked. `up` asks it of a
+ *  push up, for a finger's drag (`dragMeets`, #s1415). */
+function boxTakesPush(target, rows, up = false) {
   for (let box = target; box && typeof box.contains === "function" && !box.contains(rows); box = box.parentElement) {
-    if (box.scrollHeight - box.clientHeight - box.scrollTop > 1 && /^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) return true;
+    if ((up ? box.scrollTop : box.scrollHeight - box.clientHeight - box.scrollTop) > 1 && /^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) return true;
   }
   return false;
 }
@@ -640,6 +641,8 @@ class VirtualWindow {
     this.leftOnEnd = false;
     // The wheel's or the finger's gesture such a push is read from (`pushedDown`), and where the finger is.
     this.push = this.finger = null;
+    // The finger that hasn't said yet what it asks, and the smooth write it met on its way (`dragMeets`, #s1415).
+    this.drag = this.met = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -1378,6 +1381,7 @@ class VirtualWindow {
     } else {
       this.frame.scrollTo(to);
       this.wrote = this.frame.scrollTop();
+      this.met = null; // An instant write ends the browser's animation: no finger meets it now (#s1415).
       const now = performance.now();
       this.recentWrites = this.recentWrites.filter(write => now - write.at < ECHO_MS);
       this.recentWrites.push({ top: this.wrote, at: now });
@@ -1728,12 +1732,17 @@ class VirtualWindow {
    *  step was asked for (`oldWheel`).
    *  Ending it moves the view nowhere, so it is no write of `P` (framework I2). Where it stopped is what a follower's
    *  next move is read against (`keepBelief`). A step to the end took following as it was asked for (`command`):
-   *  stopped short of the end it has none to keep, or the next growth would take the reader there after all. */
+   *  stopped short of the end it has none to keep, or the next growth would take the reader there after all.
+   *  A finger that drags ends it in the same way (#s1415, `dragMeets`). */
   stopFlight(event) {
-    if (event.type !== "wheel") return false;
-    const old = this.oldWheel(event);
-    if (!this.inFlight() || this.wheelGlides || event.ctrlKey) return false;
-    if (old || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || (this.glides && !this.glidesFrom(event.target))) return true;
+    const met = this.dragMeets(event);
+    if (met) this.wrote = met;
+    else {
+      if (event.type !== "wheel") return false;
+      const old = this.oldWheel(event);
+      if (!this.inFlight() || this.wheelGlides || event.ctrlKey) return false;
+      if (old || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || (this.glides && !this.glidesFrom(event.target))) return true;
+    }
     this.wrote.last = this.frame.stopScroll();
     this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
     if (this.following && this.endTop() - this.wrote.last > this.slacks.acquire) {
@@ -1742,6 +1751,34 @@ class VirtualWindow {
       this.scheduleRemember();
     }
     return false;
+  }
+
+  /** The smooth write a finger ends as it drags (#s1415), or null. Chrome runs the animation on over a finger as over a
+   *  wheel, and the finger's own move is lost. The finger's landing has made the engine forget the write by then
+   *  (`markIntent`), as it does for a tap, so the write is kept here until the finger says what it asks: once, at the
+   *  first move past the tremble (`gestureAsks`), so a gesture writes once at most. A finger laid down, one that goes
+   *  sideways, one over what the frame doesn't scroll or a box that takes it, and a second finger leave the step alone.
+   *  So does one that comes as the step has arrived.
+   *  In WebKit a write under a finger is lost, so there nothing is done. The test is `wheelGlides`, WebKit's by its user
+   *  agent, where the page asks for glides. It isn't `losesWrites`, which is true of every touch screen, Chrome's too. */
+  dragMeets(event) {
+    if (!this.glides || this.wheelGlides) return null;
+    const { type, touches } = event;
+    if (type === "keydown" || type === "wheel") this.met = null; // They may have ended it, or asked for another.
+    else if (this.inFlight()) this.met = this.wrote;
+    else if (type === "pointerdown") this.met = null; // Another finger, and no step on its way as it lands.
+    if (touches && touches.length !== 1) this.drag = null;
+    else if (type === "touchstart") this.drag = { x: touches[0].clientX, y: touches[0].clientY, box: false };
+    const drag = this.drag, step = this.met;
+    if (type !== "touchmove" || !drag) return null;
+    const x = touches[0].clientX - drag.x, y = touches[0].clientY - drag.y;
+    // Asked from the first move on, as in `pushedDown` (#s1433): the box may be at its end once the finger has said.
+    drag.box ||= !!step && boxTakesPush(event.target, this.mount, y > 0);
+    const asks = gestureAsks(x, Math.abs(y), FINGER_TREMBLE);
+    if (!asks) return null;
+    this.drag = this.met = null;
+    if (!step || asks !== "down" || drag.box || this.dragging || !this.glidesFrom(event.target)) return null;
+    return Math.abs(this.frame.scrollTop() - Math.min(step.to, this.furthestTop())) > 1 ? step : null;
   }
 
   /** Does this wheel go on with a run of wheels that began before the last step was asked for (#s1411)? A trackpad's
@@ -1980,7 +2017,7 @@ class VirtualWindow {
   /** Is a scroll event at `top` the engine's own? An instant write is one offset; a smooth one is
    *  the path from where it started to where it goes, walked monotonically — an event that leaves
    *  the path, or moves away from `to`, is the reader's (`stopFlight` ends the animation on their
-   *  wheel, #s1411, the browser on their key) and ends the range. Arriving collapses the range to the offset and does what an
+   *  wheel, #s1411, and their finger's drag, #s1415, the browser on their key) and ends the range. Arriving collapses the range to the offset and does what an
    *  instant placement's transaction already did: the window around it, and the memory. */
   ownScroll(top) {
     const wrote = this.wrote;

@@ -22098,6 +22098,136 @@ fn app_shell_a_smooth_step_yields_to_the_readers_wheel() {
     scenario_a_smooth_step_yields_to_the_readers_wheel(&page.tab, Surface::AppShell);
 }
 
+/// #s1415, a smooth step meets a finger that drags, on a phone with Chrome. Its compositor ran the step on over the finger
+/// as it does over a wheel (#s1411): what the finger moved meanwhile was lost, and the view went to the step's end. Now
+/// the finger ends the step where it meets it, and the view goes with it from there. A real touch over CDP lands while the
+/// step is on its way and drags 120px, one way and the other. It is measured against the same drag with no step under it:
+/// by the record at the top of the view as the first move is heard, as the offset moves by itself where an estimate is
+/// applied above. The page's own timer asks for the step, so that the finger lands early in it.
+fn scenario_a_smooth_step_yields_to_the_readers_finger(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    use headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption as Touch;
+    let s = surface.scroller();
+    let vt = match surface {
+        Surface::Classic => "0",
+        Surface::AppShell => "document.querySelector('.transcript').getBoundingClientRect().top",
+    };
+    let head_js = format!("(function(){{ var h = document.activeElement; return h && h !== document.body && h.getBoundingClientRect ? h.getBoundingClientRect().top - {vt} : null; }})()");
+    let under = root_at_top_js(surface);
+    let frame = harness::probe(
+        tab,
+        "(function(){ var f = window.__viewportHistory.export().frame; return [f.losesWrites, f.wheelGlides]; })()",
+    );
+    assert_eq!(
+        frame,
+        serde_json::json!([true, false]),
+        "{surface:?}: the premise: a touch screen, and not WebKit's"
+    );
+    eval(tab, &format!("(function(){{ ['touchstart', 'touchmove'].forEach(function (type) {{ window.addEventListener(type, function (e) {{
+        var on = window.__finger; if (!on) return;
+        var now = performance.now();
+        if (type === 'touchstart') {{ on.landed = now; return; }}
+        var row = {under};
+        on.moves.push({{ after: Math.round(now - on.asked), y: e.touches[0].clientY, at: {s}.scrollTop, key: row && row.key, top: row && row.top }});
+    }}, {{ capture: true, passive: true }}); }}); return 1; }})()"));
+    // One drag, `way` px a time: what the page heard, how far the record at the top went from the first move on and from the
+    // second on, and how much of the step was left as the first was heard. None where the finger didn't meet the step.
+    let drag = |way: f64, step: Option<u64>, tries: &mut Vec<String>| -> Option<(f64, f64, f64)> {
+        eval(tab, "(function(){ window.__finger = null; if (document.activeElement) document.activeElement.blur(); return 1; })()");
+        harness::jump_to_end(tab, surface);
+        settle();
+        scroll_by(tab, surface, -600);
+        settle();
+        until_engine_quiet(tab);
+        // Past the time in which a scroll is the reader's.
+        std::thread::sleep(Duration::from_millis(700));
+        let (x, y) = over_the_transcript(tab, surface);
+        let start = scroll_now(tab, surface);
+        let ask = step.map_or(String::new(), |wait| format!("setTimeout(function () {{ window.__finger.asked = performance.now(); document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'j', bubbles: true, cancelable: true }})); }}, {wait});"));
+        eval(tab, &format!("(function(){{ window.__finger = {{ asked: null, landed: null, moves: [] }}; {ask} return 1; }})()"));
+        touch_event(tab, Touch::TouchStart, &[(x, y, 0.0)]);
+        for i in 2..=6 {
+            touch_event(tab, Touch::TouchMove, &[(x, y + way * f64::from(i), 0.0)]);
+        }
+        // Still before it lifts, so that it flings nothing.
+        std::thread::sleep(Duration::from_millis(200));
+        touch_event(tab, Touch::TouchEnd, &[]);
+        settle();
+        settle();
+        until_engine_quiet(tab);
+        let on = harness::probe(tab, "window.__finger");
+        let num = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+        let rest = scroll_now(tab, surface);
+        let went = |i: usize| {
+            let seen = &on["moves"][i];
+            top_of(tab, surface, seen["key"].as_str().unwrap_or("")) - num(&seen["top"])
+        };
+        let (moved, then) = (went(0), went(1));
+        // What the finger itself did from the second move the page heard on.
+        let own = y + way * 6.0 - num(&on["moves"][1]["y"]);
+        let head = eval(tab, &head_js).as_f64().unwrap_or(f64::NAN);
+        let left = num(&on["moves"][0]["at"]) - (rest + head - 160.0);
+        tries.push(format!("{way}px a move, a step {step:?}: from {start}, asked for at {}, the finger down at {}, its moves {}, at rest {rest}, following {}: the record at the top went {moved}px, {then}px from the second move on, where the finger went {own}px; {left}px of the step was left", on["asked"], on["landed"], on["moves"], is_following(tab, surface)));
+        assert!(
+            !is_following(tab, surface),
+            "{surface:?}: one who drags away from the end doesn't follow: {tries:?}"
+        );
+        let met = step.is_none() || (num(&on["landed"]) >= num(&on["asked"]) && left > 240.0);
+        (met && moved.is_finite() && then.is_finite()).then_some((moved, then - own, left))
+    };
+    for way in [20.0, -20.0] {
+        let mut tries = Vec::new();
+        let (alone, off, _) = drag(way, None, &mut tries).unwrap_or_else(|| {
+            panic!("{surface:?}: a finger drags with no step under it: {tries:?}")
+        });
+        // A busy box may run most of the step before the finger is heard, or hear it before the step: again.
+        let met = [60, 90, 40, 120, 60, 90, 20, 150]
+            .into_iter()
+            .find_map(|wait| drag(way, Some(wait), &mut tries));
+        for one in &tries {
+            eprintln!("{surface:?}: {one}");
+        }
+        let (moved, then, left) = met.unwrap_or_else(|| {
+            panic!("{surface:?}: the premise: the finger meets the step on its way, in one of the tries: {tries:?}")
+        });
+        // The step goes on for the frame or two that are drawn before the page has heard the finger.
+        assert!(
+            (moved - alone).abs() < left / 3.0,
+            "{surface:?}: a finger that drags ends the step where it meets it (#s1415): the record at the top went {moved}px, {alone}px with no step under the finger, and {left}px of the step was left: {tries:?}"
+        );
+        // One move of the finger's: the page hears it a move before the view goes by it, with no step as well.
+        assert!(
+            (then - off).abs() <= 20.0,
+            "{surface:?}: from there the view goes with the finger (#s1415), {then}px from it, {off}px with no step: {tries:?}"
+        );
+    }
+    let broken = violations(tab);
+    assert!(
+        broken.is_empty(),
+        "{surface:?}: an invariant was broken: {broken:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_smooth_step_yields_to_the_readers_finger() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepfinger-classic", 40);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_smooth_step_yields_to_the_readers_finger(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_smooth_step_yields_to_the_readers_finger() {
+    let _serial = serial();
+    let fx = fixture("scenario-stepfinger-app", 40);
+    let page = open_phone(Surface::AppShell, &fx, 4174, "trace=viewport");
+    scenario_a_smooth_step_yields_to_the_readers_finger(&page.tab, Surface::AppShell);
+}
+
 /// #s1411, a step whose place is the session's end. It takes following as it is asked for, as the end is where it
 /// goes. A reader whose wheel ends it on its way stands short of the end, where they met it: they don't follow, and
 /// the turn that comes next doesn't take them to the end after all. From some way above the end `k`, with no head in
