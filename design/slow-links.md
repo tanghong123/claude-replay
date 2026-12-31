@@ -521,8 +521,8 @@ half of `shared/search.js`: `directMask`, `ownTextParts`, `recordTextParts`, `st
 traps included (five sequential entity replaces, so `&amp;lt;` reads `<`; JavaScript truthiness on
 head fields; `String(undefined)` for a part with no text; the whole-word classes `\p{L}\p{N}\p{M}_`
 from `regex-syntax`'s Unicode tables, already shipped through syntect; the unscoped total counted over the whole text,
-not summed from the parts). Where the two pages strip HTML differently, the server matches the app
-shell's (`stripTags`): stage 3 serves only the app shell.
+not summed from the parts). Both pages strip HTML by that `stripTags` since #s1438; before it the
+classic page had a rule of its own.
 
 ### 7.2 The route
 

@@ -424,13 +424,13 @@
     if (e.dataset.run) fillFleet(e, e.dataset.run);
     reapplySmallMore(e);
     if (searchNeedle && searchInScope(+e.dataset.idx)) {
-      markHits(e, searchNeedle, searchNeedle.length, !!(searchScope && searchScope.w));
+      markHits(e, searchNeedle, !!(searchScope && searchScope.w));
       // The current hit survives rematerialization (#66) — same id-keyed idea as
       // the filter's `.filter-cur`.
       if (curHit && +e.dataset.idx === curHit.rec) {
-        var ms = e.querySelectorAll("mark.hl");
+        var ms = e.querySelectorAll("mark.hl"); // one per hit: its later pieces are `hl-more`
         if (ms[curHit.mark]) {
-          ms[curHit.mark].classList.add("cur");
+          setCurrent(ms[curHit.mark]);
           // …and whatever was HIDING it has to be opened again with it (#262). This is the
           // path a fresh query takes and the path a re-materialized record takes, and both
           // rebuild the block — which throws away the inline `pre-wrap` that made a hit
@@ -3694,7 +3694,9 @@
 
   // ── search ───────────────────────────────────────────────────────────
   // Hits live on the RECORDS (`hitRecs`/`totalHits`, #50); the window's occurrences are
-  // wrapped in <mark class="hl"> as their blocks materialize. Enter cycles the global
+  // wrapped in <mark class="hl"> as their blocks materialize; one that crosses bold, code or a
+  // link has a <mark class="hl-more"> for each piece after its first (#s1438), so a hit is one
+  // `mark.hl` whatever it crosses. Enter cycles the global
   // hit index, materializing + marking `.cur` on the way (Shift+Enter goes back).
   var q = $("q");
   // The keys that open it, from the shared table: "/" and the platform's ⌘F or Ctrl+F (#s509).
@@ -3705,7 +3707,7 @@
     searchNeedle = "";
     searchScope = null;
     var touched = [];
-    all("#stream mark.hl").forEach(function (m) {
+    all("#stream mark.hl, #stream mark.hl-more").forEach(function (m) {
       var p = m.parentNode;
       p.replaceChild(document.createTextNode(m.textContent), m);
       if (touched.indexOf(p) === -1) touched.push(p);
@@ -3716,25 +3718,17 @@
   // record is extracted once, lazily, in tree order. The same walk also builds one
   // projection per search class: an `act` owns only its thinking prose under `t`, while
   // each absorbed child tool owns its command/output under `o`/`b`/`r`/`e`.
-  var stripDiv = null;
-  function stripHtml(h) {
-    if (!stripDiv) stripDiv = el("div");
-    stripDiv.innerHTML = h;
-    var t = stripDiv.textContent;
-    stripDiv.textContent = "";
-    return t;
-  }
   // The haystack and the scope classes are the shared module's (html/shared/search.js, #111):
-  // one definition of "a record's text" with the app shell. This page strips HTML with a
-  // scratch element (`stripHtml`), and hands it to the module.
-  function ownTextParts(b) { return shared.ownTextParts(b, stripHtml); }
+  // one definition of "a record's text" with the app shell, its strip included (#s1438: this page
+  // read a scratch element's text, which joins a paragraph's last word to the next one's first).
+  function ownTextParts(b) { return shared.ownTextParts(b, shared.stripTags); }
   var CLASS_BIT = shared.CLASS_BIT;
   var directMask = shared.directMask;
   var scopeMask = shared.scopeMask;
   function ensureRecText(i) {
     if (recText[i] != null && recSearchParts[i] != null) return;
     // The text and its ownership spans are the shared module's (#101), lowercased per own text.
-    var r = shared.recordTextParts(records[i], stripHtml, function (s) { return s.toLowerCase(); });
+    var r = shared.recordTextParts(records[i], shared.stripTags, function (s) { return s.toLowerCase(); });
     recText[i] = r.text;
     recSearchParts[i] = r.parts;
   }
@@ -3773,7 +3767,7 @@
       if ((wanted && !(part.mask & wanted)) || (tools && !shared.toolMatches(part.tool, tools))) return;
       var own = countOcc(recText[i].slice(part.start, part.end), searchNeedle, whole);
       if (run && !k) {
-        (b.body || []).forEach(function (p) { if (p.p === "think") n.thoughts += countOcc(stripHtml(p.h).toLowerCase(), searchNeedle, whole); });
+        (b.body || []).forEach(function (p) { if (p.p === "think") n.thoughts += countOcc(shared.stripTags(p.h).toLowerCase(), searchNeedle, whole); });
         n.line += own - n.thoughts;
       } else n.calls += own;
     });
@@ -3785,40 +3779,23 @@
     var wanted = scopeMask(set);
     return !wanted || !!(directMask(k) & wanted);
   }
-  function markHits(blk, lc, len, whole) {
-    // Collect matching text nodes first (the walk is read-only), then rewrite each so we
-    // never mutate the tree we're walking. Matches within a single text node only — good
-    // enough for a viewer, and it never splits across the pre-rendered highlight spans.
-    var walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, null);
-    var nodes = [], n;
-    while ((n = walker.nextNode())) {
-      // Diagram SVG is generated presentation: its CSS and repeated labels are not
-      // Markdown search hits. Mark the preserved source instead of rewriting SVG text.
-      if (n.parentElement && (n.parentElement.closest(".mermaid-diagram")
-          || /^(STYLE|SCRIPT)$/.test(n.parentElement.tagName))) continue;
-      var owner = n.parentElement && n.parentElement.closest(".blk");
-      // A tool facet marks only inside the call it names (#292) — the same part-precision the
-      // count has, so what is highlighted and what is counted cannot disagree.
-      var tools = searchTools || filterTools();
-      var holder = tools && n.parentElement && n.parentElement.closest("[data-tool]");
-      if ((!searchScope || (owner && kindInScope(owner.dataset.kind, searchScope)))
-          && (!tools || (holder && shared.toolMatches(holder.dataset.tool, tools)))
-          && countOcc(n.nodeValue.toLowerCase(), lc, whole)) nodes.push(n);
-    }
-    nodes.forEach(function (tn) {
-      var text = tn.nodeValue, lower = text.toLowerCase();
-      var frag = document.createDocumentFragment(), i = 0, emitted = 0, idx;
-      while ((idx = lower.indexOf(lc, i)) !== -1) {
-        if (whole && !wholeAt(lower, idx, len)) { i = idx + len; continue; }
-        if (idx > emitted) frag.appendChild(document.createTextNode(text.slice(emitted, idx)));
-        var mk = el("mark", "hl");
-        mk.textContent = text.slice(idx, idx + len);
-        frag.appendChild(mk);
-        emitted = idx + len;
-        i = emitted;
-      }
-      if (emitted < text.length) frag.appendChild(document.createTextNode(text.slice(emitted)));
-      tn.parentNode.replaceChild(frag, tn);
+  var restOf = new WeakMap(); // a hit's first mark → the marks of its later pieces
+  function setCurrent(mark) {
+    [mark].concat(restOf.get(mark) || []).forEach(function (m) { m.classList.add("cur"); });
+  }
+  function markHits(blk, lc, whole) {
+    // A tool facet marks only inside the call it names (#292) — the same part-precision the
+    // count has, so what is highlighted and what is counted cannot disagree.
+    var tools = searchTools || filterTools(), head = null;
+    shared.markHits(blk, lc, whole, function (node) {
+      var at = node.parentElement, owner = searchScope && at.closest(".blk"), holder = tools && at.closest("[data-tool]");
+      return (!searchScope || (owner && kindInScope(owner.dataset.kind, searchScope)))
+        && (!tools || (holder && shared.toolMatches(holder.dataset.tool, tools)));
+    }, function (hit, piece) {
+      var mark = el("mark", piece ? "hl-more" : "hl");
+      if (piece) restOf.get(head).push(mark);
+      else restOf.set(head = mark, []);
+      return mark;
     });
   }
   // The `uatow:` prefix (#367, case-insensitive): at the start of the box, a run of DISTINCT
@@ -3889,7 +3866,7 @@
     }
     updateScopeCounts();
     matEls().forEach(function (e) {
-      if (searchInScope(+e.dataset.idx)) markHits(e, lc, lc.length, whole);
+      if (searchInScope(+e.dataset.idx)) markHits(e, lc, whole);
     });
     paintQCount();
   }
@@ -4179,7 +4156,7 @@
       navPos = (navPos + 1) % hitRecs.length; // forward cross — wraps
       navMark = 0;
     }
-    all("#stream mark.hl.cur").forEach(function (m) { m.classList.remove("cur"); });
+    all("#stream mark.cur").forEach(function (m) { m.classList.remove("cur"); });
     var m = marks.length ? marks[navMark] : null;
     curHit = m ? { rec: hr.rec, mark: navMark } : null;
     // The flat position of THIS landing within the total: mark-poor records advance
@@ -4187,7 +4164,7 @@
     // DOM cannot address individually.
     paintQCount();
     if (m) {
-      m.classList.add("cur");
+      setCurrent(m);
       revealMark(m); // #102 — expand caps/clamps BEFORE goTo reads the rect
       // Stepping moves the SELECTION; it only moves the PAGE when it must. Scrolling down
       // a little from a hit at the top of the screen brings earlier matches into view, and

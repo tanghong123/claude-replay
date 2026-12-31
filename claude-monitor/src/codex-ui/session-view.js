@@ -30,7 +30,7 @@ import { DEFAULT_READING, SIZE_STEP, clampSize, readingVars } from "./shared/rea
 import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
-import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
+import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, markHits, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
 import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext, unitMoves } from "./view-model.js";
 import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
@@ -3036,7 +3036,7 @@ function revealSideways(mark) {
   for (let block = mark.parentElement; block && block !== viewport.window; block = block.parentElement) {
     if (block.scrollWidth <= block.clientWidth + 1) continue;
     if (!/(auto|scroll)/.test(getComputedStyle(block).overflowX)) continue;
-    const b = block.getBoundingClientRect(), m = mark.getBoundingClientRect();
+    const b = block.getBoundingClientRect(), m = hitRect(mark);
     if (m.left >= b.left && m.right <= b.right) return;
     const want = Math.max(0, block.scrollLeft + m.left - b.left - Math.min(48, b.width / 4));
     block.scrollLeft = want;
@@ -3208,7 +3208,7 @@ function endPlaceLeft(block, end, width, placed) {
   const marks = [...block.querySelectorAll("mark.search-mark")];
   if (!marks.length) return end;
   const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, at = block.scrollLeft;
-  const hits = marks.map(mark => { const r = mark.getBoundingClientRect(); return { mark, from: r.left - left + at, to: r.right - left + at }; });
+  const hits = marks.map(mark => { const r = hitRect(mark); return { mark, from: r.left - left + at, to: r.right - left + at }; });
   const whole = h => h.from >= end - 0.5 && h.to <= end + width + 0.5;
   const current = hits.find(h => h.mark.classList.contains("current"));
   if (!current && hits.some(whole)) return end;
@@ -3237,7 +3237,7 @@ function placeAfterWidth(blocks) {
     if (place) { moves.push({ block, to: place.end ? endPlaceLeft(block, end, width, place.left) : Math.min(place.left, end), reader: true }); continue; }
     const marks = [...block.querySelectorAll("mark.search-mark")];
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
-    const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
+    const inSight = marks.some(mark => { const r = hitRect(mark); return r.left >= left - 0.5 && r.right <= right + 0.5; });
     const mark = marks.length && !inSight ? marks.find(m => m.classList.contains("current")) || marks[0] : null;
     moves.push({ block, to: mark ? block.scrollLeft + mark.getBoundingClientRect().left - left - Math.min(48, width / 4) : null, reader: false });
   }
@@ -3383,7 +3383,7 @@ function revealHitsSideways() {
     if (place) { moves.push({ block, from: place.from, to: place.end ? endPlaceLeft(block, block.scrollWidth - width, width, place.left) : place.left, searched: place.searched, width }); continue; }
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const from = prior && (head || Math.abs(block.scrollLeft - prior.left) < 2) ? prior.from : block.scrollLeft;
-    const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
+    const inSight = marks.some(mark => { const r = hitRect(mark); return r.left >= left - 0.5 && r.right <= right + 0.5; });
     const mark = inSight ? null : marks.find(m => m.classList.contains("current")) || marks[0];
     moves.push({ block, from, by: mark ? mark.getBoundingClientRect().left - left - Math.min(48, width / 4) : null, width });
   }
@@ -3409,7 +3409,7 @@ function revealHitsSideways() {
 function markSearch() {
   // The query gone: only the roots holding marks are written.
   const held = new Set();
-  if (!recordState.search) viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
+  if (!recordState.search) viewport.window.querySelectorAll(SEARCH_MARKS).forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
   // The marks can move the page at the session's end on an iPhone (`keepOffset`, #s1244). Inside a
   // transaction the placement comes after them.
   const top = !viewport.transacting && (recordState.search || held.size) ? viewport.frame.scrollTop() : null;
@@ -3427,10 +3427,19 @@ function topRecordRoot(node) {
 /** Takes the search's marks out of `root`, gives their text back and joins the text they split. */
 function unmarkRoot(root) {
   searchMarked.delete(root);
-  const marks = root.querySelectorAll("mark.search-mark");
+  const marks = root.querySelectorAll(SEARCH_MARKS);
   if (!marks.length) return;
   marks.forEach(mark => mark.replaceWith(mark.textContent));
   root.normalize();
+}
+/** A hit has one `search-mark`, on its first piece, whatever it crosses (bold, code, a link: #s1438),
+ *  and a `search-mark-more` on each later piece, kept here by the first. */
+const SEARCH_MARKS = "mark.search-mark, mark.search-mark-more";
+const laterPieces = new WeakMap();
+/** The box round the whole hit that `mark` begins. */
+function hitRect(mark) {
+  const boxes = [mark, ...(laterPieces.get(mark) || [])].map(piece => piece.getBoundingClientRect());
+  return { left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)) };
 }
 /** The search's marks in `scope`: the mounted window, or a unit just drawn and not yet in the page,
  *  which the engine compares with the unit it would replace (#s755: drawn with the marks the window
@@ -3457,31 +3466,20 @@ function markRoots(scope) {
     if (root.parentElement?.closest("[data-block-index]")) continue;
     const index = Number(root.dataset.blockIndex);
     if (!Number.isInteger(index) || !matched.has(index)) {
-      if (searchMarked.has(root) || root.querySelector("mark.search-mark")) unmarkRoot(root);
+      if (searchMarked.has(root) || root.querySelector(SEARCH_MARKS)) unmarkRoot(root);
       continue;
     }
     const key = `${index}\u0000${needle}\u0000${whole}\u0000${wanted}\u0000${tools}\u0000${index === current}`;
     const was = searchMarked.get(root);
-    if (was && was.key === key && was.marks === root.querySelectorAll("mark.search-mark").length && was.text === root.textContent) continue;
+    if (was && was.key === key && was.marks === root.querySelectorAll(SEARCH_MARKS).length && was.text === root.textContent) continue;
     unmarkRoot(root);
     root.normalize();
-    let count = 0;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const texts = [];
-    while (walker.nextNode()) if (walker.currentNode.parentElement && !walker.currentNode.parentElement.closest(".mermaid-diagram") && !["SCRIPT", "STYLE", "MARK"].includes(walker.currentNode.parentElement.tagName) && walker.currentNode.nodeValue.toLowerCase().includes(needle) && (!wanted || kindInScope(walker.currentNode.parentElement.closest("[data-record-kind]"), wanted))) texts.push(walker.currentNode);
-    let first = index === current;
-    for (const text of texts) {
-      const value = text.nodeValue, lower = value.toLowerCase(), frag = document.createDocumentFragment();
-      let at = 0, from = 0;
-      while ((at = lower.indexOf(needle, from)) !== -1) {
-        if (whole && !wholeAt(lower, at, needle.length)) { from = at + needle.length; continue; }
-        if (at > from) frag.appendChild(document.createTextNode(value.slice(from, at)));
-        const mark = document.createElement("mark"); mark.className = "search-mark" + (first ? " current" : ""); mark.textContent = value.slice(at, at + needle.length); frag.appendChild(mark);
-        first = false; from = at + needle.length; count++;
-      }
-      if (from < value.length) frag.appendChild(document.createTextNode(value.slice(from)));
-      // A text with no whole-word hit is left as it is rather than written again from its own copy.
-      if (frag.childNodes.length > 1 || frag.firstChild?.nodeType === Node.ELEMENT_NODE) text.replaceWith(frag);
-    }
+    let first = null;
+    const count = markHits(root, needle, whole, node => !wanted || kindInScope(node.parentElement.closest("[data-record-kind]"), wanted), (hit, piece) => {
+      const mark = document.createElement("mark"); mark.className = (piece ? "search-mark-more" : "search-mark") + (index === current && !hit ? " current" : "");
+      if (piece) laterPieces.get(first).push(mark); else laterPieces.set(first = mark, []);
+      return mark;
+    });
     searchMarked.set(root, { key, marks: count, text: root.textContent });
   }
 }

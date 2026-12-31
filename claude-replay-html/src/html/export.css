@@ -1251,8 +1251,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 
 /* Search highlight — every hit gets an amber mark; the current (Enter-focused) hit is
    stronger + outlined. Amber-on-dark-text reads on both themes, so no theme split needed. */
-mark.hl { background: #fde68a; color: #1a1a1a; border-radius: 2px; padding: 0 1px; }
-mark.hl.cur { background: #f59e0b; box-shadow: 0 0 0 2px #f59e0b; }
+mark.hl, mark.hl-more { background: #fde68a; color: #1a1a1a; border-radius: 2px; padding: 0 1px; }
+mark.hl.cur, mark.hl-more.cur { background: #f59e0b; box-shadow: 0 0 0 2px #f59e0b; }
 
 /* The bottom pill: "Jump to bottom" whenever the view is scrolled up, and the arrival
    count instead when there is one (#171). One control, one place, one answer. */

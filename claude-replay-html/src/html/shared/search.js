@@ -214,17 +214,25 @@ function recordTextSize(b) {
   return n;
 }
 
-/** A regex HTML-to-text: tags out, the five entities the renderer emits decoded. */
+/** HTML to the text a reader searches: the tags out, the five entities the renderer emits decoded.
+ *  A tag inside a line of words (bold, italics, struck-out words, code, a link, the highlighter's
+ *  spans) leaves nothing, so a phrase is found across it as it reads on the page (#s1438); a line
+ *  break leaves a space; every other tag a newline, which no query holds, so none is found across two
+ *  paragraphs, items or cells. [`hitsUnder`] reads the page by the same rule, and `strip_str`
+ *  (search_match.rs) is this in Rust. */
+const TAG = /<(?:(\/?(?:a|code|del|em|span|strong)\b)|(\/?br\b))?[^>]*>/g;
 function stripTags(h) {
-  return String(h ?? "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  return String(h ?? "").replace(TAG, (_, inline, br) => (inline ? "" : br ? " " : "\n")).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 }
 
-const WORD_LEFT = /[\p{L}\p{N}\p{M}_]$/u;
-const WORD_RIGHT = /^[\p{L}\p{N}\p{M}_]/u;
+const WORD = /^[\p{L}\p{N}\p{M}_]/u;
 
 /** Whether the match at `start` of `len` chars in `t` is a whole word. */
 function wholeAt(t, start, len) {
-  return !WORD_LEFT.test(t.slice(0, start)) && !WORD_RIGHT.test(t.slice(start + len));
+  // The one character on each side, whole where it takes two units of UTF-16: a run of words may be a
+  // whole file, and V8 finds no letter of two units by a class that ends in `$`.
+  const before = t.codePointAt(start - 2) > 0xffff ? start - 2 : start - 1, end = start + len;
+  return !(start && WORD.test(t.slice(before, start))) && !WORD.test(t.slice(end, end + 2));
 }
 
 /** Occurrences of the lowercase needle `lc` in `t` (whole words only when `whole`). */
@@ -237,6 +245,81 @@ function countOcc(t, lc, whole) {
     i += lc.length;
   }
   return n;
+}
+
+/* ── the hits on the page (#s1438) ───────────────────────────────────────
+ * A phrase may cross bold, code, a link or the highlighter's spans, so a hit is looked for in a RUN of
+ * words: the text nodes that read on from one another, up to the next element `stripTags` ends a line
+ * at. The page's own chrome names itself by a class and ends a run too: a gutter's number and the code
+ * beside it are not one word. */
+const RUN_TAGS = new Set(["A", "CODE", "DEL", "EM", "SPAN", "STRONG"]);
+const RUN_CLASSES = new Set(["", "kw", "fn", "str", "com"]);
+const NO_WORDS = new Set(["SCRIPT", "STYLE"]);
+
+/** Every hit of `lc` under `root`, in reading order, each as its pieces `{node, from, to}`: one, or one
+ *  per text node it crosses. `admits(node)` says whether a run counts, asked once with its first node.
+ *  A drawn diagram is left out: its labels are not the transcript's words. */
+function hitsUnder(root, lc, whole, admits) {
+  const hits = [];
+  let run = [], text = "";
+  const end = () => {
+    if (!run.length) { text = ""; return; }
+    const nodes = run, words = text.toLowerCase();
+    run = []; text = "";
+    let at = words.indexOf(lc), first = 0;
+    if (at === -1 || !admits(nodes[0].node)) return;
+    for (; at !== -1; at = words.indexOf(lc, at + lc.length)) {
+      if (whole && !wholeAt(words, at, lc.length)) continue;
+      const to = at + lc.length, pieces = [];
+      while (first < nodes.length - 1 && nodes[first + 1].from <= at) first++;
+      for (let i = first; i < nodes.length && nodes[i].from < to; i++) {
+        const { node, from } = nodes[i], a = Math.max(0, at - from), b = Math.min(node.length, to - from);
+        if (b > a) pieces.push({ node, from: a, to: b });
+      }
+      if (pieces.length) hits.push(pieces);
+    }
+  };
+  const walk = parent => {
+    for (let n = parent.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        if (n.length) { run.push({ node: n, from: text.length }); text += n.nodeValue; }
+      } else if (n.nodeType === 1) {
+        if (n.tagName === "BR") { text += " "; continue; }
+        const reads = RUN_TAGS.has(n.tagName) && RUN_CLASSES.has(n.className);
+        if (!reads) end();
+        if (!NO_WORDS.has(n.tagName) && !n.classList.contains("mermaid-diagram")) walk(n);
+        if (!reads) end();
+      }
+    }
+  };
+  if (lc) { walk(root); end(); }
+  return hits;
+}
+
+/** Wraps every hit under `root`, each piece in the element `make(hit, piece)` gives for it (both
+ *  counted from 0, a hit's first piece before its later ones). The first piece stands for the hit: a
+ *  page counts and steps by those, and paints the later ones with it. Returns how many pieces it wrapped. */
+function markHits(root, lc, whole, admits, make) {
+  const byNode = new Map();
+  let made = 0;
+  hitsUnder(root, lc, whole, admits).forEach((pieces, hit) => pieces.forEach((piece, i) => {
+    if (!byNode.has(piece.node)) byNode.set(piece.node, []);
+    byNode.get(piece.node).push({ from: piece.from, to: piece.to, mark: make(hit, i) });
+    made++;
+  }));
+  for (const [node, pieces] of byNode) {
+    const value = node.nodeValue, out = node.ownerDocument.createDocumentFragment();
+    let at = 0;
+    for (const { from, to, mark } of pieces) {
+      if (from > at) out.append(value.slice(at, from));
+      mark.textContent = value.slice(from, to);
+      out.append(mark);
+      at = to;
+    }
+    if (at < value.length) out.append(value.slice(at));
+    node.replaceWith(out);
+  }
+  return made;
 }
 
 /* ── one search, two pages (#118) ─────────────────────────────────────────
@@ -390,4 +473,4 @@ function writePrefix(raw, letters, tools = "") {
   return [prefixOf(letters, tools), rest].filter(Boolean).join(" ");
 }
 
-export { CLASS_BIT, CLASS_ORDER, MIN_NEEDLE, directMask, ownTextParts, recordText, recordTextParts, recordTextSize, LIVE_SEARCH_LIMIT, parsePrefix, scopeLetters, activeLetters, scopeMask, RESERVED_TOOLS, toolLetters, resolveTools, splitQuery, querySpans, toolMatches, recordHasTool, zeroCounts, countRecord, countLabel, prefixOf, writePrefix, stripTags, WORD_LEFT, WORD_RIGHT, wholeAt, countOcc };
+export { CLASS_BIT, CLASS_ORDER, MIN_NEEDLE, directMask, ownTextParts, recordText, recordTextParts, recordTextSize, LIVE_SEARCH_LIMIT, parsePrefix, scopeLetters, activeLetters, scopeMask, RESERVED_TOOLS, toolLetters, resolveTools, splitQuery, querySpans, toolMatches, recordHasTool, zeroCounts, countRecord, countLabel, prefixOf, writePrefix, stripTags, wholeAt, countOcc, hitsUnder, markHits };

@@ -106,14 +106,29 @@ fn direct_mask(kind: &str) -> u8 {
     }
 }
 
-/// `stripTags`: tags out (each `<…>` a space), then the five entities, in turn — so `&amp;lt;`
-/// becomes `&lt;` and then `<`, as the page's sequential replaces leave it.
+/// `stripTags`: tags out (what each leaves is [`tag_leaves`]'), then the five entities, in turn — so
+/// `&amp;lt;` becomes `&lt;` and then `<`, as the page's sequential replaces leave it.
 pub(crate) fn strip_tags(h: Option<&Value>) -> String {
     let s = match h {
         None | Some(Value::Null) => String::new(),
         other => js_string(other),
     };
     strip_str(&s)
+}
+
+/// What a tag leaves in the text, the page's `TAG` rule (#s1438): nothing where it stands inside a line
+/// of words (bold, code, a link, a highlighted token), so a phrase is found across it; a space for a
+/// line break; else a newline, which no query holds. `tag` is what stands between `<` and `>`.
+fn tag_leaves(tag: &str) -> &'static str {
+    let name = tag.strip_prefix('/').unwrap_or(tag);
+    let end = name
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(name.len());
+    match &name[..end] {
+        "a" | "code" | "del" | "em" | "span" | "strong" => "",
+        "br" => " ",
+        _ => "\n",
+    }
 }
 
 fn strip_str(s: &str) -> String {
@@ -123,7 +138,7 @@ fn strip_str(s: &str) -> String {
         match rest[open..].find('>') {
             Some(close) => {
                 out.push_str(&rest[..open]);
-                out.push(' ');
+                out.push_str(tag_leaves(&rest[open + 1..open + close]));
                 rest = &rest[open + close + 1..];
             }
             None => break,
@@ -220,7 +235,7 @@ pub(crate) fn record_text_parts(b: &Value) -> (String, Vec<Part>) {
     (text, parts)
 }
 
-/// The word characters of the whole-word rule (`WORD_LEFT`/`WORD_RIGHT`): `[\p{L}\p{N}\p{M}_]`,
+/// The word characters of the whole-word rule (`WORD`): `[\p{L}\p{N}\p{M}_]`,
 /// as sorted ranges taken from the Unicode tables syntect's regex already carries.
 fn word_ranges() -> &'static [(char, char)] {
     static RANGES: OnceLock<Vec<(char, char)>> = OnceLock::new();
@@ -611,14 +626,33 @@ mod tests {
     /// The page's quirks, each as the page has it.
     #[test]
     fn the_text_is_the_pages_quirks_included() {
-        assert_eq!(strip_str("a<b>c</b>d"), "a c d");
+        assert_eq!(
+            strip_str("The <strong>north mast</strong> <a href=\"/x\">stands</a><em>.</em>"),
+            "The north mast stands.",
+            "a tag inside a line of words leaves nothing"
+        );
+        assert_eq!(
+            strip_str("<span class=\"kw\">let</span> x<code>=</code><del>1</del>"),
+            "let x=1"
+        );
+        assert_eq!(strip_str("one<br>two"), "one two", "a line break is a gap");
+        assert_eq!(
+            strip_str("<p>one</p><p>two</p><td>a</td>"),
+            "\none\n\ntwo\n\na\n",
+            "any other tag ends the line"
+        );
+        assert_eq!(
+            strip_str("a<abbr>b</abbr>c"),
+            "a\nb\nc",
+            "by the whole name"
+        );
         assert_eq!(
             strip_str("&amp;lt;x&amp;gt;"),
             "<x>",
             "sequential replaces, as the page's"
         );
         assert_eq!(strip_str("1 < 2"), "1 < 2", "a < with no > is text");
-        assert_eq!(strip_str("<a<b>c"), " c", "one tag up to the first >");
+        assert_eq!(strip_str("<p<b>c"), "\nc", "one tag up to the first >");
         let r = json!({"kind": "tool", "head": {"summary": "Run", "badge": 0, "name": "", "target": 7},
                         "body": [{"p": "pre"}, {"p": "num", "rows": [[1, "<i>x</i>"]]}, {"p": "md", "h": null}]});
         assert_eq!(
@@ -767,6 +801,11 @@ mod tests {
             // Where the classes differ: a combining mark and a circled letter (a symbol, yet
             // `char::is_alphabetic`) against a match; an entity escaped twice inside Markdown.
             json!({"kind": "assistant", "id": "b8", "body": [{"p": "md", "h": "cafe\u{301} \u{24b6}deploy deploy\u{24b6} &amp;lt;b&amp;gt; &amp;amp;amp"}]}),
+            // #s1438: a phrase across bold, code, a link, a line break and highlighted tokens, and
+            // words that only meet where a paragraph, an item or a cell ends.
+            json!({"kind": "assistant", "id": "b9", "body": [
+                {"p": "md", "h": "<p>The <strong>north mast</strong> <em>st</em>ands by <code>quay 4</code>, <a href=\"/x?a=1&amp;b=2\" target=\"_blank\">past the light</a><br>and <del>not</del> further.</p><ul><li>tern</li><li>heron</li></ul><table><tr><td>gull</td><td>skua</td></tr></table>"},
+                {"p": "num", "rows": [[1, "<span class=\"kw\">fn</span> <span class=\"fn\">moor</span>(quay: <span class=\"kw\">u8</span>)"]]}]}),
         ]
     }
 
@@ -805,6 +844,13 @@ mod tests {
             "<b>",
             "&amp",
             "&amp;",
+            "north mast stands",
+            "by quay 4, past the light and not",
+            "fn moor(quay: u8)",
+            "fnmoor",
+            "tern heron",
+            "ternheron",
+            "gull skua",
         ]
         .iter()
         .map(|s| s.to_string())
