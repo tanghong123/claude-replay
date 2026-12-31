@@ -248,13 +248,8 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
         at["typing"], "transcriptSearchInput",
         "the field takes no focus"
     );
-    assert_eq!(
-        eval(&tab, "document.title")
-            .as_str()
-            .unwrap()
-            .contains("broken"),
-        false
-    );
+    let title = eval(&tab, "document.title");
+    assert!(!title.as_str().unwrap().contains("broken"), "{title}");
 
     // The row of a session the sidebar's filter hides is dimmed and says why; opening it brings it back to
     // the list, and lands too. The filter is seeded from a page that runs none of the app (#s660).

@@ -255,9 +255,6 @@ What the list then shows:
   the list saying since when, and is not waited for again until it answers; one that has never
   answered gets a head saying why, and no rows. An ask still out after eight times `timeout` is
   given up, and the machine is asked afresh.
-- The search in all conversations (⌘K in the whole app, `mountApp`) asks every machine for its own
-  part and puts the lines together. A machine that is slow, does not answer, or runs a monitor too old
-  to search is named above them.
 - Other apps' arrangements (the Arrange choices) are shown disabled, with the reason: they come
   from one machine's apps, and make no one list over several.
 - The handle you pass for a machine is the one the merged source reads it through, and the one
