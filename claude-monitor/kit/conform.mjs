@@ -1799,6 +1799,7 @@ async function main() {
       const body = reply.json();
       if (!fields(body, { t: oneOf("find"), days: "number", sessions: "array", more: "boolean", read: "number", of: "number", "missed?": "number" }, reply.what, problems)) continue;
       if (body.read > body.of) problems.push(`read ${body.read} is more than of ${body.of}`);
+      if (body.missed > body.read) problems.push(`missed ${body.missed} is more than read ${body.read}`);
       if (body.sessions.length > (reply === replies[0] ? 0 : 5)) problems.push(`${reply.what} listed ${body.sessions.length} sessions`);
       for (const row of body.sessions) {
         rows++;

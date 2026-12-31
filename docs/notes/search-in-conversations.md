@@ -33,7 +33,9 @@ half written keeps the words it had. Compressed rollouts go by their decoded off
 and one thread reads those that moved, the session last used first. The find waits at most `WAIT` for
 it, then answers with what there is and says how many sessions are read. No transcript or copy is read
 under the index's lock. A session that can't be read counts as read, so nobody waits for it, and is said
-to be `missed`, so an answer without it doesn't pass for "never said".
+to be `missed`, so an answer without it doesn't pass for "never said". It is tried again only once a
+whole answer has said so: tried at every ask, it could keep a page asking for ever. A copy found gone, as
+after the cache folder was cleared, counts as unread, so the page asks again and gets it.
 - What is dropped needs no search: each scan of the list removes the copies of sessions it no longer
   holds, and of those out of the window (`Words::keep`).
 

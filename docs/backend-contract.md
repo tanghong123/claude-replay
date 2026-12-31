@@ -320,7 +320,8 @@ Reply `{t: "find", days, sessions: [{id, ts?, who, text, at, len, hits}], more, 
 - `read` of `of` sessions have been read. Fewer means the server is still reading them, on its first
   search or after much was written: the rows are what it has so far, and the page asks again.
 - `missed` is how many of `of` could not be read, left out when none: the answer doesn't hold their
-  newest words. They count as `read`, so nobody waits for them, and each search tries them again.
+  newest words. They count as `read`, so nobody waits for them, and the search after an answer that
+  said so tries them again.
 
 A `q` of fewer than two characters, or none, finds nothing and has the server read what is new, which is
 what the page asks as the search opens. For a client whose replies are masked, words that stand in a

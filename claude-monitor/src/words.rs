@@ -187,7 +187,9 @@ struct Kept {
     /// The sessions whose transcripts moved since they were read, for the reading thread.
     behind: HashMap<String, Listed>,
     /// The sessions whose last read failed: a transcript that can't be read, a copy that can't be written.
-    missed: HashSet<String>,
+    /// With each, whether an answer has said so: only then is it tried again, or a page that asks until
+    /// all are read would have them read for ever.
+    missed: HashMap<String, bool>,
     /// Whether that thread runs.
     reading: bool,
 }
@@ -243,7 +245,7 @@ impl Words {
                     .ok()
             })
             .flatten();
-        let (unread, missed) =
+        let (mut unread, missed) =
             self.wait_for(&asked, needle.as_ref().map_or(Duration::ZERO, |_| WAIT));
         let mut found = Vec::new();
         let limit = ask.limit.clamp(1, LIMIT);
@@ -251,10 +253,15 @@ impl Words {
         // both hold is one answer, the session last used.
         let mut quoted = HashSet::new();
         for session in &asked {
-            let Some(quote) = needle.as_ref().and_then(|needle| {
-                let copy = self.copy_of(&session.sid)?;
-                look(needle, &copy, ask.masked)
-            }) else {
+            let Some(needle) = &needle else { break };
+            let Some(copy) = self.copy_of(&session.sid) else {
+                // A copy found gone is made again by the next search, so the page is to ask again.
+                if !missed.contains(&session.sid) {
+                    unread.insert(session.sid.clone());
+                }
+                continue;
+            };
+            let Some(quote) = look(needle, &copy, ask.masked) else {
                 continue;
             };
             if quote.ts > 0 && !quoted.insert(quote.whole) {
@@ -276,10 +283,10 @@ impl Words {
         found.truncate(limit);
         let mut answer = json!({
             "t": "find", "days": WINDOW_DAYS, "sessions": found, "more": more,
-            "read": asked.len() - unread, "of": asked.len(),
+            "read": asked.len() - unread.len(), "of": asked.len(),
         });
-        if missed > 0 {
-            answer["missed"] = json!(missed);
+        if !missed.is_empty() {
+            answer["missed"] = json!(missed.len());
         }
         answer
     }
@@ -292,7 +299,9 @@ impl Words {
             // A transcript that is gone keeps its copy until the list drops its row.
             let Some(stamp) = stamp else { continue };
             let head = self.head_of(&mut kept, &session.sid);
-            if head.is_none_or(|head| head.stamp != stamp) {
+            if head.is_some_and(|head| head.stamp == stamp) {
+                kept.missed.remove(&session.sid);
+            } else if kept.missed.get(&session.sid) != Some(&false) {
                 kept.behind.insert(session.sid.clone(), session.clone());
             }
         }
@@ -342,29 +351,30 @@ impl Words {
         })
     }
 
-    /// Wait until the sessions that had moved are read, or `most` is over. How many still are not, and
-    /// how many could not be: waiting longer brings nothing of those, and an answer without them must not
+    /// Wait until the sessions that had moved are read, or `most` is over. Those that still are not, and
+    /// those that could not be: waiting longer brings nothing of those, and an answer without them must not
     /// pass for one that looked in every session.
-    fn wait_for(&self, sessions: &[&Listed], most: Duration) -> (usize, usize) {
-        let left = |kept: &mut Kept| {
-            sessions
-                .iter()
-                .filter(|s| kept.behind.contains_key(&s.sid))
-                .count()
-        };
+    fn wait_for(&self, sessions: &[&Listed], most: Duration) -> (HashSet<String>, HashSet<String>) {
+        let waits = |kept: &Kept| sessions.iter().any(|s| kept.behind.contains_key(&s.sid));
         let kept = self.lock();
         let (mut kept, _) = self
             .read
-            .wait_timeout_while(kept, most, |kept| left(kept) > 0)
+            .wait_timeout_while(kept, most, |kept| waits(kept))
             .unwrap_or_else(|e| e.into_inner());
-        let missed = sessions
-            .iter()
-            .filter(|s| {
-                !kept.behind.contains_key(&s.sid)
-                    && (kept.missed.contains(&s.sid) || self.head_of(&mut kept, &s.sid).is_none())
-            })
-            .count();
-        (left(&mut kept), missed)
+        let whole = !waits(&kept);
+        let (mut unread, mut missed) = (HashSet::new(), HashSet::new());
+        for session in sessions {
+            if kept.behind.contains_key(&session.sid) {
+                unread.insert(session.sid.clone());
+            } else if let Some(said) = kept.missed.get_mut(&session.sid) {
+                // An answer that is not the last a page asks for has not said it yet.
+                *said |= whole;
+                missed.insert(session.sid.clone());
+            } else if self.head_of(&mut kept, &session.sid).is_none() {
+                missed.insert(session.sid.clone());
+            }
+        }
+        (unread, missed)
     }
 
     /// A session's copy as far as it is good, `None` for one without any.
@@ -385,8 +395,12 @@ impl Words {
                 }
             }
         };
-        let mut copy = Vec::with_capacity(usize::try_from(len).ok()?);
-        file.take(len).read_to_end(&mut copy).ok()?;
+        let mut copy = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+        if file.take(len).read_to_end(&mut copy).is_err() {
+            let mut kept = self.lock();
+            self.copies(&mut kept).remove(sid);
+            return None;
+        }
         Some(copy)
     }
 
@@ -395,7 +409,7 @@ impl Words {
     pub(crate) fn keep(&self, sessions: &HashSet<&str>) {
         let mut kept = self.lock();
         kept.behind.retain(|sid, _| sessions.contains(sid.as_str()));
-        kept.missed.retain(|sid| sessions.contains(sid.as_str()));
+        kept.missed.retain(|sid, _| sessions.contains(sid.as_str()));
         self.copies(&mut kept).retain(|sid, _| {
             let keep = sessions.contains(sid.as_str());
             if !keep {
@@ -422,6 +436,9 @@ impl Words {
             Ok(Ok(made)) if wanted => match made {
                 Made::Grown(head) | Made::Same(head) => Some(head),
                 Made::Anew(new, head) => fs::rename(&new, self.copy_path(&session.sid))
+                    .inspect_err(|_| {
+                        let _ = fs::remove_file(&new);
+                    })
                     .map(|()| head)
                     .ok(),
             },
@@ -429,12 +446,12 @@ impl Words {
                 let _ = fs::remove_file(new);
                 None
             }
-            // One that cannot be read says nothing, and is tried again at the next search; it holds no
-            // other session up.
+            // One that cannot be read says nothing, and is tried again once an answer has said so; it holds
+            // no other session up.
             _ => None,
         };
         if wanted && head.is_none() {
-            kept.missed.insert(session.sid.clone());
+            kept.missed.insert(session.sid.clone(), false);
         }
         if let Some(head) = head {
             kept.missed.remove(&session.sid);

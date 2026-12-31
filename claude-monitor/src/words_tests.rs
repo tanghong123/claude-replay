@@ -346,7 +346,6 @@ fn only_the_last_two_weeks_are_kept_and_a_session_that_comes_back_is_whole() {
     assert_eq!(world.ids("the mast"), ["new"]);
 }
 
-/// A reader whose replies are masked learns nothing about a secret by looking for pieces of it.
 /// A session that can't be read is said to be missing from the answer, and nobody waits for it: the page
 /// asks again only while fewer are read than there are.
 #[test]
@@ -393,6 +392,76 @@ fn a_session_that_cannot_be_read_is_counted_as_missed() {
     assert_eq!(ids(answer["sessions"].as_array().unwrap()), ["two", "one"]);
 }
 
+/// A transcript that comes back as it was, its length and time too, is the one its copy was made of.
+#[test]
+fn a_transcript_that_comes_back_as_it_was_is_missed_no_more() {
+    let world = World::new("back");
+    world.write("one", &[prompt(100, "raise the mast")]);
+    assert_eq!(world.ids("mast"), ["one"]);
+    let (transcript, aside) = (world.transcript("one"), world.root.join("aside"));
+    let words = Words::new(&world.root.join("cache"));
+    let session = Listed {
+        sid: "one".into(),
+        agent: Agent::CLAUDE,
+        path: transcript.clone(),
+        ts: 1,
+        project: String::new(),
+    };
+    let missed = || {
+        let begun = Instant::now();
+        loop {
+            let answer = words.find(std::slice::from_ref(&session), &ask("mast"));
+            if answer["read"] == 1 {
+                return answer["missed"].clone();
+            }
+            assert!(begun.elapsed() < Duration::from_secs(60), "{answer}");
+        }
+    };
+    fs::rename(&transcript, &aside).unwrap();
+    fs::create_dir(&transcript).unwrap();
+    assert_eq!(missed(), 1);
+    fs::remove_dir(&transcript).unwrap();
+    fs::rename(&aside, &transcript).unwrap();
+    assert_eq!(missed(), Value::Null);
+}
+
+/// However long the sessions that can't be read take to fail, a page that asks again until all are read
+/// comes to an end: one that failed is tried again only after an answer has said so.
+#[test]
+fn sessions_that_cannot_be_read_do_not_keep_a_page_asking() {
+    let world = World::new("ends");
+    let words = Words::new(&world.root.join("cache"));
+    let sessions = ["two", "one"].map(|sid| {
+        world.write(sid, &[prompt(100, "raise the mast")]);
+        // A folder where its copy goes, so the read fails at its very end.
+        fs::create_dir_all(world.copy(sid)).unwrap();
+        Listed {
+            sid: sid.into(),
+            agent: Agent::CLAUDE,
+            path: world.transcript(sid),
+            ts: 1,
+            project: String::new(),
+        }
+    });
+    // As if the reading thread were at it, one session between two asks.
+    words.lock().reading = true;
+    let asked = || {
+        let answer = words.find(&sessions, &ask("mast"));
+        (answer["read"].clone(), answer["missed"].clone())
+    };
+    assert_eq!(asked(), (json!(0), Value::Null));
+    words.bring(&sessions[0]);
+    assert_eq!(asked(), (json!(1), json!(1)));
+    words.bring(&sessions[1]);
+    assert_eq!(asked(), (json!(2), json!(2)));
+    // Said: the next search tries both again.
+    assert_eq!(asked(), (json!(0), Value::Null));
+    let left = fs::read_dir(&words.dir).unwrap().flatten();
+    let left = left.filter(|e| e.file_name().to_string_lossy().starts_with(NEW));
+    assert_eq!(left.count(), 0, "what a failed read wrote is gone");
+}
+
+/// A reader whose replies are masked learns nothing about a secret by looking for pieces of it.
 #[test]
 fn a_masked_reader_finds_no_part_of_a_secret() {
     let world = World::new("masked");
@@ -529,6 +598,15 @@ fn a_search_during_the_first_pass_says_how_far_it_has_got() {
         assert!(begun.elapsed() < Duration::from_secs(60), "the thread ends");
         std::thread::sleep(Duration::from_millis(5));
     }
+
+    // One that moved and whose copy is gone as well is one session unread, not two.
+    words.lock().reading = true;
+    for sid in ["one", "two"] {
+        world.append(sid, &reply(100, "It is done."));
+        fs::remove_file(world.copy(sid)).unwrap();
+    }
+    let answer = words.find(&sessions, &ask("mast"));
+    assert_eq!((&answer["read"], &answer["of"]), (&json!(0), &json!(2)));
 }
 
 /// A session that left the list while it was being read leaves nothing behind.
@@ -762,10 +840,8 @@ fn the_copies_are_the_users_alone_and_a_cleared_cache_is_made_again() {
         assert_eq!(mode(file), 0o600, "{}", file.display());
     }
     fs::remove_dir_all(&dir).unwrap();
-    let begun = Instant::now();
-    while world.ids("mast").is_empty() {
-        assert!(begun.elapsed() < Duration::from_secs(60));
-    }
+    // The search that finds the copy gone doesn't pass for one that looked in it.
+    assert_eq!(world.ids("mast"), ["one"]);
 }
 
 #[test]
