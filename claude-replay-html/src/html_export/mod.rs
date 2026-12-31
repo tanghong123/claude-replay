@@ -3509,7 +3509,8 @@ const HELD: char = '\u{1f}';
 pub(super) struct AssetSink {
     dir: std::path::PathBuf,
     used: std::collections::HashMap<String, usize>,
-    /// Every name given to a file of this run.
+    /// Every name given to a file of this run, in small letters: to macOS `A.txt` and `a.txt` are
+    /// one file, and a dump made elsewhere may be copied there.
     taken: std::collections::HashSet<String>,
     /// `Some` for a masked dump (#s1451): a file waits here, under its name, until its stream is
     /// masked, so that what the stream shows to be a secret is covered in it too (`bundle`).
@@ -3588,7 +3589,7 @@ impl AssetSink {
                 }
             };
             *n += 1;
-            if self.taken.insert(fname.clone()) {
+            if self.taken.insert(fname.to_lowercase()) {
                 break fname;
             }
         };
@@ -4837,6 +4838,10 @@ mod tests {
             (
                 &["a-1", "a-2", "a", "a", "a"],
                 &["a-1", "a-2", "a", "a-3", "a-4"],
+            ),
+            (
+                &["a.txt", "A.txt", "A-1.TXT"],
+                &["a.txt", "A-1.txt", "A-1-1.TXT"],
             ),
         ] {
             let _ = std::fs::remove_dir_all(&base);
