@@ -10914,6 +10914,9 @@ fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
 
 // ── scenario: a late event at the offset before a clamp is no follow (#s1013) ──────────────────
 
+/// How often the case below does its step before it gives up on getting the late event in time.
+const LATE_TRIES: usize = 5;
+
 /// #s1013, from the iPhone walk of #s1004's fix: after a tap on a block's own A− shrank the page, the
 /// engine heard the clamp onto the end as its own, and then iOS sent one more scroll event, 16ms
 /// later, that read the offset from before the clamp: 16px past the new end, as the page springs
@@ -10921,7 +10924,8 @@ fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
 /// tap's input window, it switched following on. Chrome does not sit past the end, so the case
 /// reports that event as iOS did: from a listener on the clamp's own scroll event, the scroller's
 /// `scrollTop` reads the old offset for one event, then the real one again. The engine's trace says
-/// the stand-in came while the tap's input window was open, or it proves nothing.
+/// it heard the stand-in as the clamp's echo. A runner can bring that event too late to say anything,
+/// so the step is done again, `LATE_TRIES` times at most (#s1468).
 fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -10954,125 +10958,161 @@ fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
     settle();
     settle();
     let scroller = surface.scroller();
-    let (pane, minus, target) = match surface {
-        Surface::Classic => (".codewrap", ".ms-dn", "window"),
+    let (pane, minus, plus, target) = match surface {
+        Surface::Classic => (".codewrap", ".ms-dn", ".ms-up", "window"),
         Surface::AppShell => (
             "[data-codebox]",
             ".code-size-down",
+            ".code-size-up",
             "document.querySelector('.transcript')",
         ),
     };
-    // 20px short of the end, by a wheel, so the reader is not following.
-    harness::wheel_scroll(
-        tab,
-        scroller,
-        "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
+    // The step is done again where the runner brought the stand-in's late event too late (#s1468).
+    // The pane with the long lines: the innermost element that holds both of their marks.
+    let code = format!(
+        "[...{root}.querySelectorAll('*')].filter(function (e) {{ var t = e.textContent || ''; return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0 && ![...e.children].some(function (c) {{ var u = c.textContent || ''; return u.indexOf('WRAP_FIRST') >= 0 && u.indexOf('WRAP_LAST') >= 0; }}); }})[0]",
+        root = surface.turns_root()
     );
-    settle();
-    settle();
-    let parked = probe(
-        tab,
-        &format!(
-            "(function(){{ var sc = {scroller}, root = {root}; \
-             var code = [...root.querySelectorAll('*')].filter(function (e) {{ var t = e.textContent || ''; return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0 && ![...e.children].some(function (c) {{ var u = c.textContent || ''; return u.indexOf('WRAP_FIRST') >= 0 && u.indexOf('WRAP_LAST') >= 0; }}); }})[0]; \
-             if (!code) return {{ err: 'the pane is not mounted' }}; \
-             var btn = code.closest('{pane}') && code.closest('{pane}').querySelector('{minus}'); \
-             if (!btn) return {{ err: 'the pane has no minus button' }}; \
-             var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
-             return {{ top: sc.scrollTop, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()",
-            root = surface.turns_root()
-        ),
-    );
-    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
-    assert!(
-        parked["err"].is_null()
-            && (f(&parked, "below") - 20.0).abs() <= 2.0
-            && parked["clickable"].as_bool() == Some(true)
-            && !is_following(tab, surface),
-        "parked 20px short of the end, not following, the pane's minus button in view: {parked}"
-    );
-    // The stand-in, armed before the click: the clamp's own scroll event (the real offset above where
-    // the reader was) is followed by the late one at the old offset, then the real offset again 16ms
-    // on, as the walk's traces show. The late one goes out as soon as the engine has heard the
-    // clamp's (a microtask), not 16ms on as on the device: the echo window is 120ms from the clamp's
-    // transaction, and a runner that delays a frame took a timer past it, failing the case as if the
-    // fix were missing (#s1020). The trace's clock checks it came inside the window.
-    let armed = eval(
-        tab,
-        &format!(
-            "(function(){{ var sc = {scroller}, target = {target}, from = {from}; \
-             var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'); \
-             window.__band = null; window.__late = {{ from: from }}; \
-             Object.defineProperty(sc, 'scrollTop', {{ configurable: true, \
-               get: function () {{ return window.__band != null ? window.__band : desc.get.call(this); }}, \
-               set: function (v) {{ desc.set.call(this, v); }} }}); \
-             var heard = function () {{ \
-               var real = desc.get.call(sc); \
-               if (real >= from - 1) return; \
-               target.removeEventListener('scroll', heard); \
-               window.__late.clamp = real; \
-               queueMicrotask(function () {{ \
-                 window.__band = from; window.__late.at = Math.round(performance.now()); target.dispatchEvent(new Event('scroll')); window.__band = null; \
-                 setTimeout(function () {{ target.dispatchEvent(new Event('scroll')); window.__late.back = desc.get.call(sc); }}, 16); \
-               }}); \
-             }}; \
-             target.addEventListener('scroll', heard, {{ passive: true }}); \
-             return 'armed'; }})()",
-            from = f(&parked, "top")
-        ),
-    );
-    assert_eq!(armed.as_str(), Some("armed"), "the stand-in is armed");
-    harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
-    settle();
-    settle();
-    let late = probe(tab, "window.__late");
-    let rows = eval(
-        tab,
-        "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, t: e.t, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
-    );
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_str(rows.as_str().unwrap_or("[]")).unwrap_or_default();
-    assert!(
-        late["at"].is_number() && late["back"].is_number(),
-        "the clamp's own scroll event came and the stand-in ran: {late}; {rows:?}"
-    );
-    let clamp = f(&late, "clamp");
-    let from = f(&late, "from");
-    let own = rows.iter().position(|r| {
-        r["event"] == "scroll:own" && (r["top"].as_f64().unwrap_or(f64::NAN) - clamp).abs() <= 1.0
-    });
-    // After the clamp's own event: the wheel that parked the reader was heard at the same offset.
-    let stand_in = own.and_then(|o| {
-        rows[o + 1..]
-            .iter()
-            .position(|r| {
-                (r["event"] == "scroll" || r["event"] == "scroll:echo")
-                    && (r["top"].as_f64().unwrap_or(f64::NAN) - from).abs() <= 1.0
-            })
-            .map(|s| o + 1 + s)
-    });
-    assert!(
-        stand_in.is_some_and(|s| rows[s]["event"] == "scroll:echo" || rows[s]["user"] == true),
-        "the engine heard the clamp as its own, then the late event at the old offset inside the tap's input window, or this proves nothing: {late}; {rows:?}"
-    );
-    // The transaction that took the clamp as its own is the last `measure` before the clamp's event;
-    // the engine hears an echo for 120ms from it.
-    let marked = own.and_then(|o| rows[..o].iter().rev().find(|r| r["event"] == "measure"));
-    let waited = marked.map_or(f64::NAN, |m| {
-        f(&late, "at") - m["t"].as_f64().unwrap_or(f64::NAN)
-    });
-    assert!(
-        waited < 100.0,
-        "setup: the stand-in's late event came {waited}ms after the clamp's transaction, near or past the \
-         engine's 120ms echo window: the runner delayed it, so this run proves nothing: {late}; {rows:?}"
-    );
-    for moment in ["at once", "a moment later"] {
-        assert!(
-            !is_following(tab, surface),
-            "{moment}: the late event at the offset before the clamp is no move of the reader's, still not following: {late}; {rows:?}"
+    let mut too_late = Vec::new();
+    for attempt in 1..=LATE_TRIES {
+        // 20px short of the end, by a wheel, so the reader is not following.
+        harness::wheel_scroll(
+            tab,
+            scroller,
+            "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
         );
         settle();
         settle();
+        let parked = probe(
+            tab,
+            &format!(
+                "(function(){{ var sc = {scroller}; \
+                 var code = {code}; \
+                 if (!code) return {{ err: 'the pane is not mounted' }}; \
+                 var btn = code.closest('{pane}') && code.closest('{pane}').querySelector('{minus}'); \
+                 if (!btn) return {{ err: 'the pane has no minus button' }}; \
+                 var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
+                 return {{ top: sc.scrollTop, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()"
+            ),
+        );
+        let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+        assert!(
+            parked["err"].is_null()
+                && (f(&parked, "below") - 20.0).abs() <= 2.0
+                && parked["clickable"].as_bool() == Some(true)
+                && !is_following(tab, surface),
+            "parked 20px short of the end, not following, the pane's minus button in view: {parked}"
+        );
+        // The stand-in, armed before the click: the clamp's own scroll event (the real offset above where
+        // the reader was) is followed by the late one at the old offset, then the real offset again 16ms
+        // on, as the walk's traces show. The late one goes out as soon as the engine has heard the
+        // clamp's (a microtask), not 16ms on as on the device: the echo window is 120ms from the clamp's
+        // transaction, and a runner that delays a frame took a timer past it, failing the case as if the
+        // fix were missing (#s1020). The trace's clock checks it came inside the window.
+        let armed = eval(
+            tab,
+            &format!(
+                "(function(){{ var sc = {scroller}, target = {target}, from = {from}; \
+                 var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'); \
+                 var log = window.__viewportTrace || []; \
+                 window.__band = null; window.__late = {{ from: from, seq: log.length ? log[log.length - 1].seq : 0 }}; \
+                 Object.defineProperty(sc, 'scrollTop', {{ configurable: true, \
+                   get: function () {{ return window.__band != null ? window.__band : desc.get.call(this); }}, \
+                   set: function (v) {{ desc.set.call(this, v); }} }}); \
+                 var heard = function () {{ \
+                   var real = desc.get.call(sc); \
+                   if (real >= from - 1) return; \
+                   target.removeEventListener('scroll', heard); \
+                   window.__late.clamp = real; \
+                   queueMicrotask(function () {{ \
+                     window.__band = from; window.__late.at = Math.round(performance.now()); target.dispatchEvent(new Event('scroll')); window.__band = null; \
+                     setTimeout(function () {{ target.dispatchEvent(new Event('scroll')); window.__late.back = desc.get.call(sc); }}, 16); \
+                   }}); \
+                 }}; \
+                 target.addEventListener('scroll', heard, {{ passive: true }}); \
+                 return 'armed'; }})()",
+                from = f(&parked, "top")
+            ),
+        );
+        assert_eq!(armed.as_str(), Some("armed"), "the stand-in is armed");
+        harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
+        settle();
+        settle();
+        let late = probe(tab, "window.__late");
+        let rows = eval(
+            tab,
+            "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, t: e.t, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
+        );
+        let mut rows: Vec<serde_json::Value> =
+            serde_json::from_str(rows.as_str().unwrap_or("[]")).unwrap_or_default();
+        // This try's alone: a try before it clamped at the same offsets.
+        rows.retain(|r| r["seq"].as_f64() > late["seq"].as_f64());
+        assert!(
+            late["at"].is_number() && late["back"].is_number(),
+            "the clamp's own scroll event came and the stand-in ran: {late}; {rows:?}"
+        );
+        let clamp = f(&late, "clamp");
+        let from = f(&late, "from");
+        let own = rows.iter().position(|r| {
+            r["event"] == "scroll:own"
+                && (r["top"].as_f64().unwrap_or(f64::NAN) - clamp).abs() <= 1.0
+        });
+        // The transaction that took the clamp as its own is the last `measure` before the clamp's event;
+        // the engine hears an echo for 120ms from it.
+        let marked = own.and_then(|o| rows[..o].iter().rev().find(|r| r["event"] == "measure"));
+        let waited = marked.map_or(f64::NAN, |m| {
+            f(&late, "at") - m["t"].as_f64().unwrap_or(f64::NAN)
+        });
+        assert!(
+            waited.is_finite(),
+            "the engine heard the clamp as its own after a measure: {late}; {rows:?}"
+        );
+        if waited >= 100.0 {
+            // Near or past the engine's 120ms echo window: this try says nothing. The size is put back
+            // for the next.
+            too_late.push(waited);
+            assert!(
+                attempt < LATE_TRIES,
+                "setup: the stand-in's late event came near or past the engine's 120ms echo window after \
+                 the clamp's transaction every time, {too_late:?}ms: this run proves nothing: {late}; {rows:?}"
+            );
+            eval(
+                tab,
+                &format!(
+                    "(function(){{ var sc = {scroller}; delete sc.scrollTop; var code = {code}; var btn = code && code.closest('{pane}').querySelector('{plus}'); if (btn) btn.click(); return !!btn; }})()"
+                ),
+            );
+            settle();
+            jump_to_end(tab, surface);
+            settle();
+            settle();
+            continue;
+        }
+        // After the clamp's own event: the wheel that parked the reader was heard at the same offset.
+        let stand_in = own.and_then(|o| {
+            rows[o + 1..]
+                .iter()
+                .position(|r| {
+                    (r["event"] == "scroll" || r["event"] == "scroll:echo")
+                        && (r["top"].as_f64().unwrap_or(f64::NAN) - from).abs() <= 1.0
+                })
+                .map(|s| o + 1 + s)
+        });
+        // Heard as the clamp's echo, and not only refused: since #s1387 a follow by this event is
+        // refused without `clampEcho` too, so following off alone no longer says the echo was heard.
+        assert!(
+            stand_in.is_some_and(|s| rows[s]["event"] == "scroll:echo"),
+            "the engine heard the clamp as its own, then the late event at the old offset as its echo: {late}; {rows:?}"
+        );
+        for moment in ["at once", "a moment later"] {
+            assert!(
+                !is_following(tab, surface),
+                "{moment}: the late event at the offset before the clamp is no move of the reader's, still not following: {late}; {rows:?}"
+            );
+            settle();
+            settle();
+        }
+        return;
     }
 }
 
