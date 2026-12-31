@@ -276,17 +276,19 @@ of those sessions. The cases:
 
 **A compaction's summary joins its divider past the files put back** (#s1469). The client writes
 `compact_file_reference` records between the `compact_boundary` record and the summary, so the
-summary reaches back to the empty divider over attachments and task rows, and over nothing else; with
-no such divider it stands alone as a result block that ends with the line. Measured on 2026-12-31 on
-one box, client 2.1.358: none of 1,071 summaries was the record right after its boundary, 804 had up
-to 10 of those files' records before them, and no other block stood between. Before, those 804 were
-loose cards and their dividers opened to nothing. One compaction is one divider that holds its
-summary (#108; `docs/architecture.md`), so the `compaction` record of `--dump - --json` now holds
-their `summary` and no `tool` record does. An empty divider holds nothing back from being made
-durable: the walk stops at any block that opens a turn, so it reaches only the open one. The cases: `a_compaction_summary_joins_its_divider_past_the_files_put_back`,
+summary reaches back to the empty divider over attachments and task rows, and over nothing else;
+with no such divider it stands alone as a result block that ends with the line. Measured on
+2026-12-31 on one box, client 2.1.358: none of 1,071 summaries was the record right after its
+boundary, 804 had up to 10 of those files' records before them, and no other block stood between.
+Before, those 804 were loose cards and their dividers opened to nothing. One compaction is one
+divider that holds its summary (#108; `docs/architecture.md`), so the `compaction` record of
+`--dump - --json` now holds their `summary` and no `tool` record does. An empty divider holds nothing back
+from being made durable: the walk stops at any block that opens a turn, so it reaches only the open
+one. The cases: `a_compaction_summary_joins_its_divider_past_the_files_put_back`,
 `a_late_summary_reports_the_divider_it_fills` (a running session, whose divider was handed out
-first), `a_divider_waiting_for_its_summary_is_made_durable_as_before`, `a_compaction_divider_filled_past_its_files_counts_what_it_folds` (the TUI) and the two
-browser cases above.
+first), `a_divider_waiting_for_its_summary_is_made_durable_as_before`,
+`a_compaction_divider_filled_past_its_files_counts_what_it_folds` (the TUI) and the two browser
+cases above.
 
 **A background hook's answer is known only as a failure** (#s1467, Claude Code 2.1.358). A hook
 set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not
