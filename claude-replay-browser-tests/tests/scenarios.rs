@@ -3646,9 +3646,10 @@ fn shadow_visual_viewport(tab: &headless_chrome::Tab, height: i64, offset_top: i
 
 /// A classic-page mark and the band around it: the current hit (`which` = "cur") or the mounted
 /// mark whose paragraph names `which`. `bandTop`..`bandFoot` is the visible band; `gap` is the
-/// page's distance from its end (the engine's own bound, as the #s996 case reads it).
+/// page's distance from its end (the engine's own bound, as the #s996 case reads it). The bar is
+/// measured where the layout has it, without its ride under a faked keyboard (`rideBar`, #s1446).
 fn band_hit(tab: &headless_chrome::Tab, which: &str) -> serde_json::Value {
-    const JS: &str = "(function(){ var want = __WHICH__; var m = want === 'cur' ? document.querySelector('#stream mark.hl.cur') : [...document.querySelectorAll('#stream mark.hl')].find(function (x) { return x.parentElement.textContent.indexOf(want) >= 0; }); if (!m) return 'none'; var r = m.getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(), v = visualViewport, s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(b.bottom), bandTop: Math.round(b.top + v.offsetTop), bandFoot: Math.round(b.top + v.offsetTop + Math.min(v.height, innerHeight)), scale: Math.round(v.scale * 100) / 100, gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q'), inner: innerHeight }); })()";
+    const JS: &str = "(function(){ var want = __WHICH__; var m = want === 'cur' ? document.querySelector('#stream mark.hl.cur') : [...document.querySelectorAll('#stream mark.hl')].find(function (x) { return x.parentElement.textContent.indexOf(want) >= 0; }); if (!m) return 'none'; var r = m.getBoundingClientRect(), h = document.getElementById('topbar'), d = h.getBoundingClientRect(), ride = new DOMMatrix(getComputedStyle(h).transform).m42, b = { top: d.top - ride, bottom: d.bottom - ride }, v = visualViewport, s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(b.bottom), bandTop: Math.round(b.top + v.offsetTop), bandFoot: Math.round(b.top + v.offsetTop + Math.min(v.height, innerHeight)), scale: Math.round(v.scale * 100) / 100, gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q'), inner: innerHeight }); })()";
     let js = JS.replace("__WHICH__", &format!("{which:?}"));
     serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
 }
@@ -3823,6 +3824,73 @@ fn classic_page_a_phone_search_step_moves_a_hit_hidden_above_the_screen_with_the
         num(&landed, "bandTop"),
         num(&landed, "bandFoot")
     );
+}
+
+/// On an upright iPhone Safari pans the page under the keyboard, and the bar, fixed to the layout
+/// viewport's top, left the glass with its field and arrows (#s1446). The pan is a shadowed
+/// `offsetTop`, as the band's cases have it: rects stay measured from the layout viewport's top, so the
+/// glass runs from `offsetTop` for the keyboard's 376px. While the field has the keyboard the bar is
+/// drawn there, and a step lands its hit below it; with the field left, or in a pinch, it is where the
+/// layout has it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_the_page() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-bar-ride-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    // The keyboard comes: the viewport shortens, then moves, telling of the move by a scroll alone.
+    let pan = |offset: i64, event: &str| {
+        eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return 376; }} }}); Object.defineProperty(visualViewport, 'offsetTop', {{ configurable: true, get: function () {{ return {offset}; }} }}); visualViewport.dispatchEvent(new Event('{event}')); return 'ok'; }})()"));
+    };
+    let bar = "Math.round(document.getElementById('topbar').getBoundingClientRect().top)";
+    let bar_top = || eval(tab, bar).as_i64().unwrap_or(-1);
+    pan(0, "resize");
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    assert_eq!(bar_top(), 0, "no pan, no ride");
+    pan(286, "scroll");
+    let met = eval(tab, "JSON.stringify(['q', 'qprev', 'qnext'].map(function (id) { var e = document.getElementById(id), r = e.getBoundingClientRect(); return [id, r.top >= 286 && r.bottom <= 286 + 376, document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e]; }))");
+    assert_eq!(
+        met.as_str(),
+        Some(r#"[["q",true,true],["qprev",true,true],["qnext",true,true]]"#),
+        "the field and both arrows are on the glass, and a tap there meets them"
+    );
+    // The step by the arrow lands the hit on the glass, below the bar.
+    eval(
+        tab,
+        "(function(){ document.getElementById('qnext').click(); return 'ok'; })()",
+    );
+    harness::until(
+        tab,
+        "(function(){ var m = document.querySelector('#stream mark.hl.cur'); if (!m) return false; var r = m.getBoundingClientRect(); return r.top >= document.getElementById('topbar').getBoundingClientRect().bottom && r.bottom <= 286 + 376; })()",
+        "the step's hit below the bar and above the keyboard",
+        std::time::Duration::from_secs(10),
+        "(function(){ var m = document.querySelector('#stream mark.hl.cur'); return m ? JSON.stringify([m.getBoundingClientRect().top, document.getElementById('topbar').getBoundingClientRect().bottom, document.getElementById('qcount').textContent]) : 'no hit lit'; })()",
+    );
+    // The field left, the keyboard goes; taken again, the bar rides again.
+    eval(
+        tab,
+        "(function(){ document.getElementById('q').blur(); return 'ok'; })()",
+    );
+    assert_eq!(bar_top(), 0, "the field left");
+    eval(
+        tab,
+        "(function(){ document.getElementById('q').focus(); return 'ok'; })()",
+    );
+    assert_eq!(bar_top(), 286, "the field taken again");
+    // A pinch is the reader's own pan.
+    eval(tab, "(function(){ Object.defineProperty(visualViewport, 'scale', { configurable: true, get: function () { return 2; } }); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; })()");
+    assert_eq!(bar_top(), 0, "zoomed in");
+    eval(tab, "(function(){ delete visualViewport.scale; visualViewport.dispatchEvent(new Event('resize')); return 'ok'; })()");
+    assert_eq!(bar_top(), 286, "the zoom gone");
+    // The pan undone with the field still focused.
+    pan(0, "scroll");
+    assert_eq!(bar_top(), 0, "no pan");
 }
 
 /// Zoomed in by a pinch, a search step lands its hit inside the visible band (#s1001). Chrome
@@ -4004,8 +4072,9 @@ fn classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_dow
 /// one that holds a line below the bars, which reach 111px, holds one at 120 too, to within a
 /// pixel. A view zoomed in far does, its top lower down the page: here 120px of it, 40px down,
 /// shadowed at scale 1 as the band's other cases are (the landing line reads no scale). The bars
-/// cover its top 71px and leave 33px for a line, from 119 to 152, and `GOTO_Y`'s line, at 160,
-/// would run past its foot.
+/// cover its top, the top bar drawn down under the faked keyboard (`rideBar`, #s1446) over the turn
+/// bar, and leave 26px for a line, from 126 to 152, and `GOTO_Y`'s line, at 160, would run past its
+/// foot.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_search_step_zoomed_in_far_lands_a_third_of_the_way_down_the_band() {
@@ -4034,12 +4103,15 @@ fn classic_page_a_search_step_zoomed_in_far_lands_a_third_of_the_way_down_the_ba
     );
     let turn = eval(
         tab,
-        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(); return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(b.bottom) }); })()",
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), h = document.getElementById('topbar'), bar = h.getBoundingClientRect().bottom - new DOMMatrix(getComputedStyle(h).transform).m42; return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(bar), drawn: Math.round(h.getBoundingClientRect().bottom) }); })()",
     );
     let turn: serde_json::Value =
         serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
     // The comfortable band as `visibleBand` has it: 8px inside the band, below the bars.
-    let ctop = num(&landed, "bandTop").max(num(&turn, "bottom")) as f64 + 8.0;
+    let ctop = num(&landed, "bandTop")
+        .max(num(&turn, "bottom"))
+        .max(num(&turn, "drawn")) as f64
+        + 8.0;
     let cfoot = num(&landed, "bandFoot") as f64 - 8.0;
     let h = ((num(&landed, "bottom") - num(&landed, "top")) as f64).min(24.0);
     let space = cfoot - ctop;
