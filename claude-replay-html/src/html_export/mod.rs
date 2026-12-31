@@ -21,9 +21,9 @@ use crate::model::{
     ReplyResponse, TaskDelivery, ToolStatus,
 };
 use crate::present::{
-    compaction_summary, display_name, edit_summary, kept_line, not_applied, run_changes,
-    spawn_chip, thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes,
-    write_content, NotApplied, WRITE_PREVIEW,
+    compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_notes, write_content,
+    NotApplied, WRITE_PREVIEW,
 };
 use crate::{discover, Agent, Transcript};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -1853,7 +1853,7 @@ impl Emitter<'_> {
                     body.push(json!({ "p": "md", "h": md_html(summary) }));
                 }
                 // #s1469: what the agent was also given beside the summary, counted.
-                if let Some(line) = kept.and_then(kept_line) {
+                if let Some(line) = kept.and_then(crate::model::KeptMessages::line) {
                     body.push(json!({ "p": "note", "x": line }));
                 }
             }

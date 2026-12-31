@@ -38210,14 +38210,25 @@ fn compaction_kept_fixture(name: &str) -> Fixture {
     .into_iter()
     .flat_map(|(item, n)| std::iter::repeat_n(item, n))
     .collect();
+    // As in most real compactions, a file the compaction put back stands between the two records.
+    let file = |ts: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "attachment", "timestamp": ts, "attachment": {
+                "type": "compact_file_reference", "filename": "/w/nests.md",
+                "displayPath": "nests.md"}})
+        )
+    };
     let mut t = long_session(12, Shape::default());
     t += &user_at("Count the tern nests.", &now_minus(300));
     t += &assistant_at("Forty nests on the north shore.", &now_minus(295));
     t += &harness::compaction_at(&now_minus(200));
+    t += &file(&now_minus(200));
     t += &summary(&now_minus(200), Some(kept.into()));
     t += &user_at("And the skua burrows?", &now_minus(120));
     t += &assistant_at("Twelve burrows.", &now_minus(115));
     t += &harness::compaction_at(&now_minus(100));
+    t += &file(&now_minus(100));
     t += &summary(&now_minus(100), None);
     t += &user_at("And the petrels?", &now_minus(60));
     t += &assistant_at("Nine petrels.", &now_minus(55));

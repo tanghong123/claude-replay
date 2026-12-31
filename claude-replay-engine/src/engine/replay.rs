@@ -1012,28 +1012,50 @@ impl<'a> Replayer<'a> {
                     }
                 }
                 Message::CompactSummary { text, kept } => {
-                    // The prose half joins the boundary it directly follows — a back-reference
-                    // reaching exactly ONE block, so it can neither pin the frontier nor find
-                    // an unrelated older divider. Every compaction on this machine (65/65) is
-                    // that adjacent pair; a summary that arrives without one is the pre-pairing
-                    // shape and stays an ordinary system-note block.
-                    let last_logical = (self.base + self.out.len()).checked_sub(1);
-                    match self.out.last_mut() {
-                        Some(Block::Compaction {
-                            summary,
-                            kept: listed,
-                            ..
-                        }) if summary.is_empty() => {
-                            *summary = text.clone();
-                            *listed = *kept;
-                            // A block already handed to a reader just changed: without this the
-                            // divider would expand to nothing until some later edit forced a
-                            // re-render (the #54/#61 failure class).
-                            if let Some(logical) = last_logical {
-                                note_patch(&mut patch_floor, logical, emitted_frontier);
+                    // The prose half joins the divider it follows (#108, #s1469). The client
+                    // writes the files a compaction puts back between the boundary and the
+                    // summary, so the back-reference reaches over attachments and task rows and
+                    // nothing else. Measured on maunakea, 2026-12-31, client 2.1.358: of 1,071
+                    // summaries none was the record right after its boundary, and 804 had up to
+                    // 10 `compact_file_reference` records before them, the only ones between
+                    // that draw a block; never a loose note, so this does not reach over one.
+                    // Any other block (work, a prompt), a divider that has its summary, or a later
+                    // boundary's own divider stops it: it can neither pin the frontier nor fill an
+                    // unrelated older divider (#108's two properties). Nothing is remembered for
+                    // an empty divider, and the walk stops at any block that opens a turn, so it
+                    // reaches only into the open one, which is never made durable before this.
+                    // A summary with no divider stands alone as a result block, ending with the
+                    // line that says what was kept.
+                    let divider = self
+                        .out
+                        .iter()
+                        .rposition(|b| !b.is_task_row() && !matches!(b, Block::Attachment(_)))
+                        .filter(|&rel| {
+                            matches!(&self.out[rel],
+                                Block::Compaction { summary, .. } if summary.is_empty())
+                        });
+                    match divider {
+                        Some(rel) => {
+                            if let Block::Compaction {
+                                summary,
+                                kept: listed,
+                                ..
+                            } = &mut self.out[rel]
+                            {
+                                *summary = text.clone();
+                                *listed = *kept;
+                                // A block already handed to a reader just changed: without this
+                                // the divider would expand to nothing until some later edit
+                                // forced a re-render (the #54/#61 failure class).
+                                note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                             }
                         }
-                        _ => self.out.push(Block::ToolResult(text.clone())),
+                        None => self.out.push(Block::ToolResult(
+                            match kept.and_then(crate::model::KeptMessages::line) {
+                                Some(line) => format!("{text}\n\n{line}"),
+                                None => text.clone(),
+                            },
+                        )),
                     }
                 }
                 Message::CompactCause { cause: why } => {

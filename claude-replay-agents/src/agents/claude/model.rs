@@ -44,7 +44,7 @@ enum Injected {
     /// `isMeta`: an instruction / skill / caveat body. Folds to a system-note block.
     Meta,
     /// `isCompactSummary`: the continuation summary written back after a compaction. Folds
-    /// into the [`Block::Compaction`] divider the boundary record just opened (#108) — it
+    /// into the [`Block::Compaction`] divider the boundary record opened (#108) — it
     /// used to be lumped in with `Meta` as a loose system note, which discarded the pairing.
     CompactSummary,
 }
@@ -632,19 +632,31 @@ fn compact_cause(v: &Value) -> Option<CompactCause> {
 /// folds as a system result block; caveat-only noise is dropped. Used by the frozen
 /// reference parser [`parse_main`]; the streaming path uses [`classify_user_string`].
 /// The compaction summary's placement in the frozen reference parser — the mirror of the
-/// fold's `CompactSummary` arm: fill the divider it directly follows, else stand alone as a
-/// system-note block.
+/// fold's `CompactSummary` arm: fill the empty divider it follows, back over attachments and task
+/// rows, else stand alone as a system-note block that ends with what was kept.
 #[cfg(test)]
 fn push_compact_summary(s: &str, record: &Value, out: &mut Vec<Block>) {
     let Some(Message::CompactSummary { text, .. }) = compact_summary(s) else {
         return;
     };
-    match out.last_mut() {
-        Some(Block::Compaction { summary, kept, .. }) if summary.is_empty() => {
+    let kept = kept_messages(record);
+    match out
+        .iter_mut()
+        .rev()
+        .find(|b| !b.is_task_row() && !matches!(b, Block::Attachment(_)))
+    {
+        Some(Block::Compaction {
+            summary,
+            kept: listed,
+            ..
+        }) if summary.is_empty() => {
             *summary = text;
-            *kept = kept_messages(record);
+            *listed = kept;
         }
-        _ => out.push(Block::ToolResult(text)),
+        _ => out.push(Block::ToolResult(match kept.and_then(KeptMessages::line) {
+            Some(line) => format!("{text}\n\n{line}"),
+            None => text,
+        })),
     }
 }
 
@@ -14235,10 +14247,10 @@ mod tests {
     /// list, leave the block as it was. Both parse paths agree.
     #[test]
     fn a_compaction_counts_what_it_kept_beside_the_summary() {
-        let block = |kept: Option<Value>| {
+        let summarized = |content: Value, kept: Option<Value>| {
             let mut summary = serde_json::json!({"type": "user", "isCompactSummary": true,
                 "isVisibleInTranscriptOnly": true, "timestamp": "2026-12-31T01:00:02.000Z",
-                "message": {"role": "user", "content": "This session is being continued."}});
+                "message": {"role": "user", "content": content}});
             if let Some(kept) = kept {
                 summary["earlierMessages"] = kept;
                 summary["earlierMessagesSawNoMemory"] = true.into();
@@ -14249,6 +14261,8 @@ mod tests {
             let blocks = both_paths(&format!("{boundary}\n{summary}\n"));
             serde_json::to_value(&blocks[0]).unwrap()
         };
+        let said = "This session is being continued.";
+        let block = |kept: Option<Value>| summarized(said.into(), kept);
         let item = |kind: &str| serde_json::json!({"kind": kind, "text": "SKUA kept"});
         let mark = |text: &str| serde_json::json!({"kind": "user", "text": text});
         let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "SKUA",
@@ -14284,6 +14298,12 @@ mod tests {
         assert!(
             !counted.to_string().contains("SKUA"),
             "nothing of the texts is kept: {counted}"
+        );
+        let parts = serde_json::json!([{"type": "text", "text": said}]);
+        assert_eq!(
+            summarized(parts, Some(serde_json::json!([item("user")])))["Compaction"]["kept"],
+            serde_json::json!({"messages": 1, "replies": 0, "calls": 0}),
+            "a summary given as a list of text parts"
         );
         let plain = block(None);
         assert!(plain["Compaction"].get("kept").is_none(), "{plain}");
@@ -14396,6 +14416,151 @@ mod tests {
             ["earlierMessages", "earlierMessagesSawNoMemory"],
             "on a record no compaction's summary fills"
         );
+    }
+
+    /// #s1469: the files a compaction puts back (`compact_file_reference`) stand between the
+    /// boundary and its summary, and the summary still joins that divider, with what was kept, on
+    /// both parse paths; a task's row does not stop it either. Any other block in between, a
+    /// divider that has its summary, or a later boundary does: an older divider is left as it was,
+    /// and a summary with none stands alone, ending with the line.
+    #[test]
+    fn a_compaction_summary_joins_its_divider_past_the_files_put_back() {
+        let at = "2026-12-31T01:00:00.000Z";
+        let record = |mut v: Value| {
+            v["timestamp"] = at.into();
+            format!("{v}\n")
+        };
+        let boundary = |pre: u64| {
+            record(
+                serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "auto", "preTokens": pre, "postTokens": 100}}),
+            )
+        };
+        let file = |name: &str| {
+            record(serde_json::json!({"type": "attachment", "attachment": {
+                "type": "compact_file_reference", "filename": format!("/w/{name}"),
+                "displayPath": name}}))
+        };
+        let summary = |text: &str| {
+            record(serde_json::json!({"type": "user", "isCompactSummary": true,
+                "earlierMessages": [{"kind": "user", "text": "SKUA"}],
+                "message": {"role": "user", "content": text}}))
+        };
+        let user = |text: &str| {
+            record(serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": text}}))
+        };
+        let warning = record(
+            serde_json::json!({"type": "system", "subtype": "informational",
+            "level": "warning", "content": "a loose note"}),
+        );
+        let notice = record(serde_json::json!({"type": "attachment", "attachment": {
+            "type": "queued_command", "commandMode": "task-notification",
+            "prompt": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+                <summary>Background command \"recount\" completed (exit code 0)</summary>\n\
+                </task-notification>"}}));
+        let call = record(
+            serde_json::json!({"type": "assistant", "message": {"id": "m1",
+            "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash",
+            "input": {"command": "ls"}}]}}),
+        );
+        let reply = record(
+            serde_json::json!({"type": "assistant", "message": {"id": "m2",
+            "role": "assistant", "content": [{"type": "text", "text": "Forty."}]}}),
+        );
+        // Each divider as (tokens before, summary, whether it holds counts), and each loose note.
+        let fold = |lines: &[&str]| {
+            let blocks = both_paths(&lines.concat());
+            let dividers: Vec<(u64, String, bool)> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::Compaction {
+                        pre_tokens,
+                        summary,
+                        kept,
+                        ..
+                    } => Some((*pre_tokens, summary.clone(), kept.is_some())),
+                    _ => None,
+                })
+                .collect();
+            let loose: Vec<String> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::ToolResult(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect();
+            (dividers, loose, blocks)
+        };
+        let joined = |pre: u64, text: &str| (pre, text.to_string(), true);
+        let empty = |pre: u64| (pre, String::new(), false);
+        let none = Vec::<String>::new();
+        let alone = "the summary\n\nKept beside the summary: 1 message".to_string();
+
+        let (b, a, c, d) = (boundary(900), file("a.md"), file("b.md"), file("c.md"));
+        let s = summary("the summary");
+        for (what, files) in [
+            ("one file", vec![a.as_str()]),
+            ("three files", vec![a.as_str(), c.as_str(), d.as_str()]),
+        ] {
+            let mut lines = vec![b.as_str()];
+            lines.extend(&files);
+            lines.push(&s);
+            let (dividers, loose, blocks) = fold(&lines);
+            assert_eq!(dividers, [joined(900, "the summary")], "{what}: {blocks:?}");
+            assert_eq!(loose, none, "{what}");
+            let chips = blocks.iter().filter(|b| matches!(b, Block::Attachment(_)));
+            assert_eq!(
+                chips.count(),
+                files.len(),
+                "{what}: the files keep their chips"
+            );
+        }
+        // A task's row is a sub-agent's (#s920), so these records are one's.
+        let side: Vec<String> = [&b, &a, &notice, &c, &s]
+            .iter()
+            .map(|line| line.replacen('{', r#"{"isSidechain":true,"#, 1))
+            .collect();
+        let (dividers, loose, blocks) = fold(&side.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(blocks.iter().any(Block::is_task_row), "{blocks:?}");
+        assert_eq!(
+            (dividers, loose),
+            (vec![joined(900, "the summary")], none.clone()),
+            "past a task's row"
+        );
+
+        for (what, between, mut before) in [
+            ("a note", &warning, vec!["a loose note".to_string()]),
+            ("a prompt", &user("a real turn"), Vec::new()),
+            ("a call", &call, Vec::new()),
+            ("a reply", &reply, Vec::new()),
+        ] {
+            let (dividers, loose, _) = fold(&[&b, between, &a, &s]);
+            before.push(alone.clone());
+            assert_eq!((dividers, loose), (vec![empty(900)], before), "{what}");
+        }
+        let (dividers, loose, _) = fold(&[&b, &summary("first"), &a, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![joined(900, "first")], vec![alone.clone()]),
+            "a divider that has its summary"
+        );
+        let (dividers, loose, _) = fold(&[&b, &a, &boundary(800), &c, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![empty(900), joined(800, "the summary")], none),
+            "the later boundary's divider takes it"
+        );
+        let (dividers, loose, _) = fold(&[&b, &boundary(800), &summary("first"), &a, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![empty(900), joined(800, "first")], vec![alone.clone()]),
+            "it passes no divider to reach an older one"
+        );
+        let no_list = record(serde_json::json!({"type": "user", "isCompactSummary": true,
+            "message": {"role": "user", "content": "the summary"}}));
+        let (_, loose, _) = fold(&[&b, &user("a real turn"), &no_list]);
+        assert_eq!(loose, ["the summary"], "with no list the text is as it was");
     }
 
     /// #108: Claude records a compaction as TWO adjacent events — a `system` /

@@ -4044,7 +4044,7 @@ mod tests {
     /// through the public path-based entry, drawn on a `TestBackend`.
     #[test]
     fn a_compaction_divider_ends_with_what_it_kept() {
-        let rows = |case: &str, kinds: &[(&str, usize)]| {
+        let drawn_with = |case: &str, kinds: &[(&str, usize)], fold: FoldPolicy| {
             let items: Vec<String> = kinds
                 .iter()
                 .flat_map(|(kind, n)| {
@@ -4072,7 +4072,7 @@ mod tests {
                 .unwrap()
                 .blocks();
             let _ = std::fs::remove_file(&path);
-            let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+            let mut v = View::new(blocks, "s", false, fold);
             let buf = draw(&mut v, 120, 40);
             (0..buf.area.height)
                 .map(|y| {
@@ -4084,6 +4084,8 @@ mod tests {
                 })
                 .collect::<Vec<String>>()
         };
+        let rows =
+            |case: &str, kinds: &[(&str, usize)]| drawn_with(case, kinds, FoldPolicy::none());
         let line = |rows: &[String]| {
             let at = rows
                 .iter()
@@ -4115,6 +4117,57 @@ mod tests {
         for (case, kinds) in [("none", &[][..]), ("notes", &[("note", 2)][..])] {
             let drawn = rows(case, kinds);
             assert_eq!(line(&drawn), "", "{case}, no line: {drawn:#?}");
+        }
+        // Shut, the line is one of the lines the divider says it folds.
+        for (case, kinds, folded) in [
+            ("shut", &[("reply", 2)][..], "⋯ 2 folded"),
+            ("shut-none", &[][..], "⋯ 1 folded"),
+        ] {
+            let drawn = drawn_with(case, kinds, FoldPolicy::default());
+            assert!(
+                drawn.iter().any(|r| r.contains(folded)),
+                "{case}: {drawn:#?}"
+            );
+        }
+    }
+
+    /// #s1469: a divider filled past the files a compaction put back folds its whole summary and
+    /// the line under one `⋯ N folded`, N being the lines it draws when open.
+    #[test]
+    fn a_compaction_divider_filled_past_its_files_counts_what_it_folds() {
+        let jsonl = concat!(
+            r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-31T01:00:01.000Z","compactMetadata":{"trigger":"auto","preTokens":9000,"postTokens":100}}"#,
+            "\n",
+            r#"{"type":"attachment","timestamp":"2026-12-31T01:00:01.000Z","attachment":{"type":"compact_file_reference","filename":"/w/nests.md","displayPath":"nests.md"}}"#,
+            "\n",
+            r#"{"type":"user","isCompactSummary":true,"timestamp":"2026-12-31T01:00:02.000Z","message":{"content":"Forty nests.\nTwelve burrows.\nNine petrels."},"earlierMessages":[{"kind":"user","text":"SKUA"}]}"#,
+            "\n",
+        );
+        let path = std::env::temp_dir().join(format!("s1469-fold-{}.jsonl", std::process::id()));
+        std::fs::write(&path, jsonl).unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let drawn = |fold| {
+            let mut v = View::new(blocks.clone(), "s", false, fold);
+            let buf = draw(&mut v, 120, 30);
+            (0..buf.area.height)
+                .map(|y| row(&buf, y))
+                .collect::<Vec<String>>()
+                .join("\n")
+        };
+        let shut = drawn(FoldPolicy::default());
+        assert!(shut.contains("⋯ 4 folded"), "{shut}");
+        assert!(!shut.contains("Twelve burrows"), "{shut}");
+        let open = drawn(FoldPolicy::none());
+        for says in [
+            "Forty nests.",
+            "Twelve burrows.",
+            "Nine petrels.",
+            "Kept beside the summary: 1 message",
+        ] {
+            assert!(open.contains(says), "{says}: {open}");
         }
     }
 

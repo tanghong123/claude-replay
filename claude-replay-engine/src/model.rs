@@ -827,6 +827,28 @@ pub struct KeptMessages {
     pub calls: u32,
 }
 
+impl KeptMessages {
+    /// The line that says it (#s1469): `Kept beside the summary: 5 messages, 2 replies, 5 tool
+    /// calls`, a count of 0 left out; `None` when all are 0. It ends an opened compaction divider,
+    /// or a summary that found none, so the TUI, `--dump` and both pages say the same thing.
+    pub fn line(self) -> Option<String> {
+        let count = |n: u32, one: &str, many: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {many}")),
+        };
+        let parts: Vec<String> = [
+            count(self.messages, "message", "messages"),
+            count(self.replies, "reply", "replies"),
+            count(self.calls, "tool call", "tool calls"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| format!("Kept beside the summary: {}", parts.join(", ")))
+    }
+}
+
 /// Why the client compacted on its own other than for a full context (#s828), from the tag of
 /// the notice that follows the boundary (Claude Code 2.1.335). Each is worded from the TAG, never
 /// from the notice's sentence: one tag carries more than one sentence.
@@ -1428,8 +1450,9 @@ impl Block {
 
     /// Is this a row the public stream says nothing of ([`TaskDelivery::stated`])? Before #s1221
     /// there was no block here, so three things look back past one: a compaction's cause, a prompt's
-    /// files and a withdrawn reply. A compaction's summary and a command's output still join only
-    /// the block right before them: in 994 and 76 such pairs measured, none had a notice between.
+    /// files and a withdrawn reply. A compaction's summary looks back past one too, and past
+    /// attachments (#s1469). A command's output still joins only the block right before it: in 76
+    /// such pairs measured, none had a notice between.
     pub fn is_unstated_row(&self) -> bool {
         matches!(self, Block::TaskDelivery(d) if d.stated.is_none())
     }

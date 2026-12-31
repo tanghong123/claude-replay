@@ -1087,7 +1087,7 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                 out.push(Line::styled(format!("  {prefix}{line}"), theme::result()));
             }
             // #s1469: what the agent was also given beside the summary, counted.
-            if let Some(line) = kept.and_then(crate::present::kept_line) {
+            if let Some(line) = kept.and_then(crate::model::KeptMessages::line) {
                 out.push(Line::styled(format!("    {line}"), theme::dim()));
             }
         }

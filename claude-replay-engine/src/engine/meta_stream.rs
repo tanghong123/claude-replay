@@ -765,7 +765,8 @@ pub const COMPACT_AFTER: usize = 256;
 /// v164: #s1467 — a Claude hook that ran in the background and failed (`async_hook_response`) is a
 /// note, which a v163 fold left out. #s1469 — and a compaction divider holds how many earlier
 /// messages, replies and tool calls the agent was given beside the summary (`kept`), which a v163
-/// fold did not.
+/// fold did not. A compaction's summary also joins its divider past the files put back after the
+/// boundary, where a v163 fold left it a loose card and the divider empty.
 pub const FOLD_VERSION: u16 = 164;
 
 impl Versions {

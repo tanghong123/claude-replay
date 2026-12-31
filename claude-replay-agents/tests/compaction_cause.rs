@@ -85,6 +85,94 @@ fn compaction(tag: Option<&str>, s: u32) -> Vec<String> {
     lines
 }
 
+/// #s1469: a running session hands the divider out before its summary is written, with the files
+/// the compaction put back after it. The summary then fills that divider, and the fold names the
+/// divider, not the last block, as what changed; every resume point folds the same.
+#[test]
+fn a_late_summary_reports_the_divider_it_fills() {
+    let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
+    let file = |name: &str, s: u32| {
+        with(
+            base("attachment", s),
+            json!({"attachment": {"type": "compact_file_reference",
+                   "filename": format!("/w/{name}"), "displayPath": name}}),
+        )
+    };
+    let mut lines = vec![prompt("Count the tern nests.", 1), answer("Forty.", 2)];
+    lines.extend(compaction(None, 10).into_iter().take(1));
+    lines.push(file("nests.md", 11));
+    lines.push(file("burrows.md", 12));
+    let summary = compaction(None, 10).swap_remove(1);
+
+    let mut acc = SessionAccumulator::new(adapter);
+    let mut offset = 0;
+    for line in &lines {
+        acc.advance_at(offset, line);
+        offset += line.len() as u64 + 1;
+    }
+    let before = acc.fold().0;
+    let divider = before
+        .iter()
+        .position(|b| matches!(b, Block::Compaction { .. }))
+        .unwrap();
+    assert_eq!(divider + 3, before.len(), "two files after it: {before:#?}");
+
+    let floor = acc.advance_at(offset, &summary);
+    assert_eq!(
+        floor,
+        Some(divider),
+        "the divider already handed out changed"
+    );
+    let after = acc.fold().0;
+    assert_eq!(after.len(), before.len(), "no loose card: {after:#?}");
+    assert!(
+        matches!(&after[divider], Block::Compaction { summary, .. } if !summary.is_empty()),
+        "{after:#?}"
+    );
+    lines.push(summary);
+    resume_everywhere(&lines, &after);
+}
+
+/// #s1469: a divider still waiting for its summary holds nothing back from being made durable,
+/// and a summary that arrives after a turn has opened does not reach it: it is appended, and no
+/// block already handed out changes.
+#[test]
+fn a_divider_waiting_for_its_summary_is_made_durable_as_before() {
+    let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
+    let mut lines = vec![prompt("Count the tern nests.", 1), answer("Forty.", 2)];
+    lines.extend(compaction(None, 10).into_iter().take(1));
+    lines.push(with(
+        base("attachment", 11),
+        json!({"attachment": {"type": "compact_file_reference",
+               "filename": "/w/nests.md", "displayPath": "nests.md"}}),
+    ));
+    lines.push(prompt("And the skua burrows?", 20));
+    lines.push(answer("Twelve.", 21));
+
+    let mut acc = SessionAccumulator::new(adapter);
+    let mut offset = 0;
+    for line in &lines {
+        acc.advance_at(offset, line);
+        offset += line.len() as u64 + 1;
+    }
+    assert_eq!(
+        acc.committed_len(),
+        4,
+        "the first turn, its divider and the file are durable"
+    );
+    let floor = acc.advance_at(offset, &compaction(None, 30).swap_remove(1));
+    assert_eq!(floor, None, "nothing handed out changed");
+    let after = acc.fold().0;
+    assert!(
+        matches!(&after[2], Block::Compaction { summary, .. } if summary.is_empty()),
+        "{after:#?}"
+    );
+    assert!(
+        matches!(after.last(), Some(Block::ToolResult(_))),
+        "{after:#?}"
+    );
+}
+
 fn causes(blocks: &[Block]) -> Vec<Option<CompactCause>> {
     blocks
         .iter()

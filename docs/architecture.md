@@ -377,8 +377,8 @@ layer above) and is the stable public API.
   source records the facts (an explicit failure flag, a recorded exit code, a measured
   duration), never invented where it doesn't.
   `Compaction` is the one variant built from **two** transcript events — the agent writes a
-  metadata boundary and, on the next line, the continuation summary — so the fold pairs them
-  into one epoch divider. It is deliberately not a turn: it authors no `user_times` entry and
+  metadata boundary and then the continuation summary, with the files it puts back between them —
+  so the fold pairs them into one epoch divider. It is deliberately not a turn: it authors no `user_times` entry and
   no sidebar turn, only a chapter break.
 - **[`Session<BV = Block>`]** — the whole parse: `{ agent, cwd, blocks, user_times, metrics,
   index, tasks }`. Generic over the block representation: `Session<Block>` is fully resident;
