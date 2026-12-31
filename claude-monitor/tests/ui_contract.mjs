@@ -3535,6 +3535,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const record = { kind: "assistant", id: "b1", head: { name: "Bash", target: "echo hi" }, body: [{ p: "md", h: "<p>the <strong>needle</strong> &amp; more</p>" }, { p: "blocks", items: [{ kind: "bash", head: {}, body: [{ p: "pre", x: "needle in output" }] }] }] };
   assert.equal(recordText(record, stripTags).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim(), "Bash\necho hi\nthe needle & more\nneedle in output", "heads, stripped markdown and nested parts; never JSON field names");
   assert.equal(countOcc(recordText(record, stripTags).toLowerCase(), "needle", false), 2);
+  assert.equal(recordText({ kind: "user", body: [{ p: "md", h: "so:" }, { p: "raw", x: "│ up │" }] }, stripTags), "so:\n│ up │", "terminal art pasted into a prompt is searched too (#s1437)");
   assert.equal(countOcc("needles needle", "needle", true), 1, "whole words");
   assert.equal(countOcc("diagram source", "", false), 0, "clearing search must terminate with zero matches");
   assert.equal(countOcc("", "", true), 0, "an empty whole-word query also terminates");

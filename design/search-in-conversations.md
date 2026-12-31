@@ -145,8 +145,8 @@ sessions this Mac's monitor holds drawn, of Claude Code and Qoder, once step 2 w
 - The trial's rule, which read the messages' raw text, had left 60 of 2,226. For 48 the fault was in the
   session's own search, which lost a phrase that crosses bold, code or a link; #s1438 mended it. The
   other 12 went once the copies were made by the page's own Markdown walk.
-- One gap is known and not in these numbers: terminal art pasted into a prompt is in the copies, and the
-  session's own search doesn't read it. Step 3 mends that search.
+- One gap was found on the way: terminal art pasted into a prompt is in the copies, and the session's own
+  search didn't read it. Step 3 mended that search.
 - That monitor held no Codex, Qwenwork or Antigravity session drawn, so 18 more sessions (6 of Codex, 6
   of Qoder, 5 of Qwenwork, 1 of Antigravity) were checked against the pages the viewer writes. Of 2,922
   pieces of the copies the pages lack none, and of 89,098 drawn pieces the copies lack none.
