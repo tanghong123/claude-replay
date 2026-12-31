@@ -12346,14 +12346,23 @@ fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: 
             serde_json::json!(true),
             "marks that would come out the same are not made again"
         );
-        // A hit far along a line that doesn't wrap comes into sight whole, its later pieces too.
-        search("error4> { let north");
-        let v = eval(tab, &format!("(function(){{ var m = [].slice.call(document.querySelectorAll('{root} mark')), p = m[0]; while (p && !(p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement; if (!p) return 'no line that scrolls'; var b = p.getBoundingClientRect(); return JSON.stringify([m.length > 1, p.scrollLeft > 0, m.every(function (e) {{ var r = e.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }})]); }})()"));
-        assert_eq!(
-            v,
-            serde_json::json!("[true,true,true]"),
-            "several pieces, scrolled to, all in sight"
-        );
+        // Wherever a hit stands on a line that doesn't wrap, it is in sight whole: each of these
+        // begins with the last one's end, so one of them begins in sight and ends past the block's edge.
+        for i in (0..PHRASE_BIRDS.len() - 2).step_by(2) {
+            let words = PHRASE_BIRDS[i..i + 3]
+                .iter()
+                .map(|b| format!("\"{b}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            search("");
+            assert_eq!(search(&words).0, 1, "{words}");
+            let v = eval(tab, &format!("(function(){{ var m = [].slice.call(document.querySelectorAll('{root} mark')), p = m[0]; while (p && !(p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement; if (!p) return 'no line that scrolls'; var b = p.getBoundingClientRect(); return JSON.stringify([m.length > 1, m.every(function (e) {{ var r = e.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }})]); }})()"));
+            assert_eq!(
+                v,
+                serde_json::json!("[true,true]"),
+                "{words}: several pieces, all in sight"
+            );
+        }
     }
     search("");
     assert_eq!(
@@ -12381,6 +12390,12 @@ fn app_shell_finds_a_phrase_across_marks() {
     scenario_a_phrase_across_marks_is_found(&page.tab, Surface::AppShell);
 }
 
+/// The words of [`phrase_fixture`]'s long line of code, each a string the highlighter colours.
+const PHRASE_BIRDS: [&str; 15] = [
+    "gull", "skua", "eider", "plover", "curlew", "godwit", "avocet", "knot", "dunlin", "egret",
+    "osprey", "merlin", "gannet", "fulmar", "petrel",
+];
+
 /// Twelve turns, then a prompt of two lines and an answer whose phrases cross bold, code, a link and
 /// highlighted code, with two short paragraphs whose words meet only at their ends.
 fn phrase_fixture(name: &str) -> Fixture {
@@ -12388,8 +12403,9 @@ fn phrase_fixture(name: &str) -> Fixture {
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
     transcript += &user_at("Where is the mast\\nand its light?", &now_minus(40));
+    let birds = PHRASE_BIRDS.map(|b| format!("\\\"{b}\\\"")).join(", ");
     transcript += &assistant_at(
-        "The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\npub fn berth(quay: u8, boats: &[Boat], tide: Tide, wind: Wind, harbour: &Harbour, master: Option<&Master>, watch: &[Watch], log: &mut Log) -> Result<Berth, Error4> { let north = quay > 3; moor(north) }\\n```\\n\\nWrite `&lt;b&gt;` for bold.\\n\\nAgain: the north mast stands.",
+        &"The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\nlet birds = [BIRDS];\\n```\\n\\nWrite `&lt;b&gt;` for bold.\\n\\nAgain: the north mast stands.".replace("BIRDS", &birds),
         &now_minus(30),
     );
     let path = stores.claude_session(SID, &transcript);
