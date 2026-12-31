@@ -9631,6 +9631,11 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
   }
   const wheeled = play({ runsOver: false, then: page => { page.hear("wheel", { deltaY: 40 }); page.move(40); } });
   assert.deepEqual([wheeled.held, wheeled.soon], [false, -20], "a wheel the way the step went is the reader's (#s1455)");
+  // A second change in the same frame places it again before any event has told of the first write: the frame is still to come.
+  for (const up of [700, 900, 1300]) {
+    const out = play({ up, then: page => { page.widen(700); page.relaid(); } });
+    assert.deepEqual([out.row, out.held, out.broken], [20, true, []], `a step ended ${up}px above the end and placed twice in one frame rests on its line (#s1455)`);
+  }
   // Once: the event after the one that was put back is the reader's too.
   const twice = play({ then: page => { page.frame(); page.move(30); } });
   assert.deepEqual([twice.held, twice.soon], [false, -10], "what comes after it is the reader's (#s1455)");

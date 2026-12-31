@@ -1385,8 +1385,8 @@ class VirtualWindow {
       this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
-      // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456).
-      // A second write in one task, a head brought in and put on its line, has what the first one ended.
+      // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456). A second
+      // write before any event has told of the first still has that frame to come (`runsOver`): a head brought in, then put on its line.
       const left = this.sent ? this.sent.to - this.sent.last : this.cut ? this.cut.left : 0;
       this.sent = null;
       this.wrote = this.frame.scrollTop();
