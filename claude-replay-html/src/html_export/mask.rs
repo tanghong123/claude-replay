@@ -323,10 +323,19 @@ impl Masker {
     /// whole, not of the covers of their copies.
     pub fn json(&mut self, body: &mut [u8]) -> usize {
         let mut masked = 0;
+        let mut cut = false;
         let noted = &mut self.noted;
-        each_string(body, |s| masked += mask_shapes(s, Some(noted)));
-        // A second walk, since a record's label comes before the text it was cut from.
-        noted.sort();
+        each_string(body, |s| {
+            masked += mask_shapes(s, Some(noted));
+            cut |= s.len() <= SHORT && !cuts(s).is_empty();
+        });
+        // A second walk, since a record's label comes before the text it was cut from: made only
+        // for a body with something to look for, so a reply without a secret pays one walk.
+        if !noted.is_empty() {
+            noted.sort();
+        } else if !cut {
+            return masked;
+        }
         each_string(body, |s| {
             if s.len() <= SHORT {
                 noted.copies(s, true);
@@ -350,13 +359,23 @@ impl Masker {
 /// least this long.
 const ANYWHERE: usize = 8;
 
+/// The secrets that are prefixes of a secret, as a chain up from it: `parent` is the longest of
+/// them, `jump` one further up (itself at the chain's top), so that the chain is climbed in steps
+/// that grow, not one at a time (2,000 tokens each a prefix of the next are climbed in 20).
+#[derive(Clone, Copy)]
+struct Above {
+    parent: Option<usize>,
+    jump: usize,
+    depth: usize,
+}
+
 /// What the shapes' pass covered, as it stood.
 #[derive(Default)]
 struct Noted {
     /// The secrets looked for anywhere. Sorted by `sort`.
     secrets: Vec<Vec<u8>>,
-    /// For each of `secrets`, the longest other one that is a prefix of it.
-    parent: Vec<Option<usize>>,
+    /// For each of `secrets`, the others that are prefixes of it.
+    above: Vec<Above>,
     /// The first two bytes of each of `secrets`, one bit per pair: what a position is asked first.
     pairs: Vec<u64>,
     /// Each secret with the marker before it that is none (`sk-ant-`, `Bearer `, `://user:`), and
@@ -388,6 +407,10 @@ impl Noted {
         self.sorted = false;
     }
 
+    fn is_empty(&self) -> bool {
+        self.placed.is_empty()
+    }
+
     fn sort(&mut self) {
         if self.sorted {
             return;
@@ -404,18 +427,41 @@ impl Noted {
         self.secrets.sort();
         self.secrets.dedup();
         self.pairs = vec![0; 1024];
-        self.parent = Vec::with_capacity(self.secrets.len());
+        self.above = Vec::with_capacity(self.secrets.len());
         // In sorted order a secret's prefixes come before it, so they are the top of a stack.
-        let mut above: Vec<usize> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
         for (i, secret) in self.secrets.iter().enumerate() {
-            while above
+            while stack
                 .last()
                 .is_some_and(|&p| !secret.starts_with(&self.secrets[p]))
             {
-                above.pop();
+                stack.pop();
             }
-            self.parent.push(above.last().copied());
-            above.push(i);
+            self.above.push(match stack.last() {
+                None => Above {
+                    parent: None,
+                    jump: i,
+                    depth: 0,
+                },
+                Some(&p) => {
+                    // A jump pointer (Myers): as long as the two before it together, or one step.
+                    let (depth, j) = (self.above[p].depth, self.above[p].jump);
+                    let jj = self.above[j].jump;
+                    let jump = if depth - self.above[j].depth
+                        == self.above[j].depth - self.above[jj].depth
+                    {
+                        jj
+                    } else {
+                        p
+                    };
+                    Above {
+                        parent: Some(p),
+                        jump,
+                        depth: depth + 1,
+                    }
+                }
+            });
+            stack.push(i);
             let (word, bit) = pair(secret[0], secret[1]);
             self.pairs[word] |= bit;
         }
@@ -431,20 +477,32 @@ impl Noted {
         let mut at = self
             .secrets
             .partition_point(|s| s.as_slice() <= text)
-            .checked_sub(1);
-        while let Some(i) = at {
-            if text.starts_with(&self.secrets[i]) {
-                return Some(self.secrets[i].len());
-            }
-            at = self.parent[i];
+            .checked_sub(1)?;
+        // Of that one and its prefixes, those no longer than what it shares with `text` are
+        // prefixes of `text`: climb to the longest of them.
+        let shared = self.secrets[at]
+            .iter()
+            .zip(text)
+            .take_while(|(a, b)| a == b)
+            .count();
+        while self.secrets[at].len() > shared {
+            let Above { parent, jump, .. } = self.above[at];
+            let parent = parent?;
+            at = if self.secrets[jump].len() > shared {
+                jump
+            } else {
+                parent
+            };
         }
-        None
+        Some(self.secrets[at].len())
     }
 
     /// The two looks a short string gets: for what was noted, then for a shape cut short. In that
     /// order: a cut shape's cover (a JWT's second part, say) would break up a noted secret.
     fn copies(&self, text: &mut [u8], json: bool) {
-        self.cover(text, json);
+        if !self.is_empty() {
+            self.cover(text, json);
+        }
         cut_shapes(text);
     }
 
@@ -1277,6 +1335,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The longest secret is found where each is a prefix of the next, and 2,000 of them do not
+    /// make every position of every short string climb 2,000 steps.
+    #[test]
+    fn secrets_that_are_prefixes_of_each_other_stay_linear() {
+        let token = |n: usize| format!("Bearer {}", "a".repeat(n));
+        let mut body = Vec::new();
+        for n in 20..2020 {
+            body.extend(
+                serde_json::json!({ "x": token(n) })
+                    .to_string()
+                    .into_bytes(),
+            );
+            body.push(b'\n');
+        }
+        let short = format!("{}b", "a".repeat(8)).repeat(100);
+        for _ in 0..6_000 {
+            body.extend(serde_json::json!({ "x": short }).to_string().into_bytes());
+            body.push(b'\n');
+        }
+        // And one that holds the 30th of them whole, then goes its own way.
+        let held = format!("x{}b", "a".repeat(49));
+        body.extend(serde_json::json!({ "x": held }).to_string().into_bytes());
+        assert!(body.len() >= 7_000_000, "{}", body.len());
+        let started = std::time::Instant::now();
+        mask_json_bytes(&mut body);
+        let took = started.elapsed();
+        eprintln!(
+            "masked {} bytes, 2000 nested secrets, in {took:?}",
+            body.len()
+        );
+        let want = format!("x{}b\"}}", "*".repeat(49));
+        assert!(
+            body.ends_with(want.as_bytes()),
+            "the longest that stands there"
+        );
+        let most = if cfg!(debug_assertions) { 30 } else { 2 };
+        assert!(took.as_secs() < most, "{took:?}");
     }
 
     /// The pass over the short strings is linear: 8 MB of records holding 20,000 different keys,
