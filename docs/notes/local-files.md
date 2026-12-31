@@ -322,6 +322,14 @@ streams' walk kept (`Masker::short`); the count it prints is of the shapes found
 the streams. `--html`'s shell names its session in its HTML, which is `text/html` and so is not masked
 on the way out: a second shell is written beside it with the title masked (`write_shell`), and a
 masked client that asks for `index.html` is served that one. Unmasked bytes do not change.
+A directory dump writes its attachments into `assets/`, and with the flag covers those that are text
+as it covers a message, and their names with `_`; an image or other bytes that are no text are
+written as they are and named on stderr. Files already in `assets/` that the run did not write stay
+as they are, and stderr says how many. In either dump a key joined to an attachment's name by `-` or
+`_`, which a body's pass does not see, is covered too where it has a digit or a capital letter
+(`sk-learn-…` stays). A Google key with `-` or `_` right after it is not seen, in a name as in a body:
+its length is fixed, so it reads as part of a longer word (#s1451,
+`a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder`, `a_names_words_are_no_key`).
 The cases: `a_label_that_glues_a_secret_to_a_word_shows_none_of_it` and
 `a_label_cut_anywhere_in_a_secret_shows_none_of_it` (serve: records, pull and index),
 `a_copy_of_a_covered_secret_is_covered_edge_or_not`, `a_cut_string_alone_is_covered_up_to_its_cut`,

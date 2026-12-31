@@ -11,14 +11,16 @@
 //! Left out on purpose: thinking, a tool's calls and output, a command's output, skill texts, notes
 //! and summaries. The search inside a session covers those.
 
-use super::mask::mask_text_bytes;
+use super::mask::mask_message;
 use super::search_match::strip_edged;
 use super::{esc, md_html_inner, proposed_plan_body, user_pieces, Piece};
 use crate::model::{ReplyContext, ReplyResponse};
 use claude_replay_core::seam::Message;
 
 /// Moves when the same message starts giving other words, so what was kept is made again.
-pub const SAID_VERSION: u32 = 1;
+/// 2: v1.736.0 made `Said::covered` with the shapes alone, so a kept copy of it may show a bare
+/// secret (#s1454).
+pub const SAID_VERSION: u32 = 2;
 
 /// Who said it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +87,10 @@ fn covered(edged: &str, text: &str) -> Option<String> {
         return None;
     }
     let (mut at_edges, mut alone) = (edged.as_bytes().to_vec(), text.as_bytes().to_vec());
-    mask_text_bytes(&mut at_edges);
-    mask_text_bytes(&mut alone);
+    // Both as the page covers a message, a short one's bare copies too: the search masks what it
+    // reads again, and by then the marker that gave a bare copy away may be stars (#s1454).
+    mask_message(&mut at_edges);
+    mask_message(&mut alone);
     let at_edges = at_edges.iter().zip(edged.bytes());
     let at_edges = at_edges.filter(|(_, was)| char::from(*was) != EDGE);
     let both: Vec<u8> = at_edges
@@ -246,7 +250,7 @@ mod tests {
         let aws = ["AK", "IA", &"HARBOUR7".repeat(2)].concat();
         let masked = |said: Said| {
             let mut words = said.covered.unwrap_or(said.text).into_bytes();
-            mask_text_bytes(&mut words);
+            mask_message(&mut words);
             String::from_utf8(words).unwrap()
         };
         for secret in [&ant, &google, &aws] {
@@ -286,6 +290,31 @@ mod tests {
             !words.contains("hhhh") && !words.contains("harbour"),
             "{words}"
         );
+        // A token known by its place, then bare, beside a key that only an edge shows (#s1454): the
+        // covered text keeps the bare copy covered too.
+        let token = "q9".repeat(16);
+        let mut shown = Vec::new();
+        for named in [token.clone(), format!("`{token}`")] {
+            let src = format!(
+                "the token is {named} so run curl -H 'Authorization: Bearer {token}', \
+                 and the key`{ant}` is new"
+            );
+            let whole = said(&Message::AssistantText(src.clone())).unwrap();
+            assert!(whole.covered.is_some(), "premise, for the edge: {src}");
+            let words = masked(whole);
+            if words.contains("q9q9") || words.contains("harbour") {
+                shown.push(words);
+            }
+        }
+        // A key that only an edge shows, and a copy of it glued to a word: the edge's pass finds the
+        // key, and covers the copy.
+        let pier = ["sk-", "ant-", "api03-", &"w5".repeat(20)].concat();
+        let src = format!("the pier key`{pier}` is new, in the file it reads my{pier}");
+        let words = masked(said(&Message::AssistantText(src)).unwrap());
+        if words.contains("w5w5") {
+            shown.push(words);
+        }
+        assert!(shown.is_empty(), "{shown:#?}");
         // Nothing more to cover: nothing more is kept.
         let plain = said(&Message::AssistantText(format!("a **key** `{ant}`"))).unwrap();
         assert_eq!(plain.covered, None);
