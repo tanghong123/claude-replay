@@ -2400,6 +2400,8 @@
     // the fixed top bar: at 0 its head sat under the bar. `GOTO_Y` is assigned further down this
     // file, so a call before then reads the view's top.
     headLine() { return GOTO_Y || 0; }
+    // #s1456: a fold shows its own head, open or shut. One a filter hides is never asked for (`skipAt`).
+    hasHead(i) { return isFoldRec(records[i]); }
     // #s985: one row of a code pane (`CLASSIC_ROWS`), the line a wrap step holds.
     lineSelector() { return ".nrow"; }
     // #s986: the fixed top bar covers the view down to its bottom edge, and the turn bar stuck under
@@ -4333,13 +4335,17 @@
     // the tool filter) has `offsetParent === null`, so it's skipped. Move relative
     // to whatever's focused now, so every stroke lands on the next visible one.
     var hs = all(".fold-h").filter(function (x) { return x.offsetParent !== null; });
-    if (!hs.length) return;
     var cur = hs.indexOf(document.activeElement);
     var next = cur < 0 ? (dir > 0 ? 0 : hs.length - 1) : cur + dir;
+    // #s1456: only what is near the view is mounted. Past the last head of it the engine brings in the next.
+    var far = hs[next] ? null : vw.stepBeyond(dir, ".fold-h", 160);
+    if (far) { far.focus({ preventScroll: true }); return; }
+    if (!hs.length) return;
     var h = hs[Math.max(0, Math.min(hs.length - 1, next))];
     h.focus({ preventScroll: true });
     var r = h.getBoundingClientRect();
-    if (r.top < 100 || r.bottom > window.innerHeight - 60) {
+    // A head in view stays where it is, but not while a step before this one still moves the view (#s1456).
+    if (r.top < 100 || r.bottom > window.innerHeight - 60 || vw.travels()) {
       // Stamped (#s905): `j` and `k` are no keys the browser scrolls with, so the keydown alone is
       // no move of the reader's (`inputMovesView`); the step that moves the view says it is one.
       vw.reveal(h, { top: 160, smooth: true, intent: true });

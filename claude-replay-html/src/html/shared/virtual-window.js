@@ -1386,7 +1386,8 @@ class VirtualWindow {
     } else {
       this.frame.scrollTo(to);
       // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456).
-      const left = this.sent ? this.sent.to - this.sent.last : 0;
+      // A second write in one task, a head brought in and put on its line, has what the first one ended.
+      const left = this.sent ? this.sent.to - this.sent.last : this.cut ? this.cut.left : 0;
       this.sent = null;
       this.wrote = this.frame.scrollTop();
       this.cut = left ? { top: this.wrote, left } : null;
@@ -2289,6 +2290,9 @@ class VirtualWindow {
    *  and it never teaches the estimator, whose means describe real content (a tail-first open's
    *  pending card used to teach the process mean, #s277). None by default. */
   placeholderAt() { return false; }
+
+  /** Whether an item, mounted, shows a head that `j` and `k` stop at (`stepBeyond`, #s1456). The page's own to say. */
+  hasHead() { return false; }
 
   /** Every mounted placeholder at its height in the sums, margins included (`itemHeight` counts
    *  them, and the neighbour stamps add some): its border box set, what the margins add read, and
@@ -3940,6 +3944,26 @@ class VirtualWindow {
     const holder = row && item.contains(row) ? row : item;
     const shift = element.getBoundingClientRect().top - holder.getBoundingClientRect().top;
     return this.landingAt(index, item.dataset.unitKey, top - shift, holder === row ? row.dataset.blockIndex : null);
+  }
+
+  /** Is the view on its way to where the last step put it, as the browser has it (#s1456)? A key makes the engine forget. */
+  travels() { return !!this.sent; }
+
+  /** A step of `j` (`by` 1) or `k` (-1) past the heads mounted (#s1456): the next item that way with a head (`hasHead`) is
+   *  mounted, and its first head, or its last for `k`, stands `top` px down the view at once. Answers that head for the page
+   *  to focus, or null, with nothing moved, where there is none before the session's end or before a turn that isn't
+   *  loaded: a head in there would be passed over. `heads` finds the heads in an item. */
+  stepBeyond(by, heads, top) {
+    let index = by > 0 ? this.hi : this.lo - 1;
+    while (index >= 0 && index < this.count && !this.placeholderAt(index) && (this.skipAt(index) || !this.hasHead(index))) index += by;
+    if (index < 0 || index >= this.count || this.placeholderAt(index)) return null;
+    // The head's own place in the item is known once it is mounted: the second command puts it on the line, and decides.
+    this.jumpTo({ index, top }, { intent: true, decide: false });
+    const item = [...this.mount.children].find(child => Number(child.dataset.unitIndex) === index);
+    const shown = item ? [...item.querySelectorAll(heads)].filter(head => head.offsetParent !== null) : [];
+    const head = shown[by > 0 ? 0 : shown.length - 1] || null;
+    this.reveal(head || item, { top, intent: true });
+    return head;
   }
 
   /** Bring `element` to `top` px below the viewport's top. The page keeps its own "already on

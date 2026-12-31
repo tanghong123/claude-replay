@@ -9224,9 +9224,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 /** A page made up for the engine: rows of text (`chars` letters each) that wrap at the column's width, a clock and
  *  frames of its own, and a browser as far as the engine asks one: scroll events, observers, a smooth scroll of 400ms
  *  that an instant write ends (`runsOver`: with the animation's next frame added to it, as in Chrome, #s1455), and an
- *  offset cut to the page's end whenever the layout is read. The engine is the real
+ *  offset cut to the page's end whenever the layout is read. `heads(i)` says how far down row `i` its heads are, one below
+ *  zero not shown, and `unloaded(i)` whether its turn isn't loaded (#s1456). The engine is the real
  *  one, its constructor and `transact` included (#s1432, #s1408). `close()` gives the globals back. */
-function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = false }) {
+function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = false, heads = () => [], has = i => heads(i).some(down => down >= 0), unloaded = () => false }) {
   let over = 0, clock = 100000, ids = 0, tasks = [], at = 0, wide = width, known = width, flight = null, heardAt = 0;
   const watchers = [], listeners = {}, rows = [], heights = [];
   const kept = ["performance", "setTimeout", "clearTimeout", "ResizeObserver", "getComputedStyle", "addEventListener"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
@@ -9252,7 +9253,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
     replaceWith(row) { rows.splice(rows.indexOf(this), 1, row); }
     contains(el) { return el === this; }
     querySelector() { return null; }
-    querySelectorAll() { return []; }
+    closest(what) { return what === "[data-unit-key]" ? this : null; }
+    querySelectorAll(what) { return what === "head" ? heads(this.i).map((down, n) => ({ of: [this.i, n], offsetParent: down < 0 ? null : mount, closest: sel => sel === "[data-unit-key]" ? this : null, getBoundingClientRect: () => ({ top: this.getBoundingClientRect().top + down }) })) : []; }
     getBoundingClientRect() { layOut(); const y = HEAD + top.px - at + rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + tall(row.i), 0), height = tall(this.i); return { top: y, bottom: y + height, height, width: wide }; }
   }
   const mount = {
@@ -9262,7 +9264,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
   };
   const frame = {
     scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: event => !!event.thumb,
-    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { over = runsOver && flight ? glide(clock + 16) - at : 0; flight = null; at = to; } },
+    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { if (runsOver && flight) over = glide(clock + 16) - at; flight = null; at = to; } },
     stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
   };
   class Page extends VirtualWindow {
@@ -9273,6 +9275,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
     clearHeights() { heights.length = 0; }
     scaleHeights(by) { heights.forEach((px, i) => { heights[i] = px * by; }); }
     renderItem(i) { return new Row(i, this.identityAt(i)); }
+    hasHead(i) { return has(i); }
+    placeholderAt(i) { return unloaded(i); }
     remember() {} followChanged() {} afterRender() {} afterScroll() {}
   }
   const vw = new Page({ frame, mount: { top, window: mount, bottom }, overscan: 1500, slacks: { acquire: 2, hold: 80, heal: 80 }, userIntentMs: 300, rememberMs: 250, floors: { row: 60 }, ...options });
@@ -9705,6 +9709,53 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
     assert.deepEqual([out.row, out.held], [160, true], `a step that is there at once, ${ms}ms into another, rests on its line (#s1456)`);
   }
   console.log("#s1456 step out of reach cases passed");
+
+  // Past the last head mounted: the next row that has one is brought in, and the head stands on the line at once.
+  const beyond = (by, { up = 14000, heads = () => [30], has, skipAt = () => false, unloaded = () => false, then = () => {}, first = null } = {}) => {
+    let far = false; // No row that is mounted is one of a turn that isn't loaded.
+    const page = madeUpPage({ chars: unevenRows(), heads, has, unloaded: i => far && unloaded(i), runsOver: !!first, options: { touchGlide: true, skipAt } });
+    try {
+      const { vw } = page, { frame } = vw, { scrollTo } = frame;
+      if (up) page.rest(up); else { vw.follow(); page.frames(1200); }
+      if (first) { vw.jumpTo({ index: first(vw), top: 160 }, { smooth: true, intent: true }); page.frames(80); assert.ok(page.flying && vw.travels(), "the premise: a step is on its way"); page.hear("keydown", { key: "j" }); assert.ok(vw.travels(), "a key leaves the browser drawing the step, and the engine says so (#s1456)"); }
+      const { lo, hi } = vw, from = page.at;
+      far = true;
+      let writes = 0; frame.scrollTo = (y, smooth) => { writes++; scrollTo(y, smooth); };
+      const head = vw.stepBeyond(by, "head", 160), at = head && Math.round(head.getBoundingClientRect().top), moved = page.at !== from;
+      assert.equal(vw.travels(), false, "a step past the heads mounted is there at once (#s1456)");
+      then(page); page.frames(1500);
+      return { lo, hi, head: head && head.of, at, rests: head && page.place(head.of[0]) + heads(head.of[0])[head.of[1]], moved, writes, landed: page.place(by > 0 ? hi : lo - 1), follows: vw.following, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally { page.close(); }
+  };
+  const lands = (out, head, what) => assert.deepEqual([out.head, out.at, out.rests, out.follows, out.broken], [head, 160, 160, false, []], `${what} (#s1456)`);
+  for (const up of [6000, 9000, 14000]) for (const by of [1, -1]) {
+    const next = beyond(by, { up });
+    if (by > 0 && next.hi === 120) { assert.deepEqual([next.head, next.moved, next.writes], [null, false, 0], "with the last row mounted there is none past it (#s1456)"); continue; }
+    lands(next, [by > 0 ? next.hi : next.lo - 1, 0], `${by > 0 ? "j" : "k"} past the heads mounted, ${up}px above the end`);
+    const two = beyond(by, { up, heads: () => [30, 200, 400] });
+    lands(two, [by > 0 ? two.hi : two.lo - 1, by > 0 ? 0 : 2], "a row with several heads is entered by the one nearest");
+    const shut = beyond(by, { up, heads: () => [-1, 200, 400, -1] });
+    lands(shut, [by > 0 ? shut.hi : shut.lo - 1, by > 0 ? 1 : 2], "a head that doesn't show is passed over");
+    const far = beyond(by, { up, heads: i => i % 20 === 5 ? [30] : [] });
+    if (by < 0 || far.hi <= 105) lands(far, [by > 0 ? Math.ceil((far.hi - 5) / 20) * 20 + 5 : Math.floor((far.lo - 6) / 20) * 20 + 5, 0], "the next row with a head may be a long way off");
+    const hides = beyond(by, { up, skipAt: i => i % 2 === 1 });
+    lands(hides, [by > 0 ? Math.ceil(hides.hi / 2) * 2 : Math.floor((hides.lo - 1) / 2) * 2, 0], "a row the page hides is passed over");
+    const during = beyond(by, { up, first: vw => vw.lo + 3 });
+    lands(during, [by > 0 ? during.hi : during.lo - 1, 0], "one asked for while a step is on its way");
+  }
+  // No head that way before the session's end, or before a turn that isn't loaded: nothing moves and nothing is written.
+  for (const by of [1, -1]) for (const [what, how] of [
+    ["with none left", { heads: () => [] }],
+    ["with none left but in rows the page hides", { skipAt: i => i < 60 || i > 100 , up: 9000, heads: i => i < 60 || i > 100 ? [30] : [] }],
+    ["at a turn that isn't loaded", { up: 9000, heads: i => i < 40 || i > 112 ? [30] : [], unloaded: i => i === 50 || i === 110 }],
+  ]) { const out = beyond(by, how); assert.deepEqual([out.head, out.moved, out.writes, out.broken], [null, false, 0, []], `${by > 0 ? "j" : "k"} ${what} moves nothing (#s1456)`); }
+  // A page that says a row has a head, and draws none: the view is at that row, with nothing to focus, and one who followed the end no longer does.
+  const none = beyond(-1, { up: 0, has: () => true, heads: () => [-1] });
+  assert.deepEqual([none.head, none.moved, none.landed, none.follows, none.broken], [null, true, 160, false, []], "a row that shows no head after all is landed on (#s1456)");
+  // The reader's own wheel right after it is theirs: nothing takes the view back.
+  const left = beyond(1, { then: page => { page.frame(); page.hear("wheel", { deltaY: -300 }); page.move(-300); } });
+  assert.deepEqual([left.at, left.rests, left.broken], [160, 460, []], "a wheel right after such a step is kept (#s1456)");
+  console.log("#s1456 step past the heads mounted cases passed");
 }
 
 // #s1440: a follower whose hand is on the view keeps the row they see when the page gets longer under it, a column that

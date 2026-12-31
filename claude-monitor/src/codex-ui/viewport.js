@@ -1,4 +1,4 @@
-import { clampPrompts, renderUnit } from "./components.js";
+import { clampPrompts, hasStepHead, renderUnit } from "./components.js";
 // The window's arithmetic — the sums, the search, the ranges, the pads, the anchor correction,
 // the follow rule — is the shared module's (#107, html/shared/virtual-window.js): one set of
 // scroll rules for both pages. What reads layout and what writes the DOM stays here.
@@ -245,6 +245,7 @@ export class Viewport extends VirtualWindow {
   scaleHeights(ratio) {
     for (const [key, height] of this.state.heights) this.state.heights.set(key, Math.max(ESTIMATE, height * ratio));
   }
+  hasHead(index) { return hasStepHead(this.units[index], this.state); }
   renderItem(index) {
     const root = this.stampNeighbours(renderUnit(this.units[index], this.state), index);
     this.actions.drawn?.(root);

@@ -267,6 +267,19 @@ that step's next frame to the write that ends it (#s1455): asked for 60ms into a
 short of its line. So what the browser is still drawing is kept apart (`sent`), until an event says it has arrived or
 left its way. `…_a_step_to_a_head_far_off_gets_there` holds the step on both pages; the contract holds the rest,
 WebKit by two user agents.
+**`j` and `k` go on past the heads mounted (#s1456).** The pages chose the next head among those mounted, so where it
+lay further off than the window goes, 1,500px past the view, a press kept the focus where it was and moved nothing.
+Now the engine goes through the items that way (`stepBeyond`), asks the page whether one has a head that shows
+(`hasHead`: a fold on the classic page, a section that isn't shut on the app's), mounts it and puts its nearest head
+on the line, all in the key's own task. So nothing is on its way that a record landing, a second press or the reader's
+wheel could meet. A row the filter hides is passed over. A turn that isn't loaded ends the search, since a head in it
+would be missed: `k` stays where it is there, as it did, and `[` is the key that has such a turn read. At the first
+and the last head a press still moves nothing. A head in view stays where it is, but for one asked for while a step
+before still moves the view (`travels`): `j` and then `k` left the focus on a head the glide took out of view. That
+one is brought back by a second glide, which may rest a frame's worth off its line, as above.
+`…_j_and_k_reach_every_head` and `…_steps_pressed_close_together` hold it on both pages, and
+`…_j_and_k_know_a_row_with_a_head_unseen` what each says of every kind of row; the contract holds the hidden rows, the
+turns not loaded and the ends.
 **A follower whose hand is on the view is held by the row they are on until they rest (#s1440).** The tail waits for the
 reader's hand (#165). The window was mounted round the end all the same while the offset stayed where it was, so where the
 page got much longer in that time the view was past every row mounted: a column that narrowed within 300ms of their

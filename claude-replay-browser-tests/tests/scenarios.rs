@@ -22906,13 +22906,74 @@ fn tall_answers(name: &str, turns: u32) -> Fixture {
                 &harness::at(&format!("{:02}:00", i % 60)),
             );
         }
-        let text: Vec<String> = (0..tall[i as usize * 7 % tall.len()])
-            .map(|k| format!("Line {k} of answer {i}, a paragraph of its own."))
-            .collect();
-        out += &assistant(&text.join("\\n\\n"), i);
+        out += &assistant(&paragraphs(i, tall[i as usize * 7 % tall.len()]), i);
     }
     let path = stores.claude_session(SID, &out);
     Fixture { base, path, turns }
+}
+
+/// `n` short paragraphs, the answer to question `i`.
+fn paragraphs(i: u32, n: u32) -> String {
+    let text: Vec<String> = (0..n)
+        .map(|k| format!("Line {k} of answer {i}, a paragraph of its own."))
+        .collect();
+    text.join("\\n\\n")
+}
+
+/// A turn for each kind of row that may have a head or none, with an answer after it so tall that a step meets the next one
+/// unmounted (#s1456): thinking, a command, a compaction, a notice, a change, a call with nothing under it, one behind the
+/// app's "Show N more" with none before it, a run of calls, a task handed to an agent, a prompt that waits.
+fn every_kind_of_row(name: &str) -> Fixture {
+    use harness::{agent_spawn_at, assistant, compaction_at, notice_at, tool_result_text, user};
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let at = |i: u32| harness::at(&format!("{:02}:00", i % 60));
+    let empty = |id: &str, i: u32| {
+        named_tool_at(
+            id,
+            "WebFetch",
+            &format!("https://example.test/{id}"),
+            &at(i),
+        )
+        .replace("\"content\":\"ok\"", "\"content\":\"\"")
+    };
+    let call = |id: &str, i: u32| tool_open_at(id, &at(i)) + &tool_result_at(id, &at(i));
+    let mut out = String::new();
+    for i in 0..24u32 {
+        out += &user(&format!("question {i}"), i);
+        out += &match i {
+            1 => thinking_at("one thought about it", &at(i)),
+            3 => command_at("tidy", "the fixtures", "tidied", &at(i)),
+            5 => compaction_at(&at(i)),
+            7 => notice_at("n1", "Moved to another account", true, &at(i)),
+            9 => edit_tool_at("e9", "/tmp/made-up.rs", &at(i)) + &tool_result_at("e9", &at(i)),
+            11 => empty("w11", i),
+            13 => {
+                (0..8)
+                    .map(|k| empty(&format!("w13-{k}"), i))
+                    .collect::<String>()
+                    + &call("t13", i)
+            }
+            15 => {
+                call("t15a", i)
+                    + &read_tool_at("r15", "/tmp/made-up.rs", &at(i))
+                    + &tool_result_text("r15", "one line", &at(i))
+                    + &thinking_at("a second thought", &at(i))
+                    + &call("t15b", i)
+            }
+            17 => agent_spawn_at("a17", "Explore", &at(i)) + &tool_result_at("a17", &at(i)),
+            19 => queued_at("and one more thing", &at(i)),
+            _ if i % 2 == 0 => call(&format!("t{i}"), i),
+            _ => String::new(),
+        };
+        out += &assistant(&paragraphs(i, 80), i);
+    }
+    let path = stores.claude_session(SID, &out);
+    Fixture {
+        base,
+        path,
+        turns: 24,
+    }
 }
 
 /// The heads `j` and `k` step through, and where the view's top edge is.
@@ -23011,6 +23072,297 @@ fn app_shell_a_step_to_a_head_far_off_gets_there() {
     let fx = tall_answers("scenario-s1456-app", 60);
     let page = open_with(Surface::AppShell, &fx, 4200, "trace=viewport");
     scenario_a_step_to_a_head_far_off_gets_there(&page.tab, Surface::AppShell);
+}
+
+/// #s1456, `j` and `k` through a whole session of tall answers. A page mounts what is near the view, and a step chose among
+/// the heads mounted: where the next one was further off it stayed on the head in focus and moved nothing. From the middle
+/// `j` now stops at every head down to the last one and `k` at every one up to the first, each in focus and 160px below the
+/// top, or in view already. At the first and at the last a further press moves nothing. The heads there are come from a page
+/// with every row mounted. On the app's page one section is shut, and its heads are passed over.
+fn scenario_j_and_k_reach_every_head(tab: &headless_chrome::Tab, surface: Surface, all: &[String]) {
+    walk_ready(tab, surface);
+    let mut all = all.to_vec();
+    if surface == Surface::AppShell {
+        // One that isn't mounted as the press before it is made, so the page is asked of it unseen.
+        let far = (all.len() / 2..all.len() - 1)
+            .find(|&n| {
+                walk_to(tab, surface, &all[n]);
+                eval(tab, &format!("!window.__s1456.find('{}')", all[n + 1])) == true
+            })
+            .expect("a head whose next one isn't mounted");
+        let (shut, _) = all[far + 1].rsplit_once('/').expect("a head's name");
+        let shut = shut.to_string();
+        walk_to(tab, surface, &all[far + 1]);
+        eval(tab, "document.activeElement.closest('.process-surface').querySelector('[data-process-toggle]').click(), 1");
+        settle();
+        let had = all.len();
+        all.retain(|head| head.rsplit_once('/').map(|(unit, _)| unit) != Some(shut.as_str()));
+        assert!(
+            all.len() < had,
+            "the premise: the shut section {shut} has heads: {all:?}"
+        );
+    }
+    let middle = all.len() / 2;
+    walk_to(tab, surface, &all[middle]);
+    let (mut at, mut wrong, mut unmounted) = (all[middle].clone(), Vec::new(), 0);
+    // One press more each way than there are heads.
+    let downs = std::iter::repeat_n(1i64, all.len() - middle);
+    for by in downs.chain(std::iter::repeat_n(-1, all.len())) {
+        let here = all
+            .iter()
+            .position(|head| *head == at)
+            .expect("a head of the session's");
+        let next = (here as i64 + by).clamp(0, all.len() as i64 - 1) as usize;
+        let seen = walk_press(tab, &[(if by > 0 { "j" } else { "k" }, 0)], &all[next]);
+        at = seen["focus"].as_str().unwrap_or("none").to_string();
+        let num = |key: &str| seen[key].as_i64().unwrap_or(i64::MAX / 4);
+        let rests = if next == here {
+            num("moved") == 0
+        } else {
+            (num("head") - 160).abs() <= 1
+                || (num("moved") == 0 && seen["view"] == true)
+                || (num("left") <= 1 && num("head") > 160)
+        };
+        unmounted += i32::from(seen["mounted"] == false);
+        if at != all[next] || !rests {
+            wrong.push(format!(
+                "{} from head {here} of {}: {seen}",
+                if by > 0 { "j" } else { "k" },
+                all.len()
+            ));
+            if at != all[next] {
+                break;
+            }
+        }
+    }
+    let broken = violations(tab);
+    assert!(broken.is_empty(), "an invariant was broken: {broken:?}");
+    assert!(
+        wrong.is_empty(),
+        "{surface:?}: every press stops at the next head (#s1456):\n{}",
+        wrong.join("\n")
+    );
+    assert_eq!(
+        at, all[0],
+        "{surface:?}: the last press leaves the first head in focus"
+    );
+    eprintln!(
+        "{surface:?}: {} heads, {unmounted} of them not mounted as they were asked for",
+        all.len()
+    );
+    assert!(
+        unmounted > 5,
+        "{surface:?}: the premise: heads that weren't mounted as they were asked for ({unmounted})"
+    );
+}
+
+/// #s1456, presses that come close together, and the reader's own move after one. Two `j`s in one task go two heads on, and
+/// so does a `j` pressed while the one before is still gliding, though the head it asks for isn't mounted. `j` and then `k`
+/// go back to the head they left, in view, not off with the glide. A wheel right after a step is the reader's.
+fn scenario_steps_pressed_close_together(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    all: &[String],
+) {
+    walk_ready(tab, surface);
+    let (mut wrong, mut met, mut back) = (Vec::new(), 0, 0);
+    for n in 1..all.len() - 3 {
+        for (keys, to) in [
+            (vec![("j", 0), ("j", 0)], n + 2),
+            (vec![("j", 0), ("j", 60)], n + 2),
+            (vec![("j", 0), ("k", 60)], n),
+        ] {
+            walk_to(tab, surface, &all[n]);
+            let seen = walk_press(tab, &keys, &all[to]);
+            let num = |key: &str| seen[key].as_i64().unwrap_or(i64::MAX / 4);
+            let during = num("met") > 100;
+            met += i32::from(during && to != n && seen["mounted"] == false);
+            back += i32::from(during && to == n);
+            // A glide turned round on its way may come to rest a frame's worth off, 6 or 11px seen: the browser's own,
+            // and there before this. One that ends in a write at once is exact.
+            let slack = if during && seen["mounted"] == true {
+                12
+            } else {
+                1
+            };
+            let rests = (num("head") - 160).abs() <= slack
+                || (!during && seen["view"] == true)
+                || (num("left") <= 1 && num("head") > 160);
+            if seen["focus"] != all[to].as_str() || !rests {
+                wrong.push(format!("{keys:?} from head {n}: {seen}"));
+            }
+        }
+    }
+    let broken = violations(tab);
+    assert!(broken.is_empty(), "an invariant was broken: {broken:?}");
+    assert!(
+        wrong.is_empty(),
+        "{surface:?}: each press counts from the one before it (#s1456):\n{}",
+        wrong.join("\n")
+    );
+    eprintln!("{surface:?}: {met} steps past the heads mounted met one on its way, {back} back");
+    assert!(met > 0 && back > 0, "{surface:?}: the premise: a step met another on its way, past the heads mounted ({met}) and back ({back})");
+    // The reader's own move right after a far step.
+    let far = (1..all.len() - 1)
+        .find(|&n| {
+            walk_to(tab, surface, &all[n]);
+            eval(tab, &format!("!window.__s1456.find('{}')", all[n + 1])) == true
+        })
+        .expect("a head whose next one isn't mounted");
+    let s = surface.scroller();
+    eval(tab, &format!("(function () {{ var s = {s}; document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'j', bubbles: true, cancelable: true }})); window.__s1456.asked = s.scrollTop; return 1; }})()"));
+    scroll_by(tab, surface, -400);
+    settle();
+    until_engine_quiet(tab);
+    let seen = probe(tab, &format!("({{ off: Math.round({s}.scrollTop - window.__s1456.asked), focus: window.__s1456.id(document.activeElement) }})"));
+    assert!(
+        (seen["off"].as_i64().unwrap_or(0) + 400).abs() <= 2
+            && seen["focus"] == all[far + 1].as_str(),
+        "{surface:?}: a wheel right after a far step is the reader's (#s1456): {seen}"
+    );
+}
+
+/// The page's part of the walks above: a head's name (its row's key and its place among the row's heads), and where it is.
+fn walk_ready(tab: &headless_chrome::Tab, surface: Surface) {
+    let (heads, edge) = step_heads(surface);
+    let s = surface.scroller();
+    let units = match surface {
+        Surface::Classic => "#stream [data-unit-key]",
+        Surface::AppShell => ".virtual-window > [data-unit-key]",
+    };
+    eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var z = window.__s1456 = {{}}, trace = window.__viewportTrace || [], s = {s};
+        z.id = function (h) {{ var u = h && h.closest && h.closest('{units}'); return u && h.matches('{heads}') ? u.dataset.unitKey + '/' + [...u.querySelectorAll('{heads}')].indexOf(h) : null; }};
+        z.shown = function () {{ return [...document.querySelectorAll('{heads}')].filter(function (h) {{ return h.offsetParent !== null; }}); }};
+        z.find = function (id) {{ return z.shown().find(function (h) {{ return z.id(h) === id; }}); }};
+        z.line = function (h) {{ return Math.round(h.getBoundingClientRect().top - {edge}); }};
+        z.key = function (key) {{ document.dispatchEvent(new KeyboardEvent('keydown', {{ key: key, bubbles: true, cancelable: true }})); }};
+        z.press = function (keys, id) {{
+            z.done = false; z.target = id; z.from = Math.round(s.scrollTop); z.seq = trace.length ? trace[trace.length - 1].seq : 0; z.met = 0; z.was = null;
+            var next = function (n) {{
+                if (n === keys.length) {{ z.done = true; return; }}
+                var go = function () {{
+                    if (n && keys[n][1]) {{ var last = z.places().slice(-1)[0]; if (last && last.smooth) z.met = Math.abs(last.to - Math.round(s.scrollTop)); }}
+                    if (n === keys.length - 1) z.mounted = !!z.find(id);
+                    z.key(keys[n][0]); next(n + 1);
+                }};
+                if (keys[n][1]) setTimeout(go, keys[n][1]); else go();
+            }};
+            next(0);
+        }};
+        z.places = function () {{ return trace.filter(function (e) {{ return e.seq > z.seq && (e.event === 'place' || e.event === 'arrived'); }}); }};
+        z.over = function () {{ var last = z.places().slice(-1)[0], still = z.was === s.scrollTop; z.was = s.scrollTop; return z.done && still && !(last && last.smooth && Math.abs(last.to - s.scrollTop) > 12); }};
+        z.seen = function () {{
+            var h = z.find(z.target), r = h && h.getBoundingClientRect(), at = z.line, foot = {edge} + s.clientHeight;
+            return {{ asked: z.target, focus: z.id(document.activeElement), head: h ? at(h) : null, view: !!h && at(h) >= 99 && r.bottom <= foot - 59, moved: Math.round(s.scrollTop) - z.from, from: z.from, left: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), mounted: z.mounted, met: z.met, over: trace.filter(function (e) {{ return e.seq > z.seq && e.event === 'flight:over'; }}).length }};
+        }};
+        return 1; }})()"#
+        ),
+    );
+}
+
+/// Bring the head `id` in, whatever is mounted, with it in focus and on its line, at rest there for 400ms: past the time in
+/// which a scroll is the reader's.
+fn walk_to(tab: &headless_chrome::Tab, surface: Surface, id: &str) {
+    let s = surface.scroller();
+    until(
+        tab,
+        &format!("(function () {{ var z = window.__s1456, s = {s}, h = z.find('{id}'); if (h) {{ h.focus({{ preventScroll: true }}); var by = z.line(h) - 160; var now = performance.now(); if (z.at && (Math.abs(by) <= 1 || z.tried === s.scrollTop)) {{ if (now - z.at < 400) return false; z.at = z.tried = null; return true; }} z.at = now; z.tried = s.scrollTop; s.dispatchEvent(new WheelEvent('wheel', {{ deltaY: by, bubbles: true }})); s.scrollTo({{ top: s.scrollTop + by, behavior: 'instant' }}); return false; }} var key = '{id}'.split('/')[0], rows = [...document.querySelectorAll('[data-unit-index]')], num = function (k) {{ return Number((/b([0-9]+)/.exec(k) || [0, 0])[1]); }}; var up = num(key) < num(rows[0].dataset.unitKey); s.dispatchEvent(new WheelEvent('wheel', {{ deltaY: up ? -1200 : 1200, bubbles: true }})); s.scrollTo({{ top: s.scrollTop + (up ? -1200 : 1200), behavior: 'instant' }}); return false; }})()"),
+        &format!("the head {id} to be brought in"),
+        Duration::from_secs(30),
+        &format!("JSON.stringify([{s}.scrollTop, [...document.querySelectorAll('[data-unit-index]')].map(function (e) {{ return e.dataset.unitKey; }})])"),
+    );
+}
+
+/// Press `keys`, each so many ms after the one before (0: in the same task), and say how things stand once the view is still:
+/// the head in focus, and where the one `id` names is.
+fn walk_press(tab: &headless_chrome::Tab, keys: &[(&str, u32)], id: &str) -> serde_json::Value {
+    let keys = serde_json::to_string(keys).expect("keys");
+    eval(tab, &format!("window.__s1456.press({keys}, '{id}'), 1"));
+    until(
+        tab,
+        "window.__s1456.over()",
+        "the step to be over",
+        Duration::from_secs(20),
+        "JSON.stringify([window.__s1456.seen(), window.__s1456.places().slice(-6)])",
+    );
+    probe(tab, "window.__s1456.seen()")
+}
+
+/// Every head of the session a step stops at, in order, from a page with every row mounted.
+fn every_step_head(surface: Surface, fx: &Fixture, port: u16) -> Vec<String> {
+    let page = open_with(surface, fx, port, "mountall=1");
+    walk_ready(&page.tab, surface);
+    let all = probe(&page.tab, "window.__s1456.shown().map(window.__s1456.id)");
+    let all: Vec<String> = serde_json::from_value(all).expect("the heads' names");
+    assert!(
+        all.len() > 9,
+        "the premise: a session with many heads: {all:?}"
+    );
+    all
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_j_and_k_reach_every_head() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-walk-classic", 20);
+    let all = every_step_head(Surface::Classic, &fx, 0);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_j_and_k_reach_every_head(&page.tab, Surface::Classic, &all);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_j_and_k_reach_every_head() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-walk-app", 20);
+    let all = every_step_head(Surface::AppShell, &fx, 4201);
+    let page = open_with(Surface::AppShell, &fx, 4202, "trace=viewport");
+    scenario_j_and_k_reach_every_head(&page.tab, Surface::AppShell, &all);
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_j_and_k_know_a_row_with_a_head_unseen() {
+    let _serial = serial();
+    let fx = every_kind_of_row("scenario-s1456-kinds-classic");
+    let all = every_step_head(Surface::Classic, &fx, 0);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_j_and_k_reach_every_head(&page.tab, Surface::Classic, &all);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_j_and_k_know_a_row_with_a_head_unseen() {
+    let _serial = serial();
+    let fx = every_kind_of_row("scenario-s1456-kinds-app");
+    let all = every_step_head(Surface::AppShell, &fx, 4205);
+    let page = open_with(Surface::AppShell, &fx, 4206, "trace=viewport");
+    scenario_j_and_k_reach_every_head(&page.tab, Surface::AppShell, &all);
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_steps_pressed_close_together() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-close-classic", 20);
+    let all = every_step_head(Surface::Classic, &fx, 0);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_steps_pressed_close_together(&page.tab, Surface::Classic, &all);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_steps_pressed_close_together() {
+    let _serial = serial();
+    let fx = tall_answers("scenario-s1456-close-app", 20);
+    let all = every_step_head(Surface::AppShell, &fx, 4203);
+    let page = open_with(Surface::AppShell, &fx, 4204, "trace=viewport");
+    scenario_steps_pressed_close_together(&page.tab, Surface::AppShell, &all);
 }
 
 /// #s1440, a follower's column that narrows just after their wheel at the end. The tail waits for their hand (#165), and
