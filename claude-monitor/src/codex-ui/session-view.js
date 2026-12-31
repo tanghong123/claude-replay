@@ -6696,8 +6696,8 @@ return fenced({
     uiState.chips = { scope: "", tools: [] };
     updateSearch(true);
     fitSearchField();
-    // A jump still waiting for its records was asked for before this one.
-    heldTurnJump = null;
+    // A jump still waiting for its records, or for where a task was recorded, was asked for before this one.
+    heldTurnJump = null; taskFind = null;
     saidAsk = { session: recordState.session, ts, who, at: performance.now() };
     landSaid();
   },

@@ -830,7 +830,7 @@ fn beside_a_keyboard_the_one_row_in_sight_is_a_row() {
     let (_browser, tab) = chrome_tab();
     // As the merged source answers over two machines, one of them older.
     let answer = format!(
-        "function () {{ return new Response(JSON.stringify({{ t: 'find', days: 14, more: false, read: 1, of: 1, sessions: window.__none ? [] : [{{ id: '{}', ts: 1, who: 'user', text: 'the lantern', at: 4, len: 7, hits: 1 }}], machines: [{{ label: 'studio', state: 'searched' }}, {{ label: 'attic', state: 'old' }}] }}), {{ status: 200 }}); }}",
+        "function () {{ return new Response(JSON.stringify({{ t: 'find', days: 14, more: false, read: 1, of: 1, sessions: window.__none ? [] : [{{ id: '{}', ts: 1, who: 'user', text: 'the lantern', at: 4, len: 7, hits: 1 }}], machines: [{{ label: 'studio', state: 'searched' }}].concat((window.__none ? ['attic', 'barn', 'boathouse', 'cellar'] : ['attic']).map(function (label) {{ return {{ label: label, state: 'old' }}; }})) }}), {{ status: 200 }}); }}",
         sid(98)
     );
     answer_find(&tab, &answer);
@@ -846,7 +846,8 @@ fn beside_a_keyboard_the_one_row_in_sight_is_a_row() {
         at["top"].as_f64().unwrap() >= 0.0 && at["bottom"].as_f64().unwrap() <= 48.5,
         "the quoted line is whole over the keyboard: {at}"
     );
-    // Nothing found, over machines one of which was not searched: more lines than the room, from the first.
+    // Nothing found, over machines four of which were not searched: more lines than the room in any font,
+    // from the first.
     eval(&tab, "window.__none = true");
     type_in(&tab, "quagmire");
     until(

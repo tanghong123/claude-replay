@@ -2002,7 +2002,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="beside"] .searchbox{display:flex}
 .search-layer[data-keyboard="beside"] .search-input{flex:0 0 42%}
 .search-layer[data-keyboard="beside"] .kbd{display:none}
-.search-layer[data-keyboard="beside"] .search-result{padding:2px 11px}
+.search-layer[data-keyboard="beside"] .search-result{padding:0 11px}
 .search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:calc(var(--jump-room) - 4px);padding:0 8px 0 0}
 /* …where a quoted line keeps to one line, and the groups' heads and notes go where one row is all there is. */
 .search-layer:is([data-keyboard="small"],[data-keyboard="beside"]) .result-line{-webkit-line-clamp:1;margin-top:0}
@@ -2013,7 +2013,6 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    of more lines, which name the machines not searched, begin at its top and scroll. */
 .search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] :is(.search-result,.no-results){min-height:min(44px,calc(var(--jump-room) - 4px))}
-.search-layer[data-keyboard="beside"] .result-said{padding-block:0}
 .search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
 
 /* #300 — the collapsed rail's flyout: beside the 64px rail, over the transcript, holding either one
