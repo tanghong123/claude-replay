@@ -15,7 +15,7 @@
 //! **The short copies** (#s1448). A turn's label is a second, shorter copy of its prompt's words,
 //! and a secret can stand in it where no shape reads it: glued to a word, once the label drops the
 //! marks between them, or cut at the label's width, shorter than its shape's least length. So a
-//! JSON body gets two more looks, both over its short strings ([`SHORT`]) alone. In one that is cut
+//! JSON body gets two more looks, both over its short strings (`SHORT`) alone. In one that is cut
 //! (`…`), a shape that runs into the cut counts however short (`cut_shapes`). And once the whole
 //! body is covered, what was covered is looked for again in every short string ([`Masker`]).
 //!
