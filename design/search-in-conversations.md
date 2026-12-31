@@ -15,7 +15,8 @@ want to type a few words they remember and get back to the conversation that hol
 
 The same box, with a second group. Names come first, as today, and Return still goes to the first of
 them (to the first conversation when no name matches). Below, **In conversations** lists one row per
-session: its name, who said it, the line with the words marked, and how long ago. The newest is first.
+session: its name, who said it, the line with the words marked, and how long ago that was said. The session last
+used is first.
 
 ![The box with both groups](search-in-conversations/one-box.png)
 
@@ -31,7 +32,7 @@ session: its name, who said it, the line with the words marked, and how long ago
   characters are often a whole word). Case does not matter. The words are looked for as typed, as one
   phrase, which is how the search inside a session works.
 - A click or Return on a row opens the session with the same words in its own search. The page goes to
-  the turn that was under way when the quoted line was written, and to the first match from there in a
+  the turn that was under way when the quoted line was written, and to the last match in it in a
   record of the same kind, a prompt or a reply. The search itself stays unfiltered, so it also counts
   the words in thinking and tool output. A leading `:` goes in front of words that would read as a
   filter there (`ua:`).
@@ -125,7 +126,8 @@ too, and skips each line that carries no usage. The words are of two weeks' sess
 for them before the search is first opened.
 
 - As built, over 235 sessions: 35 MB of copies, the first pass 16 s of one core, and a search 5 to 14 ms,
-  with 45 ms the middle for a masked reader and a word that is everywhere.
+  with 41 ms the middle for a masked reader and a word that is everywhere. The pass adds under 15 MB to
+  the memory the list's own scan already takes.
 - On this Mac a day adds about 3 MB of words.
 - The first pass takes one session at a time, newest first. Until it is done the group says how far
   it has got ("62 of 238 sessions read") and shows what it has.

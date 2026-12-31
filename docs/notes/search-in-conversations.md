@@ -57,5 +57,35 @@ Otherwise a reader could type a secret a letter at a time and watch the rows
 an index that may write nothing (`Index::without_writes`) answers 404.
 
 **The route is `GET /api/find`** (`docs/backend-contract.md`). It has the gate every read has, and
-names only sessions `/api/sessions` lists. The page's part, the second group in the jump-to box, is
-the next step of #s1437.
+names only sessions `/api/sessions` lists. The merged source of several machines doesn't pass it on yet
+and answers 404, so there the box finds names alone.
+
+## The page's part
+
+**The box asks; the group under the names shows** (`codex-ui/conversations.js`, `ConversationSearch`,
+which knows no page; `app-mount.js` draws). It asks once without words as the box opens, which has the
+server read what is new and tells the page whether that server searches at all: until it has answered,
+and after a 404, the box is the name finder it was. Then it asks 250 ms after the last key, from two
+characters, and again a second later while `read` is under `of`. A closed box asks nothing.
+- The last answer's rows stay as they are while the next one is out, though they answer other words. So
+  Return opens none of them unless an arrow chose it: it asks at once instead (`ConversationSearch.now`),
+  and nobody is taken to a row they have not seen. A click on one opens it, with the words it was found by.
+- Names come first and are cut at six only while conversations stand under them (`NAMES_CUT`). A row
+  is addressed by its place in the drawing, and kept across a redraw by its key, as the names are.
+- A line quoted is a transcript's own text. It is cut at the mark first and each piece escaped after,
+  never the other way round.
+
+**A row lands on the line it quotes** (`landSaid` in `session-view.js`, by the view's `find(words, {ts,
+who})`). The same words go into the session's own search, behind a `:` where they would read as one of its
+filters (`plainQuery`). The page then goes to the last match in a record of the same kind in the turn that
+was under way at `ts`, since the line quoted is the newest that holds the words; failing that to the
+nearest match of that kind, then the nearest of any, then the turn itself.
+- Only a record that opens a turn has a time, so the turn is what `ts` finds. A copy's times are whole
+  seconds and a turn's may hold a fraction, so a turn's is rounded down before the two are compared.
+- A long session opens with its end. The landing waits for the turn index, the turn's records and the
+  server's search of what is not here yet, and goes when it has what it needs. A reader who scrolls,
+  steps, types or opens another session first is not moved.
+- The field takes no focus, so a phone's keyboard stays down.
+
+The cases are `claude-replay-browser-tests/tests/conversations.rs` and
+`claude-monitor/tests/codex_conversations.test.mjs`.

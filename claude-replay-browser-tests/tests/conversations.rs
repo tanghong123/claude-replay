@@ -208,7 +208,7 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
     assert_eq!(
         names(&shown, "said"),
         ["Harbour import", "Winter schedule", "Depth lines"],
-        "the line said last first"
+        "the session last used first"
     );
     let rows = shown["rows"].as_array().unwrap();
     assert_eq!(
