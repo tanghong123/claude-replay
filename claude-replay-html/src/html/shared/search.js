@@ -253,9 +253,11 @@ function countOcc(t, lc, whole) {
  * A phrase may cross bold, code, a link or the highlighter's spans, so a hit is looked for in a RUN of
  * words: the text nodes that read on from one another, up to the next element `stripTags` ends a line
  * at. The page's own chrome names itself by a class and ends a run too: a gutter's number and the code
- * beside it are not one word. RUN_CLASSES are the highlighter's (`syntax_class`, html_export/mod.rs). */
+ * beside it are not one word. RUN_CLASSES are the highlighter's (`syntax_class`, html_export/mod.rs), and
+ * the link a changed file's name is on in a command's note, the app shell's and the classic page's: the
+ * note's words begin with that name (#s1441). A head's path keeps its own class and stays apart. */
 const RUN_TAGS = new Set(INLINE.toUpperCase().split("|"));
-const RUN_CLASSES = new Set(["", "kw", "fn", "str", "com"]);
+const RUN_CLASSES = new Set(["", "kw", "fn", "str", "com", "renderer-note-file", "tool-path note-file"]);
 const NO_WORDS = new Set(["SCRIPT", "STYLE"]);
 
 /** Where each unit of `text`'s lowercase stands in `text`, as `[from, to]`: some letters lowercase to

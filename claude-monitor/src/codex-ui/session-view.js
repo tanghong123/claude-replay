@@ -2959,8 +2959,11 @@ function landSaid() {
   if (target === undefined) {
     // Every match is known once every record is here, or the server has answered for the rest.
     if (recordStore.head ? !(facts && remoteSearch?.found) : records[0]?.kind === "pending") return;
+    // A server that gave up searched none of the earlier turns (#s1450): for a line written in one of
+    // them, the matches here are later turns', so the turn itself is where to go.
+    const unsearched = ask.ts != null && remoteSearch?.found?.failed && turn.from < owedIndex()?.upto;
     const nearest = list => list.reduce((best, r) => (best === undefined || Math.abs(r - turn.from) <= Math.abs(best - turn.from) ? r : best), undefined);
-    target = nearest(same) ?? nearest(matches);
+    if (!unsearched) target = nearest(same) ?? nearest(matches);
   }
   if (target === undefined) { saidAsk = null; if (ask.ts != null) jumpOrFetch(turn.from, "turn"); return; }
   recordState.match = matches.indexOf(target);

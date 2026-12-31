@@ -195,8 +195,9 @@
       // #s28: a file a shell command changed leads its note as an offered path, as a head's is.
       var x = p.x || "";
       if (p.file && p.file.path && p.file.name && x.indexOf(p.file.name) === 0) {
-        var line = el("span", null);
-        line.appendChild(toolPathLink(p.file, p.file.name));
+        var line = el("span", null), name = toolPathLink(p.file, p.file.name);
+        name.classList.add("note-file"); // its words read on into the note's (`hitsUnder`, #s1441)
+        line.appendChild(name);
         line.appendChild(document.createTextNode(x.slice(p.file.name.length)));
         note.appendChild(line);
       } else {
@@ -3187,15 +3188,35 @@
   // `holds`: a line fits there. Held sideways in Safari the keyboard leaves about 16px, under the
   // bar, which holds none (#s287); as a Home Screen app it leaves 126px, 15 of them below the turn
   // bar, which holds none either.
+  // While the bar rides the keyboard (`rideBar`) its bottom is where it is drawn, and its top is
+  // still read where the layout viewport has it (`barBox`), which the band is measured from.
   function visibleBand() {
     var bar = $("topbar"), turn = $("stickybar"), vv = window.visualViewport;
-    var b = bar ? bar.getBoundingClientRect() : null;
+    var b = bar ? barBox(bar) : null;
     var top = (b ? b.top : 0) + (vv ? vv.offsetTop : 0);
     var foot = top + (vv && vv.height < window.innerHeight ? vv.height : window.innerHeight);
     var cover = b ? b.bottom : top, t = b && turn ? turn.getBoundingClientRect() : null;
     if (t && t.height > 0) cover = Math.max(cover, b.top + (parseFloat(getComputedStyle(turn).top) || 0) + t.height);
     var clear = Math.max(top, cover), ctop = clear + 8, cfoot = foot - 8;
     return { origin: b ? b.top : 0, top: top, cover: cover, clear: clear, foot: foot, ctop: ctop, cfoot: cfoot, holds: cfoot - ctop >= LINE_H };
+  }
+  // #s1446: on an upright iPhone the keyboard lies over the page, and Safari pans it to lift the
+  // focused search field: the bar, fixed to the layout viewport's top, went off the glass with its
+  // field and arrows. While the field has the keyboard the bar is drawn down by that pan. A pinch is
+  // the reader's own pan (`scale`), and with the field unfocused there is no keyboard of ours (#s451).
+  var barShift = 0;
+  function rideBar() {
+    var vv = window.visualViewport, bar = $("topbar");
+    if (!vv || !bar) return;
+    var typing = document.activeElement === $("q") && Math.abs(vv.scale - 1) < 0.01;
+    var shift = typing ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    if (shift === barShift) return;
+    barShift = shift;
+    bar.style.transform = shift ? "translateY(" + shift + "px)" : "";
+  }
+  function barBox(bar) {
+    var r = bar.getBoundingClientRect();
+    return { top: r.top - barShift, bottom: r.bottom };
   }
   // Is this element already comfortably readable where it sits — clear of the fixed
   // chrome at the top and inside what the reader can see (`visibleBand`)? Used by navigation that
@@ -3699,6 +3720,11 @@
   // `mark.hl` whatever it crosses. Enter cycles the global
   // hit index, materializing + marking `.cur` on the way (Shift+Enter goes back).
   var q = $("q");
+  q.addEventListener("focus", rideBar);
+  q.addEventListener("blur", rideBar);
+  if (window.visualViewport) {
+    ["resize", "scroll"].forEach(function (type) { window.visualViewport.addEventListener(type, rideBar); });
+  }
   // The keys that open it, from the shared table: "/" and the platform's ⌘F or Ctrl+F (#s509).
   q.placeholder = "Search transcript  ( " + shared.hintFor("search") + " )";
   var hitRecs = [];   // {rec, count, start} per record with hits, in stream order (#50)
