@@ -11,7 +11,8 @@
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
 //! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
 //! 3876 is #s876, the same with the history check answering after the first poll. 4159 is #s1393: a
-//! picture the pane can't show. 4601 is #s1458: a store swapped for another.
+//! picture the pane can't show. 4601 and 4602 are #s1458: a store swapped for another, and
+//! auto-push turned on.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1783,6 +1784,84 @@ fn the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store() {
     );
     let listed = ask_from_the_tab(&own, "annotations").to_string();
     assert!(listed.contains("From the other store."), "{listed}");
+}
+
+/// mdrev 1.1.109 (#s1458): auto-push is not offered here. Its reader turned it on in a terminal, so
+/// the status says `autoPush.on` and lists their note as one to send. The tab asks
+/// `review/auto-push`, is told 404, and sends nothing by itself: after many of its gathering windows
+/// the note is not in the store and still waits for Push. (The store is not left untouched: the
+/// first fetch writes the reader's starting read mark there.)
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on() {
+    let _serial = serial();
+    let (base, stores, repo, state) = shared_review_world("mdrev-auto-push");
+    let store = base.join("store.git");
+    // Everything the store was ever sent, as text.
+    let stored = || git_out(&store, &["log", "--all", "-p"]);
+    // Auto-push holds a note whose commit is on no remote: the checkout's code is pushed to one.
+    let code = base.join("code.git").display().to_string();
+    git_out(&base, &["init", "-q", "--bare", &code]);
+    git_out(&repo, &["remote", "add", "origin", &code]);
+    git_out(&repo, &["push", "-q", "origin", "HEAD"]);
+    review_cli(&repo, &state, true, &["review", "auto-push", "--on"], "");
+    let id = file_shared_note(&repo, &state, "Waits for Push.");
+
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        4602,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    // A save waits a minute before auto-push sends it: cut to 300 ms by the key mdrev reads.
+    let own = open_review_tab_recording(
+        &browser,
+        &tab,
+        &repo,
+        "localStorage.setItem('mdv-auto-push-gather-ms', '300');",
+    );
+    // What a host that offered it would be sending from.
+    let status = ask_from_the_tab(&own, "review");
+    assert_eq!(status["autoPush"]["on"], true, "{status}");
+    assert_eq!(
+        status["autoPush"]["ids"],
+        serde_json::json!([id]),
+        "{status}"
+    );
+    until(
+        &own,
+        "window.__sent.some(function (e) { return e.method === 'POST' && e.url.indexOf('/review/auto-push?') >= 0 && e.status > 0; })",
+        "the page asking whether auto-push is offered, and answered",
+        Duration::from_secs(30),
+        "JSON.stringify(window.__sent.filter(function (e) { return e.method === 'POST'; }))",
+    );
+    // Twenty windows.
+    std::thread::sleep(Duration::from_secs(6));
+    let sent = stored();
+    assert!(
+        !sent.contains("Waits for Push."),
+        "the note went to the store; the page's pushes: {:?}\n{sent}",
+        posts(&own, "review/push")
+    );
+    assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
+    let asked = posts(&own, "review/auto-push");
+    assert!(
+        asked.iter().all(|p| p.starts_with("404 ")),
+        "told no each time: {asked:?}"
+    );
+    let status = ask_from_the_tab(&own, "review");
+    assert_eq!(status["pending"][0]["id"], id.as_str(), "{status}");
+    until(
+        &own,
+        "/ 1$/.test((document.querySelector('.ann-review-pill button.primary') || {}).textContent || '') && !document.querySelector('.ann-review-auto')",
+        "Push still offered for the one note, and no word of auto-push",
+        Duration::from_secs(20),
+        "(document.querySelector('.ann-review') || {}).innerText",
+    );
 }
 
 /// #s185 (mdrev 1.1.57): mdrev-cli run with no terminal is taken for an AGENT, and an agent's close

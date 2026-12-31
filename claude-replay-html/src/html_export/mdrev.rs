@@ -1594,6 +1594,8 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             args.push("--viewer");
             json_or_error(run(&args))
         }
+        // `review/auto-push` (mdrev 1.1.109) stays here: the 404 is how a host says it does not
+        // offer it, and the page then sends nothing by itself, whatever `autoPush.on` says.
         _ => HttpResponse::not_found("no such route"),
     }
 }
@@ -2411,6 +2413,26 @@ esac
             "403 Forbidden",
             "another stamp"
         );
+        assert_eq!(log(), before, "nothing ran");
+        // mdrev 1.1.109's auto-push is not offered: `review/auto-push` is the contract's 404
+        // whatever it asks, after which the page sends nothing by itself.
+        for body in [
+            json!({ "on": true }),
+            json!({ "on": false }),
+            json!({ "unticked": [], "page": "p" }),
+        ] {
+            let body = body.to_string().into_bytes();
+            assert_eq!(
+                tab("POST", "review/auto-push", "", &body, true).code,
+                "404 Not Found"
+            );
+            // A page that may not write is turned away before any route, as from every other read
+            // of the document.
+            assert_eq!(
+                tab("POST", "review/auto-push", "", &body, false).code,
+                "401 Unauthorized"
+            );
+        }
         assert_eq!(log(), before, "nothing ran");
         ok(tab(
             "POST",
