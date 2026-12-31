@@ -20,7 +20,7 @@
 //! body is covered, what was covered is looked for again in every short string ([`Masker`]).
 //!
 //! Inside a JSON string it never touches a backslash or the byte after it, so an escape — and the
-//! string's end — survives every replacement; and it leaves a string that is a `data:` URI or a long
+//! string's end — survives every replacement; and it leaves a string that is a base64 `data:` URI or a long
 //! run of base64 alone (a pasted image), where a key's letters could occur by chance.
 
 /// What the monitor masks, from `<state>/mask-policy.json` beside `render-policy.json`:
@@ -636,7 +636,7 @@ fn cut_secret(head: &[u8]) -> Option<(usize, usize)> {
         }
     }
 
-    // `scheme://user:password`, with no `@` yet. A password of digits alone reads as a port.
+    // `scheme://user:password`, with no `@` yet, and `scheme://host:port` is none.
     // (`url_password_at` takes a user of 64 bytes and a password of 128.)
     let after =
         run(|b| !matches!(b, b'/' | b'"' | b'\\' | b' ' | b'\n')).max(end.saturating_sub(200));
@@ -644,23 +644,38 @@ fn cut_secret(head: &[u8]) -> Option<(usize, usize)> {
     if head[..after].ends_with(b"://") && !rest.starts_with(b"[") {
         let colon = rest.iter().position(|&b| b == b':' || b == b'@')?;
         let password = &rest[colon + 1..];
-        if rest[colon] == b':'
-            && colon > 0
-            && !password.contains(&b'@')
-            && !password.iter().all(u8::is_ascii_digit)
-        {
+        if rest[colon] == b':' && colon > 0 && !password.contains(&b'@') && !is_port(password) {
             return Some((after + colon + 1, end));
         }
     }
     None
 }
 
-/// A string that is a `data:` URI or a long unbroken run of base64 — a pasted image's bytes.
+/// Whether what follows `scheme://name:` reads as a port: digits, then nothing, a character that is
+/// not ASCII (words can follow an address with no space between) or a mark that ends an address.
+fn is_port(rest: &[u8]) -> bool {
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    match rest.get(digits) {
+        None => true,
+        Some(b) => (1..=5).contains(&digits) && (!b.is_ascii() || b"),;?#`'>]|".contains(b)),
+    }
+}
+
+/// A string that is a base64 `data:` URI or a long unbroken run of base64 — a pasted image's bytes.
 fn is_blob(s: &[u8]) -> bool {
-    s.starts_with(b"data:")
-        || (s.len() > 2048
-            && s.iter()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')))
+    let base64 = |s: &[u8]| {
+        s.iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    };
+    if s.starts_with(b"data:") {
+        // Words can begin so too: a config map's `data:` block, a server event's line.
+        return s
+            .iter()
+            .take(128)
+            .position(|&b| b == b',')
+            .is_some_and(|at| s[..at].ends_with(b";base64") && base64(&s[at + 1..]));
+    }
+    s.len() > 2048 && base64(s)
 }
 
 /// Replace `bytes[from..to]` with `*`, leaving every escape whole: a backslash and the byte after
@@ -1291,6 +1306,41 @@ mod tests {
         );
     }
 
+    /// Words can begin with `data:` and are no image: a config map's block, a server event's line.
+    #[test]
+    fn a_text_that_begins_with_data_is_masked_like_any_other() {
+        let fill = "zqv";
+        for (name, secret) in every_shape(fill) {
+            for lead in ["data:\n  API_KEY: ", "data: ", "data:,", "data:x;base64, "] {
+                let text = format!("{lead}{secret} and so on, for as long as it takes");
+                for max in 1..text.chars().count() {
+                    let out = masked_json(&serde_json::json!({
+                        "src": text,
+                        "label": super::super::label_of(&text, max),
+                    }));
+                    assert!(!shows(&out, fill), "{name} after {lead:?} at {max}: {out}");
+                }
+            }
+        }
+        // An image's bytes stay, though they read like a key.
+        let image = format!("data:image/png;base64,/{}", fake("AKIA", 16, 'Z'));
+        let v = serde_json::json!({ "src": image, "label": image });
+        assert_eq!(masked_json(&v), v.to_string());
+    }
+
+    /// A URL's password is an ordinary word (`postgres`): it is covered in its place alone.
+    #[test]
+    fn a_password_that_is_a_word_stays_a_word_elsewhere() {
+        let v = serde_json::json!({
+            "src": "postgres://tern:petrelnest@db/skua",
+            "label": "is petrelnest up?",
+            "cut": "postgres://tern:petrel…",
+        });
+        let out = masked_json(&v);
+        assert!(out.contains("is petrelnest up?"), "{out}");
+        assert!(!out.contains("tern:p"), "{out}");
+    }
+
     /// What reads like the start of a secret and is ordinary words stays as written.
     #[test]
     fn ordinary_words_stay_in_a_cut_string() {
@@ -1301,6 +1351,9 @@ mod tests {
             "a risk-assessment…",
             "the ASIAN…",
             "open http://localhost:3000…",
+            "打开 http://localhost:3000，再看…",
+            "see `http://127.0.0.1:2727`, then…",
+            "(http://localhost:3000)…",
             "see https://tern.example/a/long/path…",
             "clone git@tern.example:skua/petrel…",
             "keys start with ghp_…",

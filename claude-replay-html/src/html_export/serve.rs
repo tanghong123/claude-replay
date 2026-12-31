@@ -8405,6 +8405,12 @@ mod tests {
             mask_when(reply, masked).body
         };
         let pull = body(live.pull_response("sid", Cursor::default())).into_bytes();
+        let plain = live.turn_index_json("sid", epoch, 1_000_000, false);
+        assert_eq!(
+            String::from_utf8(index(false)).unwrap(),
+            String::from_utf8(plain.ok().expect("the plain index")).unwrap(),
+            "a client that is sent unmasked records is sent the plain index"
+        );
         let plain_index: Value = serde_json::from_slice(&index(false)).unwrap();
         assert_eq!(
             plain_index["turns"].as_array().unwrap().len(),

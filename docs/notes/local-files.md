@@ -289,7 +289,7 @@ terminal code (`\u001b[32m`, a progress bar's `\r\u001b[K`, `ESC ( B`, ESC print
 a diff's `-`, or a key alone on a line went out whole (#s288) — replacing the secret with `*` of
 the SAME length — `/records` range-reads by byte offset, and a JSON string stays one — never
 touching an escape (a backslash and the byte after it, or a whole `\uXXXX`: a colour code inside a
-private key's span once read `\u****`, which is not JSON, #s286), nor a `data:` URI or a long base64
+private key's span once read `\u****`, which is not JSON, #s286), nor a base64 `data:` URI or a long base64
 run (a pasted image).
 The cases are `a_phone_over_the_tailnet_sees_secrets_masked_and_the_desktop_does_not` and
 `tests/dump_html_mask.rs`; their fake keys are assembled at run time because CI runs gitleaks over
@@ -309,7 +309,8 @@ title in the list). That order matters: covering a cut shape first (a JWT's seco
 kept secret it is part of. A `…` counts wherever it stands, since words follow one in a page's
 title. What keeps ordinary words readable: a cut `sk-` or `Bearer` needs a digit or a capital in
 what is left (`sk-learn…` stays; `Bearer Token…` does not), a cut `AKIA`/`ASIA` needs four
-characters (`ASIAN…`), a URL's password of digits alone reads as a port, and a password, which has
+characters (`ASIAN…`), digits after `://name:` read as a port where nothing, a mark that ends an address or a
+character that is not ASCII follows, and a password, which has
 no shape of its own (`postgres`), is looked for only behind its `://user:` where it was cut. A private key whose
 footer was cut off is covered to the cut. The pass stays linear: sorted lists asked first by two
 bytes, never each secret against the whole body, and secrets that are prefixes of each other are
@@ -317,8 +318,8 @@ climbed by jump pointers (one by one, 2,000 of them cost 24 s on 7 MB).
 The turn index carries labels without the text they were cut from, so for a masked client
 `turn_index_json` takes each row's label, reply context and sender from its record, masked, read
 from the log and kept nowhere. A dump masks its sidebar's labels and its title with what the
-streams' walk kept (`Masker::short`); the count it prints is of the shapes in the streams, as
-before. `--html`'s shell names its session in its HTML, which is `text/html` and so is not masked
+streams' walk kept (`Masker::short`); the count it prints is of the shapes found whole in
+the streams. `--html`'s shell names its session in its HTML, which is `text/html` and so is not masked
 on the way out: a second shell is written beside it with the title masked (`write_shell`), and a
 masked client that asks for `index.html` is served that one. Unmasked bytes do not change.
 The cases: `a_label_that_glues_a_secret_to_a_word_shows_none_of_it` and

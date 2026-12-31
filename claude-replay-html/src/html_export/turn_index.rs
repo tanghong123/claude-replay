@@ -647,6 +647,35 @@ mod tests {
         (path, at)
     }
 
+    /// A masked client's row says its record's words, and none where the record can't be read: the
+    /// index's own words were never masked.
+    #[test]
+    fn a_masked_row_that_cannot_be_read_says_none_of_its_words() {
+        let dir = tmp("masked-rows");
+        let (path, _) = log(&dir, &records());
+        let len = std::fs::metadata(&path).unwrap().len();
+        let mut ix = IndexFile::open(dir.join("records.index"), &path, len);
+        let plain = ix.reply(&path, len, 1, 100);
+        let mut same = plain.clone();
+        mask_rows(&mut same, &path);
+        assert_eq!(same, plain, "no secret: the same rows");
+        for (what, bytes) in [("empty", ""), ("cut", "{\"t\": \"bl")] {
+            std::fs::write(&path, bytes).unwrap();
+            let mut reply = plain.clone();
+            mask_rows(&mut reply, &path);
+            for row in reply["turns"].as_array().unwrap() {
+                for k in WORD_KEYS {
+                    assert!(row.get(k).is_none(), "{what}: {k} of {row}");
+                }
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+        let mut reply = plain.clone();
+        mask_rows(&mut reply, &path);
+        assert!(reply["turns"][0].get("label").is_none(), "{reply}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What the page's `buildUnits` groups by, per record below `upto` — so it lays out the units a
     /// turn will have before its records arrive (#s277) — and the sub-agents `agentRecordTargets`
     /// finds, each at the first record that starts it. A sidecar from before these facts is rebuilt.
