@@ -4,9 +4,10 @@
 //!
 //! A transcript is almost all tool output, so the words alone are small enough to read from end to end
 //! for every search, and there is no index to keep. A copy is one file per session under
-//! `<cache_root>/words/`: a line for each message, `<who><seconds>\t<words>\n`, its own newlines kept as
-//! `\x0b` so that no phrase is found across two of them. A head beside it says how far into the
-//! transcript it reaches, so a transcript that grew is read on from there.
+//! `<cache_root>/words/`: a line for each message, `<who><milliseconds>\t<words>\n`, its own newlines
+//! kept as `\x0b` so that no phrase is found across two of them. Where the page covers a secret that
+//! masking the words would miss, `\x1f` and the covered words follow (`Said::covered`). A head beside it
+//! says how far into the transcript it reaches, so a transcript that grew is read on from there.
 //!
 //! Nothing here runs until somebody opens the search: then the sessions the list holds are looked at,
 //! and those that moved are read by one thread, the newest first. The index's own lock is never held
@@ -185,6 +186,8 @@ struct Kept {
     copies: Option<HashMap<String, Option<Arc<Head>>>>,
     /// The sessions whose transcripts moved since they were read, for the reading thread.
     behind: HashMap<String, Listed>,
+    /// The sessions whose last read failed: a transcript that can't be read, a copy that can't be written.
+    missed: HashSet<String>,
     /// Whether that thread runs.
     reading: bool,
 }
@@ -240,7 +243,8 @@ impl Words {
                     .ok()
             })
             .flatten();
-        let unread = self.wait_for(&asked, needle.as_ref().map_or(Duration::ZERO, |_| WAIT));
+        let (unread, missed) =
+            self.wait_for(&asked, needle.as_ref().map_or(Duration::ZERO, |_| WAIT));
         let mut found = Vec::new();
         let limit = ask.limit.clamp(1, LIMIT);
         // A session resumed in a new file, or forked, starts with its origin's own lines: a message
@@ -270,10 +274,14 @@ impl Words {
         }
         let more = found.len() > limit;
         found.truncate(limit);
-        json!({
+        let mut answer = json!({
             "t": "find", "days": WINDOW_DAYS, "sessions": found, "more": more,
             "read": asked.len() - unread, "of": asked.len(),
-        })
+        });
+        if missed > 0 {
+            answer["missed"] = json!(missed);
+        }
+        answer
     }
 
     /// Look at each session's transcript, and have those that moved since their copy was made read.
@@ -334,8 +342,10 @@ impl Words {
         })
     }
 
-    /// Wait until the sessions that had moved are read, or `most` is over. How many still are not.
-    fn wait_for(&self, sessions: &[&Listed], most: Duration) -> usize {
+    /// Wait until the sessions that had moved are read, or `most` is over. How many still are not, and
+    /// how many could not be: waiting longer brings nothing of those, and an answer without them must not
+    /// pass for one that looked in every session.
+    fn wait_for(&self, sessions: &[&Listed], most: Duration) -> (usize, usize) {
         let left = |kept: &mut Kept| {
             sessions
                 .iter()
@@ -347,7 +357,14 @@ impl Words {
             .read
             .wait_timeout_while(kept, most, |kept| left(kept) > 0)
             .unwrap_or_else(|e| e.into_inner());
-        left(&mut kept)
+        let missed = sessions
+            .iter()
+            .filter(|s| {
+                !kept.behind.contains_key(&s.sid)
+                    && (kept.missed.contains(&s.sid) || self.head_of(&mut kept, &s.sid).is_none())
+            })
+            .count();
+        (left(&mut kept), missed)
     }
 
     /// A session's copy as far as it is good, `None` for one without any.
@@ -378,6 +395,7 @@ impl Words {
     pub(crate) fn keep(&self, sessions: &HashSet<&str>) {
         let mut kept = self.lock();
         kept.behind.retain(|sid, _| sessions.contains(sid.as_str()));
+        kept.missed.retain(|sid| sessions.contains(sid.as_str()));
         self.copies(&mut kept).retain(|sid, _| {
             let keep = sessions.contains(sid.as_str());
             if !keep {
@@ -411,11 +429,15 @@ impl Words {
                 let _ = fs::remove_file(new);
                 None
             }
-            // One that cannot be read says nothing, and is tried again once it moves or at the next
-            // search; it holds no other session up.
+            // One that cannot be read says nothing, and is tried again at the next search; it holds no
+            // other session up.
             _ => None,
         };
+        if wanted && head.is_none() {
+            kept.missed.insert(session.sid.clone());
+        }
         if let Some(head) = head {
+            kept.missed.remove(&session.sid);
             // The head goes last: a copy without one is made again.
             let _ = write_new(&self.dir, &session.sid, |file| {
                 file.write_all(head.to_json().to_string().as_bytes())
@@ -463,7 +485,7 @@ impl Words {
                 }
                 for message in &messages {
                     if let Message::LineStart(Some(at)) = message {
-                        ts = *at as u64;
+                        ts = (*at * 1000.0).round() as u64;
                     }
                     if let Some(said) = said(message) {
                         let who = match said.who {
@@ -472,8 +494,12 @@ impl Words {
                             Speaker::Peer => 'p',
                             Speaker::Command => 'c',
                         };
-                        let text = said.text.replace(['\x0b', '\r'], " ").replace('\n', "\x0b");
-                        writeln!(out, "{who}{ts}\t{text}")?;
+                        let kept = |s: &str| s.replace(['\x0b', '\r'], " ").replace('\n', "\x0b");
+                        write!(out, "{who}{ts}\t{}", kept(&said.text))?;
+                        if let Some(covered) = &said.covered {
+                            write!(out, "\x1f{}", kept(covered))?;
+                        }
+                        writeln!(out)?;
                     }
                 }
             }
@@ -611,7 +637,13 @@ fn look(needle: &Regex, copy: &[u8], masked: bool) -> Option<Quote> {
             continue;
         }
         at = end + 1;
-        let mut text = line[tab + 1..].to_vec();
+        let mut words = line[tab + 1..].splitn(2, |b| *b == b'\x1f');
+        let (own, covered) = (words.next().unwrap_or_default(), words.next());
+        if found.end() > start + tab + 1 + own.len() {
+            // Past the message's own words.
+            continue;
+        }
+        let mut text = covered.filter(|_| masked).unwrap_or(own).to_vec();
         for byte in &mut text {
             if *byte == b'\x0b' {
                 *byte = b'\n';
@@ -638,7 +670,7 @@ fn look(needle: &Regex, copy: &[u8], masked: bool) -> Option<Quote> {
             b"c" => "command",
             _ => "agent",
         },
-        ts: std::str::from_utf8(ts).ok()?.parse().ok()?,
+        ts: std::str::from_utf8(ts).ok()?.parse::<u64>().ok()? / 1000,
         text,
         at,
         len,

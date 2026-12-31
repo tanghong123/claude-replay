@@ -347,6 +347,52 @@ fn only_the_last_two_weeks_are_kept_and_a_session_that_comes_back_is_whole() {
 }
 
 /// A reader whose replies are masked learns nothing about a secret by looking for pieces of it.
+/// A session that can't be read is said to be missing from the answer, and nobody waits for it: the page
+/// asks again only while fewer are read than there are.
+#[test]
+fn a_session_that_cannot_be_read_is_counted_as_missed() {
+    let world = World::new("missed");
+    world.write("one", &[prompt(100, "raise the mast")]);
+    world.write("two", &[prompt(90, "raise the mast again")]);
+    // Nowhere to keep a copy.
+    let folder = world.root.join("cache/words");
+    fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    fs::write(&folder, "").unwrap();
+    let answer = world.answer(&ask("mast"));
+    assert_eq!(
+        (&answer["missed"], &answer["read"], &answer["sessions"]),
+        (&json!(2), &json!(2), &json!([]))
+    );
+    // It is tried again at each search, and an answer that looked everywhere says nothing of it.
+    fs::remove_file(&folder).unwrap();
+    let answer = world.answer(&ask("mast"));
+    assert_eq!(ids(answer["sessions"].as_array().unwrap()), ["two", "one"]);
+    assert_eq!(answer.get("missed"), None, "{answer}");
+
+    // A transcript that can't be read any more: what was read of it is still found.
+    let words = Words::new(&world.root.join("cache"));
+    let listed = |sid: &str, ts| Listed {
+        sid: sid.into(),
+        agent: Agent::CLAUDE,
+        path: world.transcript(sid),
+        ts,
+        project: String::new(),
+    };
+    let sessions = [listed("two", 2), listed("one", 1)];
+    fs::remove_file(world.transcript("one")).unwrap();
+    fs::create_dir(world.transcript("one")).unwrap();
+    let begun = Instant::now();
+    let answer = loop {
+        let answer = words.find(&sessions, &ask("mast"));
+        if answer["read"] == 2 {
+            break answer;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(60), "{answer}");
+    };
+    assert_eq!(answer["missed"], 1, "{answer}");
+    assert_eq!(ids(answer["sessions"].as_array().unwrap()), ["two", "one"]);
+}
+
 #[test]
 fn a_masked_reader_finds_no_part_of_a_secret() {
     let world = World::new("masked");
@@ -388,6 +434,18 @@ fn a_masked_reader_finds_no_part_of_a_secret() {
     let hits = |rows: Vec<Value>| rows[0]["hits"].clone();
     assert_eq!(hits(world.find("harbour7")), 2);
     assert_eq!(hits(masked("harbour7")), 1);
+    // One whose edge is a tag's, as the page covers it: a key in code right after a word.
+    world.write(
+        "two",
+        &[reply(50, &format!("the pier key`{secret}` is new"))],
+    );
+    assert_eq!(world.ids("ant-api03"), ["two", "one"]);
+    assert!(masked("ant-api03").is_empty());
+    let text = masked("pier key")[0]["text"].as_str().unwrap().to_string();
+    assert!(
+        text.ends_with("*** is new") && !text.contains("harbour7"),
+        "{text}"
+    );
     // A phrase that runs into the secret is not found either, so its first letters stay unknown.
     assert_eq!(world.find("key is sk-").len(), 1);
     assert!(masked("key is sk-").is_empty());
@@ -503,9 +561,12 @@ fn a_message_two_sessions_hold_is_found_once_in_the_one_last_used() {
     world.write("fork", &[shared.concat(), prompt(1_000, "and the lantern")]);
     assert_eq!(world.ids("the mast"), ["fork"]);
     assert_eq!(world.ids("the flag"), ["origin"]);
-    // The same words said twice are two messages.
-    world.write("other", &[prompt(500, "raise the mast")]);
+    // The same words said twice are two messages, in one second too.
+    let at = |ms: &str| prompt(500, "raise the mast").replacen("Z\"", &format!(".{ms}Z\""), 1);
+    world.write("other", &[at("100")]);
     assert_eq!(world.ids("the mast"), ["other", "fork"]);
+    world.write("another", &[at("350")]);
+    assert_eq!(world.ids("the mast"), ["another", "other", "fork"]);
 }
 
 #[test]

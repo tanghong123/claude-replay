@@ -306,18 +306,21 @@ percent-encoded, looked for as one phrase in any case; the server reads the firs
 may come more than once, for any of them, and both narrow before the limit counts. `limit` is 40, and
 at most that.
 
-Reply `{t: "find", days, sessions: [{id, ts?, who, text, at, len, hits}], more, read, of}`:
+Reply `{t: "find", days, sessions: [{id, ts?, who, text, at, len, hits}], more, read, of, missed?}`:
 
 - `days` is how far back a session's last activity may lie. The whole of such a session is searched.
 - `sessions` has one row per session, the one last used first, for the newest message in it that holds
   the words. `ts` is when that was written, in epoch seconds, left out when the transcript does not
   say. `who` is `user`, `command`, `peer` or `agent` (an open set).
 - `text` is the piece of the message around the words, on one line, with `…` where it was cut. The words
-  stand at `at` for `len`, both in UTF-16 units, as JavaScript's `slice` counts them.
+  stand at `at` for `len`, both in UTF-16 units, as JavaScript's `slice` counts them. A message that two
+  sessions both hold, a fork and its origin, is a row of the one last used alone.
 - `hits` is how many of the session's messages hold the words.
 - `more` is true when further sessions do than are listed.
 - `read` of `of` sessions have been read. Fewer means the server is still reading them, on its first
   search or after much was written: the rows are what it has so far, and the page asks again.
+- `missed` is how many of `of` could not be read, left out when none: the answer doesn't hold their
+  newest words. They count as `read`, so nobody waits for them, and each search tries them again.
 
 A `q` of fewer than two characters, or none, finds nothing and has the server read what is new, which is
 what the page asks as the search opens. For a client whose replies are masked, words that stand in a

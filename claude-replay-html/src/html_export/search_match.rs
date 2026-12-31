@@ -132,13 +132,21 @@ fn tag_leaves(tag: &str) -> &'static str {
 }
 
 pub(crate) fn strip_str(s: &str) -> String {
+    strip_edged(s, "")
+}
+
+/// [`strip_str`] with `edge` where a tag stood inside a line of words.
+pub(crate) fn strip_edged(s: &str, edge: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(open) = rest.find('<') {
         match rest[open..].find('>') {
             Some(close) => {
                 out.push_str(&rest[..open]);
-                out.push_str(tag_leaves(&rest[open + 1..open + close]));
+                match tag_leaves(&rest[open + 1..open + close]) {
+                    "" => out.push_str(edge),
+                    left => out.push_str(left),
+                }
                 rest = &rest[open + close + 1..];
             }
             None => break,

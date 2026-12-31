@@ -32,7 +32,8 @@ half written keeps the words it had. Compressed rollouts go by their decoded off
 **Nothing runs until somebody opens the search.** A find looks at each transcript's length and time,
 and one thread reads those that moved, the session last used first. The find waits at most `WAIT` for
 it, then answers with what there is and says how many sessions are read. No transcript or copy is read
-under the index's lock.
+under the index's lock. A session that can't be read counts as read, so nobody waits for it, and is said
+to be `missed`, so an answer without it doesn't pass for "never said".
 - What is dropped needs no search: each scan of the list removes the copies of sessions it no longer
   holds, and of those out of the window (`Words::keep`).
 
@@ -47,7 +48,9 @@ answer, the session last used.
 
 **This search quotes, so masking comes before counting.** For a reader the mask policy covers
 (`Request::masked`), each message that matches is masked whole, matched again, and only then counted
-or quoted. Otherwise a reader could type a secret a letter at a time and watch the rows
+or quoted. The page finds a secret up to a tag, and the words have none (`key` right before a secret in
+code), so a message whose words alone would show more keeps a covered text beside them (`Said::covered`).
+Otherwise a reader could type a secret a letter at a time and watch the rows
 (`a_masked_reader_finds_no_part_of_a_secret`). The folder is the user's alone (0700, files 0600), and
 an index that may write nothing (`Index::without_writes`) answers 404.
 

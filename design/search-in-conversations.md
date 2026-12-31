@@ -163,7 +163,10 @@ sessions this Mac's monitor holds drawn, of Claude Code and Qoder, once step 2 w
   counted, so nobody can feel for a masked secret by typing pieces of it. For a word that sits near
   secrets, with 2,164 matching lines, that took 0.16 s in all. Masking every copy first would take
   1.9 s a search. The copy is masked as text, where the page is masked as JSON: over 415,121 lines the
-  two hid something in the same number, 45, and came out differently in one, hidden in both.
+  two hid something in the same number, 45, and came out differently in one, hidden in both. None of those
+  held a secret that a tag sets apart from the word beside it, as a key in code right after a word. The
+  page covers that one and the bare words would not, so such a message keeps a covered text beside its
+  words.
 
 ## 5. On a phone, over several machines, on an older machine
 
@@ -187,13 +190,14 @@ One new optional route in `docs/backend-contract.md`; nothing that is there chan
 version stays.
 
 `GET /api/find?q=<words>&agent=<id>&project=<text>&limit=40` answers
-`{t: "find", days, sessions: [{id, ts, who, text, at, len, hits}], more, read, of}`:
+`{t: "find", days, sessions: [{id, ts, who, text, at, len, hits}], more, read, of, missed}`:
 
 - `days` is the window, the server's number, so the page says what was covered and never assumes it.
 - `ts` is when the quoted message was written, and `who` is `user`, `agent`, `peer` or `command`.
 - `text` is the piece around the match, with `at` and `len` marking the words in it; `hits` is how many
   messages of the session match.
-- `more` says there are further sessions; `read` of `of` sessions have their copy.
+- `more` says there are further sessions; `read` of `of` sessions have their copy, and `missed` of them
+  could not be read.
 - `agent` and `project` narrow before the limit counts, and may each come more than once. The page
   knows which agents a typed `agent:` names; what was typed after `project:` goes as it is.
 - Without words it finds nothing and has the server read what is new: what the page asks as the box

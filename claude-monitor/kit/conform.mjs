@@ -1777,7 +1777,7 @@ async function main() {
   });
 
   // ------------------------------------------------------------------- the search in all conversations
-  await rule("find.shape", S.find, "the reply is {t, days, sessions, more, read, of}, each row's words where it says", async () => {
+  await rule("find.shape", S.find, "the reply is {t, days, sessions, more, read, of, missed?}, each row's words where it says", async () => {
     const words = "the";
     const replies = [await ask("GET", "api/find")];
     if (replies[0].status === 404) {
@@ -1797,7 +1797,7 @@ async function main() {
     for (const reply of replies) {
       if (reply.status !== 200) fail(`${reply.what} answered ${reply.status}`);
       const body = reply.json();
-      if (!fields(body, { t: oneOf("find"), days: "number", sessions: "array", more: "boolean", read: "number", of: "number" }, reply.what, problems)) continue;
+      if (!fields(body, { t: oneOf("find"), days: "number", sessions: "array", more: "boolean", read: "number", of: "number", "missed?": "number" }, reply.what, problems)) continue;
       if (body.read > body.of) problems.push(`read ${body.read} is more than of ${body.of}`);
       if (body.sessions.length > (reply === replies[0] ? 0 : 5)) problems.push(`${reply.what} listed ${body.sessions.length} sessions`);
       for (const row of body.sessions) {

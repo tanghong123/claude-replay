@@ -5,13 +5,14 @@
 //! (`docs/notes/search-in-conversations.md`). A row it finds opens the session with the same words in
 //! that session's own search, so the two have to read a message alike. They do by construction: the
 //! Markdown walk is the page's (`md_html_inner`) and so is the rule for what a tag leaves
-//! (`strip_str`). Only a code block's card is left out, its language and its
+//! (`strip_edged`). Only a code block's card is left out, its language and its
 //! copy button, which nobody said.
 //!
 //! Left out on purpose: thinking, a tool's calls and output, a command's output, skill texts, notes
 //! and summaries. The search inside a session covers those.
 
-use super::search_match::strip_str;
+use super::mask::mask_text_bytes;
+use super::search_match::strip_edged;
 use super::{esc, md_html_inner, proposed_plan_body, user_pieces, Piece};
 use crate::model::{ReplyContext, ReplyResponse};
 use claude_replay_core::seam::Message;
@@ -38,7 +39,13 @@ pub enum Speaker {
 pub struct Said {
     pub who: Speaker,
     pub text: String,
+    /// The words with their secrets covered, where masking `text` covers less than the page does: the
+    /// page reads a secret up to a tag (a key in code right after a word), and `text` has none.
+    pub covered: Option<String>,
 }
+
+/// Stands where a tag stood inside a line, until the secrets are looked for. No words hold it.
+const EDGE: char = '\u{1f}';
 
 /// What `message` says, or `None` for one that is nobody's words or holds none.
 pub fn said(message: &Message) -> Option<Said> {
@@ -61,12 +68,32 @@ pub fn said(message: &Message) -> Option<Said> {
         Message::AssistantCutOff(text) => (Speaker::Agent, markdown(text, false)),
         _ => return None,
     };
-    let text = text
+    let edged = text
         .split('\n')
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| line.chars().any(|c| c != EDGE && !c.is_whitespace()))
         .collect::<Vec<_>>()
         .join("\n");
-    (!text.is_empty()).then_some(Said { who, text })
+    let text = edged.replace(EDGE, "");
+    let covered = covered(&edged, &text);
+    (!text.is_empty()).then_some(Said { who, text, covered })
+}
+
+/// `text` with every secret covered that is one in it or in `edged`, the same words with their edges;
+/// `None` when masking `text` alone comes to that.
+fn covered(edged: &str, text: &str) -> Option<String> {
+    if edged.len() == text.len() {
+        return None;
+    }
+    let (mut at_edges, mut alone) = (edged.as_bytes().to_vec(), text.as_bytes().to_vec());
+    mask_text_bytes(&mut at_edges);
+    mask_text_bytes(&mut alone);
+    let at_edges = at_edges.iter().zip(edged.bytes());
+    let at_edges = at_edges.filter(|(_, was)| char::from(*was) != EDGE);
+    let both: Vec<u8> = at_edges
+        .zip(&alone)
+        .map(|((edge, was), alone)| if *edge != was { *edge } else { *alone })
+        .collect();
+    (both != alone).then(|| String::from_utf8_lossy(&both).into_owned())
 }
 
 /// A prompt as its card draws it: Markdown whose single newlines are line breaks, and pasted
@@ -101,9 +128,10 @@ fn quoted(context: &ReplyContext) -> String {
 
 /// Markdown's words as the search inside a session reads them off its card.
 fn markdown(src: &str, hard_breaks: bool) -> String {
-    strip_str(&md_html_inner(src, hard_breaks, |_, body| {
+    let html = md_html_inner(src, hard_breaks, |_, body| {
         format!("<pre>{}</pre>", esc(body))
-    }))
+    });
+    strip_edged(&html, EDGE.encode_utf8(&mut [0; 4]))
 }
 
 #[cfg(test)]
@@ -210,6 +238,59 @@ mod tests {
         }
     }
 
+    /// Where the page covers a secret that a tag sets apart from the word beside it, the words say so.
+    #[test]
+    fn a_secret_the_page_covers_is_covered_in_the_words() {
+        let ant = ["sk-", "ant-", "api03-", &"harbour7".repeat(6)].concat();
+        let google = ["AI", "za", &"harbour".repeat(5)].concat();
+        let aws = ["AK", "IA", &"HARBOUR7".repeat(2)].concat();
+        let masked = |said: Said| {
+            let mut words = said.covered.unwrap_or(said.text).into_bytes();
+            mask_text_bytes(&mut words);
+            String::from_utf8(words).unwrap()
+        };
+        for secret in [&ant, &google, &aws] {
+            for shape in [
+                "the key is `S`, keep it",
+                "the 潮汐 key`S` is new",
+                "the key**S** is new",
+                "north_key_`S`",
+                "the `S`-style key",
+                "two `S`s here",
+                "key[S](https://x.test/a)",
+                "~~old~~`S`",
+            ] {
+                let src = shape.replace('S', secret);
+                for message in [
+                    Message::AssistantText(src.clone()),
+                    Message::UserText { text: src.clone() },
+                ] {
+                    let whole = said(&message).unwrap();
+                    assert!(whole.text.contains(&**secret), "{shape}");
+                    let len = whole.text.len();
+                    let words = masked(whole);
+                    assert!(!words.contains(&secret[4..]), "{shape}: {words}");
+                    assert_eq!(words.len(), len, "{shape}: {words}");
+                }
+            }
+        }
+        // A secret in the words alone stays covered beside one that only its edge shows.
+        let bearer = "h".repeat(24);
+        let words = masked(
+            said(&Message::AssistantText(format!(
+                "Bearer `{bearer}`, the key`{google}`s"
+            )))
+            .unwrap(),
+        );
+        assert!(
+            !words.contains("hhhh") && !words.contains("harbour"),
+            "{words}"
+        );
+        // Nothing more to cover: nothing more is kept.
+        let plain = said(&Message::AssistantText(format!("a **key** `{ant}`"))).unwrap();
+        assert_eq!(plain.covered, None);
+    }
+
     /// A prompt that quotes a reply is searched by its quotes and answers, never by what was typed.
     #[test]
     fn a_quoted_reply_reads_as_its_card() {
@@ -269,7 +350,8 @@ mod tests {
             }),
             Some(Said {
                 who: Speaker::Command,
-                text: "/plan\nraise the mast".into()
+                text: "/plan\nraise the mast".into(),
+                covered: None,
             })
         );
     }
@@ -289,7 +371,8 @@ mod tests {
             said(&peer),
             Some(Said {
                 who: Speaker::Peer,
-                text: "the mast is up".into()
+                text: "the mast is up".into(),
+                covered: None,
             })
         );
         let notice = serde_json::from_value(serde_json::json!({"kind": "moved", "id": "1",
