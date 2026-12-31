@@ -4,8 +4,8 @@
 //! The monitor keeps these words for each session and searches them all at once
 //! (`docs/notes/search-in-conversations.md`). A row it finds opens the session with the same words in
 //! that session's own search, so the two have to read a message alike. They do by construction: the
-//! Markdown walk is the page's ([`super::md_html_inner`]) and so is the rule for what a tag leaves
-//! ([`super::search_match::strip_str`]). Only a code block's card is left out, its language and its
+//! Markdown walk is the page's (`md_html_inner`) and so is the rule for what a tag leaves
+//! (`strip_str`). Only a code block's card is left out, its language and its
 //! copy button, which nobody said.
 //!
 //! Left out on purpose: thinking, a tool's calls and output, a command's output, skill texts, notes
@@ -205,7 +205,7 @@ mod tests {
             ),
         ] {
             let page: Vec<String> = page_lines(block).into_iter().filter(head).collect();
-            assert!(page.len() > 0, "{what}: the card has words");
+            assert!(!page.is_empty(), "{what}: the card has words");
             assert_eq!(lines(message), page, "{what}");
         }
     }
