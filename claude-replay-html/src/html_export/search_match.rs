@@ -131,7 +131,7 @@ fn tag_leaves(tag: &str) -> &'static str {
     }
 }
 
-fn strip_str(s: &str) -> String {
+pub(crate) fn strip_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(open) = rest.find('<') {
@@ -187,6 +187,13 @@ fn own_text_parts(b: &Value) -> Vec<String> {
         }
     }
     parts
+}
+
+/// A record's own text as its search reads it, its case kept ([`super::said`]'s tests hold what they
+/// read off a message to it).
+#[cfg(test)]
+pub(crate) fn own_text(b: &Value) -> String {
+    own_text_parts(b).join("\n")
 }
 
 /// One own text inside a record's searchable text: its span (bytes of the lowercased text), the
