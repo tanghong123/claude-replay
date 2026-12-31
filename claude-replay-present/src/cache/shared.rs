@@ -866,8 +866,9 @@ impl<S: DurableStore> SharedSession<S> {
     /// `resume.replay_from`, so the bytes below it are never re-read.
     ///
     /// A resumed session is not a new epoch: it is the same session continuing, under the epoch its
-    /// entry names (`under`), and a client that kept its cursor across the restart stays caught up: with the settled part always, with the open turn where that is unchanged
-    /// since it was taken up (`open_turn_gen`). Else it is sent the open turn once more.
+    /// entry names (`under`), and a client that kept its cursor across the restart stays caught
+    /// up: with the settled part always, with the open turn where that is unchanged since it was
+    /// taken up (`open_turn_gen`). Else it is sent the open turn once more.
     pub fn resume(
         agent: Agent,
         path: &Path,
