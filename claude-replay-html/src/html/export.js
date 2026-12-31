@@ -3724,9 +3724,9 @@
   var q = $("q");
   q.addEventListener("focus", rideBar);
   q.addEventListener("blur", rideBar);
-  var barLetGo = function () { if (barPressed) { barPressed = false; rideBar(); } };
+  var barTimer = 0, barLetGo = function () { clearTimeout(barTimer); if (barPressed) { barPressed = false; rideBar(); } };
   $("topbar").addEventListener("mousedown", function () {
-    if (barShift) { barPressed = true; setTimeout(barLetGo, 400); } // a press that ends in no click
+    if (barShift) { clearTimeout(barTimer); barPressed = true; barTimer = setTimeout(barLetGo, 400); } // a press that ends in no click
   });
   window.addEventListener("click", barLetGo, true); // ahead of the button's own, which may measure the bar
   if (window.visualViewport) {

@@ -3908,7 +3908,11 @@ fn classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_
     harness::touch_screen(tab, true);
     eval(tab, "window.__clicks = []; addEventListener('click', function (e) { var b = e.target.closest('[id]'); window.__clicks.push(b ? b.id : e.target.tagName); }, true); 1");
     assert_eq!(harness::search(tab, Surface::Classic, "needle"), 2);
-    for (id, opened) in [("qscope", "qscopemenu"), ("btn-tools", "toolmenu")] {
+    for (id, opened) in [
+        ("qscope", "qscopemenu"),
+        ("btn-tools", "toolmenu"),
+        ("btn-tasks", "taskpanel"),
+    ] {
         eval(tab, "(function(){ document.getElementById('q').blur(); document.getElementById('q').focus(); window.__clicks = []; return 1; })()");
         shadow_visual_viewport(tab, 376, 286);
         let at = eval(tab, &format!("(function(){{ visualViewport.dispatchEvent(new Event('scroll')); var r = document.getElementById('{id}').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); }})()"));
@@ -3921,10 +3925,23 @@ fn classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_
             Some(format!(r#"[["{id}"],true,0]"#).as_str()),
             "the finger meets {id}, its menu is open, and the bar is back"
         );
+        if id == "btn-tasks" {
+            let below = eval(tab, "Math.round(document.getElementById('taskpanel').getBoundingClientRect().top - document.getElementById('topbar').getBoundingClientRect().bottom)");
+            assert_eq!(
+                below.as_i64(),
+                Some(8),
+                "the task panel lies just below the bar in its place"
+            );
+        }
         eval(tab, "(function(){ document.body.click(); return 'ok'; })()");
     }
     // A press that ends in no click lets the bar go too.
-    eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); document.getElementById('btn-tools').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); q.blur(); return 'ok'; })()");
+    let held = eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); document.getElementById('btn-tools').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); q.blur(); return document.getElementById('topbar').style.transform; })()");
+    assert_eq!(
+        held.as_str(),
+        Some("translateY(286px)"),
+        "the press holds the bar"
+    );
     harness::until(
         tab,
         "document.getElementById('topbar').style.transform === ''",
