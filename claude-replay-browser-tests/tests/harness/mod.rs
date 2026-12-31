@@ -3911,9 +3911,17 @@ fn seed_every_bucket(tab: &headless_chrome::Tab, origin: &str) {
 /// under a page of the app loaded before it can be written over before the next page reads it.
 /// Once this tab has left for the icon, no page of the app in this tab holds the old value.
 pub fn seed_storage(tab: &headless_chrome::Tab, origin: &str, keys: &[(&str, &str)]) {
-    tab.navigate_to(&format!("{}/icon-192.png", origin.trim_end_matches('/')))
-        .unwrap();
-    tab.wait_until_navigated().unwrap();
+    let icon = format!("{}/icon-192.png", origin.trim_end_matches('/'));
+    tab.navigate_to(&icon).unwrap();
+    // What the write below needs, and not Chrome's word that the page has loaded: on a busy box
+    // that word once never came for the icon (#s1435).
+    until(
+        tab,
+        &format!("location.href === {icon:?}"),
+        "the tab on the icon, where the storage is seeded",
+        Duration::from_secs(20),
+        "location.href",
+    );
     let keys_json = serde_json::to_string(keys).unwrap();
     let wrote = eval(
         tab,

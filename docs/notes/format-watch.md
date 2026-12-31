@@ -74,7 +74,9 @@ it, and a command's own output could end with those words. Five unread keys of C
   result's own `type`, which it restates (#s1103);
 - the tool-result key `exitMeaning` only as the word for the `returnCodeInterpretation` phrase
   beside it, which it restates, by the table `EXIT_MEANINGS`: `no_match` with "No matches found"
-  (#s1103) and `files_differ` with "Files differ" (#s1113). A word beside another phrase reports,
+  (#s1103), `files_differ` with "Files differ" (#s1113) and `partly_inaccessible` with "Some
+  directories were inaccessible" (#s1431: a find that may have missed folders; 2 records, so no card
+  says it, and whether one should is still open). A word beside another phrase reports,
   as does any word not in the table (`unknown_tool_result_keys`, as `hiddenRunFailure` is gated
   there);
 - the record key `hookFeedback` on the Stop hook feedback record (#s1113), only as
@@ -173,6 +175,7 @@ measured on denali (the daily review, 2026-12-23):
   it is a question of its own.
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
+`client_2_1_358_partly_inaccessible_is_known_only_beside_its_own_phrase`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
 `client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep`,

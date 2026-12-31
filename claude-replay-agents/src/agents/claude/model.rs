@@ -4972,6 +4972,14 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // so the word joins the table. The 2.1.352 bundle holds "files_differ" near "condition_false"
     // in its string table, so the client likely writes more words; each reports until a
     // transcript shows it. (1) now reads: a word `EXIT_MEANINGS` does not pair with its phrase.
+    // (1) FIRED again (#s1431, the daily review on denali, 2026-12-30; client 2.1.358):
+    // "partly_inaccessible" beside "Some directories were inaccessible", on 2 Bash results that ran
+    // find, neither marked `is_error`, no `exitCode`, stderr empty, each in a sub-agent transcript.
+    // This word may tell a reader something: on one of the two the card shows a listing and no sign
+    // that folders were missed. On the other the output says so itself. The client seems to write it
+    // for find's exit 1 whatever the cause (inferred, not measured), so a mark could say no more than
+    // that the search may be partial. On 2 records no mark was built, and the pair joins the table:
+    // nothing reports it from here on. Whether a card should say it stays the RENDER question above.
     "exitMeaning",
     // #s1223, Yield (client 2.1.356), the tool that waits until background work reports: a number,
     // with `remainingWakeCount` below. Its result is exactly `{content, eventCount,
@@ -6048,11 +6056,12 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
 ];
 
 /// The words a Bash result's `exitMeaning` is known as, each with the `returnCodeInterpretation`
-/// phrase it restates (#s1103, #s1113; Claude Code 2.1.352). The word is known only beside its
+/// phrase it restates (#s1103, #s1113; Claude Code 2.1.352; #s1431, 2.1.358). The word is known only beside its
 /// own phrase, so one that disagrees with the phrase it sits beside still reports.
 const EXIT_MEANINGS: &[(&str, &str)] = &[
     ("no_match", "No matches found"),
     ("files_differ", "Files differ"),
+    ("partly_inaccessible", "Some directories were inaccessible"),
 ];
 
 /// The `toolUseResult` keys this adapter neither reads nor has already met (#264), in the
@@ -25040,6 +25049,39 @@ mod tests {
                 unknown_tool_result_keys(&r),
                 vec!["exitMeaning"],
                 "{other} reports under the key's row"
+            );
+        }
+    }
+
+    /// #s1431 (Claude Code 2.1.358): `partly_inaccessible` is known beside its own phrase alone, on
+    /// a result that has output. Beside another phrase, or with none, it still reports.
+    #[test]
+    fn client_2_1_358_partly_inaccessible_is_known_only_beside_its_own_phrase() {
+        let find = |word: &str, phrase: Option<&str>| {
+            let mut r = serde_json::json!({"stdout": "./tern/a.txt", "stderr": "",
+                "interrupted": false, "isImage": false, "exitMeaning": word,
+                "noOutputExpected": false});
+            if let Some(phrase) = phrase {
+                r["returnCodeInterpretation"] = phrase.into();
+            }
+            r
+        };
+        const PHRASE: &str = "Some directories were inaccessible";
+        let own = find("partly_inaccessible", Some(PHRASE));
+        assert_eq!(
+            unknown_tool_result_keys(&own),
+            Vec::<&str>::new(),
+            "the word beside its own phrase is known: {own}"
+        );
+        for r in [
+            find("partly_inaccessible", Some("No matches found")),
+            find("partly_inaccessible", None),
+            find("no_match", Some(PHRASE)),
+        ] {
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["exitMeaning"],
+                "a word that is not its phrase's reports: {r}"
             );
         }
     }

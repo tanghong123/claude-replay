@@ -41968,10 +41968,27 @@ fn the_window_around_an_anchor_holds_still_with_a_peer_card_at_its_edge() {
         "(function(){ window.__s911Mark = window.__viewportHistory.states.length; return true; })()",
         false,
     );
+    // The next step waits until the engine has heard this one, as its scroll event comes with a frame:
+    // on a busy box a headless tab draws one a second at times, and a step every 90ms then made two
+    // events of the sixteen (#s1434).
+    let updates = || {
+        eval(
+            &tab,
+            "window.__viewportHistory.states.slice(window.__s911Mark).filter(function (s) { return s.cause === 'update'; }).length",
+            false,
+        )
+        .as_u64()
+        .unwrap_or(0)
+    };
     for step in 0..16 {
         let dy = if step % 2 == 0 { 2 } else { -2 };
+        let before = updates();
         harness::wheel_scroll(&tab, harness::APP_SCROLLER, &format!("s.scrollTop += {dy}"));
         std::thread::sleep(Duration::from_millis(90));
+        let asked = Instant::now();
+        while updates() <= before && asked.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
     std::thread::sleep(Duration::from_millis(300));
     let seen = eval(

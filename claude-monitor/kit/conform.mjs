@@ -559,14 +559,18 @@ async function loadPage() {
  * that refused it unread may reset the connection before its answer is read. */
 async function askWithLength(method, path, length) {
   const { connect } = await import(BASE.protocol === "https:" ? "node:tls" : "node:net");
+  const { isIP } = await import("node:net");
   const url = underBase(path);
   if (!url) fail("a path outside the base: nothing is sent there");
   const what = described(method, url);
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  // A socket takes an IPv6 address without the brackets a URL has round it. TLS sends a server's
+  // name and never an address (Node 26 throws on one): the certificate is held against `host` then.
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
   return new Promise((resolve) => {
     let got = Buffer.alloc(0);
     let done = false;
-    const sock = connect({ host: url.hostname, port, servername: url.hostname });
+    const sock = connect({ host, port, ...(isIP(host) ? {} : { servername: host }) });
     const timers = [];
     const end = (why) => {
       if (done) return;
@@ -1953,16 +1957,32 @@ async function main() {
     return `${reply.what} with ${over.toLocaleString("en")} bytes: 413`;
   });
 
-  await rule("request.resolve-limit", S.request, "mdrev's resolve takes a call of 256 KiB, the most its viewer sends in one (its limit is 320 KiB)", async () => {
+  await rule("request.resolve-limit", S.request, "mdrev's resolve takes a call of 256 KiB, the most its viewer sends in one (its limit is 320 KiB), at each address that serves it", async () => {
     if (!held.path) return skip("hold is not served");
-    // As the viewer asks: at most 500 targets, a picture's path in `targets` and in `images`.
-    const targets = Array.from({ length: 500 }, (_, i) => `tern-${i}-${"a".repeat(240)}.png`);
-    const body = JSON.stringify({ from: { path: held.path, cap: held.cap }, targets, images: targets });
-    const reply = await ask("POST", `api/mdrev/resolve?root=${enc(held.root)}`, { body, headers: { "content-type": "application/json" } });
-    if (reply.status !== 200) fail(`${reply.what} with ${body.length} bytes answered ${reply.status}: ${brief(reply.text())}${originHint(reply)}`);
-    const caps = reply.json()?.caps;
-    if (!Array.isArray(caps) || caps.length !== targets.length) fail(`${targets.length} targets were asked about and ${Array.isArray(caps) ? caps.length : "no"} answers came`);
-    return `${body.length.toLocaleString("en")} bytes, ${caps.length} targets answered`;
+    // A Markdown tab of its own and a phone's review sheet ask at the second one, and a host may
+    // serve the pane alone.
+    const addresses = ["api/mdrev/"];
+    const tab = await ask("GET", `api/mdrev-review/text?root=${enc(held.root)}&path=${enc(held.path)}&cap=${enc(held.cap)}`);
+    if (tab.status !== 404) addresses.push("api/mdrev-review/");
+    // As the viewer asks: at most 500 targets, a picture's path in `targets` and in `images`. The
+    // names share the bytes that are left, so the call is a whole one, or a byte short of it.
+    const call = (room) => {
+      const targets = Array.from({ length: 500 }, (_, i) => `terns-${i}/${"a".repeat(Math.floor((room + i) / 500))}.png`);
+      return JSON.stringify({ from: { path: held.path, cap: held.cap }, targets, images: targets });
+    };
+    const body = call(Math.max(0, Math.floor((256 * 1024 - Buffer.byteLength(call(0))) / 2)));
+    const bytes = Buffer.byteLength(body).toLocaleString("en");
+    const problems = [];
+    for (const address of addresses) {
+      const reply = await ask("POST", `${address}resolve?root=${enc(held.root)}`, { body, headers: { "content-type": "application/json" } });
+      if (reply.status !== 200) {
+        problems.push(`${reply.what} with ${bytes} bytes answered ${reply.status}: ${brief(reply.text())}${originHint(reply)}`);
+        continue;
+      }
+      const caps = reply.json()?.caps;
+      if (!Array.isArray(caps) || caps.length !== 500) problems.push(`${reply.what} was asked about 500 targets, and ${Array.isArray(caps) ? caps.length : "no"} answers came`);
+    }
+    return verdict(problems, `${bytes} bytes, 500 targets answered at ${addresses.map((x) => `/${x}`).join(" and ")}`);
   });
 
   await rule("request.hold-limit", S.request, "mdrev's hold takes a body over 64 KiB (its limit is 8 MiB plus 64 KiB)", async () => {
