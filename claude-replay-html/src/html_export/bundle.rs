@@ -99,9 +99,7 @@ impl AssetSink {
             .into_iter()
             .map(|(name, mut bytes)| {
                 let text = std::str::from_utf8(&bytes).is_ok();
-                if text {
-                    self.secrets += masker.message(&mut bytes);
-                }
+                let found = if text { masker.message(&mut bytes) } else { 0 };
                 // A covered character of a name is `_`, and the record links the covered name.
                 let mut covered = name.clone();
                 masker.name(&mut covered);
@@ -112,11 +110,12 @@ impl AssetSink {
                     .collect();
                 // A file that could not be written has a null href: no link, to the page.
                 let href = self.write(name, &bytes);
-                let file = href
-                    .as_deref()
-                    .and_then(|href| href.strip_prefix("assets/"));
-                if let Some(file) = file.filter(|_| !text) {
-                    self.as_they_are.push(file.to_string());
+                if let Some(file) = href.as_deref().and_then(|h| h.strip_prefix("assets/")) {
+                    self.secrets += found;
+                    self.written.insert(file.into());
+                    if !text {
+                        self.as_they_are.push(file.to_string());
+                    }
                 }
                 href
             })
@@ -135,7 +134,9 @@ impl AssetSink {
         out
     }
 
-    /// What was covered in the files, and which were left as they are.
+    /// What was covered in the files, which were left as they are, and how many files in
+    /// `assets/` are not this run's, as an earlier dump's into the same folder are not. None of
+    /// those is touched.
     fn report(&self) {
         if self.secrets > 0 {
             eprintln!("masked {} secret(s) in assets/", self.secrets);
@@ -146,6 +147,21 @@ impl AssetSink {
                 self.as_they_are.len(),
                 self.as_they_are.join(", ")
             );
+        }
+        if self.held.is_some() {
+            let others = std::fs::read_dir(&self.dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| !entry.path().is_dir())
+                .filter(|entry| !self.written.contains(&entry.file_name()))
+                .count();
+            if others > 0 {
+                eprintln!(
+                    "assets/ also holds {others} file(s) that this run did not write; \
+                     they are left as they are"
+                );
+            }
         }
     }
 }

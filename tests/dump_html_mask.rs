@@ -319,11 +319,11 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
     let png = "iVBORw0KGgo=";
     let image = |mime: &str, data: &str| json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}});
     let text_files = [
-        ("notes.md", format!("export TERN_KEY={short}\n")),
+        ("notes.md", format!("tern\nexport TERN_KEY={short}\n")),
         (
             "long.md",
             format!(
-                "{}export TERN_KEY={long}\n",
+                "heron\n{}export TERN_KEY={long}\n",
                 "a line of the log\n".repeat(80)
             ),
         ),
@@ -382,7 +382,7 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
         dir.join(sid).join("subagents").join("agent-a1.jsonl"),
         stream(&[
             json!({"type": "user", "timestamp": at, "message": {"content": format!("use {asked}")}}),
-            file("child.md", &format!("{childs}\n")),
+            file("child.md", &format!("lark\n{childs}\n")),
         ]),
     )
     .unwrap();
@@ -468,6 +468,47 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
         "no file is lost"
     );
     assert_eq!(linked(&masked), assets(&masked), "each link names its file");
+    // Each attachment has a word of its own, and the file that its record links holds it: the root
+    // stream's records in the transcript's order, then the sub-agent's.
+    let own: [(String, &[&str]); 2] = [
+        (
+            format!("{sid}.jsonl"),
+            &[
+                "PNG",
+                "<svg",
+                "tern",
+                "heron",
+                "the first",
+                "the second",
+                "the third",
+                "the bare one",
+                "curl -H",
+                "# the plan",
+                "# to do",
+            ],
+        ),
+        ("a1.jsonl".to_string(), &["lark"]),
+    ];
+    for files in [&plain, &masked] {
+        for (stream, words) in &own {
+            let held: Vec<String> = String::from_utf8_lossy(&files[stream])
+                .lines()
+                .filter(|line| !line.is_empty())
+                .filter_map(|line| {
+                    let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                    let href = record["head"]["att_href"].as_str()?;
+                    Some(String::from_utf8_lossy(&files[href]).into_owned())
+                })
+                .collect();
+            assert_eq!(held.len(), words.len(), "{stream}");
+            for (held, word) in held.iter().zip(*words) {
+                assert!(
+                    held.contains(word),
+                    "each record links its own file: {word:?} is not in {held:.80}"
+                );
+            }
+        }
+    }
     let covered = |n: usize| "_".repeat(n);
     let stars = |n: usize| "*".repeat(n);
     for (file, content) in [
@@ -489,7 +530,7 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
         ),
         (
             "notes.md".into(),
-            format!("export TERN_KEY={}\n", stars(short.len())),
+            format!("tern\nexport TERN_KEY={}\n", stars(short.len())),
         ),
     ] {
         let found = masked.get(&format!("assets/{file}"));
@@ -509,7 +550,44 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
         unread.len() == 1 && unread[0].contains("1 file(s)") && unread[0].ends_with(": image.png"),
         "the image is named, and only it: {err}"
     );
-    assert!(err.contains("secret(s) in assets/"), "{err}");
+    let counted = |err: &str, n: usize| {
+        let line = format!("masked {n} secret(s) in assets/");
+        assert!(err.lines().any(|l| l == line), "{line}: {err}");
+    };
+    counted(&err, 7);
+    assert!(
+        !err.contains("did not write"),
+        "a new folder held nothing: {err}"
+    );
+    // Into the folder dumped without the flag: what that run left is said, and stays.
+    let (again, err) = dump("plain", &["--mask-secrets"]);
+    let line =
+        "assets/ also holds 4 file(s) that this run did not write; they are left as they are";
+    assert!(err.lines().any(|l| l == line), "{err}");
+    let named = format!("assets/notes-{name}.txt");
+    assert_eq!(
+        again[&named], plain[&named],
+        "nothing is deleted or changed"
+    );
+    let (_, err) = dump("plain", &[]);
+    assert_eq!(
+        err.lines().count(),
+        2,
+        "without the flag nothing more is said: {err}"
+    );
+
+    // A file that cannot be written, a folder standing where it would go: not counted, not linked.
+    std::fs::create_dir_all(dir.join("blocked").join("assets").join("notes.md")).unwrap();
+    let (blocked, err) = dump("blocked", &["--mask-secrets"]);
+    counted(&err, 6);
+    assert!(!err.contains("did not write"), "a folder is no file: {err}");
+    assert_eq!(assets(&blocked).len(), assets(&plain).len() - 1);
+    assert_eq!(
+        linked(&blocked),
+        assets(&blocked),
+        "no link to what is not there"
+    );
+
     // The one-file page names the same files, and writes none of them.
     let one = Command::new(env!("CARGO_BIN_EXE_agent-replay"))
         .arg(&path)

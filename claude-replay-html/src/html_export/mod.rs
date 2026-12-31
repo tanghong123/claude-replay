@@ -3512,9 +3512,11 @@ pub(super) struct AssetSink {
     /// `Some` for a masked dump (#s1451): a file waits here, under its name, until its stream is
     /// masked, so that what the stream shows to be a secret is covered in it too (`bundle`).
     held: Option<Vec<(String, Vec<u8>)>>,
-    /// Of a masked dump: the secrets covered in the files, and the files written as they are.
+    /// Of a masked dump: the secrets covered in the files, the files written as they are, and
+    /// every file this run wrote.
     secrets: usize,
     as_they_are: Vec<String>,
+    written: std::collections::HashSet<std::ffi::OsString>,
 }
 
 impl AssetSink {
@@ -3527,6 +3529,7 @@ impl AssetSink {
             held: None,
             secrets: 0,
             as_they_are: Vec::new(),
+            written: std::collections::HashSet::new(),
         })
     }
 
