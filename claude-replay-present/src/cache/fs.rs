@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::admit::{self, Denial, Origin, Presentation, Unavailable};
+use super::admit::{self, Denial, Origin, Presentation, Served, Unavailable};
 use super::lock::{self, Holder};
 use super::shared::DurableStore;
 use super::stream::MetaWriter;
@@ -50,6 +50,29 @@ pub struct Witness {
     pub committed: usize,
 }
 
+/// What a cold start leaves behind (#s1444), taken before its log and its stream are cleared: by
+/// it the cache decides whether the pages of the session before may keep what they hold.
+#[derive(Clone, Copy, Default)]
+pub struct Before {
+    /// What the entry's stream says was served. `None` where there is no stream.
+    pub served: Option<Served>,
+    /// How many committed blocks the log held.
+    pub committed: usize,
+    /// The log's length and [`digest`](DurableStore::digest), where the store has one.
+    pub log: Option<(u64, u64)>,
+}
+
+impl Before {
+    fn of<P: DurableStore>(served: Option<Served>, store: &P, committed: usize) -> Self {
+        let len = store.backing_len();
+        Before {
+            served,
+            committed,
+            log: store.digest(len).map(|d| (len, d)),
+        }
+    }
+}
+
 /// What [`Entries::open`] produced.
 pub enum Opened<P: BlockStore, N> {
     /// The entry is ours again and the caller's resident still describes it exactly (#109):
@@ -67,10 +90,13 @@ pub enum Opened<P: BlockStore, N> {
         prefix_reused: bool,
         /// Resumed / Retained / Cold(reason) — kept diagnosable.
         origin: Origin,
+        /// On a cold start, what was there before.
+        before: Before,
         /// A resume's restored state: the materialized meta, the resume point, and how many
         /// committed blocks the alignment corroborated (the caller truncates the joined
-        /// prefix to it — the store side of that cut, `adopt`, already ran here).
-        resumed: Option<Box<(MaterializedMeta, Resume, usize)>>,
+        /// prefix to it — the store side of that cut, `adopt`, already ran here), and the epoch
+        /// the entry goes on under.
+        resumed: Option<Box<(MaterializedMeta, Resume, usize, u64)>>,
         /// `None` = the stream could not be written; the session is served undurable and
         /// the lock was already handed back.
         writer: Option<EntryWriter>,
@@ -201,6 +227,7 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for PerSession<N> {
         let mut store: Option<P> = None;
         let mut loaded: Vec<P::Bv> = Vec::new();
         let mut prefix_reused = false;
+        let mut committed = 0;
         let claimed = admit::claim::<N>(
             &self.root,
             self.presentation,
@@ -245,6 +272,7 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for PerSession<N> {
                 loaded = tail;
                 let committed_len = prefix.unwrap_or(0) + loaded.len();
                 store = Some(s);
+                committed = committed_len;
                 admit::Backing::Committed(committed_len)
             },
             alive,
@@ -283,11 +311,13 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for PerSession<N> {
             Some(a) => {
                 let a = *a;
                 if store.adopt(a.committed, &a.meta.session_meta).is_err() {
+                    let before = Before::of(admit::served_of(&dir), &store, 0);
                     store.reset();
                     return Opened::Owned {
                         store,
                         loaded: Vec::new(),
                         prefix_reused: false,
+                        before,
                         origin: Origin::Cold(super::admit::ColdReason::TornStream),
                         resumed: None,
                         writer: armed_writer(
@@ -300,12 +330,14 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for PerSession<N> {
                     };
                 }
                 let keep_records = a.records;
+                let epoch = admit::epoch_of(&dir).unwrap_or_else(admit::new_epoch);
                 Opened::Owned {
                     store,
                     loaded,
                     prefix_reused,
                     origin,
-                    resumed: Some(Box::new((a.meta, a.resume, a.committed))),
+                    before: Before::default(),
+                    resumed: Some(Box::new((a.meta, a.resume, a.committed, epoch))),
                     writer: armed_writer(
                         &dir,
                         src.path(),
@@ -316,12 +348,14 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for PerSession<N> {
                 }
             }
             None => {
+                let before = Before::of(admit::served_of(&dir), &store, committed);
                 store.reset(); // a rejected cache keeps nothing
                 Opened::Owned {
                     store,
                     loaded: Vec::new(),
                     prefix_reused: false,
                     origin,
+                    before,
                     resumed: None,
                     writer: armed_writer(
                         &dir,
@@ -441,11 +475,13 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for SingleWriter<N> {
         match resumed {
             Some(a) => {
                 if s.adopt(a.committed, &a.meta.session_meta).is_err() {
+                    let before = Before::of(admit::served_of(&dir), &s, 0);
                     s.reset();
                     return Opened::Owned {
                         store: s,
                         loaded: Vec::new(),
                         prefix_reused: false,
+                        before,
                         origin: Origin::Cold(super::admit::ColdReason::TornStream),
                         resumed: None,
                         writer: armed_writer(
@@ -458,12 +494,14 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for SingleWriter<N> {
                     };
                 }
                 let keep = a.records;
+                let epoch = admit::epoch_of(&dir).unwrap_or_else(admit::new_epoch);
                 Opened::Owned {
                     store: s,
                     loaded,
                     prefix_reused: prefix.is_some(),
                     origin,
-                    resumed: Some(Box::new((a.meta, a.resume, a.committed))),
+                    before: Before::default(),
+                    resumed: Some(Box::new((a.meta, a.resume, a.committed, epoch))),
                     writer: armed_writer(
                         &dir,
                         src.path(),
@@ -474,12 +512,14 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for SingleWriter<N> {
                 }
             }
             None => {
+                let before = Before::of(admit::served_of(&dir), &s, committed_len);
                 s.reset();
                 Opened::Owned {
                     store: s,
                     loaded: Vec::new(),
                     prefix_reused: false,
                     origin,
+                    before,
                     resumed: None,
                     writer: armed_writer(
                         &dir,
@@ -538,13 +578,17 @@ impl<P: DurableStore, N: NoteBounds> Entries<P> for Transient<N> {
         };
         // ALWAYS cold: no metadata stream exists to corroborate anything, so leftovers
         // under a reused path are truncated, never adopted — the historical unbounded-
-        // growth bug (append-forever without reset) is structurally impossible.
+        // growth bug (append-forever without reset) is structurally impossible. What it still
+        // tells is whether the log made next begins with it (`Before`).
+        let committed = s.load_from(0).map_or(0, |log| log.len());
+        let before = Before::of(None, &s, committed);
         s.reset();
         Opened::Owned {
             store: s,
             loaded: Vec::new(),
             prefix_reused: false,
             origin: Origin::Cold(admit::ColdReason::NoPriorCache),
+            before,
             resumed: None,
             writer: None,
         }

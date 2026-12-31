@@ -255,6 +255,48 @@ pub fn stream_unchanged(dir: &Path, src: &Path, versions: &Versions) -> bool {
     header.versions == *versions && anchor_of(src).is_ok_and(|a| a == header.anchor)
 }
 
+/// An epoch no session was served under before: the microseconds since 1970, which JavaScript holds
+/// exactly until 2255.
+pub(crate) fn new_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_micros() as u64)
+}
+
+/// The epoch of a session nothing is known of: made of its file's first line, which is what tells
+/// one file from another here (`anchor_of`). So after a cache is deleted, or in a new server with
+/// `--no-cache`, a page of a session that was only appended to keeps what it has, and one whose
+/// file begins otherwise now starts over. Above every number counted from 1, below every
+/// [`new_epoch`].
+pub(crate) fn first_epoch(src: &Path) -> u64 {
+    anchor_of(src).map_or_else(|_| new_epoch(), |line| (1 << 32) + u64::from(line))
+}
+
+/// The epoch an entry's stream was served under, read off its first line alone.
+pub(crate) fn epoch_of(dir: &Path) -> Option<u64> {
+    let (header, _) = MetaReader::open(dir).ok()??;
+    Some(header.epoch).filter(|&e| e > 0)
+}
+
+/// The same for an entry that is being rejected, with how many commits its stream speaks of: a log
+/// that holds fewer is not the whole of what was served. Ask before the stream is written anew.
+pub(crate) fn served_of(dir: &Path) -> Option<Served> {
+    let (header, records) = MetaReader::open(dir).ok()??;
+    let committed = records.filter_map(|r| Some(r.resume?.id)).max();
+    Some(Served {
+        epoch: header.epoch,
+        committed: committed.unwrap_or(0),
+    })
+}
+
+/// What pages may still hold of a session: the epoch it was last served under, and how many
+/// committed blocks it had then, or a few less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Served {
+    pub epoch: u64,
+    pub committed: usize,
+}
+
 /// Where a writer picks the record stream up, for an entry [`claim`] granted.
 pub enum Rewind {
     /// A cold start: begin a fresh stream, discarding whatever was there.
