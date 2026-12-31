@@ -12227,6 +12227,195 @@ fn app_shell_marks_every_hit_and_searches_text() {
     scenario_every_hit_marked_and_text_haystack(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a phrase that crosses bold, code, a link or highlighted code is found (#s1438) ──
+
+/// A phrase is found and marked as it reads on the page, whatever it crosses: "The **north mast**
+/// stands" holds "north mast stands". The app shell read a space for every tag, so it counted none;
+/// the classic page counted them and marked nothing, since it marked inside one text at a time. A hit
+/// is one mark whatever it crosses, with its later pieces beside it; the step's current hit is painted
+/// whole; words that only meet where a paragraph ends are no phrase; and a cleared search leaves the
+/// page's text as it was, not in pieces.
+fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (root, input, next, count, hit, more, current) = match surface {
+        Surface::Classic => ("#stream", "q", "qnext", "qcount", "hl", "hl-more", "cur"),
+        Surface::AppShell => (
+            ".virtual-window",
+            "transcriptSearchInput",
+            "findNext",
+            "transcriptSearchCount",
+            "search-mark",
+            "search-mark-more",
+            "current",
+        ),
+    };
+    // Every hit on the page as its pieces, "|" between two, and the current one with "*" before it.
+    let hits = format!(
+        "(function(){{ var out = []; document.querySelectorAll('{root} mark').forEach(function (m) {{ var t = (m.classList.contains('{current}') ? '*' : '') + m.textContent; if (m.classList.contains('{hit}')) out.push(t); else if (m.classList.contains('{more}')) out[out.length - 1] += '|' + t; else out.push('?' + t); }}); return JSON.stringify({{ count: parseInt(document.getElementById('{count}').textContent, 10) || 0, hits: out }}); }})()"
+    );
+    let search = |words: &str| {
+        eval(
+            tab,
+            &format!("(function(){{ var i = document.getElementById('{input}'); i.value = {}; i.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()", serde_json::to_string(words).unwrap()),
+        );
+        settle();
+        settle();
+        let v: serde_json::Value =
+            serde_json::from_str(eval(tab, &hits).as_str().unwrap_or("{}")).unwrap();
+        let marks: Vec<String> = v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h.as_str().unwrap().to_string())
+            .collect();
+        (v["count"].as_u64().unwrap_or(0) as usize, marks)
+    };
+    // The answer's texts, one by one, so text left in pieces shows.
+    let unit = match surface {
+        Surface::Classic => "#stream .blk",
+        Surface::AppShell => "[data-block-index]",
+    };
+    let texts = format!("(function(){{ var e = [].slice.call(document.querySelectorAll('{unit}')).filter(function (e) {{ return /heron flew/.test(e.textContent); }}).pop(), out = [], w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (w.nextNode()) out.push(w.currentNode.nodeValue); return JSON.stringify(out); }})()");
+    let before = eval(tab, &texts);
+    let plain =
+        |marks: &[String]| -> Vec<String> { marks.iter().map(|m| m.replace('*', "")).collect() };
+    for (words, want) in [
+        (
+            "north mast stands",
+            vec!["north mast| stands", "north mast stands"],
+        ),
+        ("quay 4, past the", vec!["quay 4|, |past the"]),
+        ("fn moor(quay: u8)", vec![]),
+        ("the mast and its", vec!["the mast|and its"]),
+        ("write &lt;b&gt; for", vec!["Write |&lt;b&gt;| for"]),
+        ("<b>", vec![]),
+    ] {
+        let (count, marks) = search(words);
+        if words == "<b>" {
+            assert_eq!(
+                (count, marks.len()),
+                (0, 0),
+                "{words}: is not what the page shows"
+            );
+            continue;
+        }
+        if want.is_empty() {
+            // Which tokens the highlighter paints is its own; that they read as one hit is ours.
+            assert_eq!((count, marks.len()), (1, 1), "{words}: {marks:?}");
+            assert!(
+                marks[0].contains('|') && plain(&marks)[0].replace('|', "") == words,
+                "a hit across the highlighter's tokens is marked whole: {marks:?}"
+            );
+            continue;
+        }
+        assert_eq!(count, want.len(), "{words}: the count, with {marks:?}");
+        assert_eq!(plain(&marks), want, "{words}: each hit is marked whole");
+    }
+    for words in ["tern heron", "ternheron"] {
+        assert_eq!(
+            search(words),
+            (0, vec![]),
+            "{words}: two paragraphs' words are no phrase"
+        );
+    }
+    // A step's current hit is painted whole, and only it.
+    search("north mast stands");
+    eval(
+        tab,
+        &format!("document.getElementById('{next}').click(); true"),
+    );
+    settle();
+    let v: serde_json::Value =
+        serde_json::from_str(eval(tab, &hits).as_str().unwrap_or("{}")).unwrap();
+    assert_eq!(
+        v["hits"],
+        serde_json::json!(["*north mast|* stands", "north mast stands"]),
+        "after a step"
+    );
+    if surface == Surface::AppShell {
+        // The same search again leaves the marks it finds as they stand, later pieces included.
+        eval(
+            tab,
+            &format!("window.__piece = document.querySelector('{root} mark.{more}'); true"),
+        );
+        search("north mast stands");
+        assert_eq!(
+            eval(tab, "window.__piece.isConnected"),
+            serde_json::json!(true),
+            "marks that would come out the same are not made again"
+        );
+        // Wherever a hit stands on a line that doesn't wrap, it is in sight whole: each of these
+        // begins with the last one's end, so one of them begins in sight and ends past the block's edge.
+        for i in (0..PHRASE_BIRDS.len() - 2).step_by(2) {
+            let words = PHRASE_BIRDS[i..i + 3]
+                .iter()
+                .map(|b| format!("\"{b}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            search("");
+            assert_eq!(search(&words).0, 1, "{words}");
+            let v = eval(tab, &format!("(function(){{ var m = [].slice.call(document.querySelectorAll('{root} mark')), p = m[0]; while (p && !(p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement; if (!p) return 'no line that scrolls'; var b = p.getBoundingClientRect(); return JSON.stringify([m.length > 1, m.every(function (e) {{ var r = e.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }})]); }})()"));
+            assert_eq!(
+                v,
+                serde_json::json!("[true,true]"),
+                "{words}: several pieces, all in sight"
+            );
+        }
+    }
+    search("");
+    assert_eq!(
+        eval(tab, &texts),
+        before,
+        "a cleared search puts every text back in one piece"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_finds_a_phrase_across_marks() {
+    let _serial = serial();
+    let fx = phrase_fixture("scenario-phrase-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_phrase_across_marks_is_found(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_finds_a_phrase_across_marks() {
+    let _serial = serial();
+    let fx = phrase_fixture("scenario-phrase-app");
+    let page = open(Surface::AppShell, &fx, 9400);
+    scenario_a_phrase_across_marks_is_found(&page.tab, Surface::AppShell);
+}
+
+/// The words of [`phrase_fixture`]'s long line of code, each a string the highlighter colours.
+const PHRASE_BIRDS: [&str; 15] = [
+    "gull", "skua", "eider", "plover", "curlew", "godwit", "avocet", "knot", "dunlin", "egret",
+    "osprey", "merlin", "gannet", "fulmar", "petrel",
+];
+
+/// Twelve turns, then a prompt of two lines and an answer whose phrases cross bold, code, a link and
+/// highlighted code, with two short paragraphs whose words meet only at their ends.
+fn phrase_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at("Where is the mast\\nand its light?", &now_minus(40));
+    let birds = PHRASE_BIRDS.map(|b| format!("\\\"{b}\\\"")).join(", ");
+    transcript += &assistant_at(
+        &"The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\nlet birds = [BIRDS];\\n```\\n\\nWrite `&lt;b&gt;` for bold.\\n\\nAgain: the north mast stands.".replace("BIRDS", &birds),
+        &now_minus(30),
+    );
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
 /// Twelve turns, then a prompt with the word once and an answer with it twice.
 fn search_fixture(name: &str) -> Fixture {
     let base = base(name);

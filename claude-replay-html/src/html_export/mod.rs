@@ -6114,9 +6114,9 @@ mod tests {
     /// #111: the classic page's haystack rules are the shared module's.
     #[test]
     fn search_haystack_is_the_shared_modules() {
-        assert!(
-            JS.contains("function ownTextParts(b) { return shared.ownTextParts(b, stripHtml); }")
-        );
+        assert!(JS.contains(
+            "function ownTextParts(b) { return shared.ownTextParts(b, shared.stripTags); }"
+        ));
         assert!(JS.contains("var directMask = shared.directMask;"));
         assert!(JS.contains("var countOcc = shared.countOcc;"));
         assert!(super::shared::SHARED
@@ -6251,7 +6251,7 @@ mod tests {
         );
         assert!(
             SEARCH.contains("function wholeAt")
-                && SEARCH.contains("WORD_LEFT")
+                && SEARCH.contains(r"const WORD = /^[\p{L}\p{N}\p{M}_]/u;")
                 && JS.contains("whole words"),
             "w: uses explicit Unicode-aware word boundaries"
         );

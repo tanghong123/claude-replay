@@ -10,6 +10,21 @@ becomes `[…, queue"third", user"second"]`. Record ids are `b{n}` from a positi
 after that rewrite the SAME id names a DIFFERENT record — an anchor held across it resolves, to
 the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
 viewport anchor, a height cache, an incremental index) has to survive this.
+**A session is let go half a minute after its last reader** (`TAIL_TTL_MS`) **and taken up again by the
+next** (#s1442), with counters of its own. The open turn's generation starts at a fingerprint of that turn
+(`open_turn_gen`, `cache/shared.rs`): its blocks, the turns' times and lengths, and how much is settled
+before it. When it started from 0 each time, a session that had grown by a turn of the same length while
+nobody looked was opened with the turn before it, since the server keeps the open turn as last drawn beside
+the session, by those numbers; and a page back from half a minute away was told that nothing had changed.
+Now such a page is sent the open turn once more where it changed, and nothing where it hasn't since the
+session was last taken up: a hidden tab asks about once a minute, so its session is let go before every look.
+A turn's length moves the generation as well, though it touches no block: it lands after the turn was drawn,
+and a page that stayed on the session went without it until something else moved the count.
+`a_session_let_go_and_taken_up_again_sends_its_newest_turn` and
+`a_page_that_comes_back_holds_what_a_new_server_draws`, in `serve.rs`. The epoch still starts at 1 each
+time (#s1444): a file rewritten, not appended to, while its session is let go leaves a page that was away with
+old turns above the new ones.
+
 **What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
 block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood
 between become one group once it goes, and edits drawn as cards become rows of a group when another

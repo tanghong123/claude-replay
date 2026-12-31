@@ -1052,6 +1052,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    not a class the search writes: a redraw draws the marks too, so the unit stays equal (#s755). */
 .renderer-target:has(mark.search-mark){text-overflow:clip}
 
+/* #s1438: the rest of a hit that crosses bold, code or a link, painted as its first piece is
+   (`.search-mark`). A class of its own, so a hit is one `.search-mark` whatever it crosses. */
+.search-mark-more{padding:1px 0;border-radius:3px;background:#fff0a8;color:inherit}
+.search-mark-more.current{background:#ffc861;box-shadow:0 0 0 2px color-mix(in srgb,#ffc861 25%,transparent)}
+[data-theme="dark"] .search-mark-more{background:#655623}
+[data-theme="dark"] .search-mark-more.current{background:#967423}
+
 /* A slash command's output is OUTPUT (#130): the same ⎿ body as any other result, in the
    command card's own measure — not the bordered code block `.markdown pre` would give it. */
 .command-card .renderer-result{margin:2px 0 0;font:12px/1.7 var(--mono);color:var(--sub)}
