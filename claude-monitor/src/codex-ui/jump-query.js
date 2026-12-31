@@ -4,9 +4,9 @@
 // owner, 2026-09-28: "we should decouple mac-K from the shared grammar entirely" — so a change to
 // the session box's filters can never change what this box finds.
 
-/** `raw` → `{agents, projects, text}`: the values of every `agent:`/`project:` token (lowercased,
- *  deduplicated, in the order typed) and the rest of the box, lowercased and trimmed, for matching
- *  names. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
+/** `raw` → `{agents, projects, words, text}`: the values of every `agent:`/`project:` token (lowercased,
+ *  deduplicated, in the order typed) and the rest of the box, trimmed: `words` as typed, for the search in
+ *  conversations, and `text` lowercased, for matching names. A key with no value (`project:` mid-type) is text, so a reader mid-word is not suddenly
  *  searching nothing; a token's own leading space goes with it. */
 function parseJumpQuery(raw) {
   const out = { agents: [], projects: [] };
@@ -16,7 +16,8 @@ function parseJumpQuery(raw) {
     if (!list.includes(v)) list.push(v);
     return "";
   });
-  out.text = rest.trim().toLowerCase();
+  out.words = rest.trim();
+  out.text = out.words.toLowerCase();
   return out;
 }
 

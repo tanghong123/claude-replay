@@ -7353,7 +7353,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // ⌘K reads its own query (codex-ui/jump-query.js) — `agent:` and `project:`, and names for the rest.
 // Nothing in it comes from the in-session grammar, so the session box's filters are plain text here.
 {
-  const q = raw => parseJumpQuery(raw);
+  // `words` is what conversations are searched for (#s1437): the text, as it was typed.
+  const q = raw => { const { words, ...rest } = parseJumpQuery(raw); assert.equal(words.toLowerCase(), rest.text); return rest; };
+  assert.equal(parseJumpQuery(" agent:codex Tide  Table ").words, "Tide  Table");
   assert.deepEqual(q("knack"), { agents: [], projects: [], text: "knack" }, "plain words are plain words");
   assert.deepEqual(q("project:knack"), { agents: [], projects: ["knack"], text: "" }, "a qualifier alone");
   assert.deepEqual(q("agent:codex project:knack notes"), { agents: ["codex"], projects: ["knack"], text: "notes" },
