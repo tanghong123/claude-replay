@@ -39,22 +39,32 @@ class ConversationSearch {
   close() {
     this.warm?.abort();
     this.stop();
-    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, failed: false });
+    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, failed: false, composing: false });
   }
   /** What the reader has typed: `words` as they are, and the agents and projects they narrowed to. The
    *  last answer's rows stay until the new one comes. */
   type(words, agents = [], projects = []) {
     const path = [...words].length < FEWEST ? null : findPath(words, agents, projects);
-    if (!this.isOpen || path === this.path) return;
+    // What an input method held is committed, or dropped: the same words are asked again, as `compose`
+    // put off whatever was to be asked.
+    const composed = this.composing;
+    this.composing = false;
+    if (!this.isOpen || (path === this.path && !composed)) return;
     this.stop();
     Object.assign(this, { path, words, failed: false });
     if (path === null) this.answer = null;
     else if (this.served !== false) this.later(PAUSE);
   }
+  /** An input method holds words that are not committed yet (#s1449): nothing is asked until it lets them
+   *  go, and the rows held answer the words before. */
+  compose() {
+    this.composing = true;
+    clearTimeout(this.timer); this.timer = 0;
+  }
   /** Return came before the pause was over: ask at once. */
   now() { if (this.timer && !this.failed && this.waiting) this.send(); }
   /** Whether the rows held, if any, answer other words than the ones typed. */
-  get waiting() { return this.path !== null && this.answer?.path !== this.path; }
+  get waiting() { return this.path !== null && (this.composing || this.answer?.path !== this.path); }
   /** Whether the group is drawn: something to look for was typed, and the server looks. */
   get shown() { return this.isOpen && this.served === true && this.path !== null; }
 
@@ -63,7 +73,8 @@ class ConversationSearch {
     this.out?.abort();
     this.timer = 0; this.out = null;
   }
-  later(ms) { this.timer = setTimeout(() => this.send(), ms); }
+  // An answer may come while words are being composed: what it would ask next waits for them too.
+  later(ms) { if (!this.composing) this.timer = setTimeout(() => this.send(), ms); }
   send() {
     this.stop();
     this.out = new AbortController();
@@ -103,6 +114,7 @@ const window_ = days => (days ? `last ${days} days` : "recent sessions");
 /** What stands at the right of the group's head: how far the search is, or what it covered. `rows` is how
  *  many of its rows are drawn. */
 function headNote(search, rows) {
+  if (search.composing) return "Waiting for your words…";
   if (search.failed) return "no answer, trying again";
   if (search.waiting) return "Searching…";
   const { read, of, more, missed } = search.answer;
@@ -123,6 +135,7 @@ function emptyLine(search, there = false) {
 /** The one line of a box that has found neither a name nor a conversation. */
 function nothingLine(search, there = false) {
   const names = `No name matches${there ? " there" : ""}`;
+  if (search.composing) return `${names}. Waiting for your words…`;
   if (search.failed) return `${names}. The conversations gave no answer, trying again.`;
   if (search.waiting) return `${names}. Searching conversations…`;
   const { read, of } = search.answer;

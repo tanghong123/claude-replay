@@ -1,7 +1,7 @@
 //! The search in all conversations (#s1437, `docs/notes/search-in-conversations.md`): the second group of
 //! ⌘K's box, and where a row of it lands. The app shell alone: the offline page holds one session.
 //!
-//! Ports 3401 to 3409, and 3412 to 3416.
+//! Ports 3401 to 3409, and 3412 to 3417.
 
 mod harness;
 
@@ -1068,4 +1068,70 @@ fn over_an_older_monitor_the_arrows_add_no_rows() {
     }
     let after = eval(&tab, rows).as_i64();
     assert_eq!(before, after, "rows before and after seven arrows");
+}
+
+/// While an input method composes, nothing is asked, and the group says it waits: the rows it keeps are of
+/// the words before (#s1449). The composition is Chrome's own, committed once and dropped once.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn while_words_are_composed_the_group_waits_for_them() {
+    use headless_chrome::protocol::cdp::Input;
+    let _serial = serial();
+    let dir = base("conversations-composing");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let m = Monitor::spawn(Kind::V1, 3417, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    answer_find(&tab, "function () { return null; }");
+    m.pair(&tab);
+    opened(&m, &tab, &sid(1));
+    type_in(&tab, "tide table");
+    listed(&tab, 3);
+    let compose = |text: &str| {
+        let caret = text.encode_utf16().count() as u32;
+        tab.call_method(Input::ImeSetComposition {
+            text: text.into(),
+            selection_start: caret,
+            selection_end: caret,
+            replacement_start: None,
+            replacement_end: None,
+        })
+        .expect("words composed");
+    };
+    let head = |note: &str| {
+        until(
+            &tab,
+            &format!("(function(){{ var b = JSON.parse({BOX}); return b.heads.length > 0 && b.heads[b.heads.length - 1][1] === '{note}'; }})()"),
+            note,
+            Duration::from_secs(10),
+            BOX,
+        );
+    };
+    let asks = "window.__finds.length";
+    let before = eval(&tab, asks).as_i64();
+    compose(" once");
+    head("Waiting for your words…");
+    // A Return nobody chose a row for opens none of those kept.
+    press(&tab, "Enter");
+    // Longer than the pause after a key: nothing was asked, and nothing was going to be.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(eval(&tab, asks).as_i64(), before, "no ask while composing");
+    let shown = read(&tab, BOX);
+    assert_eq!(shown["open"], true, "{shown}");
+    assert_eq!(names(&shown, "said").len(), 3, "the rows are kept: {shown}");
+    // Committed: the words are asked for.
+    tab.call_method(Input::InsertText {
+        text: " once".into(),
+    })
+    .expect("words committed");
+    head("1 session, last 14 days");
+    // Composed and dropped: the words are those asked before, and the group no longer waits.
+    compose(" x");
+    head("Waiting for your words…");
+    compose("");
+    head("1 session, last 14 days");
+    assert_eq!(
+        eval(&tab, "document.getElementById('searchInput').value").as_str(),
+        Some("tide table once")
+    );
 }

@@ -614,8 +614,8 @@ conversations = new ConversationSearch({
 });
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
 // An input method's letters are not words yet: what they become is asked for once it commits them, which
-// Chrome says after the last input and Safari before it.
-page.byId("searchInput").oninput = event => { if (!event.isComposing) askConversations(); jumpFromTop(); };
+// Chrome says after the last input and Safari before it. Until then the group says it waits for them.
+page.byId("searchInput").oninput = event => { if (event.isComposing) conversations.compose(); else askConversations(); jumpFromTop(); };
 page.byId("searchInput").addEventListener("compositionend", () => { askConversations(); jumpFromTop(); });
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {

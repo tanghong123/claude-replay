@@ -93,6 +93,43 @@ test("a server upgraded since the last opening is asked for words typed before i
   assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tide"]);
 });
 
+test("while an input method holds words nothing is asked, and the group says it waits for them", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide"); await tick(250);
+  asks.shift().json(found([], { read: 1 }));
+  await settle();
+  search.compose();
+  assert.equal(search.waiting, true);
+  assert.equal(headNote(search, 0), "Waiting for your words…");
+  assert.equal(emptyLine(search), "");
+  assert.equal(nothingLine(search), "No name matches. Waiting for your words…");
+  await tick(5000);
+  assert.equal(asks.length, 0, "not the next ask of sessions still being read either");
+  // Dropped: the same words are asked for again.
+  search.type("tide"); await tick(250);
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tide"]);
+  assert.equal(search.waiting, false);
+  // An answer that comes while words are composed asks nothing after it.
+  search.compose();
+  asks.shift().json(found([], { read: 1 }));
+  await settle(); await tick(5000);
+  assert.equal(asks.length, 0);
+  search.type("tides"); await tick(250);
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tides"]);
+  search.close();
+  assert.equal(search.composing, false);
+});
+
+test("words composed within the pause take back the ask that was waiting", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide");
+  search.compose();
+  await tick(5000);
+  assert.equal(asks.length, 0);
+  search.now();
+  assert.equal(asks.length, 0);
+});
+
 test("an answer that breaks off is no older server: the group stays and the words are asked for again", async t => {
   const { search, asks, tick } = await opened(t);
   search.type("tide"); await tick(250);

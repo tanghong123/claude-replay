@@ -71,6 +71,10 @@ characters, and again a second later while `read` is under `of`. A closed box as
 - The last answer's rows stay as they are while the next one is out, though they answer other words. So
   Return opens none of them unless an arrow chose it: it asks at once instead (`ConversationSearch.now`),
   and nobody is taken to a row they have not seen. A click on one opens it, with the words it was found by.
+- While an input method holds words (`compose`, #s1449) nothing is asked, not even the next ask of
+  sessions still being read, and the group says "Waiting for your words…" over the rows it keeps, which
+  Return treats as it does those of any other words. Committing or dropping them asks again. A real
+  composition is Chrome's `Input.imeSetComposition`: `while_words_are_composed_the_group_waits_for_them`.
 - With nothing found one line says how the search stands and what it covered (`nothingLine`), "there"
   when `agent:` or `project:` narrowed it: a session outside may well say the words.
 - The rows go by when each line was said, the last first. The server's order, the session last used
