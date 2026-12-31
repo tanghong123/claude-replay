@@ -3902,6 +3902,10 @@ fn classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_t
 fn classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_keyboard_is_up() {
     let _serial = serial();
     let fx = keyboard_search_fixture("scenario-search-bar-taps-classic");
+    // A session with a task, or the bar has no Tasks button.
+    let mut said = std::fs::read_to_string(&fx.path).unwrap();
+    said += &native_task_create_at("tc1", 1, "water the plants", &now_minus(20));
+    std::fs::write(&fx.path, said).unwrap();
     let page = open_phone(Surface::Classic, &fx, 0, "");
     let tab = &page.tab;
     settle();
