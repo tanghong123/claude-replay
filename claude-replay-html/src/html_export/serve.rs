@@ -991,7 +991,8 @@ impl SessionService {
         let mut shared = self.session_for(id, &src, &cwd)?;
         if shared.poisoned() {
             // A panic poisoned it mid-update (#56 — its state may be torn). Drop it and refold
-            // fresh; the new epoch resyncs clients. Never serve torn state, never brick.
+            // fresh; a client keeps its settled part where that is the same (#s1444). Never serve
+            // torn state, never brick.
             //
             // Order matters (#168): `release` FIRST, while the session is still resident, because
             // it finds it through the map and quiesces it — that is what stops the old writer
@@ -9087,21 +9088,6 @@ mod tests {
         const CALLED: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-07-26T10:02:01Z"}"#;
         const RETURNED: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"three terns"}]},"timestamp":"2026-07-26T10:02:02Z"}"#;
         const TOOK: &str = r#"{"type":"system","subtype":"turn_duration","durationMs":7000,"timestamp":"2026-07-26T10:02:09Z"}"#;
-        fn without_ids(v: &mut Value) {
-            match v {
-                Value::Object(o) => {
-                    o.remove("id");
-                    o.values_mut().for_each(without_ids);
-                }
-                Value::Array(a) => a.iter_mut().for_each(without_ids),
-                _ => {}
-            }
-        }
-        let drawn = |page: &SimClient| {
-            let mut dom = Value::Array(page.dom.clone());
-            without_ids(&mut dom);
-            dom
-        };
         let_go("away", |live, sess| {
             let mut page = SimClient::default();
             let kept = serving(sess, &sess.with_file_name("kept"));
@@ -9137,6 +9123,278 @@ mod tests {
             assert!(held.contains("three terns") && held.contains("the answer 3"));
             assert!(held.contains(r#""dur":7"#), "{held}");
         });
+    }
+
+    /// #s1444: a session let go and taken up again started at epoch 1 each time, so where its file
+    /// had been REWRITTEN meanwhile a page that was away took the new settled turns for the ones it
+    /// held, and kept the old above the new until a reload. Such a page holds what one opened now
+    /// does, whichever way the file changed and wherever the server keeps the session, and what it
+    /// asks under the old number is refused.
+    #[test]
+    fn a_page_away_while_the_file_was_rewritten_holds_what_a_fresh_one_does() {
+        let said = |name: &str, n: u32| [asked(n), answered(n)].map(|l| l.replace("the ", name));
+        let turns = |name: &str, n: std::ops::Range<u32>| -> Vec<String> {
+            n.flat_map(|n| said(name, n)).collect()
+        };
+        // Rejected with its first line as it was: the file ends below the point a resume starts at.
+        let mut cut = turns("heron ", 0..1);
+        cut[1] = cut[1].replace("heron answer 0", "wren");
+        // Every settled turn as it was, and as many records in the open one.
+        let mut open_turn = turns("tern ", 0..5);
+        open_turn[9] = open_turn[9].replace("tern answer 4", "gull");
+        let rewrites = [
+            ("grown", turns("tern ", 0..5)),
+            ("its open turn alone", open_turn),
+            ("shorter", turns("heron ", 0..2)),
+            ("cut", cut),
+            ("nothing to draw", vec![r#"{"type":"mode"}"#.into()]),
+            ("begun again", turns("skua ", 0..3)),
+            ("one turn", turns("wren ", 0..1)),
+            ("emptied", Vec::new()),
+            ("and again", turns("petrel ", 0..3)),
+        ];
+        for keeps in ["an entry each", "one writer", "nothing"] {
+            let_go(&format!("rewritten-{}", keeps.len()), |_, sess| {
+                grow(sess, &[&asked(1), &answered(1), &asked(2), &answered(2)]);
+                let live = served_from(sess, &sess.with_file_name("own"), keeps);
+                let mut page = SimClient::default();
+                page.poll(&live, "sid");
+                assert_eq!(page.dom.len(), 6, "three turns");
+                for (how, lines) in &rewrites {
+                    let before = page.cursor();
+                    live.cache.reap(0);
+                    std::fs::write(sess, "").unwrap();
+                    grow(sess, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+                    page.poll(&live, "sid");
+                    page.poll(&live, "sid"); // a range refused drops the reply before
+                    holds_what_a_fresh_page_does(&page, &live, &format!("{keeps}: {how}"));
+                    // The settled turns are the same: the old number stands for them still.
+                    if *how == "its open turn alone" {
+                        assert_eq!(page.epoch, before.epoch, "{keeps}: {how}");
+                        continue;
+                    }
+                    // A page that held no settled turn has nothing to ask for under its number.
+                    if before.committed_id == 0 {
+                        continue;
+                    }
+                    let (old, q) = (before.epoch, Default::default());
+                    assert!(live.records_bytes("sid", 0, 1, old).is_err(), "{how}");
+                    let index = live.turn_index_json("sid", old, 9, false);
+                    assert!(index.is_err(), "{how}");
+                    let found = live.search_json("sid", old, 9, &q, false);
+                    assert!(found.is_err(), "{how}");
+                }
+            });
+        }
+    }
+
+    /// The same page where the number moved otherwise: the file rewritten under the session as it
+    /// was read, and the session let go after that; the cache gone, so that no number is known; and
+    /// a cache another fold made, whose records are not the ones drawn now.
+    #[test]
+    fn a_page_from_before_a_reset_a_lost_cache_or_another_fold_starts_over() {
+        let_go("moved", |live, sess| {
+            grow(sess, &[&asked(1), &answered(1), &asked(2), &answered(2)]);
+            let (mut away, mut stayed) = (SimClient::default(), SimClient::default());
+            away.poll(live, "sid");
+            stayed.poll(live, "sid");
+            std::fs::write(sess, format!("{}\n", asked(7))).unwrap();
+            stayed.poll(live, "sid");
+            holds_what_a_fresh_page_does(&stayed, live, "rewritten as it is read");
+            let more = [7, 8, 9].map(answered);
+            let next = [8, 9].map(asked);
+            grow(sess, &[&more[0], &next[0], &more[1], &next[1], &more[2]]);
+            live.cache.reap(0);
+            stayed.poll(live, "sid");
+            holds_what_a_fresh_page_does(&stayed, live, "and let go");
+            away.poll(live, "sid");
+            away.poll(live, "sid");
+            holds_what_a_fresh_page_does(&away, live, "away since before");
+        });
+        for lost in ["the cache", "its log"] {
+            let_go("lost", |_, sess| {
+                let base = sess.with_file_name("own");
+                let mut page = SimClient::default();
+                grow(sess, &[&asked(1), &answered(1)]);
+                page.poll(&served_from(sess, &base, "an entry each"), "sid");
+                match lost {
+                    "the cache" => std::fs::remove_dir_all(&base).unwrap(),
+                    _ => std::fs::remove_file(test_records(&base, "sid")).unwrap(),
+                }
+                let more = [4, 5, 6].map(|n| [asked(n), answered(n)].join("\n"));
+                std::fs::write(sess, more.join("\n") + "\n").unwrap();
+                let live = served_from(sess, &base, "an entry each");
+                page.poll(&live, "sid");
+                page.poll(&live, "sid");
+                holds_what_a_fresh_page_does(&page, &live, &format!("{lost} gone"));
+            });
+        }
+        let_go("fold", |_, sess| {
+            let base = sess.with_file_name("own");
+            grow(sess, &[&asked(1), &answered(1)]);
+            let before = served_from(sess, &base, "another fold");
+            SimClient::default().poll(&before, "sid");
+            // What that fold made of the first answer.
+            let log = test_records(&base, "sid");
+            let made = std::fs::read_to_string(&log).unwrap();
+            assert!(made.contains("the answer 0"), "{made}");
+            std::fs::write(&log, made.replace("the answer 0", "the words  0")).unwrap();
+            let mut page = SimClient::default();
+            page.poll(&before, "sid");
+            assert!(json!(page.dom).to_string().contains("the words  0"));
+            drop(before);
+            let live = served_from(sess, &base, "an entry each");
+            page.poll(&live, "sid");
+            page.poll(&live, "sid");
+            holds_what_a_fresh_page_does(&page, &live, "another fold");
+        });
+    }
+
+    /// How often a page is sent everything again though its session was only appended to: never,
+    /// whoever takes the session up, and also where nothing is left of what was drawn for it (a
+    /// server started again with `--no-cache`, a cache that is gone).
+    #[test]
+    fn a_session_only_appended_to_is_not_drawn_from_the_start_again() {
+        let mut counts = Vec::new();
+        for (keeps, again) in [
+            ("an entry each", "let go"),
+            ("one writer", "let go"),
+            ("nothing", "let go"),
+            ("an entry each", "a new server"),
+            ("one writer", "a new server"),
+            ("an entry each", "an entry with no number"),
+            ("another fold", "a new fold"),
+            ("nothing", "a new server"),
+            ("an entry each", "the cache gone"),
+        ] {
+            let_go(&format!("appended-{}", counts.len()), |_, sess| {
+                let base = sess.with_file_name("own");
+                std::fs::write(sess, format!("{}\n", asked(0))).unwrap();
+                let mut live = Some(served_from(sess, &base, keeps));
+                let mut page = SimClient::default();
+                page.poll(live.as_ref().unwrap(), "sid");
+                if again == "an entry with no number" {
+                    drop(live.take());
+                    without_a_number(&test_records(&base, "sid").with_file_name("meta.jsonl"));
+                    live = Some(served_from(sess, &base, keeps));
+                    page.poll(live.as_ref().unwrap(), "sid");
+                    assert_eq!(page.epoch, 1, "the number every session had");
+                }
+                let mut whole = 0;
+                let lines = (1..=4).flat_map(|n| [answered(n - 1), asked(n)]);
+                for line in lines.chain([answered(4)]) {
+                    grow(sess, &[&line]);
+                    match again {
+                        "let go" => drop(live.as_ref().unwrap().cache.reap(0)),
+                        _ => {
+                            drop(live.take());
+                            if again == "the cache gone" {
+                                std::fs::remove_dir_all(&base).unwrap();
+                            }
+                            let now = if again == "a new fold" {
+                                "an entry each"
+                            } else {
+                                keeps
+                            };
+                            live = Some(served_from(sess, &base, now));
+                        }
+                    }
+                    let live = live.as_ref().unwrap();
+                    let before = page.epoch;
+                    page.poll(live, "sid");
+                    whole += u32::from(page.epoch != before);
+                    let before = page.epoch;
+                    live.cache.reap(0);
+                    page.poll(live, "sid"); // nothing new: a hidden tab's look
+                    whole += u32::from(page.epoch != before);
+                    let how = format!("{keeps}, {again}, after {line}");
+                    holds_what_a_fresh_page_does(&page, live, &how);
+                }
+                counts.push((keeps, again, whole));
+            });
+        }
+        assert_eq!(
+            counts,
+            [
+                ("an entry each", "let go", 0),
+                ("one writer", "let go", 0),
+                ("nothing", "let go", 0),
+                ("an entry each", "a new server", 0),
+                ("one writer", "a new server", 0),
+                ("an entry each", "an entry with no number", 0),
+                ("another fold", "a new fold", 0),
+                ("nothing", "a new server", 0),
+                ("an entry each", "the cache gone", 0),
+            ]
+        );
+    }
+
+    /// What a page shows, ids aside.
+    fn drawn(page: &SimClient) -> Value {
+        fn without_ids(v: &mut Value) {
+            match v {
+                Value::Object(o) => {
+                    o.remove("id");
+                    o.values_mut().for_each(without_ids);
+                }
+                Value::Array(a) => a.iter_mut().for_each(without_ids),
+                _ => {}
+            }
+        }
+        let mut dom = Value::Array(page.dom.clone());
+        without_ids(&mut dom);
+        dom
+    }
+
+    /// A stream's first line as a version before #s1444 wrote it.
+    fn without_a_number(meta: &Path) {
+        let all = std::fs::read_to_string(meta).unwrap();
+        let (head, rest) = all.split_once('\n').unwrap();
+        let mut head: Value = serde_json::from_str(head).unwrap();
+        head.as_object_mut().unwrap().remove("epoch");
+        std::fs::write(meta, format!("{head}\n{rest}")).unwrap();
+    }
+
+    /// `page` shows what one opened on the same server now does, and no id twice.
+    fn holds_what_a_fresh_page_does(page: &SimClient, live: &SessionService, how: &str) {
+        let mut fresh = SimClient::default();
+        fresh.poll(live, "sid");
+        assert_eq!(drawn(page), drawn(&fresh), "{how}");
+        let ids: Vec<_> = page.dom.iter().filter_map(|b| b["id"].as_str()).collect();
+        let once: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(once.len(), ids.len(), "{how}: an id twice in {ids:?}");
+    }
+
+    /// [`serving`], with one way or another of keeping a session.
+    fn served_from(sess: &Path, base: &Path, keeps: &str) -> SessionService {
+        let root = base.join("cache");
+        let mut versions = Versions::current(Some(render_flavor(&FoldPolicy::default())));
+        let per = |versions| {
+            HtmlEntries::Per(PerSession::<HtmlNote>::new(
+                root.clone(),
+                Presentation::Html,
+                versions,
+            ))
+        };
+        let entries = match keeps {
+            "an entry each" => per(versions),
+            "another fold" => {
+                versions.fold += 1;
+                per(versions)
+            }
+            "one writer" => HtmlEntries::Single(cache::SingleWriter::over_claimed_root(
+                root,
+                Presentation::Html,
+                versions,
+            )),
+            "nothing" => {
+                // As a run starts: with its own scratch folder empty.
+                let _ = std::fs::remove_dir_all(base);
+                HtmlEntries::Transient(cache::Transient::in_dir(base.to_path_buf()))
+            }
+            other => panic!("{other}"),
+        };
+        serving_with(sess, SessionCache::new(entries))
     }
 
     fn asked(n: u32) -> String {
@@ -9176,6 +9434,13 @@ mod tests {
 
     /// A server of its own for the session at `sess`, with its cache under `base`.
     fn serving(sess: &Path, base: &Path) -> SessionService {
+        serving_with(sess, test_cache(base))
+    }
+
+    fn serving_with(
+        sess: &Path,
+        cache: SessionCache<RecordStore, ServeAux, HtmlEntries>,
+    ) -> SessionService {
         let live = SessionService {
             fold: FoldPolicy::default(),
             roots: std::sync::Mutex::new(vec![Root {
@@ -9184,7 +9449,7 @@ mod tests {
                 path: sess.to_path_buf(),
                 cwd: "/r".into(),
             }]),
-            cache: test_cache(base),
+            cache,
             port: std::sync::Arc::new(std::sync::OnceLock::new()),
         };
         live.cache.register(
@@ -11468,9 +11733,11 @@ mod tests {
             provisional_gen: first["provisional_gen"].as_u64().unwrap(),
             provisional_index: first["provisional"].as_array().unwrap().len(),
         };
-        assert_eq!(
-            (cursor.epoch, cursor.committed_id, cursor.provisional_index),
-            (1, 0, 2)
+        assert_eq!((cursor.committed_id, cursor.provisional_index), (0, 2));
+        assert!(
+            (1u64 << 32..1u64 << 53).contains(&cursor.epoch),
+            "a number of its own, which JavaScript holds exactly: {}",
+            cursor.epoch
         );
         let old_meta = first["meta_gen"].as_u64().unwrap();
         assert!((1..=(1u64 << 53) - 1).contains(&old_meta));

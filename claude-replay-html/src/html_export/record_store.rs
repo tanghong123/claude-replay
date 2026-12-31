@@ -355,6 +355,29 @@ impl DurableStore for RecordStore {
         self.log.len
     }
 
+    fn digest(&self, len: u64) -> Option<u64> {
+        use std::hash::Hasher;
+        use std::io::BufRead;
+        if self.log.len < len {
+            return None;
+        }
+        let file = std::fs::File::open(&self.log.path).ok()?;
+        let mut log = std::io::BufReader::with_capacity(1 << 16, file.take(len));
+        let mut hash = std::hash::DefaultHasher::new();
+        let mut read = 0;
+        loop {
+            let piece = log.fill_buf().ok()?;
+            if piece.is_empty() {
+                break;
+            }
+            hash.write(piece);
+            let n = piece.len();
+            log.consume(n);
+            read += n as u64;
+        }
+        (read == len).then(|| hash.finish())
+    }
+
     /// Cut the log to `n` records and **derive** the render continuation from the prefix that
     /// survives (#96 §4.3: no presentation state is persisted).
     ///

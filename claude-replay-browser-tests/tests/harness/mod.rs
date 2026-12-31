@@ -3595,6 +3595,14 @@ pub fn pid_is_alive(pid: u32) -> bool {
         .unwrap_or(true)
 }
 
+/// The turn index of `session`, to the log's end, as an expression for an `async` function of the
+/// page. The index is asked for under the session's epoch, which every pull reply names.
+pub fn turn_index(session: &str) -> String {
+    let epoch =
+        format!("(await (await fetch('/pull?session={session}&cursor=0.0.0.0')).json()).epoch");
+    format!("await (await fetch('/turn-index?session={session}&upto=1000000000&epoch=' + {epoch})).json()")
+}
+
 /// A JS expression's PRIMITIVE result (string, number, bool) — objects come back Null; use
 /// [`probe`] for those. A promise is awaited.
 ///

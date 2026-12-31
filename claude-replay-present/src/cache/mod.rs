@@ -35,8 +35,8 @@ pub mod admit;
 pub mod fs; // #167: the entry providers — everything filesystem-shaped, behind one seam
 pub mod lock;
 pub mod stream;
-pub use admit::{ColdReason, Denial, Origin, Presentation, Unavailable};
-pub use fs::{Entries, EntryWriter, Opened, PerSession, SingleWriter, Transient, Witness};
+pub use admit::{ColdReason, Denial, Origin, Presentation, Served, Unavailable};
+pub use fs::{Before, Entries, EntryWriter, Opened, PerSession, SingleWriter, Transient, Witness};
 pub use lock::Holder;
 pub use shared::{DurableStore, PullDelta, SharedSession, ViewDelta};
 pub use stream::{MetaReader, MetaWriter};
@@ -99,6 +99,17 @@ struct Slot<P: BlockStore, A> {
 struct SlotState<P: BlockStore> {
     last_seen: Instant,
     resident: Option<std::sync::Arc<SharedSession<P>>>,
+    /// What the last resident was served as when it was let go (#s1444): all there is to know it
+    /// by where no stream is kept ([`Transient`]).
+    served: Option<admit::Served>,
+}
+
+impl<P: BlockStore> SlotState<P> {
+    fn let_go(&mut self) -> Option<std::sync::Arc<SharedSession<P>>> {
+        let ss = self.resident.take()?;
+        self.served = Some(ss.served());
+        Some(ss)
+    }
 }
 
 impl<P: BlockStore, A> Slot<P, A> {
@@ -109,6 +120,7 @@ impl<P: BlockStore, A> Slot<P, A> {
             state: Mutex::new(SlotState {
                 last_seen: Instant::now(),
                 resident: None,
+                served: None,
             }),
             aux: Mutex::new(None),
         }
@@ -212,7 +224,10 @@ impl<P: BlockStore, A, E> SessionCache<P, A, E> {
         }
         others.sort_by_key(|(_, last_seen)| *last_seen); // oldest first
         for (slot, _) in &others[..others.len() - budget] {
-            lock_recover(&slot.state).resident = None;
+            // Not `let_go`: that asks the session what it served, and would wait here for the fold
+            // of one in use. The viewer that asks this has no pages.
+            let mut g = lock_recover(&slot.state);
+            (g.resident, g.served) = (None, None);
         }
     }
 
@@ -256,7 +271,7 @@ impl<P: BlockStore, A, E> SessionCache<P, A, E> {
             // count is being read.
             let in_use = std::sync::Arc::strong_count(ss) > 1;
             if !in_use && g.last_seen.elapsed().as_millis() >= ttl_ms {
-                evicted.push((id, g.resident.take().expect("just matched")));
+                evicted.push((id, g.let_go().expect("just matched")));
             }
         }
         evicted
@@ -282,7 +297,7 @@ impl<P: BlockStore, A, E> SessionCache<P, A, E> {
     /// out to be poisoned ([`SharedSession::poisoned`]) and must be replaced by a fresh session.
     pub fn remove_pull(&self, id: &str) {
         if let Some(slot) = self.slot(id) {
-            lock_recover(&slot.state).resident = None;
+            lock_recover(&slot.state).let_go();
         }
     }
 }
@@ -378,8 +393,9 @@ impl<P: DurableStore, A, E: fs::Entries<P>> SessionCache<P, A, E> {
                 loaded: tail,
                 prefix_reused,
                 origin,
+                before,
                 resumed,
-                writer,
+                mut writer,
             } => {
                 // Join the resident's already-decoded prefix (when the provider reused it)
                 // with the tail it loaded; a resume then cuts the join to what the records
@@ -391,11 +407,23 @@ impl<P: DurableStore, A, E: fs::Entries<P>> SessionCache<P, A, E> {
                 loaded.extend(tail);
                 let session = match resumed {
                     Some(r) => {
-                        let (mm, resume, keep) = *r;
+                        let (mm, resume, keep, epoch) = *r;
                         loaded.truncate(keep);
                         SharedSession::resume(src.agent(), src.path(), store, loaded, mm, &resume)
+                            .under(epoch)
                     }
-                    None => SharedSession::with_store(src.agent(), src.path(), store),
+                    None => {
+                        // The stream was begun before the session had its epoch.
+                        if let Some(w) = &mut writer {
+                            w.reset_pending = true;
+                        }
+                        let served = before.served.or_else(|| match &resident {
+                            Some(ss) => Some(ss.served()),
+                            None => lock_recover(&slot.state).served,
+                        });
+                        SharedSession::with_store(src.agent(), src.path(), store)
+                            .after(served, &before)
+                    }
                 };
                 let session = self.install(id, session);
                 if let Some(w) = writer {
