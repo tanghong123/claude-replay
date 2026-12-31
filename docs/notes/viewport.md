@@ -223,6 +223,15 @@ where an estimate is applied above; `…_a_wheel_that_ends_a_step_to_the_end_end
 `…_a_flicks_last_wheels_leave_a_step_alone` hold the other two. The contract alone holds that such a step drops
 following: in the browser case the reader's own scroll turns it off as well. The line is for a wheel the page
 doesn't move by, over a box in a record. No real trackpad was played, nor Chrome on a Mac.
+**A change that takes the rows from under a smooth step ends the step at its place (#s1432).** A column that narrows while
+`j` or `k` is on its way makes the page much taller, the step's place moves far down, and the window is mounted there.
+The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17
+frames in headless Chrome with no row in view at all (680 to 757px), until the view was still. To a head it met the rows
+there, took one of them for its place, and left the reader 21,000 to 57,000px above the head they had stepped to. So
+where no row is left in the view the placement is an instant one, and the tail doesn't wait for it as it waits under a
+reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
+to where its place is now. `…_a_column_that_narrows_under_a_step_leaves_it_at_its_place` plays both, on both pages, and
+counts the frames as drawn; the contract plays them on a page made up for the engine (`madeUpPage`), and a row that grows.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to

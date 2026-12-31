@@ -6505,7 +6505,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
   assert.match(engine, /const want = sat - drift;/, "…against where the placement held it (#s977)");
   assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
-  assert.match(engine, /const smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
+  assert.match(engine, /let smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
   // The commanded hold: kept while the anchor resolves at its index, released on the reader's signal.
   assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ this\.readLanding\(held\); held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); held\.width = this\.mount\.getBoundingClientRect\(\)\.width; held\.seen = performance\.now\(\); return; \}/, "a landing the reader asked for is held through every later transaction, read at its width and time as any `P` is (#s886), and at its item's height (#s979)");
   assert.match(engine, /anchorResolves\(position\) \{\n\s*if \(position\.source !== "anchor"\) return false;/, "…never through the fallback (a held model form across measures is #191 again)");
@@ -9172,4 +9172,138 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Its size is the app's toast's alone: a rule for a bare `.toast` reaches mdrev's in the preview pane.
   assert.match(productionCss, /\n\.app-mount>\.toast\{width:max-content;max-width:min\(560px,calc\(100% - 32px\)\);overflow-wrap:anywhere;border-radius:18px\}\n/, "the app's toast is as wide as its words");
   console.log("#s1423 toast time cases passed");
+}
+
+/** A page made up for the engine: rows of text (`chars` letters each) that wrap at the column's width, a clock and
+ *  frames of its own, and a browser as far as the engine asks one: scroll events, observers, a smooth scroll of 400ms
+ *  that an instant write ends, and an offset cut to the page's end whenever the layout is read. The engine is the real
+ *  one, its constructor and `transact` included (#s1432, #s1408). `close()` gives the globals back. */
+function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
+  let clock = 100000, ids = 0, tasks = [], at = 0, wide = width, known = width, flight = null, heardAt = 0;
+  const watchers = [], listeners = {}, rows = [], heights = [];
+  const kept = ["performance", "setTimeout", "clearTimeout", "ResizeObserver", "getComputedStyle", "addEventListener"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  put("performance", { now: () => clock });
+  put("setTimeout", (run, ms = 0) => { tasks.push({ id: ++ids, due: clock + ms, run }); return ids; });
+  put("clearTimeout", id => { tasks = tasks.filter(task => task.id !== id); });
+  put("ResizeObserver", class { constructor(run) { this.run = run; this.seen = new Map(); watchers.push(this); } observe(el) { this.seen.set(el, null); } disconnect() { this.seen.clear(); } });
+  put("getComputedStyle", () => ({ marginTop: "0px", marginBottom: "0px", overflowY: "visible" }));
+  put("addEventListener", () => {});
+  const HEAD = 24, tall = i => Math.ceil(chars[i] * 8 / wide) * 20;
+  const pad = () => ({ style: { height: "0px" }, get px() { return parseFloat(this.style.height) || 0; }, getBoundingClientRect() { layOut(); return { top: HEAD - at }; } });
+  const top = pad(), bottom = pad();
+  const high = () => rows.reduce((sum, row) => sum + tall(row.i), 0), end = () => Math.max(0, HEAD + top.px + high() + bottom.px - view);
+  const layOut = () => { at = Math.max(0, Math.min(at, end())); };
+  const hear = (type, event = {}) => (listeners[type] || []).forEach(fn => fn({ type, timeStamp: clock, target: {}, ...event }));
+  class Row {
+    constructor(i, key) { this.i = i; this.dataset = { unitKey: key }; this.style = {}; }
+    get nextElementSibling() { return rows[rows.indexOf(this) + 1] || null; }
+    get isConnected() { return rows.includes(this); }
+    remove() { rows.splice(rows.indexOf(this), 1); }
+    replaceWith(row) { rows.splice(rows.indexOf(this), 1, row); }
+    contains(el) { return el === this; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    getBoundingClientRect() { layOut(); const y = HEAD + top.px - at + rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + tall(row.i), 0), height = tall(this.i); return { top: y, bottom: y + height, height, width: wide }; }
+  }
+  const mount = {
+    get children() { return rows; }, get firstElementChild() { return rows[0] || null; }, contains: el => rows.includes(el),
+    insertBefore: (row, next) => rows.splice(next ? rows.indexOf(next) : rows.length, 0, row),
+    getBoundingClientRect: () => { layOut(); return { top: HEAD + top.px - at, height: high(), width: wide }; },
+  };
+  const frame = {
+    scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: () => false,
+    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { flight = null; at = to; } },
+    stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
+  };
+  class Page extends VirtualWindow {
+    get count() { return chars.length; }
+    identityAt(i) { return `k${i}`; }
+    heightFor(i) { return heights[i]; }
+    setHeight(i, px) { heights[i] = px; }
+    clearHeights() { heights.length = 0; }
+    scaleHeights(by) { heights.forEach((px, i) => { heights[i] = px * by; }); }
+    renderItem(i) { return new Row(i, this.identityAt(i)); }
+    remember() {} followChanged() {} afterRender() {} afterScroll() {}
+  }
+  const vw = new Page({ frame, mount: { top, window: mount, bottom }, overscan: 1500, slacks: { acquire: 2, hold: 80, heal: 80 }, userIntentMs: 300, rememberMs: 250, floors: { row: 60 }, ...options });
+  Object.assign(vw, { following: false, lastWidth: width });
+  const page = {
+    vw, hear, layOut, chars,
+    get at() { return frame.scrollTop(); }, get end() { return end(); }, get flying() { return !!flight; },
+    place: i => { const row = rows.find(one => one.i === i); return row ? Math.round(row.getBoundingClientRect().top) : null; },
+    widen(px) { wide = px; },
+    move(by) { layOut(); at += by; layOut(); },
+    /** The page's own part once its column has another width: its observer's timer (`remeasure`). */
+    relaid() { known = wide; vw.remeasure({ widthOnly: true }); },
+    /** One frame: the smooth scroll goes on, the scroll event, the observers, the timers. Answers how much of the
+     *  view had no row in it as the frame was drawn. */
+    frame() {
+      clock += 16;
+      if (flight) { const t = Math.min(1, (clock - flight.since) / 400); at = flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t); if (t === 1) flight = null; }
+      layOut();
+      if (at !== heardAt) { heardAt = at; hear("scroll"); }
+      for (let turn = 0; turn < 4; turn++) for (const watcher of watchers) {
+        const news = [...watcher.seen].filter(([el, was]) => el.getBoundingClientRect().height !== was);
+        for (const [el] of news) watcher.seen.set(el, el.getBoundingClientRect().height);
+        if (news.length) watcher.run();
+      }
+      layOut();
+      const from = Math.max(HEAD - at, 0, HEAD + top.px - at), to = Math.min(view, HEAD + top.px + high() - at);
+      if (known !== wide) { known = wide; setTimeout(() => page.relaid(), 0); }
+      for (const task of tasks.filter(task => task.due <= clock)) if (tasks.includes(task)) { tasks = tasks.filter(one => one !== task); task.run(); }
+      return Math.round(view - Math.max(0, to - from) - Math.max(0, HEAD - at));
+    },
+    frames(ms) { const bare = []; for (const till = clock + ms; clock < till;) bare.push(page.frame()); return bare; },
+    /** At rest `up` px above the session's end, not following. */
+    rest(up) { vw.follow(); page.frames(1200); hear("wheel", { deltaY: -up }); page.move(-up); page.frames(1200); },
+    close() { for (const [name, was] of kept) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name]; },
+  };
+  return page;
+}
+const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) % 2300);
+
+// #s1432: a column that narrows while a smooth step is on its way. The step's place moves far down and the rows
+// around it are mounted; the step went on over nothing at all, or to a row it met on the way.
+{
+  const said = [];
+  for (const [where, index, line] of [["the end", 119, 160], ["a row", 115, 20]]) for (const wait of [0, 80, 200]) {
+    const page = madeUpPage({ chars: unevenRows() });
+    try {
+      page.rest(900);
+      page.vw.jumpTo({ index, top: line }, { smooth: true, intent: true });
+      const bare = page.frames(wait);
+      if (!page.flying) said.push(`the step to ${where} was over before ${wait}ms`);
+      page.widen(500);
+      bare.push(...page.frames(1500));
+      const what = `the column narrows ${wait}ms into a step to ${where}`, none = bare.filter(px => px > 0);
+      if (none.length) said.push(`${what}: ${none.length} frames with up to ${Math.max(...none)}px of the view bare`);
+      const there = where === "the end" ? page.vw.following && page.at === page.end : page.place(index) === line;
+      if (!there) said.push(`${what}: it rests ${Math.round(page.end - page.at)}px above the end, its row at ${page.place(index)}`);
+    } finally { page.close(); }
+  }
+  assert.deepEqual(said, [], "a step the column narrows under ends at its place, with rows in view at every frame (#s1432)");
+  // A row in view that grows under a step up leaves the step's place where it was, and none of its rows in view.
+  const grown = madeUpPage({ chars: unevenRows() });
+  try {
+    grown.rest(100);
+    grown.vw.jumpTo({ index: 112, top: 160 }, { smooth: true, intent: true });
+    grown.frames(80);
+    grown.chars[115] += 9000;
+    const bare = grown.frames(1500).filter(px => px > 0);
+    assert.deepEqual([bare, grown.place(112)], [[], 160], "a step whose place stays put as its rows leave the view ends there at once too (#s1432)");
+  } finally { grown.close(); }
+  // Where the rows are still there the step goes on, smooth, to where its place is now.
+  const page = madeUpPage({ chars: unevenRows() });
+  try {
+    page.rest(900);
+    page.vw.jumpTo({ index: 115, top: 20 }, { smooth: true, intent: true });
+    page.frames(80);
+    page.widen(1300);
+    page.frames(48);
+    assert.ok(page.flying, "a step whose rows stay mounted as the column widens goes on (#s1432)");
+    page.frames(1500);
+    assert.equal(page.place(115), 20, "…to its row's line");
+  } finally { page.close(); }
+  console.log("#s1432 step under a narrowing cases passed");
 }

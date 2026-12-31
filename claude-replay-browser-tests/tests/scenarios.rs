@@ -22176,6 +22176,181 @@ fn scenario_a_wheel_that_ends_a_step_to_the_end_ends_following(
     );
 }
 
+/// #s1432, a column that narrows while a smooth step is on its way. What the step goes to moves far down, and the rows
+/// around it are the ones mounted; the step went on to where it had been. On the way to the session's end the view
+/// showed no row at all until it was still; on the way to a head it took up the rows it met, and the reader was left
+/// tens of thousands of pixels from the head they had stepped to. Now the step ends at its place at once. The page
+/// itself says what each frame drew, once it is drawn: how much of the view no row covers.
+fn scenario_a_column_that_narrows_under_a_step_leaves_it_at_its_place(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    to_the_end: bool,
+) -> Vec<String> {
+    let (column, units, edge) = match surface {
+        Surface::Classic => (
+            "document.getElementById('stream')",
+            "#stream [data-unit-key]",
+            "0",
+        ),
+        Surface::AppShell => (
+            "document.getElementById('sessionView')",
+            ".virtual-window > [data-unit-key]",
+            "s.getBoundingClientRect().top",
+        ),
+    };
+    let s = surface.scroller();
+    let (mut wrong, mut met) = (Vec::new(), 0);
+    // How long after the step was asked for the column narrows.
+    for wait in [0u64, 50, 100, 200] {
+        eval(tab, &format!("{column}.style.width = ''; 1"));
+        settle();
+        jump_to_end(tab, surface);
+        settle();
+        scroll_by(tab, surface, -1500);
+        settle();
+        until_engine_quiet(tab);
+        // Past the time in which a scroll is the reader's.
+        std::thread::sleep(Duration::from_millis(700));
+        eval(
+            tab,
+            &format!(
+                r#"(function () {{
+            var s = {s}, column = {column}, out = window.__s1432 = {{ done: false, frames: [], from: Math.round(s.scrollTop) }}, t0 = performance.now(), head = null;
+            var end = function () {{ return s.scrollHeight - s.clientHeight; }}, top = function () {{ return {edge}; }};
+            // The head by its row and its place in it: the classic page draws a row's insides again at another width.
+            var key = null, like = null, nth = 0;
+            var place = function () {{
+                var row = [...document.querySelectorAll('{units}')].find(function (e) {{ return e.dataset.unitKey === key; }}), on = row && [row, ...row.querySelectorAll(like)][nth];
+                return on ? Math.round(on.getBoundingClientRect().top - top()) : null;
+            }};
+            // What the frame just drawn left bare: the longest stretch of the view that no row covers.
+            var bare = function () {{
+                var at = top(), foot = at + s.clientHeight, most = 0;
+                [...document.querySelectorAll('{units}')].forEach(function (e) {{
+                    var b = e.getBoundingClientRect();
+                    if (b.bottom <= at || b.top >= foot) return;
+                    most = Math.max(most, b.top - at); at = b.bottom;
+                }});
+                return Math.round(at === top() ? s.clientHeight : most);
+            }};
+            if (document.activeElement) document.activeElement.blur();
+            // `k` with no head in focus: to the last head mounted.
+            document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'k', bubbles: true, cancelable: true }}));
+            head = document.activeElement;
+            var home = head.closest('{units}');
+            key = home.dataset.unitKey; like = head.tagName + (head.classList[0] ? '.' + head.classList[0] : ''); nth = [home, ...home.querySelectorAll(like)].indexOf(head);
+            (function frame() {{ requestAnimationFrame(function () {{
+                setTimeout(function () {{
+                    out.frames.push([Math.round(performance.now() - t0), Math.round(s.scrollTop), bare()]);
+                    if (performance.now() - t0 < 1800) return frame();
+                    out.gap = Math.round(end() - s.scrollTop); out.head = place(); out.done = true;
+                }}, 0);
+            }}); }})();
+            setTimeout(function () {{
+                out.narrowed = [Math.round(performance.now() - t0), Math.round(s.scrollTop), place(), Math.round(end())];
+                column.style.width = '45%'; out.moved = place() - out.narrowed[2];
+            }}, {wait});
+            return 1; }})()"#
+            ),
+        );
+        until(
+            tab,
+            "window.__s1432.done",
+            "the step to be over",
+            Duration::from_secs(20),
+            "JSON.stringify(window.__s1432).slice(0, 400)",
+        );
+        let seen = probe(tab, "window.__s1432");
+        let num = |v: &serde_json::Value| v.as_i64().unwrap_or(i64::MAX / 4);
+        let frames = seen["frames"].as_array().cloned().unwrap_or_default();
+        let (at, head, was) = (
+            num(&seen["narrowed"][1]),
+            num(&seen["narrowed"][2]),
+            num(&seen["narrowed"][3]),
+        );
+        let bare: Vec<i64> = frames
+            .iter()
+            .map(|f| num(&f[2]))
+            .filter(|px| *px > 100)
+            .collect();
+        let what = format!(
+            "narrowed {}ms after the step was asked for, at {at} of {was}, from {}, the head {head}px below the top and then {}px further: {} of {} frames with over 100px bare, the most {}px; at rest the head at {}, {}px above the end, following {}",
+            seen["narrowed"][0], seen["from"], seen["moved"], bare.len(), frames.len(), bare.iter().max().unwrap_or(&0), seen["head"], seen["gap"], is_following(tab, surface)
+        );
+        eprintln!("{surface:?}, to the end {to_the_end}: {what}");
+        // On its way as the column narrowed: short of the head's line, or of the end.
+        if !(head - 160 > 100 && was - at > 100) {
+            continue;
+        }
+        met += 1;
+        let there = if to_the_end {
+            num(&seen["gap"]).abs() <= 2 && is_following(tab, surface)
+        } else {
+            (num(&seen["head"]) - 160).abs() <= 4
+        };
+        if bare.len() > 1 || !there {
+            wrong.push(what);
+        }
+    }
+    assert!(
+        met > 0,
+        "{surface:?}: the premise: the column narrows while the step is on its way"
+    );
+    let broken = violations(tab);
+    if !broken.is_empty() {
+        wrong.push(format!("an invariant was broken: {broken:?}"));
+    }
+    wrong
+}
+
+/// The last turn of 121 has a head, too near the session's end for its line, so a step to it goes to the end; the last
+/// head of 120 turns is two turns up.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_column_that_narrows_under_a_step_leaves_it_at_its_place() {
+    let _serial = serial();
+    let mut wrong = Vec::new();
+    for (turns, to_the_end) in [(121, true), (120, false)] {
+        let fx = fixture(&format!("scenario-s1432-classic-{turns}"), turns);
+        let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+        wrong.extend(
+            scenario_a_column_that_narrows_under_a_step_leaves_it_at_its_place(
+                &page.tab,
+                Surface::Classic,
+                to_the_end,
+            ),
+        );
+    }
+    assert!(
+        wrong.is_empty(),
+        "a step the column narrows under ends at its place, with rows in view all the way (#s1432):\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_column_that_narrows_under_a_step_leaves_it_at_its_place() {
+    let _serial = serial();
+    let mut wrong = Vec::new();
+    for (turns, to_the_end) in [(121, true), (120, false)] {
+        let fx = fixture(&format!("scenario-s1432-app-{turns}"), turns);
+        let page = open_with(Surface::AppShell, &fx, 4173, "trace=viewport");
+        wrong.extend(
+            scenario_a_column_that_narrows_under_a_step_leaves_it_at_its_place(
+                &page.tab,
+                Surface::AppShell,
+                to_the_end,
+            ),
+        );
+    }
+    assert!(
+        wrong.is_empty(),
+        "a step the column narrows under ends at its place, with rows in view all the way (#s1432):\n{}",
+        wrong.join("\n")
+    );
+}
+
 /// #s1411, a flick's last wheels. A trackpad's momentum goes on after the fingers have lifted, each wheel smaller than
 /// the last. A reader who steps with a key in it has asked for the step last: the wheels still coming don't end it, and
 /// its head lands. One much larger is their own again, and ends the step where it meets it. The key is pressed in a

@@ -2973,8 +2973,8 @@ class VirtualWindow {
       if (holdTail) p0 = this.captureDomAnchor() || this.modelAnchor();
       // A placement while a smooth write travels is issued smooth again, toward the recomputed
       // destination: growth above a target mid-flight re-targets the animation rather than
-      // cancelling it with an instant write.
-      const smooth = !!options.smooth || this.inFlight();
+      // cancelling it with an instant write. Not where that leaves the view with no rows (`stranded`).
+      let smooth = !!options.smooth || this.inFlight();
       const above = this.prefix[this.lo] || 0;
       const changed = options.mutate ? options.mutate() : undefined;
       // A mutation that moved the index space (a prepend, #314) translates `P0` to it — the same
@@ -3047,9 +3047,15 @@ class VirtualWindow {
       const relined = shown && !returning && p0 && p0.source === "anchor" && options.reflow ? this.relined(p0, options.reflow) : null;
       if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
       else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
+      // #s1432: a page laid out anew under a smooth step moves the step's place far off, and the rows mounted
+      // are the ones there: none is left where the view is. So the step ends at its place at once. It went on
+      // to where the place had been, over nothing at all, or took up the rows it met there for its own. The
+      // reader asked for that place, so the tail doesn't wait for their hand either.
+      const stranded = shown && this.inFlight() && !this.viewportMounted();
+      if (stranded) smooth = false;
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
-      let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);
+      let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, stranded ? { ...options, commanded: true } : options, drift, smooth);
       if (holdTail && placed !== "quiet") {
         this.defer("tail");
         this.trace("tail:deferred", { held: true });
