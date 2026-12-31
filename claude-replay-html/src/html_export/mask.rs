@@ -12,6 +12,13 @@
 //! password in a URL. A generic "anything after `password=`" rule would mask half a transcript's
 //! prose; a shape with a prefix is either a secret or a deliberate fake.
 //!
+//! **The short copies** (#s1448). A turn's label is a second, shorter copy of its prompt's words,
+//! and a secret can stand in it where no shape reads it: glued to a word, once the label drops the
+//! marks between them, or cut at the label's width, shorter than its shape's least length. So a
+//! JSON body gets two more looks, both over its short strings ([`SHORT`]) alone. In one that is cut
+//! (`…`), a shape that runs into the cut counts however short (`cut_shapes`). And once the whole
+//! body is covered, what was covered is looked for again in every short string ([`Masker`]).
+//!
 //! Inside a JSON string it never touches a backslash or the byte after it, so an escape — and the
 //! string's end — survives every replacement; and it leaves a string that is a `data:` URI or a long
 //! run of base64 alone (a pasted image), where a key's letters could occur by chance.
@@ -212,6 +219,11 @@ const TOKENS: &[Token] = &[
 /// Mask every secret shape in `bytes`, in place, with `*` of the same length. Returns how many
 /// were masked. The bytes may be a JSON string's raw contents: escapes are never touched.
 pub fn mask_text_bytes(bytes: &mut [u8]) -> usize {
+    mask_shapes(bytes, None)
+}
+
+/// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
+fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
     let mut masked = 0;
     masked += mask_private_keys(bytes);
     let mut i = 0;
@@ -220,13 +232,28 @@ pub fn mask_text_bytes(bytes: &mut [u8]) -> usize {
             i += 1;
             continue;
         }
-        if let Some(end) = token_at(bytes, i).or_else(|| jwt_at(bytes, i)) {
+        if let Some((from, end)) = token_at(bytes, i).or_else(|| jwt_at(bytes, i)) {
+            if let Some(noted) = note.as_deref_mut() {
+                noted.shaped(&bytes[i..from], &bytes[from..end]);
+            }
             star(bytes, i, end);
             masked += 1;
             i = end;
             continue;
         }
-        if let Some((from, end)) = bearer_at(bytes, i).or_else(|| url_password_at(bytes, i)) {
+        if let Some((from, end)) = bearer_at(bytes, i) {
+            if let Some(noted) = note.as_deref_mut() {
+                noted.shaped(&bytes[i..from], &bytes[from..end]);
+            }
+            star(bytes, from, end);
+            masked += 1;
+            i = end;
+            continue;
+        }
+        if let Some((from, end)) = url_password_at(bytes, i) {
+            if let Some(noted) = note.as_deref_mut() {
+                noted.placed(&bytes[i..from], &bytes[from..end]);
+            }
             star(bytes, from, end);
             masked += 1;
             i = end;
@@ -257,7 +284,11 @@ fn may_start(b: u8) -> bool {
 /// Mask the secrets inside every JSON string of `body` (a JSON document or JSON lines), leaving
 /// the structure — quotes, escapes, keys' names — exactly where it was. Returns how many.
 pub fn mask_json_bytes(body: &mut [u8]) -> usize {
-    let mut masked = 0;
+    Masker::default().json(body)
+}
+
+/// Give `each` the raw contents of every JSON string of `body` that is not a blob.
+fn each_string(body: &mut [u8], mut each: impl FnMut(&mut [u8])) {
     let mut i = 0;
     while i < body.len() {
         if body[i] != b'"' {
@@ -271,11 +302,299 @@ pub fn mask_json_bytes(body: &mut [u8]) -> usize {
         }
         let end = j.min(body.len());
         if !is_blob(&body[start..end]) {
-            masked += mask_text_bytes(&mut body[start..end]);
+            each(&mut body[start..end]);
         }
         i = end + 1;
     }
-    masked
+}
+
+/// How long a JSON string may be, in raw bytes, to be read as a copy that was shortened: the widest
+/// cut is 160 characters, and a long string is the text itself.
+const SHORT: usize = 1024;
+
+/// Masks a body, then what was taken from its text: it remembers what it covered (#s1448).
+#[derive(Default)]
+pub struct Masker {
+    noted: Noted,
+}
+
+impl Masker {
+    /// [`mask_json_bytes`], and what is covered is remembered. The count is of the shapes found
+    /// whole, not of the covers of their copies.
+    pub fn json(&mut self, body: &mut [u8]) -> usize {
+        let mut masked = 0;
+        let noted = &mut self.noted;
+        each_string(body, |s| masked += mask_shapes(s, Some(noted)));
+        // A second walk, since a record's label comes before the text it was cut from.
+        noted.sort();
+        each_string(body, |s| {
+            if s.len() <= SHORT {
+                noted.copies(s, true);
+            }
+        });
+        masked
+    }
+
+    /// Mask a short plain text taken from a body's: a sidebar label, a page's title.
+    pub fn short(&mut self, text: &mut String) {
+        let mut bytes = std::mem::take(text).into_bytes();
+        mask_shapes(&mut bytes, None);
+        self.noted.sort();
+        self.noted.copies(&mut bytes, false);
+        // Only ASCII bytes are ever replaced, so the text is still UTF-8.
+        *text = String::from_utf8(bytes).unwrap_or_default();
+    }
+}
+
+/// The least length of a covered secret that is looked for anywhere: every token's body is at
+/// least this long.
+const ANYWHERE: usize = 8;
+
+/// What the shapes' pass covered, as it stood.
+#[derive(Default)]
+struct Noted {
+    /// The secrets looked for anywhere. Sorted by `sort`.
+    secrets: Vec<Vec<u8>>,
+    /// For each of `secrets`, the longest other one that is a prefix of it.
+    parent: Vec<Option<usize>>,
+    /// The first two bytes of each of `secrets`, one bit per pair: what a position is asked first.
+    pairs: Vec<u64>,
+    /// Each secret with the marker before it that is none (`sk-ant-`, `Bearer `, `://user:`), and
+    /// the marker's length: what a cut string's end is compared with. Sorted by `sort`.
+    placed: Vec<(Vec<u8>, usize)>,
+    /// The first two bytes of each of `placed`, as `pairs` holds those of `secrets`.
+    starts: Vec<u64>,
+    sorted: bool,
+}
+
+fn pair(a: u8, b: u8) -> (usize, u64) {
+    let n = usize::from(a) << 8 | usize::from(b);
+    (n / 64, 1 << (n % 64))
+}
+
+impl Noted {
+    /// A secret whose shape says it is one wherever it stands.
+    fn shaped(&mut self, marker: &[u8], secret: &[u8]) {
+        if secret.len() >= ANYWHERE {
+            self.secrets.push(secret.to_vec());
+        }
+        self.placed(marker, secret);
+    }
+
+    /// A secret known by its place alone, as a URL's password is (`postgres`, `password`): it is
+    /// looked for only behind its marker.
+    fn placed(&mut self, marker: &[u8], secret: &[u8]) {
+        self.placed.push(([marker, secret].concat(), marker.len()));
+        self.sorted = false;
+    }
+
+    fn sort(&mut self) {
+        if self.sorted {
+            return;
+        }
+        self.sorted = true;
+        self.placed.sort();
+        self.placed.dedup_by(|b, a| a.0 == b.0);
+        self.starts = vec![0; 1024];
+        for (whole, _) in &self.placed {
+            // A marker is 3 bytes or more (`eyJ`).
+            let (word, bit) = pair(whole[0], whole[1]);
+            self.starts[word] |= bit;
+        }
+        self.secrets.sort();
+        self.secrets.dedup();
+        self.pairs = vec![0; 1024];
+        self.parent = Vec::with_capacity(self.secrets.len());
+        // In sorted order a secret's prefixes come before it, so they are the top of a stack.
+        let mut above: Vec<usize> = Vec::new();
+        for (i, secret) in self.secrets.iter().enumerate() {
+            while above
+                .last()
+                .is_some_and(|&p| !secret.starts_with(&self.secrets[p]))
+            {
+                above.pop();
+            }
+            self.parent.push(above.last().copied());
+            above.push(i);
+            let (word, bit) = pair(secret[0], secret[1]);
+            self.pairs[word] |= bit;
+        }
+    }
+
+    /// The length of the longest noted secret `text` begins with.
+    fn begins(&self, text: &[u8]) -> Option<usize> {
+        let (word, bit) = pair(*text.first()?, *text.get(1)?);
+        if self.pairs.get(word).is_none_or(|w| w & bit == 0) {
+            return None;
+        }
+        // The greatest secret not after `text`; a prefix of `text` is it or one of its prefixes.
+        let mut at = self
+            .secrets
+            .partition_point(|s| s.as_slice() <= text)
+            .checked_sub(1);
+        while let Some(i) = at {
+            if text.starts_with(&self.secrets[i]) {
+                return Some(self.secrets[i].len());
+            }
+            at = self.parent[i];
+        }
+        None
+    }
+
+    /// The two looks a short string gets: for what was noted, then for a shape cut short. In that
+    /// order: a cut shape's cover (a JWT's second part, say) would break up a noted secret.
+    fn copies(&self, text: &mut [u8], json: bool) {
+        self.cover(text, json);
+        cut_shapes(text);
+    }
+
+    /// Cover what was noted where `text`, a short string, holds it: a secret anywhere, and before
+    /// each cut the beginning of a marker and secret that reaches into the secret. `json`: the
+    /// bytes are a JSON string's raw contents, so escapes are left whole.
+    fn cover(&self, text: &mut [u8], json: bool) {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for i in 0..text.len() {
+            if let Some(n) = self.begins(&text[i..]) {
+                found.push((i, i + n));
+            }
+        }
+        // No secret holds a `…`, so each cut's look starts past the cut before it.
+        let mut past = 0;
+        for cut in cuts(text) {
+            for i in past..cut.saturating_sub(1) {
+                let (word, bit) = pair(text[i], text[i + 1]);
+                if self.starts.get(word).is_none_or(|w| w & bit == 0) {
+                    continue;
+                }
+                let tail = &text[i..cut];
+                let at = self.placed.partition_point(|(w, _)| w.as_slice() < tail);
+                if let Some((whole, marker)) = self.placed.get(at) {
+                    if tail.len() > *marker && whole.starts_with(tail) {
+                        found.push((i + marker, cut));
+                    }
+                }
+            }
+            past = cut + CUT.len();
+        }
+        if found.is_empty() {
+            return;
+        }
+        let mut hidden = vec![false; text.len()];
+        for (from, to) in found {
+            hidden[from..to].fill(true);
+        }
+        let mut k = 0;
+        while k < text.len() {
+            if json && text[k] == b'\\' {
+                k += if unicode_escape_at(text, k) { 6 } else { 2 };
+                continue;
+            }
+            if hidden[k] && text[k] < 0x80 {
+                text[k] = b'*';
+            }
+            k += 1;
+        }
+    }
+}
+
+/// What a label, a title and the like end in where they were cut.
+const CUT: &[u8] = "…".as_bytes();
+
+/// Where `text` was cut: each `…`, since words can follow one (a title's ` · Claude Code`).
+fn cuts(text: &[u8]) -> Vec<usize> {
+    if !text.contains(&CUT[0]) {
+        return Vec::new();
+    }
+    text.windows(CUT.len())
+        .enumerate()
+        .filter(|(_, w)| *w == CUT)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Cover a shape that runs into a cut, though what is left of it is shorter than the shape asks:
+/// for a string whose whole text is not in the same body (a session's title in the list). A
+/// private key's block is `mask_private_keys`'s.
+fn cut_shapes(text: &mut [u8]) {
+    for cut in cuts(text) {
+        let head = &text[..cut];
+        if let Some((from, to)) = cut_secret(head) {
+            star(text, from, to);
+        }
+    }
+}
+
+/// The secret `head` ends in the middle of, if it ends in one: what of it to cover.
+fn cut_secret(head: &[u8]) -> Option<(usize, usize)> {
+    let end = head.len();
+    // How far back a run of the bytes `of` takes reaches from the cut.
+    let run = |of: fn(u8) -> bool| head.iter().rposition(|&b| !of(b)).map_or(0, |p| p + 1);
+    // What tells a cut `sk-…` or `Bearer …` from the words `sk-learn` and `bearer token`.
+    let random = |s: &[u8]| {
+        s.iter()
+            .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+    };
+
+    // A token or a JWT, which start at a word boundary inside the run of their characters.
+    for i in run(|b| key_char(b) || b == b'.')..end {
+        if !may_start(head[i]) || !starts_word(head, i) {
+            continue;
+        }
+        if head[i..].starts_with(b"eyJ") {
+            let rest = &head[i + 3..];
+            if !rest.is_empty()
+                && rest.iter().all(|&b| key_char(b) || b == b'.')
+                && rest.iter().filter(|&&b| b == b'.').count() <= 2
+            {
+                return Some((i, end));
+            }
+        }
+        // The first prefix that stands here, as `token_at` has them.
+        if let Some(t) = TOKENS.iter().find(|t| head[i..].starts_with(t.prefix)) {
+            let rest = &head[i + t.prefix.len()..];
+            let least = match t.prefix {
+                // `ASIA` is also a word's beginning: `ASIAN…`.
+                b"AKIA" | b"ASIA" => 4,
+                _ => 1,
+            };
+            if rest.len() >= least
+                && rest.len() <= t.max
+                && rest.iter().all(|&b| (t.body)(b))
+                && (t.prefix != b"sk-" || random(rest))
+            {
+                return Some((i, end));
+            }
+        }
+    }
+
+    // `Bearer <token>`.
+    let from = run(|b| b.is_ascii_alphanumeric() || b"._~+/=-".contains(&b));
+    if let Some(word) = from.checked_sub(7) {
+        if head[word..from].eq_ignore_ascii_case(b"bearer ")
+            && starts_word(head, word)
+            && random(&head[from..])
+        {
+            return Some((from, end));
+        }
+    }
+
+    // `scheme://user:password`, with no `@` yet. A password of digits alone reads as a port.
+    // (`url_password_at` takes a user of 64 bytes and a password of 128.)
+    let after =
+        run(|b| !matches!(b, b'/' | b'"' | b'\\' | b' ' | b'\n')).max(end.saturating_sub(200));
+    let rest = &head[after..];
+    if head[..after].ends_with(b"://") && !rest.starts_with(b"[") {
+        let colon = rest.iter().position(|&b| b == b':' || b == b'@')?;
+        let password = &rest[colon + 1..];
+        if rest[colon] == b':'
+            && colon > 0
+            && !password.contains(&b'@')
+            && !password.iter().all(u8::is_ascii_digit)
+        {
+            return Some((after + colon + 1, end));
+        }
+    }
+    None
 }
 
 /// A string that is a `data:` URI or a long unbroken run of base64 — a pasted image's bytes.
@@ -389,7 +708,8 @@ fn esc_ends_at(bytes: &[u8], e: usize) -> bool {
         || (e >= 2 && bytes[e - 2] == b'\\' && matches!(bytes[e - 1], b'e' | b'E'))
 }
 
-fn token_at(bytes: &[u8], i: usize) -> Option<usize> {
+/// A token at `i`: where its body starts (after the prefix, which is no secret) and where it ends.
+fn token_at(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
     for t in TOKENS {
         if !bytes[i..].starts_with(t.prefix) || !starts_word(bytes, i) {
             continue;
@@ -403,14 +723,14 @@ fn token_at(bytes: &[u8], i: usize) -> Option<usize> {
         // A fixed-length shape that runs on is some other word.
         let runs_on = t.max != usize::MAX && end < bytes.len() && (t.body)(bytes[end]);
         if n >= t.min && !runs_on {
-            return Some(end);
+            return Some((from, end));
         }
     }
     None
 }
 
 /// `eyJ…`.`eyJ…`.`…`: a JSON web token, three base64url segments of some length.
-fn jwt_at(bytes: &[u8], i: usize) -> Option<usize> {
+fn jwt_at(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
     if !bytes[i..].starts_with(b"eyJ") || !starts_word(bytes, i) {
         return None;
     }
@@ -430,7 +750,7 @@ fn jwt_at(bytes: &[u8], i: usize) -> Option<usize> {
         return None;
     }
     let c = seg(b + 1);
-    (c - b > 10).then_some(c)
+    (c - b > 10).then_some((i + 3, c))
 }
 
 /// `Bearer <token>`, any case: the token, not the word.
@@ -510,6 +830,12 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
         }
         let body = k + KEY.len();
         let Some(e) = find(bytes, END, body) else {
+            // A short string cut before the footer (#s1448): covered up to its last cut.
+            if bytes.len() <= SHORT {
+                if let Some(&cut) = cuts(bytes).last().filter(|&&cut| cut > body) {
+                    star(bytes, body, cut);
+                }
+            }
             break;
         };
         star(bytes, body, e);
@@ -793,5 +1119,193 @@ mod tests {
         );
         assert!(!MaskPolicy::Remote.masks(true) && MaskPolicy::Remote.masks(false));
         assert!(MaskPolicy::Always.masks(true) && !MaskPolicy::Off.masks(false));
+    }
+
+    /// `fill` over and over, `n` characters of it.
+    fn of(fill: &str, n: usize) -> String {
+        fill.repeat(n / fill.len() + 1)[..n].to_string()
+    }
+
+    /// Made-up secrets of every shape the masking knows, filled from `fill`, assembled at run time.
+    fn every_shape(fill: &str) -> Vec<(&'static str, String)> {
+        let (begin, end) = pem_lines("RSA");
+        vec![
+            (
+                "sk-ant",
+                format!("{}{}", ["sk", "ant", "api03-"].join("-"), of(fill, 40)),
+            ),
+            ("sk", format!("{}{}", ["sk", ""].join("-"), of(fill, 40))),
+            ("ghp", format!("ghp_{}", of(fill, 36))),
+            ("github pat", format!("github_pat_{}", of(fill, 60))),
+            ("glpat", format!("glpat-{}", of(fill, 20))),
+            ("xoxb", format!("xoxb-{}", of(fill, 30))),
+            ("AKIA", format!("AKIA{}", of(&fill.to_uppercase(), 16))),
+            ("AIza", format!("AIza{}", of(fill, 35))),
+            (
+                "jwt",
+                format!("eyJ{}.eyJ{}.{}", of(fill, 21), of(fill, 21), of(fill, 24)),
+            ),
+            ("bearer", format!("Bearer {}", of(fill, 32))),
+            (
+                "url",
+                format!("https://hong:{}@tern.example/r.git", of(fill, 15)),
+            ),
+            ("private key", format!("{begin} {} {end}", of(fill, 66))),
+        ]
+    }
+
+    fn shows(text: &str, fill: &str) -> bool {
+        let twice = fill.repeat(8);
+        let upper = twice.to_uppercase();
+        (0..fill.len()).any(|i| text.contains(&twice[i..i + 4]) || text.contains(&upper[i..i + 4]))
+    }
+
+    fn masked_json(v: &serde_json::Value) -> String {
+        let mut bytes = serde_json::to_vec(v).unwrap();
+        let len = bytes.len();
+        mask_json_bytes(&mut bytes);
+        assert_eq!(bytes.len(), len, "the same length");
+        let text = String::from_utf8(bytes).expect("still UTF-8");
+        serde_json::from_str::<serde_json::Value>(&text)
+            .unwrap_or_else(|e| panic!("still JSON ({e}): {text}"));
+        text
+    }
+
+    /// #s1448: a session's title in the list is cut, and its whole text is not in the reply. A
+    /// shape that runs into the `…` counts though it is shorter than its least length, wherever
+    /// the cut falls, at the string's end or with words after it (` · Claude Code`).
+    #[test]
+    fn a_cut_string_alone_is_covered_up_to_its_cut() {
+        let fill = "Zq7";
+        let mut leaks = Vec::new();
+        for (name, secret) in every_shape(fill) {
+            let whole = format!("see {secret} there");
+            for max in 4..whole.len() - 6 {
+                let cut = super::super::label_of(&whole, max);
+                for title in [cut.clone(), format!("{cut} · Claude Code")] {
+                    let out = masked_json(&serde_json::json!({ "title": title }));
+                    if shows(&out, fill) {
+                        leaks.push(format!("{name} cut at {max}: {out}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks, first: {}",
+            leaks.len(),
+            leaks[0]
+        );
+    }
+
+    /// #s1448: what a masked reply already covered is covered in its short copies too, edge or
+    /// not, at every width a copy is cut to: a tool result's target (70), a command's preview
+    /// (90), a list's snippet (160) and a member's title (60), beside their whole text.
+    #[test]
+    fn a_copy_of_a_covered_secret_is_covered_edge_or_not() {
+        let fill = "zqv";
+        let mut leaks = Vec::new();
+        for (name, secret) in every_shape(fill) {
+            let src = format!("please use `{secret}` for this");
+            let glued = format!("please use{secret} for this");
+            let mut copies = vec![glued.clone()];
+            for width in [46, 60, 70, 80, 90, 160] {
+                for lead in 0..=width {
+                    let text = format!("{}{glued}", "w".repeat(lead));
+                    copies.push(super::super::label_of(&text, width));
+                }
+            }
+            let out = masked_json(&serde_json::json!({ "src": src, "copies": copies }));
+            // The private key's copies hold its header and no footer only when cut.
+            if shows(&out, fill) {
+                let at = out.find("copies").unwrap_or(0);
+                leaks.push(format!(
+                    "{name}: {}",
+                    out[at..].chars().take(200).collect::<String>()
+                ));
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks:\n{}",
+            leaks.len(),
+            leaks.join("\n")
+        );
+    }
+
+    /// What reads like the start of a secret and is ordinary words stays as written.
+    #[test]
+    fn ordinary_words_stay_in_a_cut_string() {
+        for text in [
+            "read the docs of sk-learn…",
+            "sk-learn… · Claude Code",
+            "send the bearer token…",
+            "a risk-assessment…",
+            "the ASIAN…",
+            "open http://localhost:3000…",
+            "see https://tern.example/a/long/path…",
+            "clone git@tern.example:skua/petrel…",
+            "keys start with ghp_…",
+            "keys start with sk-ant-…",
+            "a label with no secret at all…",
+            "the eyJ…",
+        ] {
+            let v = serde_json::json!({ "label": text, "src": text });
+            assert_eq!(masked_json(&v), v.to_string(), "{text}");
+        }
+    }
+
+    /// A cut beside quotes, backslashes, emoji, CJK and control characters: the body stays JSON
+    /// of the same length, and no piece of the secret is left.
+    #[test]
+    fn a_masked_body_with_cut_strings_stays_json_of_its_length() {
+        let fill = "Zq7";
+        for (name, secret) in every_shape(fill) {
+            for around in ["\"q\"", "a\\b\\", "🙂🙂", "海鸥海鸥", "\u{1b}[32m\n\t"] {
+                let text = format!("{around} {secret} {around} {around}");
+                let glued = format!("{around} k{secret}{around}");
+                for max in 1..text.chars().count() {
+                    let out = masked_json(&serde_json::json!({
+                        "src": format!("{around} {secret} {around}"),
+                        "label": super::super::label_of(&text, max),
+                        "glued": super::super::label_of(&glued, max),
+                    }));
+                    assert!(
+                        !shows(&out, fill),
+                        "{name} beside {around:?} at {max}: {out}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The pass over the short strings is linear: 8 MB of records holding 20,000 different keys,
+    /// which agree in their first 24 bytes, each with a label that glues a piece of it. (#s288 was
+    /// a megabyte in 24 s.)
+    #[test]
+    fn masking_many_secrets_and_their_labels_stays_linear() {
+        let prefix = ["sk", "ant", "api03-"].join("-");
+        let mut body = Vec::new();
+        for i in 0..20_000u32 {
+            let key = format!("{prefix}{}{i:08}{}", "k".repeat(11), "Zq7".repeat(8));
+            let line = serde_json::json!({
+                "src": format!("{} use `{key}` now", "the tern flies by night ".repeat(13)),
+                "label": super::super::label_of(&format!("key{key} please"), 46),
+            });
+            body.extend(line.to_string().into_bytes());
+            body.push(b'\n');
+        }
+        assert!(body.len() >= 8_000_000, "{}", body.len());
+        let started = std::time::Instant::now();
+        mask_json_bytes(&mut body);
+        let took = started.elapsed();
+        eprintln!(
+            "masked {} bytes, 20000 keys and labels, in {took:?}",
+            body.len()
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(!text.contains("kkkk"), "every label is covered");
+        let most = if cfg!(debug_assertions) { 30 } else { 2 };
+        assert!(took.as_secs() < most, "{took:?}");
     }
 }
