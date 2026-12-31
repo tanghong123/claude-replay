@@ -761,7 +761,10 @@ pub const COMPACT_AFTER: usize = 256;
 ///
 /// v163: #s1410 — a hook's yes whose `reasonCode` begins `hook:PreToolUse`, is missing, empty
 /// or no text marks no call. A v162 fold may hold such a mark, though no such record has been seen.
-pub const FOLD_VERSION: u16 = 163;
+///
+/// v164: #s1467 — a Claude hook that ran in the background and failed (`async_hook_response`) is a
+/// note, which a v163 fold left out.
+pub const FOLD_VERSION: u16 = 164;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

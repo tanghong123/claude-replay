@@ -249,6 +249,19 @@ draws nothing, since the call's own result says the same in `permissionDecision`
 11 records on denali, all in one scripted project, none on maunakea or hong-devserver. The case:
 `a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
 
+**A background hook's answer is known only as a failure** (#s1467, Claude Code 2.1.358). A hook
+set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not
+in `ATTACHMENT_TYPES_KNOWN`: `hook_note` claims a record whose `response` is an empty object,
+`stdout` is empty, `stderr` is text, `showsHookName` is true and `exitCode` is a number other than 0
+(`background_hook_failed`), and draws `<hook> failed in the background (exit N): <first line of
+stderr>`, a note in record order, since the record names no call (FOLD_VERSION 164). Anything else
+reports, and draws nothing: the hooks documentation says such a hook can return `additionalContext`
+and `systemMessage`, which would be a record to judge on its own. Measured on 2026-12-31: 21 records
+in a day, 15 read, all of this shape; a clean background run seemed to write none. The cases:
+`a_background_hook_that_failed_is_a_note`,
+`a_background_hooks_answer_is_known_only_as_a_failure_that_sent_nothing_back` and the browser case
+`scenario_a_hook_that_failed_in_the_background_is_noted_after_its_call`.
+
 **A call a hook allowed says so** (#s1398, Hong's choice on #s1400: "Say "allowed by a hook" on that
 card"). A hook can answer a permission prompt in the person's place, and nothing told its yes from
 theirs. The call's result says it: `permissionDecision` with `decision` "accept" and `source` "hook"

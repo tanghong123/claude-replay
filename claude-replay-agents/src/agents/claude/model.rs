@@ -11086,6 +11086,42 @@ fn added_context_note(hook: &str, text: &str) -> Option<String> {
     Some(out)
 }
 
+/// The words for a hook that failed (#236, #s1467): `<hook> failed (exit N): <first line>`, the
+/// line from its stderr, else from its stdout. `ran` follows "failed" where how the hook ran is
+/// worth saying.
+fn failed_hook_note(a: &Value, hook: &str, ran: &str) -> String {
+    let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    let mut out = format!("{hook} failed{ran}");
+    if let Some(code) = a.get("exitCode").and_then(Value::as_i64) {
+        out.push_str(&format!(" (exit {code})"));
+    }
+    let detail = if s("stderr").is_empty() {
+        s("stdout")
+    } else {
+        s("stderr")
+    };
+    if !detail.is_empty() {
+        out.push_str(": ");
+        out.push_str(detail.lines().next().unwrap_or(detail));
+    }
+    out
+}
+
+/// #s1467 (client 2.1.358): whether an `async_hook_response` is a failed background hook as
+/// measured: an empty `response`, nothing on stdout, a `stderr` that is text, the hook's name
+/// shown, and an exit code other than 0.
+fn background_hook_failed(a: &Value) -> bool {
+    a.get("response")
+        .and_then(Value::as_object)
+        .is_some_and(|o| o.is_empty())
+        && a.get("stdout").and_then(Value::as_str) == Some("")
+        && a.get("stderr").is_some_and(Value::is_string)
+        && a.get("showsHookName").and_then(Value::as_bool) == Some(true)
+        && a.get("exitCode")
+            .and_then(Value::as_i64)
+            .is_some_and(|code| code != 0)
+}
+
 fn hook_note(a: &Value) -> Option<String> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
     let name = |n: &str| {
@@ -11096,22 +11132,25 @@ fn hook_note(a: &Value) -> Option<String> {
         }
     };
     match a.get("type").and_then(Value::as_str)? {
-        "hook_non_blocking_error" => {
-            let mut out = format!("{} failed", name(s("hookName")));
-            if let Some(code) = a.get("exitCode").and_then(Value::as_i64) {
-                out.push_str(&format!(" (exit {code})"));
-            }
-            let detail = if s("stderr").is_empty() {
-                s("stdout")
-            } else {
-                s("stderr")
-            };
-            if !detail.is_empty() {
-                out.push_str(": ");
-                out.push_str(detail.lines().next().unwrap_or(detail));
-            }
-            Some(out)
-        }
+        "hook_non_blocking_error" => Some(failed_hook_note(a, &name(s("hookName")), "")),
+        // #s1467 (client 2.1.358, met by the daily review on 2026-12-31): a hook set to run in
+        // the background (`"async": true`) that failed, `{type, processId, hookName, hookEvent,
+        // toolName, hookKinds, response: {}, showsHookName: true, stdout: "", stderr, exitCode}`,
+        // on `PostToolUse` and `PostToolUseFailure` of Bash. Two forms met: exit 1 with an empty
+        // `stderr`, and exit 128 with one line there. Drawn as the failure above (#236), saying it
+        // ran in the background, so a reader knows the call did not wait for it. It carries no
+        // `toolUseID`, so it is a note in record order. The type is NOT in
+        // `ATTACHMENT_TYPES_KNOWN`: any other shape still reaches the sweep. REVISIT (a RENDER
+        // question for the owner): a `response` with something in it, anything on stdout, an
+        // exit of 0 or `showsHookName` false. The hooks documentation
+        // (code.claude.com/docs/en/hooks) says a background hook can return `additionalContext`
+        // and `systemMessage`, which reach the model on the next turn: such a record would be
+        // #371's and #s92's "added context", to be judged on a real one.
+        "async_hook_response" if background_hook_failed(a) => Some(failed_hook_note(
+            a,
+            &name(s("hookName")),
+            " in the background",
+        )),
         // #371 (client 2.1.288): a hook that SUCCEEDED and printed something, which the client put
         // in the model's context. Nothing else on the page shows it, and the reply may repeat it
         // verbatim with nothing to say where it came from — unlike `instructions` or a memory
@@ -14495,6 +14534,105 @@ mod tests {
             notes[2], "API error: overloaded (HTTP 529) — retry 2 of 10",
             "{notes:?}"
         );
+    }
+
+    /// #s1467 (client 2.1.358): a hook set to run in the background that failed is a note too, in
+    /// the words of `hook_non_blocking_error` with "in the background" added. The two forms
+    /// measured: exit 1 with nothing on stderr, and another exit with one line there.
+    #[test]
+    fn a_background_hook_that_failed_is_a_note() {
+        let jsonl = r##"
+{"type":"user","timestamp":"2026-12-31T01:00:00.000Z","message":{"role":"user","content":"go"}}
+{"type":"attachment","timestamp":"2026-12-31T01:00:01.000Z","attachment":{"type":"async_hook_response","processId":"async_hook_undefined","hookName":"PostToolUse:Bash","hookEvent":"PostToolUse","toolName":"Bash","hookKinds":["SettingsHookText"],"response":{},"showsHookName":true,"stdout":"","stderr":"","exitCode":1}}
+{"type":"attachment","timestamp":"2026-12-31T01:00:02.000Z","attachment":{"type":"async_hook_response","processId":"async_hook_4127","hookName":"PostToolUseFailure:Bash","hookEvent":"PostToolUseFailure","toolName":"Bash","hookKinds":["SettingsHookText"],"response":{},"showsHookName":true,"stdout":"","stderr":"/repo/hooks/tern.sh: fork: Resource temporarily unavailable\n","exitCode":128}}
+"##;
+        let notes: Vec<String> = parse(jsonl)
+            .iter()
+            .filter_map(|b| match b {
+                Block::ToolResult(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                "PostToolUse:Bash failed in the background (exit 1)",
+                "PostToolUseFailure:Bash failed in the background (exit 128): /repo/hooks/tern.sh: fork: Resource temporarily unavailable",
+            ]
+        );
+    }
+
+    /// #s1467: `async_hook_response` is known only as measured, a failed hook that sent nothing
+    /// back. A clean exit, a response with something in it, anything on stdout or a hidden hook's
+    /// name may be a hook talking to the model, so each still reports and draws nothing until one
+    /// is judged on a real record. Removing the arm turns the measured rows red; listing the type
+    /// in `ATTACHMENT_TYPES_KNOWN`, or leaving a test out of `background_hook_failed`, the others.
+    ///
+    /// Only this case reports the name, so its count tells whether a record was.
+    #[test]
+    fn a_background_hooks_answer_is_known_only_as_a_failure_that_sent_nothing_back() {
+        let session = |a: Option<&Value>| {
+            let mut lines = vec![
+                r#"{"type":"user","version":"2.1.358","sessionId":"s-s1467","uuid":"u1","timestamp":"2026-12-31T01:00:00.000Z","message":{"role":"user","content":"tidy the tern notes"}}"#.to_string(),
+            ];
+            if let Some(a) = a {
+                lines.push(serde_json::json!({"type": "attachment", "version": "2.1.358", "sessionId": "s-s1467", "uuid": "m1", "parentUuid": "u1", "timestamp": "2026-12-31T01:00:01.000Z", "attachment": a}).to_string());
+            }
+            format!("{:?}", parse(&lines.join("\n")))
+        };
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "async_hook_response")
+                .map_or(0, |s| s.count)
+        };
+        let measured = serde_json::json!({
+            "type": "async_hook_response",
+            "processId": "async_hook_undefined",
+            "hookName": "PostToolUse:Bash",
+            "hookEvent": "PostToolUse",
+            "toolName": "Bash",
+            "hookKinds": ["SettingsHookText"],
+            "response": {},
+            "showsHookName": true,
+            "stdout": "",
+            "stderr": "",
+            "exitCode": 1,
+        });
+        let with = |key: &str, value: Value| {
+            let mut a = measured.clone();
+            a[key] = value;
+            a
+        };
+        let before = count();
+        assert_ne!(
+            session(Some(&measured)),
+            session(None),
+            "as measured: drawn"
+        );
+        assert_eq!(count(), before, "as measured: not reported");
+        for (what, a) in [
+            (
+                "a response with something in it",
+                with("response", serde_json::json!({"systemMessage": "skua"})),
+            ),
+            (
+                "a response that is no object",
+                with("response", Value::Null),
+            ),
+            ("some stdout", with("stdout", "petrel\n".into())),
+            ("a clean exit", with("exitCode", 0.into())),
+            ("a hidden hook name", with("showsHookName", false.into())),
+            (
+                "an exit code that is no number",
+                with("exitCode", "1".into()),
+            ),
+            ("a stderr that is no text", with("stderr", Value::Null)),
+        ] {
+            let before = count();
+            assert_eq!(session(Some(&a)), session(None), "{what}: draws nothing");
+            assert_eq!(count() - before, 1, "{what}: reported");
+        }
     }
 
     /// #s272: a relayed message from the person, verified, is THEIR turn wherever a prompt

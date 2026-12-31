@@ -33372,6 +33372,118 @@ fn scenario_a_hook_that_added_context_after_a_tool_is_named_after_it() {
     }
 }
 
+/// #s1467: three turns; the second and third each run a command after which a hook set to run in
+/// the background failed, written as client 2.1.358 writes it: once with a line on stderr, once
+/// with nothing there.
+fn background_hook_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    for (i, q) in ["first prompt", "second prompt", "third prompt"]
+        .iter()
+        .enumerate()
+    {
+        let at = 290 - i as u64 * 20;
+        t += &user_at(q, &now_minus(at));
+        let ran = match i {
+            1 => Some((
+                "petrel",
+                128,
+                "/r/hooks/tern.sh: fork: Resource temporarily unavailable\n",
+            )),
+            2 => Some(("skua", 1, "")),
+            _ => None,
+        };
+        if let Some((word, code, stderr)) = ran {
+            let id = format!("bash_{word}");
+            t += &harness::pending_call_at(
+                &id,
+                "Bash",
+                &format!("{{\"command\":\"echo {word}-s1467\"}}"),
+                &now_minus(at - 1),
+            );
+            t += &tool_result_text(&id, word, &now_minus(at - 2));
+            let record = serde_json::json!({
+                "type": "attachment",
+                "timestamp": now_minus(at - 3),
+                "attachment": {
+                    "type": "async_hook_response",
+                    "processId": "async_hook_undefined",
+                    "hookName": "PostToolUse:Bash",
+                    "hookEvent": "PostToolUse",
+                    "toolName": "Bash",
+                    "hookKinds": ["SettingsHookText"],
+                    "response": {},
+                    "showsHookName": true,
+                    "stdout": "",
+                    "stderr": stderr,
+                    "exitCode": code,
+                },
+            });
+            t += &format!("{record}\n");
+        }
+        t += &assistant_at(&answer, &now_minus(at - 5));
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 3,
+    }
+}
+
+/// #s1467: a background hook that failed is noted after the card of the call it followed, and the
+/// turns keep their numbers, on both pages.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_hook_that_failed_in_the_background_is_noted_after_its_call() {
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let fx = background_hook_fixture(match surface {
+            Surface::Classic => "background-hook-classic",
+            Surface::AppShell => "background-hook-app",
+        });
+        let port = if surface == Surface::Classic { 0 } else { 9496 };
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        open_everything(&page.tab, surface);
+        settle();
+        // Read inside the transcript alone: a pane or a list beside it may name a command too.
+        let seen: serde_json::Value = eval(
+            &page.tab,
+            "(function(){ var t = document.querySelector('#stream, .transcript').innerText; \
+               var at = function(s){ return t.indexOf(s); }; \
+               var turns = Array.from(document.querySelectorAll('.uturn[data-turn], .turn.user[data-turn]')) \
+                 .map(function(e){ return Number(e.dataset.turn); }); \
+               return JSON.stringify({ order: [ \
+                 at('echo petrel-s1467'), \
+                 at('PostToolUse:Bash failed in the background (exit 128): /r/hooks/tern.sh: fork: Resource temporarily unavailable'), \
+                 at('echo skua-s1467'), \
+                 at('PostToolUse:Bash failed in the background (exit 1)') ], turns: turns }); })()",
+        )
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(serde_json::Value::Null);
+        let order: Vec<i64> = seen["order"]
+            .as_array()
+            .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default();
+        assert!(
+            order.len() == 4 && order[0] >= 0 && order.windows(2).all(|w| w[0] < w[1]),
+            "{surface:?}: each failure is noted after the card of its call: {seen}"
+        );
+        assert_eq!(
+            seen["turns"],
+            serde_json::json!([1, 2, 3]),
+            "{surface:?}: the turns keep their numbers: {seen}"
+        );
+    }
+}
+
 /// A session whose last turn spawned an Explore agent and got its report back FRAMED, as client
 /// 2.1.289 writes it (#s5): the report has a heading, prose and a code line of its own.
 fn framed_agent_fixture(name: &str) -> Fixture {
