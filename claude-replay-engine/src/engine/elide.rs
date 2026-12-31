@@ -626,19 +626,21 @@ mod tests {
         const E: usize = ELIDE_STRING_BYTES;
         let mut lines = Vec::new();
         for len in [0, 1, 31, 32, 33, E - 1, E, E + 1, E + RING_CAP + 1, 3 * E] {
-            let plain = "é~x".repeat(len / 4 + 1);
-            let plain = &plain[..plain.floor_char_boundary(len)];
-            for tail in [
-                "",
-                "\\\"",
-                "\\u00e9",
-                "\\\\",
-                "\\u00e9abc",
-                "\\n\\\"tail of the string",
-            ] {
-                lines.push(format!(
+            let ascii = "~".repeat(len);
+            let wide = "é~x".repeat(len / 4 + 1);
+            for plain in [&ascii[..], &wide[..wide.floor_char_boundary(len)]] {
+                for tail in [
+                    "",
+                    "\\\"",
+                    "\\u00e9",
+                    "\\\\",
+                    "\\u00e9abc",
+                    "\\n\\\"tail of the string",
+                ] {
+                    lines.push(format!(
                     r#"{{"image_url":"{plain}{tail}","kept":["{tail}{plain}",{{"k":"{plain}{tail}{plain}"}}],"n":-1.5e3,"{plain}{tail}":"{tail}"}}"#
                 ));
+                }
             }
         }
         for policy in [
