@@ -3206,10 +3206,12 @@
   // focused search field: the bar, fixed to the layout viewport's top, went off the glass with its
   // field and arrows. While the field has the keyboard the bar is drawn down by that pan. A pinch is
   // the reader's own pan (`scale`), and with the field unfocused there is no keyboard of ours (#s451).
-  var barShift = 0;
+  // A button of the bar takes the field's focus as it is pressed, before its click: a bar put back at
+  // once left that click to the page under the finger, so it waits for the click (`barPressed`).
+  var barShift = 0, barPressed = false;
   function rideBar() {
     var vv = window.visualViewport, bar = $("topbar");
-    if (!vv || !bar) return;
+    if (!vv || !bar || barPressed) return;
     var typing = document.activeElement === $("q") && Math.abs(vv.scale - 1) < 0.01;
     var shift = typing ? Math.max(0, Math.round(vv.offsetTop)) : 0;
     if (shift === barShift) return;
@@ -3724,6 +3726,11 @@
   var q = $("q");
   q.addEventListener("focus", rideBar);
   q.addEventListener("blur", rideBar);
+  var barTimer = 0, barLetGo = function () { clearTimeout(barTimer); if (barPressed) { barPressed = false; rideBar(); } };
+  $("topbar").addEventListener("mousedown", function () {
+    if (barShift) { clearTimeout(barTimer); barPressed = true; barTimer = setTimeout(barLetGo, 400); } // a press that ends in no click
+  });
+  window.addEventListener("click", barLetGo, true); // ahead of the button's own, which may measure the bar
   if (window.visualViewport) {
     ["resize", "scroll"].forEach(function (type) { window.visualViewport.addEventListener(type, rideBar); });
   }

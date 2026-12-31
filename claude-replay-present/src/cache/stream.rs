@@ -71,7 +71,7 @@ impl MetaWriter {
 
     /// Create the stream, writing its header. Truncates any existing file — the caller has
     /// already decided the old one is unusable (a rejected cache, or a fold reset). The epoch is
-    /// written once the session has one ([`reset`](Self::reset)).
+    /// written once the session has one (`reset`).
     pub fn create(
         dir: &Path,
         src: &Path,

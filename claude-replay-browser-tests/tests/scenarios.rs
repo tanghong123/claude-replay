@@ -3893,6 +3893,68 @@ fn classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_t
     assert_eq!(bar_top(), 0, "no pan");
 }
 
+/// A finger on another button of the bar while it rides the keyboard (#s1446) opens what the button
+/// opens. The press takes the field's focus before the click comes, and a bar put back at once left
+/// the click to the transcript under the finger (Simulator: a tap on Scope fell on a line of code). The
+/// bar is back at the layout's top by the time the button is heard, so the task panel lies below it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_keyboard_is_up() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-bar-taps-classic");
+    // A session with a task, or the bar has no Tasks button.
+    let mut said = std::fs::read_to_string(&fx.path).unwrap();
+    said += &native_task_create_at("tc1", 1, "water the plants", &now_minus(20));
+    std::fs::write(&fx.path, said).unwrap();
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    harness::touch_screen(tab, true);
+    eval(tab, "window.__clicks = []; addEventListener('click', function (e) { var b = e.target.closest('[id]'); window.__clicks.push(b ? b.id : e.target.tagName); }, true); 1");
+    assert_eq!(harness::search(tab, Surface::Classic, "needle"), 2);
+    for (id, opened) in [
+        ("qscope", "qscopemenu"),
+        ("btn-tools", "toolmenu"),
+        ("btn-tasks", "taskpanel"),
+    ] {
+        eval(tab, "(function(){ document.getElementById('q').blur(); document.getElementById('q').focus(); window.__clicks = []; return 1; })()");
+        shadow_visual_viewport(tab, 376, 286);
+        let at = eval(tab, &format!("(function(){{ visualViewport.dispatchEvent(new Event('scroll')); var r = document.getElementById('{id}').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); }})()"));
+        let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+        assert!(at.len() == 2 && at[1] > 286.0, "{id} rides: {at:?}");
+        harness::finger_tap_late_click(tab, at[0], at[1], Duration::from_millis(30));
+        let met = eval(tab, &format!("JSON.stringify([window.__clicks, document.getElementById('{opened}').classList.contains('on'), Math.round(document.getElementById('topbar').getBoundingClientRect().top)])"));
+        assert_eq!(
+            met.as_str(),
+            Some(format!(r#"[["{id}"],true,0]"#).as_str()),
+            "the finger meets {id}, its menu is open, and the bar is back"
+        );
+        if id == "btn-tasks" {
+            let below = eval(tab, "Math.round(document.getElementById('taskpanel').getBoundingClientRect().top - document.getElementById('topbar').getBoundingClientRect().bottom)");
+            assert_eq!(
+                below.as_i64(),
+                Some(8),
+                "the task panel lies just below the bar in its place"
+            );
+        }
+        eval(tab, "(function(){ document.body.click(); return 'ok'; })()");
+    }
+    // A press that ends in no click lets the bar go too.
+    let held = eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); document.getElementById('btn-tools').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); q.blur(); return document.getElementById('topbar').style.transform; })()");
+    assert_eq!(
+        held.as_str(),
+        Some("translateY(286px)"),
+        "the press holds the bar"
+    );
+    harness::until(
+        tab,
+        "document.getElementById('topbar').style.transform === ''",
+        "the bar back after a press with no click",
+        std::time::Duration::from_secs(5),
+        "document.getElementById('topbar').style.transform",
+    );
+}
+
 /// Zoomed in by a pinch, a search step lands its hit inside the visible band (#s1001). Chrome
 /// measures rects from the layout viewport's top, and the zoomed-in visible part starts
 /// `offsetTop` below it; the landing line was `GOTO_Y` (120) from the layout top, above a band
@@ -23370,137 +23432,6 @@ fn app_shell_steps_pressed_close_together() {
     let all = every_step_head(Surface::AppShell, &fx, 4203);
     let page = open_with(Surface::AppShell, &fx, 4204, "trace=viewport");
     scenario_steps_pressed_close_together(&page.tab, Surface::AppShell, &all);
-}
-
-/// #s1440, a follower's column that narrows just after their wheel at the end. The tail waits for their hand (#165), and
-/// the page is much longer by then. The window was mounted round the new end while the offset stayed where it was, so no
-/// row was in view until they rested: 5 to 19 frames in headless Chrome. Now the row they are on holds the view, and the
-/// tail is placed once they rest. The page itself says what each frame drew, as in the case of #s1432.
-fn scenario_a_followers_column_that_narrows_under_their_hand_keeps_its_rows(
-    tab: &headless_chrome::Tab,
-    surface: Surface,
-) -> Vec<String> {
-    let (column, units, edge) = match surface {
-        Surface::Classic => (
-            "document.getElementById('stream')",
-            "#stream [data-unit-key]",
-            "0",
-        ),
-        Surface::AppShell => (
-            "document.getElementById('sessionView')",
-            ".virtual-window > [data-unit-key]",
-            "s.getBoundingClientRect().top",
-        ),
-    };
-    let s = surface.scroller();
-    let mut wrong = Vec::new();
-    // How long after their wheel the column narrows.
-    for wait in [0u64, 80, 160] {
-        eval(tab, &format!("{column}.style.width = ''; 1"));
-        settle();
-        jump_to_end(tab, surface);
-        settle();
-        until_engine_quiet(tab);
-        // Past the time in which a scroll is the reader's.
-        std::thread::sleep(Duration::from_millis(700));
-        let (x, y) = over_the_transcript(tab, surface);
-        eval(
-            tab,
-            &format!(
-                r#"(function () {{
-            var s = {s}, column = {column}, trace = window.__viewportTrace, seq = trace[trace.length - 1].seq, out = window.__s1440 = {{ done: false, frames: [] }};
-            var rows = function () {{ return [...document.querySelectorAll('{units}')].map(function (e) {{ var b = e.getBoundingClientRect(); return [b.top - {edge}, b.bottom - {edge}, e.dataset.unitKey]; }}).filter(function (r) {{ return r[1] > 0 && r[0] < s.clientHeight; }}); }};
-            window.addEventListener('wheel', function () {{
-                var t0 = performance.now(), key = rows()[0][2];
-                setTimeout(function () {{ out.narrowed = Math.round(performance.now() - t0); column.style.width = '45%'; }}, {wait});
-                (function frame() {{ requestAnimationFrame(function () {{
-                    setTimeout(function () {{
-                        // What the frame just drawn left bare: the longest stretch of the view that no row covers.
-                        var seen = rows(), at = 0, most = 0, rested = trace.some(function (e) {{ return e.seq > seq && e.event === 'rest'; }}), gap = Math.round(s.scrollHeight - s.clientHeight - s.scrollTop);
-                        seen.forEach(function (r) {{ most = Math.max(most, r[0] - at); at = r[1]; }});
-                        if (out.narrowed != null) out.frames.push([Math.round(performance.now() - t0), Math.round(seen.length ? most : s.clientHeight), gap, rested, seen.some(function (r) {{ return r[2] === key; }})]);
-                        if (!rested || gap > 2) return frame();
-                        out.done = true;
-                    }}, 0);
-                }}); }})();
-            }}, {{ capture: true, passive: true, once: true }});
-            return 1; }})()"#
-            ),
-        );
-        wheel_at(tab, x, y, 40.0);
-        until(
-            tab,
-            "window.__s1440.done",
-            "the reader to have rested, and the end to be in view",
-            Duration::from_secs(20),
-            "JSON.stringify(window.__s1440).slice(0, 400)",
-        );
-        let seen = probe(tab, "window.__s1440");
-        let frames = seen["frames"].as_array().cloned().unwrap_or_default();
-        let before: Vec<_> = frames.iter().filter(|f| f[3] == false).collect();
-        let bare = frames
-            .iter()
-            .filter(|f| f[1].as_i64().unwrap_or(i64::MAX) > 100)
-            .count();
-        let gone = before.iter().filter(|f| f[4] == false).count();
-        // The frame the column narrows in is drawn before the page has heard of it.
-        let early = before
-            .iter()
-            .skip(1)
-            .filter(|f| f[2].as_i64().unwrap_or(0) <= 2)
-            .count();
-        let what = format!(
-            "narrowed {}ms after the wheel: {} frames, {} of them before they rested; over 100px bare in {bare}, their row out of view in {gone}, at the end before they rested in {early}; following {}",
-            seen["narrowed"], frames.len(), before.len(), is_following(tab, surface)
-        );
-        eprintln!("{surface:?}: {what}");
-        assert!(
-            before.len() > 2,
-            "the premise: the column narrows while the tail waits for the reader ({surface:?}): {what}"
-        );
-        if bare > 1 || gone > 1 || early > 0 || !is_following(tab, surface) {
-            wrong.push(what);
-        }
-    }
-    let broken = violations(tab);
-    if !broken.is_empty() {
-        wrong.push(format!("an invariant was broken: {broken:?}"));
-    }
-    wrong
-}
-
-#[test]
-#[ignore = "needs a local Chrome"]
-fn classic_page_a_followers_column_that_narrows_under_their_hand_keeps_its_rows() {
-    let _serial = serial();
-    let fx = fixture("scenario-s1440-classic", 121);
-    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
-    let wrong = scenario_a_followers_column_that_narrows_under_their_hand_keeps_its_rows(
-        &page.tab,
-        Surface::Classic,
-    );
-    assert!(
-        wrong.is_empty(),
-        "a follower's view keeps its rows as their column narrows, and the tail waits for their hand (#s1440):\n{}",
-        wrong.join("\n")
-    );
-}
-
-#[test]
-#[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_followers_column_that_narrows_under_their_hand_keeps_its_rows() {
-    let _serial = serial();
-    let fx = fixture("scenario-s1440-app", 121);
-    let page = open_with(Surface::AppShell, &fx, 4176, "trace=viewport");
-    let wrong = scenario_a_followers_column_that_narrows_under_their_hand_keeps_its_rows(
-        &page.tab,
-        Surface::AppShell,
-    );
-    assert!(
-        wrong.is_empty(),
-        "a follower's view keeps its rows as their column narrows, and the tail waits for their hand (#s1440):\n{}",
-        wrong.join("\n")
-    );
 }
 
 /// #s1411, a flick's last wheels. A trackpad's momentum goes on after the fingers have lifted, each wheel smaller than

@@ -232,8 +232,7 @@ pub fn mask_message(text: &mut [u8]) -> usize {
 
 /// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
 fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
-    let mut masked = 0;
-    masked += mask_private_keys(bytes);
+    let (mut masked, open) = mask_private_keys(bytes);
     let mut i = 0;
     while i < bytes.len() {
         if !may_start(bytes[i]) {
@@ -268,6 +267,10 @@ fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
             continue;
         }
         i += 1;
+    }
+    // Last, so that a secret behind the header is noted first and its copies elsewhere are covered.
+    if let Some((from, to)) = open {
+        star(bytes, from, to);
     }
     masked
 }
@@ -942,8 +945,9 @@ fn url_password_at(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
 }
 
 /// The body of every `-----BEGIN … PRIVATE KEY-----` block, its header and footer left so the
-/// reader still sees that a key was there.
-fn mask_private_keys(bytes: &mut [u8]) -> usize {
+/// reader still sees that a key was there. Returns how many, and where one that was cut before its
+/// footer stands, which the caller covers.
+fn mask_private_keys(bytes: &mut [u8]) -> (usize, Option<(usize, usize)>) {
     const BEGIN: &[u8] = b"-----BEGIN ";
     const KEY: &[u8] = b"PRIVATE KEY-----";
     const END: &[u8] = b"-----END ";
@@ -953,7 +957,7 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
             .position(|w| w == needle)
             .map(|p| p + from)
     };
-    let mut masked = 0;
+    let (mut masked, mut open) = (0, None);
     let mut i = 0;
     while let Some(b) = find(bytes, BEGIN, i) {
         // The header is one short line: `PRIVATE KEY-----` closes it within 64 bytes, so it is looked
@@ -973,9 +977,8 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
             // A short string cut before the footer (#s1448), or a long one that ends in its cut
             // (#s1452): covered up to its last cut.
             if bytes.len() <= SHORT || bytes.ends_with(CUT) {
-                if let Some(&cut) = cuts(bytes).last().filter(|&&cut| cut > body) {
-                    star(bytes, body, cut);
-                }
+                let last = cuts(bytes).last().copied();
+                open = last.filter(|&cut| cut > body).map(|cut| (body, cut));
             }
             break;
         };
@@ -983,7 +986,7 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
         masked += 1;
         i = e + END.len();
     }
-    masked
+    (masked, open)
 }
 
 #[cfg(test)]
@@ -1410,6 +1413,21 @@ mod tests {
             let v = serde_json::json!({ "description": format!("{lead}{end}") });
             assert_eq!(masked_json(&v), v.to_string(), "{end}");
         }
+    }
+
+    /// A private key's header with no footer covers a long cut text to its end; a token behind the
+    /// header is still noted, so its bare copy in a short string is covered too.
+    #[test]
+    fn a_token_behind_a_cut_private_key_is_covered_in_its_copies() {
+        let fill = "Zq7";
+        let token = fill.repeat(14);
+        let header = ["-----BEGIN RSA PRIVATE", "KEY-----"].join(" ");
+        let lead = "the tern flies by night ".repeat(60);
+        let text =
+            format!("{lead}{header} is how one starts. Authorization: Bearer {token} {lead}…");
+        let v = serde_json::json!({ "subject": format!("use {token} here"), "description": text });
+        let out = masked_json(&v);
+        assert!(!shows(&out, fill), "{}", &out[out.len() - 80..]);
     }
 
     /// The look before a long text's cut costs one pass, whatever stands there.

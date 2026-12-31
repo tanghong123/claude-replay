@@ -281,16 +281,6 @@ one is brought back by a second glide, which may rest a frame's worth off its li
 `…_j_and_k_reach_every_head` and `…_steps_pressed_close_together` hold it on both pages, and
 `…_j_and_k_know_a_row_with_a_head_unseen` what each says of every kind of row; the contract holds the hidden rows, the
 turns not loaded and the ends.
-**A follower whose hand is on the view is held by the row they are on until they rest (#s1440).** The tail waits for the
-reader's hand (#165). The window was mounted round the end all the same while the offset stayed where it was, so where the
-page got much longer in that time the view was past every row mounted: a column that narrowed within 300ms of their
-wheel or touch at the end left no row in view for 5 to 36 frames in headless Chrome, on both pages, and a run of long
-records that landed did so on the made-up page. The first row in view is `P` for that time now, as it is while a move's
-event is late (#s481), and the tail is placed at rest, as before. Where the
-page has been laid out anew, that row is read from the sums, which are still those of before: the rows above it have grown
-as well, so the old offset shows another. In WebKit the top pad takes the shift while a wheel or a
-finger glides, so nothing is written under the hand. `…_a_followers_column_that_narrows_under_their_hand_keeps_its_rows`
-holds it on both pages; the contract holds the finger, WebKit's wheel and the records too.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to

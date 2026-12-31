@@ -65,7 +65,10 @@ layout viewport's top, it left the glass upright, its field and arrows with it (
 −214 to −360). It is drawn down by `visualViewport.offsetTop` at no pinch zoom, and the band goes on
 being measured from where the layout has it (`barBox`), its bottom from where it is drawn; the
 browser cases' band (`band_hit`) takes the ride back off
-(`classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_the_page`). A hit counts as already on screen only inside the band, below what covers the band's
+(`classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_the_page`). A press on
+another of its buttons takes the field's focus before the click, so the bar goes back only once the
+click has landed (`barPressed`,
+`classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_keyboard_is_up`). A hit counts as already on screen only inside the band, below what covers the band's
 top where it shows: the top bar, and the turn bar stuck under it (#s1017). The turn bar counts to
 the depth #s986's `coveredBand` gives it, to the bottom it has where it sticks, lit or not. The band
 measures it from the bar's top, since both stick to the layout viewport's top; `coveredBand` measures
