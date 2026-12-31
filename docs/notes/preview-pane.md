@@ -135,6 +135,11 @@ shows the terminal instructions on their 404. `POST review/pair` passes the read
 as `--keep-name` (1.1.33). The cases are
 `the_detached_tab_offers_shared_review_and_the_pane_does_not` (unit, and the browser case with a
 hermetic store, state dir and pairing, which also runs `conform` on the review prefix).
+Since mdrev 1.1.109 (#s1458) a store swapped for another at the notes' address is the reader's to accept:
+`review status` answers `otherStore`, which `GET review` hands on as it is, and their press is `review/fetch`
+with `{rightStore}` (the tip they were shown, or null for none), passed as `--right-store <tip>|none`; any
+other value is a 400 that runs nothing (`the_detached_tab_answers_draft_8`,
+`the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store`).
 **The detached tab offers mdrev's draft 8** (#s54, mdrev 1.1.26+): per-reader read marks, subscriptions
 and notifications. Answering `review/subscribers` is how the viewer learns a host offers it (a 404
 there and it draws nothing new and no subscribing), so the review prefix answers it with
