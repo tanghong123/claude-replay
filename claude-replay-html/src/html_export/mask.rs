@@ -225,14 +225,9 @@ pub fn mask_text_bytes(bytes: &mut [u8]) -> usize {
 /// Mask one message's own words, as the page covers them in a record (#s1448): the shapes, and in a
 /// short message the copies of what they covered (a token named, then used in an `Authorization`
 /// header). What quotes a message calls this before it cuts, since a quote may hold the bare copy
-/// alone.
-pub fn mask_message(text: &mut [u8]) {
-    let mut noted = Noted::default();
-    mask_shapes(text, Some(&mut noted));
-    if text.len() <= SHORT {
-        noted.sort();
-        noted.copies(text, false);
-    }
+/// alone. Returns the count of the shapes found.
+pub fn mask_message(text: &mut [u8]) -> usize {
+    Masker::default().message(text)
 }
 
 /// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
@@ -359,6 +354,56 @@ impl Masker {
             }
         });
         masked
+    }
+
+    /// [`mask_message`], for a text that goes out beside a body, as a bundle's file does (#s1451):
+    /// what was covered before is covered in it too when it is short, and what it covers is
+    /// remembered.
+    pub fn message(&mut self, text: &mut [u8]) -> usize {
+        let masked = mask_shapes(text, Some(&mut self.noted));
+        if text.len() <= SHORT {
+            self.noted.sort();
+            self.noted.copies(text, false);
+        }
+        masked
+    }
+
+    /// Remember what `message` would cover in `text` without covering it, so that a body masked
+    /// first covers its copies.
+    pub fn note(&mut self, text: &[u8]) {
+        mask_shapes(&mut text.to_vec(), Some(&mut self.noted));
+    }
+
+    /// Mask a file's name, and remember what was covered (#s1451). `-` and `_` join the words of a
+    /// name, so a shape is looked for after each of them too, where a body's pass sees none. There
+    /// it counts only with a digit or a capital letter, as a cut `sk-` does: `plot-sk-learn-…` is a
+    /// name's words.
+    pub fn name(&mut self, name: &mut String) {
+        let mut bytes = std::mem::take(name).into_bytes();
+        mask_shapes(&mut bytes, Some(&mut self.noted));
+        for at in 1..bytes.len() {
+            if !matches!(bytes[at - 1], b'-' | b'_') {
+                continue;
+            }
+            let piece = &mut bytes[at..];
+            // Where the secret starts and ends, and where its cover does: a token's takes in its
+            // prefix, a bearer's leaves the word.
+            let Some((from, end, cover)) = token_at(piece, 0)
+                .or_else(|| jwt_at(piece, 0))
+                .map(|(from, end)| (from, end, 0))
+                .or_else(|| bearer_at(piece, 0).map(|(from, end)| (from, end, from)))
+            else {
+                continue;
+            };
+            if random(&piece[from..end]) {
+                self.noted.shaped(&piece[..from], &piece[from..end]);
+                star(piece, cover, end);
+            }
+        }
+        self.noted.sort();
+        self.noted.copies(&mut bytes, false);
+        // Only ASCII bytes are ever replaced, so the text is still UTF-8.
+        *name = String::from_utf8(bytes).unwrap_or_default();
     }
 
     /// Mask a short plain text taken from a body's: a sidebar label, a page's title.
@@ -602,17 +647,18 @@ fn cut_shape_at(text: &mut [u8], cut: usize) {
     }
 }
 
+/// What tells a secret from words that begin like one (`sk-learn`, `bearer token`): a digit or a
+/// capital letter.
+fn random(s: &[u8]) -> bool {
+    s.iter()
+        .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+}
+
 /// The secret `head` ends in the middle of, if it ends in one: what of it to cover.
 fn cut_secret(head: &[u8]) -> Option<(usize, usize)> {
     let end = head.len();
     // How far back a run of the bytes `of` takes reaches from the cut.
     let run = |of: fn(u8) -> bool| head.iter().rposition(|&b| !of(b)).map_or(0, |p| p + 1);
-    // What tells a cut `sk-…` or `Bearer …` from the words `sk-learn` and `bearer token`.
-    let random = |s: &[u8]| {
-        s.iter()
-            .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
-    };
-
     // A token or a JWT, which start at a word boundary inside the run of their characters.
     for i in run(|b| key_char(b) || b == b'.')..end {
         if !may_start(head[i]) || !starts_word(head, i) {
@@ -1199,6 +1245,41 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// #s1451: a key joined to a file's name by `-` or `_` is covered, and a name whose words only
+    /// begin like one stays whole, in what is masked after it too.
+    #[test]
+    fn a_names_words_are_no_key() {
+        let named = |masker: &mut Masker, name: &str| {
+            let mut covered = name.to_string();
+            masker.name(&mut covered);
+            covered
+        };
+        // Put together here: a scan of the source takes it for a token.
+        let runbook = ["slack-xo", "xb-rotation-runbook.md"].concat();
+        for name in [
+            "plot-sk-learn-confusion-matrix.png",
+            "my_sk-learn-classification-tutorial.ipynb",
+            "node_modules-sk-spinner-circle-loader.css",
+            &runbook,
+        ] {
+            let mut masker = Masker::default();
+            assert_eq!(named(&mut masker, name), name);
+            let mut later = name.to_string();
+            masker.short(&mut later);
+            assert_eq!(later, name, "nothing was noted");
+        }
+        // A digit, or a capital letter, and it is a key.
+        for body in ["a1".repeat(12), "Qa".repeat(12)] {
+            let key = fake(&["sk", "-"].concat(), 1, 'q') + &body;
+            for before in ["notes-", "key_"] {
+                assert_eq!(
+                    named(&mut Masker::default(), &format!("{before}{key}.txt")),
+                    format!("{before}{}.txt", "*".repeat(key.len()))
+                );
+            }
+        }
     }
 
     #[test]

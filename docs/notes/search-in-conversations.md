@@ -55,7 +55,8 @@ code), so a message whose words alone would show more keeps a covered text besid
 Otherwise a reader could type a secret a letter at a time and watch the rows
 (`a_masked_reader_finds_no_part_of_a_secret`). A short message that holds a secret twice, once where no
 shape reads it, is covered in both places, as its record is (`mask_message`,
-`a_masked_reader_finds_no_bare_copy_of_a_covered_secret`, #s1448). The folder is the user's alone (0700, files 0600), and
+`a_masked_reader_finds_no_bare_copy_of_a_covered_secret`, #s1448), in the covered text too (#s1454).
+A longer message's bare copy stays, as in its record. The folder is the user's alone (0700, files 0600), and
 an index that may write nothing (`Index::without_writes`) answers 404.
 
 **The route is `GET /api/find`** (`docs/backend-contract.md`). It has the gate every read has, and
