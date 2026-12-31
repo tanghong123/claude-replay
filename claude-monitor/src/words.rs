@@ -16,7 +16,7 @@
 use claude_replay_core::engine::meta_stream::{window_at, FOLD_VERSION};
 use claude_replay_core::seam::{LineSource, Message, TornTail};
 use claude_replay_core::{adapter, source, Agent, PreprocessedLine};
-use claude_replay_html::html_export::mask::mask_text_bytes;
+use claude_replay_html::html_export::mask::mask_message;
 use claude_replay_html::html_export::said::{said, Speaker, SAID_VERSION};
 use regex::bytes::{Regex, RegexBuilder};
 use serde_json::{json, Value};
@@ -667,7 +667,7 @@ fn look(needle: &Regex, copy: &[u8], masked: bool) -> Option<Quote> {
             }
         }
         if masked {
-            mask_text_bytes(&mut text);
+            mask_message(&mut text);
             if !needle.is_match(&text) {
                 continue;
             }

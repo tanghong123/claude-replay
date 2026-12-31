@@ -222,6 +222,19 @@ pub fn mask_text_bytes(bytes: &mut [u8]) -> usize {
     mask_shapes(bytes, None)
 }
 
+/// Mask one message's own words, as the page covers them in a record (#s1448): the shapes, and in a
+/// short message the copies of what they covered (a token named, then used in an `Authorization`
+/// header). What quotes a message calls this before it cuts, since a quote may hold the bare copy
+/// alone.
+pub fn mask_message(text: &mut [u8]) {
+    let mut noted = Noted::default();
+    mask_shapes(text, Some(&mut noted));
+    if text.len() <= SHORT {
+        noted.sort();
+        noted.copies(text, false);
+    }
+}
+
 /// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
 fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
     let mut masked = 0;
