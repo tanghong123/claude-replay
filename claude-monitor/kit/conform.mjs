@@ -49,6 +49,7 @@ const S = {
   scan: "The session list › GET /api/scan",
   ignore: "The session list › GET /api/ignore",
   layout: "The session list › GET /api/layout",
+  find: "The session list › GET /api/find",
   records: "One session's records",
   pull: "One session's records › GET /pull",
   log: "One session's records › GET /records",
@@ -75,6 +76,7 @@ const ROUTES = [
   ["GET", "/api/scan", "optional"],
   ["GET", "/api/ignore", "optional"],
   ["GET", "/api/layout", "optional"],
+  ["GET", "/api/find", "optional"],
   ["GET", "/pull", "core"],
   ["GET", "/records", "core"],
   ["GET", "/turn-index", "optional"],
@@ -1772,6 +1774,43 @@ async function main() {
     verdict(problems);
     served("/api/scan", true);
     return `${body.scanning ? "scanning" : "not scanning"}: ${body.done} of ${body.total}`;
+  });
+
+  // ------------------------------------------------------------------- the search in all conversations
+  await rule("find.shape", S.find, "the reply is {t, days, sessions, more, read, of, missed?}, each row's words where it says", async () => {
+    const words = "the";
+    const replies = [await ask("GET", "api/find")];
+    if (replies[0].status === 404) {
+      served("/api/find", false);
+      return skip("404: not served (the search finds sessions by their names only)");
+    }
+    // Fewer read than there are: the server is still reading, and the page asks again.
+    let last;
+    for (let i = 0; i < 40; i++) {
+      last = await ask("GET", `api/find?q=${words}&limit=5`);
+      if (last.status !== 200 || !(last.json()?.read < last.json()?.of)) break;
+      await new Promise(done => setTimeout(done, 250));
+    }
+    replies.push(last);
+    const problems = [];
+    let rows = 0;
+    for (const reply of replies) {
+      if (reply.status !== 200) fail(`${reply.what} answered ${reply.status}`);
+      const body = reply.json();
+      if (!fields(body, { t: oneOf("find"), days: "number", sessions: "array", more: "boolean", read: "number", of: "number", "missed?": "number" }, reply.what, problems)) continue;
+      if (body.read > body.of) problems.push(`read ${body.read} is more than of ${body.of}`);
+      if (body.missed > body.read) problems.push(`missed ${body.missed} is more than read ${body.read}`);
+      if (body.sessions.length > (reply === replies[0] ? 0 : 5)) problems.push(`${reply.what} listed ${body.sessions.length} sessions`);
+      for (const row of body.sessions) {
+        rows++;
+        if (!fields(row, { id: "string", "ts?": "number", who: "string", text: "string", at: "number", len: "number", hits: "number" }, "a row", problems)) continue;
+        const marked = row.text.slice(row.at, row.at + row.len);
+        if (marked.toLowerCase() !== words) problems.push(`a row's at and len mark ${marked.length} characters that are not the words`);
+      }
+    }
+    verdict(problems);
+    served("/api/find", true);
+    return `${rows} rows, each with its words marked`;
   });
 
   // ------------------------------------------------------------------- hide and arrange

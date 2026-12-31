@@ -49,6 +49,7 @@ The tiers say what a host must serve:
 | GET | `/api/scan` | optional | `/api/scan` | how far the scan behind the first session list has got |
 | GET | `/api/ignore` | optional | `/api/ignore` | hide and restore a session, project or agent |
 | GET | `/api/layout` | optional | `/api/layout` | another app's arrangement of the list |
+| GET | `/api/find` | optional | `/api/find` | search what was said in every recent session |
 | GET | `/pull` | core | `/pull` | one session's feed: what changed since the reader's cursor |
 | GET | `/records` | core | `/records` | a byte range of a session's record log |
 | GET | `/turn-index` | optional | `/turn-index` | the map of a session's turns, for a long session over a slow link |
@@ -295,6 +296,46 @@ Another app's own arrangement of the same sessions, for the list's Arrange choic
 - 404 for a source it does not know.
 
 **Without it:** the list offers only its own arrangements.
+
+### `GET /api/find?q=<words>[&agent=<id>][&project=<text>][&limit=<n>]`
+
+Search what was said in the sessions of the list that were active in the last days (#s1437): prompts,
+commands, other sessions' messages and replies, not thinking or tool output. `q` is the words,
+percent-encoded, looked for as one phrase in any case; the server reads the first 200 characters.
+`agent` is a row's `agent`, and `project` a piece of a group's `label` or `secondary` in any case. Each
+may come more than once, for any of them, and both narrow before the limit counts. `limit` is 40, and
+at most that.
+
+Reply `{t: "find", days, sessions: [{id, ts?, who, text, at, len, hits}], more, read, of, missed?}`:
+
+- `days` is how far back a session's last activity may lie. The whole of such a session is searched.
+- `sessions` has one row per session, the one last used first, for the newest message in it that holds
+  the words. `ts` is when that was written, in epoch seconds, left out when the transcript does not
+  say. `who` is `user`, `command`, `peer` or `agent` (an open set).
+- `text` is the piece of the message around the words, on one line, with `…` where it was cut. The words
+  stand at `at` for `len`, both in UTF-16 units, as JavaScript's `slice` counts them. A message that two
+  sessions both hold, a fork and its origin, is a row of the one last used alone.
+- `hits` is how many of the session's messages hold the words.
+- `more` is true when further sessions do than are listed.
+- `read` of `of` sessions have been read. Fewer means the server is still reading them, on its first
+  search or after much was written: the rows are what it has so far, and the page asks again.
+- `missed` is how many of `of` could not be read, left out when none: the answer doesn't hold their
+  newest words. They count as `read`, so nobody waits for them, and the search after an answer that
+  said so tries them again.
+
+A `q` of fewer than two characters, or none, finds nothing and has the server read what is new, which is
+what the page asks as the search opens. For a client whose replies are masked, words that stand in a
+secret, or run into one, are not found or counted.
+
+404 where it is not served. **Without it:** the search finds sessions by their names only.
+
+The kit's merged source (`mergedBackend`) answers it from each machine's reply: the rows of all, the
+newest first and 40 at most, each with its `machine` and its id written `<machine>/<the machine's own>`;
+`read`, `of` and `missed` summed; `days` where every machine means the same ones. It adds `machines`,
+how each machine's search went, as `{machine, label, state, error}`: `searched`, `searching` (no answer
+yet), `old` (404) or `failed`. A page that asks for the same words again gets what has come since, and
+only a machine that has more to say is asked again. It answers 404 where no machine can search, and 504
+where none has answered yet. No server writes `machines`.
 
 ## One session's records
 

@@ -131,14 +131,22 @@ fn tag_leaves(tag: &str) -> &'static str {
     }
 }
 
-fn strip_str(s: &str) -> String {
+pub(crate) fn strip_str(s: &str) -> String {
+    strip_edged(s, "")
+}
+
+/// [`strip_str`] with `edge` where a tag stood inside a line of words.
+pub(crate) fn strip_edged(s: &str, edge: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(open) = rest.find('<') {
         match rest[open..].find('>') {
             Some(close) => {
                 out.push_str(&rest[..open]);
-                out.push_str(tag_leaves(&rest[open + 1..open + close]));
+                match tag_leaves(&rest[open + 1..open + close]) {
+                    "" => out.push_str(edge),
+                    left => out.push_str(left),
+                }
                 rest = &rest[open + close + 1..];
             }
             None => break,
@@ -172,7 +180,7 @@ fn own_text_parts(b: &Value) -> Vec<String> {
     for p in items(b.get("body")) {
         match p.get("p").and_then(Value::as_str) {
             Some("md" | "think") => parts.push(strip_tags(p.get("h"))),
-            Some("pre" | "note") => parts.push(js_string(p.get("x"))),
+            Some("pre" | "note" | "raw") => parts.push(js_string(p.get("x"))),
             Some("num") => {
                 for r in items(p.get("rows")) {
                     parts.push(strip_str(&js_string(r.get(1))));
@@ -187,6 +195,13 @@ fn own_text_parts(b: &Value) -> Vec<String> {
         }
     }
     parts
+}
+
+/// A record's own text as its search reads it, its case kept ([`super::said`]'s tests hold what they
+/// read off a message to it).
+#[cfg(test)]
+pub(crate) fn own_text(b: &Value) -> String {
+    own_text_parts(b).join("\n")
 }
 
 /// One own text inside a record's searchable text: its span (bytes of the lowercased text), the
@@ -659,6 +674,13 @@ mod tests {
             own_text_parts(&r),
             ["Run", "7", "undefined", "\nx\n", ""],
             "falsy head fields skipped, String(undefined) for a part with no text"
+        );
+        assert_eq!(
+            own_text_parts(
+                &json!({"kind": "user", "body": [{"p": "md", "h": "<p>so:</p>"}, {"p": "raw", "x": "┌─┐\n│up│"}]})
+            ),
+            ["\nso:\n", "┌─┐\n│up│"],
+            "terminal art pasted into a prompt is the prompt's"
         );
         assert_eq!(js_string(Some(&json!(1.5))), "1.5");
         assert_eq!(js_string(Some(&json!([1, null, "a"]))), "1,,a");

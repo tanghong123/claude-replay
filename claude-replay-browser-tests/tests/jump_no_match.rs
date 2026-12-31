@@ -1,8 +1,9 @@
 //! ⌘K jump-to no-match wording on the app shell (desktop and 390px phone).
 //!
 //! When the sidebar jump-to dialog finds no matching agent, project, or session name:
-//! - non-empty words (e.g. `RETRY-274`) draw "No agent, project or session name matches."
-//!   and pressing Enter does nothing (keeps the dialog open and leaves in-session search empty);
+//! - words nobody said either (e.g. `RETRY-999`) draw that no name matches and no recent session says
+//!   them (#s1437; `conversations.rs` has the words somebody did say), and pressing Enter does nothing
+//!   (keeps the dialog open and leaves in-session search empty);
 //! - qualifiers-only queries (e.g. `agent:nonexistent`, `project:nonexistent`) draw
 //!   "No agent, project or session name matches.";
 //! - a name that exists, but outside the `agent:` or `project:` asked for, draws the same words,
@@ -109,9 +110,21 @@ fn drawn_no_results(tab: &headless_chrome::Tab) -> String {
     .to_string()
 }
 
+/// The one line for words that are in no name and in no recent conversation. While the search for them is
+/// out, the conversations' head says so in its place.
+fn until_nobody_said(tab: &headless_chrome::Tab) {
+    until(
+        tab,
+        "(document.querySelector('#searchResults .no-results') || {}).textContent === 'No name matches, and no session active in the last 14 days says this.'",
+        "words nobody said, with what was searched",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').innerHTML",
+    );
+}
+
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn unmatched_words_draw_name_only_message_and_enter_is_noop() {
+fn unmatched_words_draw_what_was_searched_and_enter_is_noop() {
     let _serial = serial();
     let dir = base("jump-no-match-words");
     let stores = Stores::new(&dir);
@@ -128,12 +141,8 @@ fn unmatched_words_draw_name_only_message_and_enter_is_noop() {
         "document.body.innerText.slice(0, 300)",
     );
 
-    open_jump_and_type(&tab, "RETRY-274", false);
-    assert_eq!(
-        drawn_no_results(&tab),
-        "No agent, project or session name matches.",
-        "desktop: non-empty unmatched query names the scope"
-    );
+    open_jump_and_type(&tab, "RETRY-999", false);
+    until_nobody_said(&tab);
     assert_eq!(
         eval(
             &tab,
@@ -205,10 +214,11 @@ fn unmatched_qualifiers_only_draw_name_only_message_on_desktop_and_phone() {
         }
         until_listed(&tab, "", "backoff trace");
 
+        open_jump_and_type(&tab, "RETRY-999", false);
+        until_nobody_said(&tab);
         for (query, what) in [
             ("agent:nonexistent", "agent qualifier"),
             ("project:nonexistent", "project qualifier"),
-            ("RETRY-274", "words"),
         ] {
             open_jump_and_type(&tab, query, false);
             assert_eq!(
@@ -252,12 +262,8 @@ fn empty_input_with_zero_sessions_draws_neutral_no_matches() {
         "whitespace-only input on zero sessions keeps neutral No matches"
     );
 
-    open_jump_and_type(&tab, "RETRY-274", false);
-    assert_eq!(
-        drawn_no_results(&tab),
-        "No agent, project or session name matches.",
-        "typed unmatched query on zero sessions names the scope"
-    );
+    open_jump_and_type(&tab, "RETRY-999", false);
+    until_nobody_said(&tab);
 }
 
 /// Two agents with one session each: "invoices" under Claude Code in /r, "payments" under Codex in
@@ -299,7 +305,7 @@ fn until_listed(tab: &headless_chrome::Tab, query: &str, name: &str) {
     until(
         tab,
         &format!(
-            "[...document.querySelectorAll('#searchResults .search-result')].some(function (r) {{ return r.querySelector('.result-kind').textContent === 'session' && r.querySelector('b').textContent === {name}; }})"
+            "[...document.querySelectorAll('#searchResults .search-result')].some(function (r) {{ return (r.querySelector('.result-kind') || {{}}).textContent === 'session' && r.querySelector('b').textContent === {name}; }})"
         ),
         &format!("{query} to list the session {name}"),
         Duration::from_secs(30),
@@ -336,10 +342,12 @@ fn a_name_outside_the_qualifier_is_not_said_to_be_missing() {
 
     for query in ["agent:claude payments", "project:r payments"] {
         open_jump_and_type(&tab, query, false);
-        assert_eq!(
-            drawn_no_results(&tab),
-            "No agent, project or session name matches.",
-            "{query}: a session called payments exists outside it"
+        until(
+            &tab,
+            "(document.querySelector('#searchResults .no-results') || {}).textContent === 'No name matches there, and no session active there in the last 14 days says this.'",
+            &format!("{query}: a session called payments exists outside it"),
+            Duration::from_secs(10),
+            "document.getElementById('searchResults').innerHTML",
         );
     }
 }
@@ -358,7 +366,8 @@ fn titled(stores: &Stores, n: u32, title: &str, ago: u64) -> std::path::PathBuf 
         &sid,
         &format!(
             "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\",\"sessionId\":\"{sid}\"}}\n{}{}",
-            user_at(title, &ts),
+            // Nobody says the name, so the box lists it as a name alone (#s1437).
+            user_at("Count.", &ts),
             assistant_at("Done.", &ts)
         ),
     );
@@ -454,7 +463,7 @@ fn type_in(tab: &headless_chrome::Tab, query: &str) {
 
 /// What the dialog draws: whether it is open, its empty line, the rows' names and kinds, the chosen
 /// row's number, the results' scroll and how far they can scroll.
-const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
+const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result:not(.result-said, .result-more)')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
 
 fn dialog(tab: &headless_chrome::Tab) -> serde_json::Value {
     serde_json::from_str(eval(tab, DIALOG).as_str().unwrap_or("{}")).unwrap_or_default()
@@ -804,6 +813,13 @@ fn a_reading_that_changes_nothing_writes_nothing_in_the_dialog() {
     open_dialog(&tab);
     type_in(&tab, "job");
     until_dialog(&tab, |d| rows(d).len() == 3, "the three jobs");
+    until(
+        &tab,
+        "/No session active/.test(document.getElementById('searchResults').textContent)",
+        "the conversations' answer, which is drawn once",
+        Duration::from_secs(10),
+        "document.getElementById('searchResults').textContent",
+    );
     eval(&tab, COUNT_WRITES);
     until(
         &tab,

@@ -89,6 +89,8 @@ asks for is drawn under a finger or a held button, for up to 5 s (`page-performa
 list has come (`listHasCome`: any answer of one monitor; over several machines, one of them has
 answered) it says it is reading, that no machine has answered, or that the reading failed
 (`tests/jump_no_match.rs`; over two machines, `tests/kit.rs`).
+Under the names it lists what was said in recent sessions, from a server that can search that (#s1437):
+`docs/notes/search-in-conversations.md`.
 **The app's toast is there to be read** (#s1423): it stays 1.9 s, then 60 ms more for each character
 past 40, 12 s at most (`toast-time.js`), and is as wide as its words, up to the window less 16px a
 side and 560px (`production.css`).

@@ -303,6 +303,35 @@ pub fn dispatch(backend: &Backend, front: &Frontend, req: &Request) -> HttpRespo
         // `/api/sessions` waits on it. Read from the index's counters, never its state lock, so it
         // answers while that scan holds it.
         "api/scan" => HttpResponse::json(backend.idx.scan_progress().to_json()),
+        // #s1437: the search in all conversations, over the words kept of each session the list
+        // holds. It quotes what it finds, so it is told whether this reader's replies are masked and
+        // looks no further than the masked words for one whose are.
+        "api/find" => {
+            let all = |key: &str| -> Vec<String> {
+                query
+                    .split('&')
+                    .filter_map(|pair| pair.split_once('='))
+                    .filter(|(k, v)| *k == key && !v.is_empty())
+                    .map(|(_, v)| index::percent_decode(v))
+                    .collect()
+            };
+            let ask = crate::words::Ask {
+                words: all("q").into_iter().next().unwrap_or_default(),
+                agents: all("agent"),
+                projects: all("project"),
+                limit: query_get(query, "limit")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(crate::words::LIMIT),
+                masked: req.masked,
+            };
+            let service = &backend.service;
+            match backend.idx.find(&ask, |path| {
+                service.register_root(path);
+            }) {
+                Some(found) => HttpResponse::json(found.to_string()),
+                None => HttpResponse::not_found("not served by this host"),
+            }
+        }
         // #113: toggle a hide key (`s:<sid>` / `p:<cwd>` / `a:<label>`). A GET with a query
         // param, because the loopback listener only parses the request line — no method, no
         // body (serve.rs). Persisting a local hide preference at the monitor's own root is UI
@@ -498,6 +527,11 @@ mod tests {
     /// guarded routes. `/detached`, `/markdown` and `/image` serve the same page.
     #[test]
     fn the_detached_tab_is_a_static_page() {
+        // The first handler made installs the notices' key for the whole test process, which a test
+        // that installs one of its own (`words`) must not meet half way.
+        let _env = crate::index::StateEnv::set(
+            std::env::temp_dir().join(format!("cm-routes-detached-state-{}", std::process::id())),
+        );
         let front = Frontend {
             version: "0.0.0-test",
             paired: Default::default(),
@@ -896,6 +930,66 @@ mod tests {
         );
         assert_eq!(body_limit("api/consent"), 64 * 1024);
         assert_eq!(body_limit("api/answer"), 64 * 1024);
+    }
+
+    /// #s1437: the search in all conversations quotes, so the route hands on whether this reader's
+    /// replies are masked: a secret's own piece is found for the owner alone, and beside it only the
+    /// covered words are quoted.
+    #[test]
+    fn the_search_in_all_conversations_covers_a_secret_for_a_masked_reader() {
+        let root = std::env::temp_dir().join(format!("cm-routes-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("store/-w-harbour");
+        std::fs::create_dir_all(&folder).unwrap();
+        let _env = crate::index::StateEnv::set(root.join("state"));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let secret = ["sk-", "ant-", "api03-", &"harbour7".repeat(6)].concat();
+        let line = serde_json::json!({
+            "type": "user", "cwd": "/w/harbour",
+            "timestamp": crate::state::rfc3339_from_epoch(now - 60),
+            "message": {"role": "user", "content": format!("the lighthouse key is `{secret}`, keep it")},
+        });
+        std::fs::write(folder.join("one.jsonl"), format!("{line}\n")).unwrap();
+        let store = root.join("store");
+        let backend = make_backend_with("find", Serves::ALL, move |idx| {
+            idx.with_stores(vec![(claude_replay_core::Agent::CLAUDE, store)])
+                .without_process_probes()
+        });
+        let front = Frontend {
+            version: "0.0.0-test",
+            paired: Default::default(),
+        };
+        let find = |query: &str, masked: bool| -> serde_json::Value {
+            let begun = std::time::Instant::now();
+            loop {
+                let request = Request {
+                    masked,
+                    ..get("api/find", query)
+                };
+                let reply = dispatch(&backend, &front, &request);
+                assert_eq!(reply.code, "200 OK");
+                let found: serde_json::Value = serde_json::from_str(&body(&reply)).unwrap();
+                if found["read"] == found["of"] {
+                    return found["sessions"].clone();
+                }
+                assert!(begun.elapsed().as_secs() < 60, "{found}");
+            }
+        };
+        assert_eq!(
+            find("q=harbour7&agent=codex&agent=claude", false)[0]["id"],
+            "one"
+        );
+        assert_eq!(find("q=harbour7", true), serde_json::json!([]));
+        let beside = find("q=the%20lighthouse&project=harbour", true);
+        let text = beside[0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("the lighthouse key is") && !text.contains("harbour7"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #s421: every route `docs/backend-contract.md` documents is one the table answers. Each row's

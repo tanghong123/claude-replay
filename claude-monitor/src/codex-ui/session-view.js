@@ -31,7 +31,7 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, markHits, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext, unitMoves } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainQuery, plainText, recordForSearch, resizedKeys, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext, unitMoves } from "./view-model.js";
 import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -1274,6 +1274,11 @@ let heldTurnJump = null;
 let remoteSearch = null;
 let remoteFilter = null;
 let stepWhenFound = null;
+// #s1437: a line of this session that the search in all conversations quoted, until the page has landed
+// on it (`landSaid`): when it was written and by whom, never a record's number, which a rewrite moves.
+let saidAsk = null;
+/** The reader went on to something else: the line is not gone to, nor is the jump it waits by. */
+function dropSaid() { if (saidAsk) { saidAsk = null; heldTurnJump = null; } }
 /** `older`: `update` is a snapshot taken before any the touch's hold may hold (a still view's). */
 function updateRecords(update, older = false) {
   const join = held => !held ? update : older ? merged(update, held) : merged(held, update);
@@ -1369,6 +1374,7 @@ function applyRecords({ records, meta, changedFrom, prepended, moves }) {
   }
   if (!wasFollowing && delta && !opening) recordState.newRecords += delta;
   paintJump(); renderHeader(); renderNavigator(); refreshFilterHits(); updateSearch(false);
+  landSaid();
   // #s277: pieces of the head that waited on a held prepend go in now, if the view lets them.
   takeFills();
 }
@@ -1502,6 +1508,7 @@ function afterFills() {
   landOnHash();
   landHeldJump();
   renderNavigator(); refreshFilterHits(); updateSearch(false);
+  landSaid();
 }
 /** Records `[from, to)` were rewritten where they stand — filled, or let go (#s285): the units over
  *  them are rebuilt under their own keys, and the engine redraws that run alone. False when the units
@@ -1587,7 +1594,7 @@ function dropFar() {
  *  lands at once on its placeholder; a record inside one waits for its unit, unless the reader
  *  moves first. */
 function jumpOrFetch(r, reveal) {
-  heldTurnJump = null;
+  heldTurnJump = null; saidAsk = null;
   const landed = jumpToRecord(r, reveal);
   // Whether it must wait is the unit's to say — owed records, read or not yet taken — never the
   // store's alone, which knows nothing of a piece waiting to go in.
@@ -2718,6 +2725,7 @@ function updateSearch(reset) {
   if (reset) {
     recordState.pendingSearch = false;
     stepWhenFound = null;
+    dropSaid();
     if (remoteSearch?.found?.failed) remoteSearch = null;
     if (remoteFilter?.found?.failed) { remoteFilter = null; refilter = true; }
   } else if (recordState.pendingSearch) return;
@@ -2849,6 +2857,7 @@ function activeMatches() {
   return queryTools().length ? recordState.filterMatches || [] : [];
 }
 function stepSearch(delta) {
+  dropSaid();
   // #s278: while the server's answer for the search or the filter is out, the hits here are only the
   // tail's — a step now would skip every earlier one; it steps once that answer lands (`askRemote`).
   const waitingOn = recordState.search ? remoteSearch : queryTools().length ? remoteFilter : null;
@@ -2887,6 +2896,11 @@ function stepSearch(delta) {
     const k = matches.findIndex(index => index >= top);
     recordState.match = delta > 0 ? (k >= 0 ? k : 0) : (k > 0 ? k - 1 : matches.length - 1);
   }
+  landMatch();
+}
+/** Go to the current match (`recordState.match`): a step's, or the one a quoted line is (`landSaid`). */
+function landMatch() {
+  const matches = activeMatches(), textual = !!recordState.search;
   recordState.landed = matches[recordState.match];
   // A record a tail-first open has not brought yet is not reached (#314): nothing landed there.
   if (jumpToRecord(recordState.landed, textual ? "search" : "filter")) recordState.landedAt = performance.now();
@@ -2906,6 +2920,52 @@ function stepSearch(delta) {
   // After the step's last move, which ends any hold (`revealElement`), the hit's turn holds the bar
   // while the view stays there (#s1041): at the session's end the end rule named the last turn.
   if (recordState.landed != null) holdLandedTurn(recordState.landed);
+}
+/** The user turn under way at `ts` (whole seconds, as the search in all conversations keeps them), as the
+ *  records `[from, to)`; before the first turn, from the top. Null while what is here can't say: a turn's
+ *  time stands on the record that opens it, and for the records a tail-first open still owes in the
+ *  index's rows. A turn the tail holds needs no index. */
+function turnAt(ts) {
+  const records = recordState.records, units = recordState.units;
+  const times = new Map((owedIndex()?.turns || []).map(row => [row.r, row.ts]));
+  let to = records.length;
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (units[i].type !== "user") continue;
+    const from = units[i].from, at = records[from]?.ts ?? times.get(from);
+    if (at != null && Math.floor(at) <= ts) return { from, to };
+    to = from;
+  }
+  return units[0]?.type === "pending" || (recordStore.head && !owedIndex()) ? null : { from: 0, to };
+}
+/** #s1437: land on the line the search in all conversations quoted. Its words are in the box already, so
+ *  the line is one of this search's matches: in the turn under way when it was written, the last of its
+ *  kind (that search quotes the newest message that holds the words), or else the match nearest that
+ *  turn's start. With no match (the page draws less than was read) it is the turn itself. It waits for
+ *  the records, the index and the server's answer, and ends when the reader moves (`readerLeft`), steps,
+ *  types or opens another session. */
+function landSaid() {
+  const ask = saidAsk;
+  if (!ask) return;
+  if (ask.session !== recordState.session || viewport.readerLeft(ask.at) || recordState.landed != null) { saidAsk = null; return; }
+  // A session just opened still shows the one before it until its first records come, and that may be
+  // this session itself: another was chosen, and then this one again.
+  if (heldTurnJump || lastRecordCount < 0 || !recordState.units.length || unitsSession !== recordState.session) return;
+  const turn = ask.ts == null ? { from: 0, to: Infinity } : turnAt(ask.ts);
+  if (!turn) return;
+  const records = recordState.records, matches = recordState.matches, facts = owedIndex()?.facts;
+  const kinds = ask.who === "agent" ? ["assistant"] : ask.who === "peer" ? ["peer"] : ["user", "command"];
+  const same = matches.filter(r => kinds.includes(records[r]?.kind === "pending" ? facts?.[r]?.[0] : records[r]?.kind));
+  let target = same.findLast(r => r >= turn.from && r < turn.to);
+  if (target === undefined) {
+    // Every match is known once every record is here, or the server has answered for the rest.
+    if (recordStore.head ? !(facts && remoteSearch?.found) : records[0]?.kind === "pending") return;
+    const nearest = list => list.reduce((best, r) => (best === undefined || Math.abs(r - turn.from) <= Math.abs(best - turn.from) ? r : best), undefined);
+    target = nearest(same) ?? nearest(matches);
+  }
+  if (target === undefined) { saidAsk = null; if (ask.ts != null) jumpOrFetch(turn.from, "turn"); return; }
+  recordState.match = matches.indexOf(target);
+  landMatch();
+  if (recordState.landed != null) saidAsk = null;
 }
 /** #s1042: whether a phone's keyboard hides the hit a search step just landed, where no landing can
  *  lift it. The transcript keeps its height under the keyboard (a moving foot would move the reader,
@@ -3521,7 +3581,7 @@ function askRemote(mine, q, head, owed) {
   const current = () => !unmounted && (q.lc ? remoteSearch : remoteFilter) === mine;
   const settle = found => {
     mine.found = found;
-    if (q.lc) updateSearch(false);
+    if (q.lc) { updateSearch(false); landSaid(); }
     else {
       refreshFilterHits();
       // The hits the answer brings can come in front of the one the reader landed on.
@@ -3547,6 +3607,7 @@ function askRemote(mine, q, head, owed) {
 byId("transcriptSearchInput").oninput = () => {
   if (searchIsLive()) { recordState.pendingSearch = false; updateSearch(true); return; }
   recordState.pendingSearch = true;
+  dropSaid();
   setText(byId("transcriptSearchCount"), byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "");
 };
 byId("transcriptSearchInput").onkeydown = event => {
@@ -6624,7 +6685,22 @@ return fenced({
    *  pane taken out of the stack) reaches storage at the same moments it always did. */
   persist: () => persist(),
   /** …and reads its records. */
-  open(id) { recordState.session = id; queueTurn(null); viewport.beginSession(id); recordStore.open(id); },
+  open(id) { recordState.session = id; saidAsk = null; queueTurn(null); viewport.beginSession(id); recordStore.open(id); },
+  /** Search the open session for `words`, as they are, and land on the message of it that holds them
+   *  (#s1437): the one written at `ts` (epoch seconds, null where the transcript does not say) by `who`
+   *  (`user`, `command`, `peer` or `agent`), both as `/api/find` gives them. The words go in the view's
+   *  own box, in place of what it held, and the field takes no focus: a phone would raise its keyboard.
+   *  The app's own: the kit does not declare it to hosts. */
+  find(words, { ts = null, who = "" } = {}) {
+    byId("transcriptSearchInput").value = plainQuery(words);
+    uiState.chips = { scope: "", tools: [] };
+    updateSearch(true);
+    fitSearchField();
+    // A jump still waiting for its records, or for where a task was recorded, was asked for before this one.
+    heldTurnJump = null; taskFind = null;
+    saidAsk = { session: recordState.session, ts, who, at: performance.now() };
+    landSaid();
+  },
   /** The session whose records the view reads ("" for none). */
   session: () => recordStore.session,
   /** The selected session is gone: the view stops reading it and says why. */

@@ -27,6 +27,7 @@ pub mod root_claim;
 pub mod routes;
 pub mod state;
 pub mod ui;
+pub mod words;
 
 /// An executable script for a test to run: `body` at `path`, mode 0755 (#s241).
 ///

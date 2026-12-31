@@ -12234,7 +12234,8 @@ fn app_shell_marks_every_hit_and_searches_text() {
 /// the classic page counted them and marked nothing, since it marked inside one text at a time. A hit
 /// is one mark whatever it crosses, with its later pieces beside it; the step's current hit is painted
 /// whole; words that only meet where a paragraph ends are no phrase; and a cleared search leaves the
-/// page's text as it was, not in pieces.
+/// page's text as it was, not in pieces. Terminal art pasted into a prompt is found and marked too
+/// (#s1437): both pages drew it and neither search read it.
 fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: Surface) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
@@ -12290,6 +12291,7 @@ fn scenario_a_phrase_across_marks_is_found(tab: &headless_chrome::Tab, surface: 
         ("fn moor(quay: u8)", vec![]),
         ("the mast and its", vec!["the mast|and its"]),
         ("write &lt;b&gt; for", vec!["Write |&lt;b&gt;| for"]),
+        ("│ dusk  6 │", vec!["│ dusk  6 │"]),
         ("<b>", vec![]),
     ] {
         let (count, marks) = search(words);
@@ -12396,13 +12398,17 @@ const PHRASE_BIRDS: [&str; 15] = [
     "osprey", "merlin", "gannet", "fulmar", "petrel",
 ];
 
-/// Twelve turns, then a prompt of two lines and an answer whose phrases cross bold, code, a link and
-/// highlighted code, with two short paragraphs whose words meet only at their ends.
+/// Twelve turns, then a prompt of two lines with terminal art pasted under them, and an answer whose
+/// phrases cross bold, code, a link and highlighted code, with two short paragraphs whose words meet only
+/// at their ends.
 fn phrase_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
-    transcript += &user_at("Where is the mast\\nand its light?", &now_minus(40));
+    transcript += &user_at(
+        "Where is the mast\\nand its light?\\n\\n╭─────────╮\\n│ dusk  6 │\\n╰─────────╯",
+        &now_minus(40),
+    );
     let birds = PHRASE_BIRDS.map(|b| format!("\\\"{b}\\\"")).join(", ");
     transcript += &assistant_at(
         &"The **north mast** stands by `quay 4`, [past the light](https://example.com/).\\n\\nA tern\\n\\nheron flew.\\n\\n```rust\\nfn moor(quay: u8) {}\\nlet birds = [BIRDS];\\n```\\n\\nWrite `&lt;b&gt;` for bold.\\n\\nAgain: the north mast stands.".replace("BIRDS", &birds),

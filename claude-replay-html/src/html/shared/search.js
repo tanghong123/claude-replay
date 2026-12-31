@@ -26,7 +26,7 @@ function ownTextParts(b, strip) {
   for (const k of ["summary", "badge", "preview", "name", "target", "att_name", "from"]) if (h[k]) parts.push(String(h[k]));
   for (const p of b.body || []) {
     if (p.p === "md" || p.p === "think") parts.push(strip(p.h));
-    else if (p.p === "pre" || p.p === "note") parts.push(String(p.x));
+    else if (p.p === "pre" || p.p === "note" || p.p === "raw") parts.push(String(p.x));
     else if (p.p === "num") for (const r of p.rows || []) parts.push(strip(String(r[1])));
     else if (p.p === "diff") for (const r of p.rows || []) parts.push(String(r[2]));
   }

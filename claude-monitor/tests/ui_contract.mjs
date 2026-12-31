@@ -3535,6 +3535,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const record = { kind: "assistant", id: "b1", head: { name: "Bash", target: "echo hi" }, body: [{ p: "md", h: "<p>the <strong>needle</strong> &amp; more</p>" }, { p: "blocks", items: [{ kind: "bash", head: {}, body: [{ p: "pre", x: "needle in output" }] }] }] };
   assert.equal(recordText(record, stripTags).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim(), "Bash\necho hi\nthe needle & more\nneedle in output", "heads, stripped markdown and nested parts; never JSON field names");
   assert.equal(countOcc(recordText(record, stripTags).toLowerCase(), "needle", false), 2);
+  assert.equal(recordText({ kind: "user", body: [{ p: "md", h: "so:" }, { p: "raw", x: "│ up │" }] }, stripTags), "so:\n│ up │", "terminal art pasted into a prompt is searched too (#s1437)");
   assert.equal(countOcc("needles needle", "needle", true), 1, "whole words");
   assert.equal(countOcc("diagram source", "", false), 0, "clearing search must terminate with zero matches");
   assert.equal(countOcc("", "", true), 0, "an empty whole-word query also terminates");
@@ -7353,7 +7354,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // ⌘K reads its own query (codex-ui/jump-query.js) — `agent:` and `project:`, and names for the rest.
 // Nothing in it comes from the in-session grammar, so the session box's filters are plain text here.
 {
-  const q = raw => parseJumpQuery(raw);
+  // `words` is what conversations are searched for (#s1437): the text, as it was typed.
+  const q = raw => { const { words, ...rest } = parseJumpQuery(raw); assert.equal(words.toLowerCase(), rest.text); return rest; };
+  assert.equal(parseJumpQuery(" agent:codex Tide  Table ").words, "Tide  Table");
   assert.deepEqual(q("knack"), { agents: [], projects: [], text: "knack" }, "plain words are plain words");
   assert.deepEqual(q("project:knack"), { agents: [], projects: ["knack"], text: "" }, "a qualifier alone");
   assert.deepEqual(q("agent:codex project:knack notes"), { agents: ["codex"], projects: ["knack"], text: "notes" },

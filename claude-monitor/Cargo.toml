@@ -31,6 +31,8 @@ claude-replay-html = { path = "../claude-replay-html" }
 mdrev = { path = "../vendor/mdrev" }
 anyhow = "1"
 serde_json = "1"
+# The search in all conversations (#s1437) looks for a phrase in any case through megabytes of words.
+regex = "1"
 claude-monitor-codex = { path = "../claude-monitor-codex", optional = true }
 # Salted hash for the optional injection passcode (#133 grant gate). Small, audited; a
 # security feature earns a crypto primitive rather than a hand-rolled hash.

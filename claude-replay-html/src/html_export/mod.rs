@@ -46,6 +46,7 @@ pub fn mermaid_runtime_path() -> &'static str {
 }
 pub mod pairing;
 mod record_store;
+pub mod said; // what was said in one message, in the words the page's search reads (#s1437)
 mod search_match; // search and the filter answered by the server, the page's matcher ported (#s278)
 mod serve;
 pub mod shared;
@@ -158,7 +159,7 @@ fn highlight_lines(code: &str, token: &str) -> Vec<String> {
 /// language label, a copy button, and syntect-highlighted spans. Raw HTML in the
 /// source is **escaped**, never passed through.
 fn md_html(src: &str) -> String {
-    md_html_inner(src, false)
+    md_html_inner(src, false, fence_html)
 }
 
 /// Render untrusted native message Markdown using the same link policy as every page.
@@ -170,7 +171,7 @@ pub fn render_markdown(source: &str) -> String {
 /// a typed prompt's line structure is literal (CC preserves it), unlike assistant
 /// markdown where a single newline is a soft wrap.
 fn md_html_user(src: &str) -> String {
-    md_html_inner(src, true)
+    md_html_inner(src, true, fence_html)
 }
 
 // ── Pasted terminal art inside a user turn ────────────────────────────────────────────
@@ -323,31 +324,48 @@ fn preformatted_runs(lines: &[&str]) -> Vec<(usize, usize)> {
     spans
 }
 
-/// A user turn's body parts: markdown for prose, a verbatim `raw` part for pasted art.
-/// A turn with no detected art emits exactly one `md` part — byte-identical to before.
-fn user_body_parts(text: &str) -> Vec<Value> {
+/// One piece of a user turn: prose, read as Markdown, or pasted terminal art, kept as typed.
+enum Piece {
+    Prose(String),
+    Art(String),
+}
+
+/// A user turn cut into its pieces: one piece of prose when no art is detected in it.
+fn user_pieces(text: &str) -> Vec<Piece> {
     let lines: Vec<&str> = text.split('\n').collect();
     let runs = preformatted_runs(&lines);
     if runs.is_empty() {
-        return vec![json!({ "p": "md", "h": md_html_user(text) })];
+        return vec![Piece::Prose(text.to_string())];
     }
-    let mut parts = Vec::new();
+    let mut pieces = Vec::new();
     let mut prose_from = 0usize;
-    let flush = |from: usize, to: usize, parts: &mut Vec<Value>| {
+    let flush = |from: usize, to: usize, pieces: &mut Vec<Piece>| {
         if from < to {
             let prose = lines[from..to].join("\n");
             if !prose.trim().is_empty() {
-                parts.push(json!({ "p": "md", "h": md_html_user(&prose) }));
+                pieces.push(Piece::Prose(prose));
             }
         }
     };
     for (s, e) in runs {
-        flush(prose_from, s, &mut parts);
-        parts.push(json!({ "p": "raw", "x": lines[s..e].join("\n") }));
+        flush(prose_from, s, &mut pieces);
+        pieces.push(Piece::Art(lines[s..e].join("\n")));
         prose_from = e;
     }
-    flush(prose_from, lines.len(), &mut parts);
-    parts
+    flush(prose_from, lines.len(), &mut pieces);
+    pieces
+}
+
+/// A user turn's body parts: markdown for prose, a verbatim `raw` part for pasted art.
+/// A turn with no detected art emits exactly one `md` part — byte-identical to before.
+fn user_body_parts(text: &str) -> Vec<Value> {
+    user_pieces(text)
+        .into_iter()
+        .map(|piece| match piece {
+            Piece::Prose(prose) => json!({ "p": "md", "h": md_html_user(&prose) }),
+            Piece::Art(art) => json!({ "p": "raw", "x": art }),
+        })
+        .collect()
 }
 
 /// The Markdown every card is parsed with, and every label read from a card's source.
@@ -415,7 +433,9 @@ fn md_plain(src: &str) -> String {
     out
 }
 
-fn md_html_inner(src: &str, hard_breaks: bool) -> String {
+/// The one walk behind every Markdown card. `fence` draws a code block from its language and its
+/// body: the page's card ([`fence_html`]), or the code alone for a reader of its words ([`said`]).
+fn md_html_inner(src: &str, hard_breaks: bool, fence_html: fn(&str, &str) -> String) -> String {
     let opts = MD_OPTIONS;
     let mut out = String::new();
     // Fenced-code accumulator: (language token, body).
