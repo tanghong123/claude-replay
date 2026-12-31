@@ -3509,6 +3509,8 @@ const HELD: char = '\u{1f}';
 pub(super) struct AssetSink {
     dir: std::path::PathBuf,
     used: std::collections::HashMap<String, usize>,
+    /// Every name given to a file of this run.
+    taken: std::collections::HashSet<String>,
     /// `Some` for a masked dump (#s1451): a file waits here, under its name, until its stream is
     /// masked, so that what the stream shows to be a secret is covered in it too (`bundle`).
     held: Option<Vec<(String, Vec<u8>)>>,
@@ -3526,6 +3528,7 @@ impl AssetSink {
         Ok(Self {
             dir,
             used: std::collections::HashMap::new(),
+            taken: std::collections::HashSet::new(),
             held: None,
             secrets: 0,
             as_they_are: Vec::new(),
@@ -3571,17 +3574,24 @@ impl AssetSink {
     }
 
     fn write(&mut self, base: String, bytes: &[u8]) -> Option<String> {
-        // De-conflict: first use keeps the name, later ones get `-N` before the extension.
+        // De-conflict: first use keeps the name, later ones get `-N` before the extension. A name
+        // another file already has is passed over (#s1459): the `a-1.txt` a second `a.txt` was
+        // given may be what a third file is called, and the other way round.
         let n = self.used.entry(base.clone()).or_insert(0);
-        let fname = if *n == 0 {
-            base.clone()
-        } else {
-            match base.rsplit_once('.') {
-                Some((stem, ext)) => format!("{stem}-{n}.{ext}"),
-                None => format!("{base}-{n}"),
+        let fname = loop {
+            let fname = if *n == 0 {
+                base.clone()
+            } else {
+                match base.rsplit_once('.') {
+                    Some((stem, ext)) => format!("{stem}-{n}.{ext}"),
+                    None => format!("{base}-{n}"),
+                }
+            };
+            *n += 1;
+            if self.taken.insert(fname.clone()) {
+                break fname;
             }
         };
-        *n += 1;
         std::fs::write(self.dir.join(&fname), bytes).ok()?;
         Some(format!("assets/{fname}"))
     }
@@ -4805,6 +4815,51 @@ mod tests {
             .unwrap();
         assert_eq!(h3, "assets/shot.png");
         assert_eq!(std::fs::read(base.join("assets/shot.png")).unwrap(), b"hi");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1459: a name that `-N` made for one file is given to no other, whichever of the two comes
+    /// first, and a name that clashes with none stays.
+    #[test]
+    fn asset_sink_gives_no_name_twice() {
+        use crate::model::LoadedAttachment;
+        let base = std::env::temp_dir().join(format!("cr-assets-twice-{}", std::process::id()));
+        let mut wrong = Vec::new();
+        for (names, files) in [
+            (
+                &["a.txt", "a.txt", "a-1.txt", "b.txt"][..],
+                &["a.txt", "a-1.txt", "a-1-1.txt", "b.txt"][..],
+            ),
+            (
+                &["a-1.txt", "a.txt", "a.txt"],
+                &["a-1.txt", "a.txt", "a-2.txt"],
+            ),
+            (
+                &["a-1", "a-2", "a", "a", "a"],
+                &["a-1", "a-2", "a", "a-3", "a-4"],
+            ),
+        ] {
+            let _ = std::fs::remove_dir_all(&base);
+            let mut sink = AssetSink::new(&base).unwrap();
+            let hrefs: Vec<String> = names
+                .iter()
+                .enumerate()
+                .map(|(n, name)| {
+                    let text = LoadedAttachment::Text(n.to_string());
+                    sink.materialize(name, None, &text).unwrap()
+                })
+                .collect();
+            let held: Vec<String> = hrefs
+                .iter()
+                .map(|href| std::fs::read_to_string(base.join(href)).unwrap())
+                .collect();
+            let own: Vec<String> = (0..names.len()).map(|n| n.to_string()).collect();
+            let want: Vec<String> = files.iter().map(|f| format!("assets/{f}")).collect();
+            if held != own || hrefs != want {
+                wrong.push(format!("{names:?}: {hrefs:?} hold {held:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -1285,6 +1285,43 @@ mod tests {
         }
     }
 
+    /// #s1459: the two other looks after `-` and `_` in a name. A JSON web token is covered whole;
+    /// a bearer's token is covered and the word stays, to the end of the run the token's characters
+    /// make, a file's ending with them; and words after `bearer` are a name's words.
+    #[test]
+    fn a_names_web_token_and_bearer_token_are_covered() {
+        let named = |name: &str| {
+            let mut covered = name.to_string();
+            Masker::default().name(&mut covered);
+            covered
+        };
+        let jwt = format!("eyJ{}.eyJ{}.{}", of("h7", 21), of("h7", 21), of("h7", 24));
+        let token = of("h7", 32);
+        let stars = |n: usize| "*".repeat(n);
+        for (name, covered) in [
+            (
+                format!("notes-{jwt}.txt"),
+                format!("notes-{}.txt", stars(jwt.len())),
+            ),
+            (format!("key_{jwt}"), format!("key_{}", stars(jwt.len()))),
+            (
+                format!("log_Bearer {token} copy.txt"),
+                format!("log_Bearer {} copy.txt", stars(32)),
+            ),
+            (
+                format!("log-bearer {token}.txt"),
+                format!("log-bearer {}", stars(36)),
+            ),
+            (
+                "my_bearer of-the-morning-tides-and-more.txt".into(),
+                "my_bearer of-the-morning-tides-and-more.txt".into(),
+            ),
+        ] {
+            assert_eq!(mask_text_bytes(&mut name.clone().into_bytes()), 0, "{name}");
+            assert_eq!(named(&name), covered);
+        }
+    }
+
     #[test]
     fn the_policy_is_off_unless_asked() {
         assert_eq!(MaskPolicy::parse(""), MaskPolicy::Off);

@@ -315,6 +315,15 @@ mod tests {
             shown.push(words);
         }
         assert!(shown.is_empty(), "{shown:#?}");
+        // The words alone are covered as a message is, their bare copies too: a token named bare,
+        // then after `Bearer` in code, where only the words have no edge between the two (#s1459).
+        let src = format!(
+            "the token is {token} so run curl -H 'Authorization: Bearer `{token}`', \
+             and the key`{ant}` is new"
+        );
+        let whole = said(&Message::AssistantText(src)).unwrap();
+        let covered = whole.covered.expect("premise: an edge shows the key");
+        assert!(!covered.contains("q9q9"), "{covered}");
         // Nothing more to cover: nothing more is kept.
         let plain = said(&Message::AssistantText(format!("a **key** `{ant}`"))).unwrap();
         assert_eq!(plain.covered, None);

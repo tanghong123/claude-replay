@@ -609,3 +609,65 @@ fn a_masked_bundle_shows_no_piece_of_a_secret_in_its_folder() {
         );
     }
 }
+
+/// #s1459: in a directory bundle each record links a file of its own that holds its own words,
+/// where one attachment's name is what another's was given, whichever comes first, with
+/// `--mask-secrets` and without.
+#[test]
+fn a_bundle_s_records_each_link_their_own_file() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("cr-dump-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sid = "0f0e0d0c-0000-4000-8000-000000001459";
+    let at = "2026-10-02T00:00:00Z";
+    let mut wrong = Vec::new();
+    for names in [["a.txt", "a.txt", "a-1.txt"], ["a-1.txt", "a.txt", "a.txt"]] {
+        let words = ["the first", "the second", "the third"];
+        let mut lines = vec![json!({"type": "user", "cwd": "/w", "sessionId": sid,
+            "version": "2.1.300", "timestamp": at,
+            "message": {"role": "user", "content": "three files"}})];
+        for (name, word) in names.iter().zip(words) {
+            lines.push(
+                json!({"type": "attachment", "timestamp": at, "attachment": {
+                "type": "file", "filename": format!("/w/{name}"), "displayPath": name,
+                "content": {"type": "text",
+                    "file": {"filePath": format!("/w/{name}"), "content": word}}}}),
+            );
+        }
+        let path = dir.join(format!("{sid}.jsonl"));
+        let lines: String = lines.iter().map(|v| format!("{v}\n")).collect();
+        std::fs::write(&path, lines).unwrap();
+        for flag in [None, Some("--mask-secrets")] {
+            let _ = std::fs::remove_dir_all(dir.join("out"));
+            let run = Command::new(env!("CARGO_BIN_EXE_agent-replay"))
+                .arg(&path)
+                .args(["--dump-all-html", "out"])
+                .args(flag)
+                .env("CLAUDE_REPLAY_CACHE", dir.join("cache"))
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(run.status.success());
+            let files = folder(&dir.join("out"));
+            let linked: Vec<(String, String)> =
+                String::from_utf8_lossy(&files[&format!("{sid}.jsonl")])
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .filter_map(|line| {
+                        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                        let href = record["head"]["att_href"].as_str()?;
+                        let held = String::from_utf8_lossy(&files[href]).into_owned();
+                        Some((href.to_string(), held))
+                    })
+                    .collect();
+            let held: Vec<&str> = linked.iter().map(|(_, held)| held.as_str()).collect();
+            let kept = files.keys().filter(|f| f.starts_with("assets/")).count();
+            if held != words || kept != 3 {
+                wrong.push(format!("{names:?} {flag:?}: {kept} file(s), {linked:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

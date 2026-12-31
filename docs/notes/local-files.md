@@ -325,7 +325,9 @@ masked client that asks for `index.html` is served that one. Unmasked bytes do n
 A directory dump writes its attachments into `assets/`, and with the flag covers those that are text
 as it covers a message, and their names with `_`; an image or other bytes that are no text are
 written as they are and named on stderr. Files already in `assets/` that the run did not write stay
-as they are, and stderr says how many. In either dump a key joined to an attachment's name by `-` or
+as they are, and with the flag stderr says how many. No two attachments share a file: a later one of
+a name gets `-N` before the extension, past any name a file of the run already has (#s1459,
+`asset_sink_gives_no_name_twice`, `a_bundle_s_records_each_link_their_own_file`). In either dump a key joined to an attachment's name by `-` or
 `_`, which a body's pass does not see, is covered too where it has a digit or a capital letter
 (`sk-learn-…` stays). A Google key with `-` or `_` right after it is not seen, in a name as in a body:
 its length is fixed, so it reads as part of a longer word (#s1451,
