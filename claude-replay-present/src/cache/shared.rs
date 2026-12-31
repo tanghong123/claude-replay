@@ -9,7 +9,8 @@
 //! - **`epoch`** bumps on a **reset** (truncation/rewrite) — outstanding cursors then resync.
 //! - **`provisional_gen`** bumps whenever the **finalized** provisional the client received is
 //!   no longer a prefix of the current one: a **commit** (the committed prefix grew), an
-//!   **in-place back-patch** (the follower's `patch_floor` signal), or a **finalization
+//!   **in-place back-patch** (the follower's `patch_floor` signal), a turn's **length** (it lands
+//!   on a prompt already drawn and touches no block, #s1442), or a **finalization
 //!   reshape** (activity grouping / thinking absorption rewriting the prefix on what was a
 //!   raw-level pure append — detected by diffing against the previous tick's finalized view,
 //!   #54). A pure append that leaves the finalized prefix intact never bumps it. It starts at the
@@ -156,6 +157,8 @@ struct Inner<S: BlockStore> {
     /// within a generation" promise is about what the client actually received — the finalized
     /// view. O(turn), same class as the follower's own `poll_delta` state.
     prev_provisional: Vec<Block>,
+    /// The turns' lengths as of that tick, for the same comparison.
+    prev_durations: Vec<Option<u64>>,
     /// The durable record writer, when this session is a durable cache's (#96). It lives HERE,
     /// under the same lock as the fold, so records are appended in the same critical section
     /// that produced them: content reaches disk before the meta describing it (I1's ordering),
@@ -289,7 +292,10 @@ impl<S: BlockStore> Inner<S> {
 
     /// Move the counters for a tick that folded something: the one rule for both ways of reading.
     /// `moved`: the finalized open turn a reader holds is no longer a prefix of the current one.
-    fn count(&mut self, reset: bool, moved: bool) {
+    /// Nor is it once a turn already drawn has another length.
+    fn count(&mut self, reset: bool, moved: bool, durations: Vec<Option<u64>>) {
+        let moved = moved || !durations.starts_with(&self.prev_durations);
+        self.prev_durations = durations;
         if reset {
             self.epoch += 1;
         }
@@ -361,6 +367,7 @@ impl<S: BlockStore> SharedSession<S> {
                 meta_gen,
                 n_provisional: 0,
                 prev_provisional: Vec::new(),
+                prev_durations: Vec::new(),
                 meta: None,
                 frozen: false,
             }),
@@ -391,6 +398,7 @@ impl<S: BlockStore> SharedSession<S> {
         // `patch_floor` — a raw-buffer signal — never sees. So diff the finalized view against
         // last tick's: any changed/shrunk prefix forces a gen bump (whole-provisional resend).
         let (provisional, _times) = follower.open_finalized();
+        let durations = follower.turn_durations();
         let readings = follower.streaming_answer_readings();
         g.update_answer_meta(&readings);
         let prefix_intact = g.prev_provisional.len() <= provisional.len()
@@ -401,6 +409,7 @@ impl<S: BlockStore> SharedSession<S> {
         g.count(
             reset,
             committed_grew || patch_floor.is_some() || !prefix_intact,
+            durations,
         );
         g.n_provisional = provisional.len();
         g.prev_provisional = provisional;
@@ -443,6 +452,7 @@ impl<S: BlockStore> SharedSession<S> {
         g.count(
             reset,
             committed_grew || patch_floor.is_some() || !prefix_intact,
+            r.turn_durations.clone(),
         );
         let changed_from = if reset {
             0 // truncation/rewrite ⇒ everything changed

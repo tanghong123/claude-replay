@@ -764,10 +764,10 @@ numbers — `Cursor { epoch, committed_id, provisional_gen, provisional_index }`
   wire-record log, which the client range-reads itself.
 - **`provisional_gen` / `provisional_index`** — the open turn's *generation* and the
   client's position within it. Within a generation the served open turn is append-only; a
-  back-patch or a finalization reshape bumps the gen, telling the client to replace the
-  whole (small) zone. This is the reshape-detection invariant from §4 surfacing on the
-  wire. It starts at a fingerprint of the open turn, so that it names the same turn after the
-  session was let go and taken up again, or the server restarted, and no other.
+  back-patch, a turn's length or a finalization reshape bumps the gen, telling the client to
+  replace the whole (small) zone. This is the reshape-detection invariant from §4 surfacing on
+  the wire. It starts at a fingerprint of the open turn, so that it names no other turn after
+  the session was let go and taken up again, or the server restarted.
 - **`epoch`** — session validity: a truncation/rewrite bumps it, and any stale cursor
   resyncs from zero — served from the cache's retained copy, never by re-parsing.
 

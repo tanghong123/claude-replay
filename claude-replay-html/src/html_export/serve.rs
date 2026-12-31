@@ -8716,10 +8716,11 @@ mod tests {
 
     /// The same numbers told a page that had been away (a phone asleep) that nothing had changed: a
     /// call's result, or how long the turn took, goes into a record the page holds, so no count
-    /// moves. Here the session is let go before every look. The page holds what a server that never
-    /// saw the session draws, ids aside (a session taken up again numbers past every id it has given,
-    /// `RecordStore::adopt`), and where nothing changed it is sent nothing: a hidden tab asks about
-    /// once a minute, and would be sent the whole open turn each time.
+    /// moves. A page that stayed went without the length too, until something else moved the count.
+    /// Here one session is let go before every look, and one never is. Either page holds what a
+    /// server that never saw the session draws, ids aside (a session taken up again numbers past
+    /// every id it has given, `RecordStore::adopt`). Where nothing changed a page is sent nothing: a
+    /// hidden tab asks about once a minute, and would be sent the whole open turn each time.
     #[test]
     fn a_page_that_comes_back_holds_what_a_new_server_draws() {
         const CALLED: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-07-26T10:02:01Z"}"#;
@@ -8742,6 +8743,8 @@ mod tests {
         };
         let_go("away", |live, sess| {
             let mut page = SimClient::default();
+            let kept = serving(sess, &sess.with_file_name("kept"));
+            let mut stayed = SimClient::default();
             let steps = [
                 asked(1),
                 answered(1),
@@ -8761,6 +8764,8 @@ mod tests {
                 let elsewhere = sess.with_file_name(format!("server-{n}"));
                 fresh.poll(&serving(sess, &elsewhere), "sid");
                 assert_eq!(drawn(&page), drawn(&fresh), "after line {n}: {line}");
+                stayed.poll(&kept, "sid");
+                assert_eq!(drawn(&stayed), drawn(&fresh), "stayed, line {n}: {line}");
                 live.cache.reap(0);
                 let quiet: Value =
                     serde_json::from_str(&body(live.pull_response("sid", page.cursor()))).unwrap();

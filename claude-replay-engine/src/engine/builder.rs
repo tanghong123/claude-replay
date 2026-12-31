@@ -994,6 +994,14 @@ impl<S: BlockStore> SessionAccumulator<S> {
         self.open_snapshot()
     }
 
+    /// How long each turn took, one entry per turn: `open_read`'s, for a caller with no use for
+    /// the rest of it.
+    pub fn turn_durations(&self) -> Vec<Option<u64>> {
+        let mut turn_durations = self.replayer.turn_durations().to_vec();
+        turn_durations.resize(self.replayer.turn_count(), None);
+        turn_durations
+    }
+
     /// The live header for the current tail: the maintained **committed** meta with the finalized
     /// **open** turn folded on top — so it equals `SessionMeta::build(committed ++ provisional)`
     /// (a poll's header) without rescanning the committed prefix. O(turn).
