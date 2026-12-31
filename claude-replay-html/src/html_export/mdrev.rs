@@ -1456,6 +1456,12 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             if let Some(r) = req.deny_mutation("POST") {
                 return r;
             }
+            // mdrev 1.1.109's auto-push marks a push that no press asked for with `auto: true`. This
+            // host doesn't offer it (`review/auto-push` is 404), so such a push is refused here too:
+            // passed on without its mark, it would go to the store as the reader's own press.
+            if !matches!(body.get("auto"), None | Some(Value::Bool(false))) {
+                return status("404 Not Found", error("auto-push is not offered here"));
+            }
             let ids: Vec<&str> = body
                 .get("ids")
                 .and_then(Value::as_array)
@@ -1595,7 +1601,7 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             json_or_error(run(&args))
         }
         // `review/auto-push` (mdrev 1.1.109) stays here: the 404 is how a host says it does not
-        // offer it, and the page then sends nothing by itself, whatever `autoPush.on` says.
+        // offer it, and the page then sends no note by itself, whatever `autoPush.on` says.
         _ => HttpResponse::not_found("no such route"),
     }
 }
@@ -1958,7 +1964,7 @@ case "$1" in
   review)
     case "$2" in
       status) echo '{"configured":true,"paired":false,"pending":[]}' ;;
-      fetch) echo '{"fetched":true}' ;;
+      fetch) case "$*" in *"--right-store dead"*) echo "mdrev-cli: another store is there now" >&2; exit 1 ;; esac; echo '{"fetched":true}' ;;
       push) echo '{"sent":["shr-1"]}' ;;
       pair) case "$*" in *nobody@*) echo "mdrev-cli: that email is not the account's" >&2; exit 1 ;; esac; echo '{"paired":true}' ;;
       subscribers) echo '{"project":[],"document":[{"email":"me@example.com","name":"Me"}]}' ;;
@@ -2352,6 +2358,20 @@ esac
             let want = format!("review fetch --right-store {arg} --viewer --root");
             assert!(log().contains(&want), "{want}\n{}", log());
         }
+        // A yes that mdrev-cli refuses, since the store there is another by now, is the contract's
+        // 502 with its words: never a 200, after which the reader would think it was taken.
+        let r = tab(
+            "POST",
+            "review/fetch",
+            "",
+            &yes(json!("dead".repeat(10))),
+            true,
+        );
+        assert_eq!(r.code, "502 Bad Gateway");
+        assert!(
+            String::from_utf8_lossy(&r.body).contains("another store is there now"),
+            "the CLI's words"
+        );
         // Anything else is 400 and runs nothing: no abbreviation, no capitals, never an option.
         let before = log();
         for bad in [
@@ -2415,7 +2435,7 @@ esac
         );
         assert_eq!(log(), before, "nothing ran");
         // mdrev 1.1.109's auto-push is not offered: `review/auto-push` is the contract's 404
-        // whatever it asks, after which the page sends nothing by itself.
+        // whatever it asks, after which the page sends no note by itself.
         for body in [
             json!({ "on": true }),
             json!({ "on": false }),
@@ -2431,6 +2451,17 @@ esac
             assert_eq!(
                 tab("POST", "review/auto-push", "", &body, false).code,
                 "401 Unauthorized"
+            );
+        }
+        // Nor does a push that says it goes by itself: only one the reader pressed reaches the CLI.
+        for auto in [json!(true), json!("true"), json!(1), Value::Null] {
+            let body = json!({ "ids": ["shr-1"], "auto": auto })
+                .to_string()
+                .into_bytes();
+            assert_eq!(
+                tab("POST", "review/push", "", &body, true).code,
+                "404 Not Found",
+                "{auto}"
             );
         }
         assert_eq!(log(), before, "nothing ran");
