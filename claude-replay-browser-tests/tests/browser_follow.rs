@@ -41380,7 +41380,9 @@ fn click_at(tab: &headless_chrome::Tab, x: f64, y: f64) {
 /// The wheel was on the OLD session's transcript, so it is no hand on the new one's: the new
 /// session opens at its end at once, as it does from rest, rather than sitting at offset 0 with
 /// nothing mounted until the old gesture's intent window runs out (measured in WebKit: 15 frames,
-/// about 230 ms). Every frame from the click is read in requestAnimationFrame.
+/// about 230 ms). Every frame from the click is read in requestAnimationFrame. The two frames the page
+/// may take are counted from when it has the new session's records, not from the switch (#s1447): on a
+/// loaded box the answer itself comes a frame or more late, and that is no delay of the page's.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_session_opened_mid_wheel_lands_at_its_end_at_once() {
@@ -41417,8 +41419,13 @@ fn app_shell_a_session_opened_mid_wheel_lands_at_its_end_at_once() {
     // Every frame: [ms, units mounted, scrollTop, gap to the end, the old session's marker drawn,
     // the new one's], until 2.5 s after the click (a loaded machine can send the click late into a
     // window counted from the start, past the switch: #s489's third run); the click's time from a
-    // capture listener.
-    harness::eval(&tab, "(function(){ var w = window.__s489 = { f: [], click: null }; var t0 = performance.now(); addEventListener('click', function () { if (w.click == null) { w.clickAt = Math.round(performance.now()); w.click = w.clickAt - Math.round(t0); } }, true); var loop = function () { var s = document.querySelector('.transcript'), v = document.querySelector('.virtual-window'), text = v.textContent; w.f.push([Math.round(performance.now() - t0), v.querySelectorAll('[data-unit-index]').length, Math.round(s.scrollTop), Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), text.includes('Tern tail marker'), text.includes('Skua tail marker')]); var now = performance.now() - t0; if (w.click == null ? now < 20000 : now - w.click < 2500) requestAnimationFrame(loop); else w.done = true; }; requestAnimationFrame(loop); return 1; })()");
+    // capture listener. The old session's last wheel comes with the press of the button: the wheels below each wait for
+    // the browser, so on a loaded box the last before the click could be over 300ms old, and the old code passed (it did
+    // in 7 of 8 runs). And when the page had the new session's first records: each of its answers is
+    // read whole before the page is handed it, so nothing after that moment waits on the server.
+    let watch_answers = format!("(function(){{ var real = window.fetch; window.fetch = function (input) {{ var url = String(input && input.url || input), answer = real.apply(this, arguments); if (!url.includes('{SWITCH_TO}') || !/\\/records\\?/.test(url)) return answer; return answer.then(function (r) {{ return r.arrayBuffer().then(function (body) {{ var w = window.__s489; if (r.ok && w.had == null) w.had = Math.round(performance.now() - w.t0); return new Response(body, {{ status: r.status, headers: r.headers }}); }}); }}); }}; return 1; }})()");
+    harness::eval(&tab, &watch_answers);
+    harness::eval(&tab, "(function(){ var t0 = performance.now(), w = window.__s489 = { f: [], click: null, had: null, t0: t0 }; addEventListener('mousedown', function () { document.querySelector('.transcript').dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })); }, { capture: true, once: true }); addEventListener('click', function () { if (w.click == null) { w.clickAt = Math.round(performance.now()); w.click = w.clickAt - Math.round(t0); } }, true); var loop = function () { var s = document.querySelector('.transcript'), v = document.querySelector('.virtual-window'), text = v.textContent; w.f.push([Math.round(performance.now() - t0), v.querySelectorAll('[data-unit-index]').length, Math.round(s.scrollTop), Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), text.includes('Tern tail marker'), text.includes('Skua tail marker')]); var now = performance.now() - t0; if (w.click == null ? now < 20000 : now - w.click < 2500) requestAnimationFrame(loop); else w.done = true; }; requestAnimationFrame(loop); return 1; })()");
     for i in 0..8 {
         // The pointer is over the transcript for the first four, then clicks the other session
         // and stays over the list, where the rest of the gesture lands, as a mouse's would.
@@ -41476,24 +41483,32 @@ fn app_shell_a_session_opened_mid_wheel_lands_at_its_end_at_once() {
     let landed = |f: &Vec<serde_json::Value>| {
         f[1].as_i64().unwrap() > 0 && f[5] == serde_json::json!(true) && f[3].as_i64().unwrap() <= 2
     };
-    let short = after.iter().take_while(|f| !landed(f)).count();
+    let from_the_switch = after.iter().take_while(|f| !landed(f)).count();
+    let had = rec["had"]
+        .as_i64()
+        .expect("the page asked for the new session's records and had them");
+    let waiting = after
+        .iter()
+        .take_while(|f| f[0].as_i64().unwrap() < had)
+        .count();
+    let short = after[waiting..].iter().take_while(|f| !landed(f)).count();
     let blank_top = after
         .iter()
         .filter(|f| f[1].as_i64().unwrap() == 0 && f[2].as_i64().unwrap() == 0)
         .count();
-    let trail: Vec<String> = after.iter().take(short + 3).map(row).collect();
-    eprintln!("s489: click at {click}ms; frames from the switch {}; not yet at the end {short}; blank at offset 0 {blank_top}; tail:deferred {deferred}\n{}", after.len(), trail.join("\n"));
+    let trail: Vec<String> = after.iter().take(waiting + short + 3).map(row).collect();
+    eprintln!("s489: click at {click}ms, the records had at {had}ms; frames from the switch {}; not yet at the end {from_the_switch}, {short} of them with the records had; blank at offset 0 {blank_top}; tail:deferred {deferred}\n{}", after.len(), trail.join("\n"));
     assert_eq!(
         deferred, 0,
         "the old session's wheel never holds the new session's tail (tail:deferred {deferred} times after the click)"
     );
     assert!(
         short <= 2,
-        "the new session lands at its end within 2 frames of the switch, not {short}:\n{}",
+        "the new session lands at its end within 2 frames of having its records (at {had}ms), not {short}:\n{}",
         trail.join("\n")
     );
     assert!(
-        after.iter().skip(short).all(landed),
+        after.iter().skip(waiting + short).all(landed),
         "and stays there:\n{}",
         after.iter().map(row).collect::<Vec<_>>().join("\n")
     );

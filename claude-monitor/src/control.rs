@@ -558,6 +558,10 @@ const RESUME_STARTUP_WATCH: std::time::Duration = std::time::Duration::from_secs
 /// How much of a failed resume's error output reaches the page, from its end.
 const RESUME_ERROR_TAIL: usize = 400;
 
+/// How much of the output is kept to take that from: colours count for nothing in it, and a secret
+/// is known by its beginning, which has to be here still (#s1452).
+const RESUME_ERROR_KEPT: usize = 64 * 1024;
+
 /// Spawn a resume in the session's cwd and watch it start (#s247): an agent that exits with a
 /// failure within `RESUME_STARTUP_WATCH` is an error carrying the end of what it wrote to
 /// stderr, which the page shows in place of "Resuming the session"; one still running is left to
@@ -619,7 +623,7 @@ fn watch_resume(
                 }
                 let mut kept = tail.lock().unwrap();
                 kept.extend_from_slice(&buf[..n]);
-                let over = kept.len().saturating_sub(4 * RESUME_ERROR_TAIL);
+                let over = kept.len().saturating_sub(RESUME_ERROR_KEPT);
                 kept.drain(..over);
             }
             let _ = drained.send(());
@@ -660,7 +664,9 @@ fn watch_resume(
 
 /// The last words of a failed resume's stderr, as one line: terminal colour codes and other
 /// control characters dropped, blank lines skipped, at most [`RESUME_ERROR_TAIL`] bytes kept
-/// from the end on a character boundary.
+/// from the end on a character boundary. It never starts inside a secret (#s1452): what is left of
+/// one whose beginning was cut off has no shape, so a client whose secrets are masked would read it.
+/// The tail starts behind such a one, for every client.
 fn error_tail(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let mut clean = String::with_capacity(text.len());
@@ -692,6 +698,21 @@ fn error_tail(raw: &[u8]) -> String {
     let mut start = joined.len() - RESUME_ERROR_TAIL;
     while !joined.is_char_boundary(start) {
         start += 1;
+    }
+    let covered = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        claude_replay_html::html_export::mask::mask_text_bytes(&mut bytes);
+        bytes
+    };
+    let (plain, whole) = (joined.as_bytes(), covered(&joined));
+    let star = |i: &usize| whole.get(*i) == Some(&b'*');
+    loop {
+        let alone = covered(&joined[start..]);
+        let lost = |i: &usize| star(i) && plain[*i] != b'*' && alone[*i - start] != b'*';
+        let Some(at) = (start..plain.len()).find(lost) else {
+            break;
+        };
+        start = (at..).find(|i| !star(i)).unwrap_or(plain.len());
     }
     format!("…{}", &joined[start..])
 }
@@ -5560,6 +5581,76 @@ mod tests {
             "{tail}"
         );
         assert!(tail.len() <= RESUME_ERROR_TAIL + '…'.len_utf8());
+    }
+
+    /// #s1452: the tail started wherever its length put it, so a secret whose beginning was cut off
+    /// had no shape left, and a client whose secrets are masked read the rest of it. No piece is
+    /// left at any place of the cut, a private key's lines included; words with no secret among
+    /// them are kept to the byte.
+    #[test]
+    fn a_failed_resumes_error_tail_starts_inside_no_secret() {
+        let fill = "Zq7";
+        let of = |n: usize| fill.repeat(n / 3 + 1)[..n].to_string();
+        // Put together here, so that this file holds no secret's shape whole.
+        let line = |end: &str| format!("-----{end} RSA {} KEY-----", "PRIVATE");
+        let key = (0..6).map(|_| of(64)).collect::<Vec<_>>().join("\n");
+        let secrets = [
+            format!("{}{}", ["sk", "ant", "api03-"].join("-"), of(60)),
+            format!("ghp_{}", of(36)),
+            format!("eyJ{}.eyJ{}.{}", of(30), of(60), of(43)),
+            format!("Authorization: Bearer {}", of(48)),
+            format!("https://tern:{}@skua.example/r.git", of(24)),
+            format!("{}\n{key}\n{}", line("BEGIN"), line("END")),
+        ];
+        let words = "the wren sings at dawn ".repeat(40);
+        let mut leaks = Vec::new();
+        for secret in &secrets {
+            for after in 0..RESUME_ERROR_TAIL + 30 {
+                let raw = format!("{words}\n{secret} {}", &words[..after]);
+                let tail = error_tail(raw.as_bytes());
+                assert!(tail.len() <= RESUME_ERROR_TAIL + '…'.len_utf8());
+                let end = words[..after].trim();
+                let end = &end[end.len().saturating_sub(RESUME_ERROR_TAIL - 20)..];
+                assert!(tail.ends_with(end), "what comes after it is kept: {tail}");
+                let mut reply = json!({ "error": tail }).to_string().into_bytes();
+                claude_replay_html::html_export::mask::mask_body("application/json", &mut reply);
+                let reply = String::from_utf8(reply).unwrap();
+                if (0..3).any(|i| reply.contains(&fill.repeat(3)[i..i + 4])) {
+                    leaks.push(format!("{after} after it: {reply}"));
+                }
+            }
+        }
+        // The colours an agent writes count for nothing in the tail, and pushed a secret's
+        // beginning out of what is kept of the output.
+        let bright = "\u{1b}[38;5;214m\u{1b}[0m".repeat(120);
+        let why = watch_resume(
+            sh(&format!(
+                "printf '%s' '{} {bright}' >&2; exit 2",
+                secrets[0]
+            )),
+            "s",
+            Duration::from_secs(3),
+        );
+        let why = why.unwrap_err().to_string();
+        if !why.ends_with(&secrets[0]) {
+            leaks.push(format!("behind colours: {why}"));
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks, first: {}",
+            leaks.len(),
+            leaks[0]
+        );
+        for n in [RESUME_ERROR_TAIL + 1, words.len() - 1] {
+            let said = &words[..n];
+            let kept = said.trim_end();
+            let whole = format!("…{}", &kept[kept.len() - RESUME_ERROR_TAIL..]);
+            assert_eq!(
+                error_tail(said.as_bytes()),
+                whole,
+                "words are cut as before"
+            );
+        }
     }
 
     fn dialog_fixture(name: &str) -> String {

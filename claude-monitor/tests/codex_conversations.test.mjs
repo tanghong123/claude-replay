@@ -93,6 +93,54 @@ test("a server upgraded since the last opening is asked for words typed before i
   assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tide"]);
 });
 
+test("while an input method holds words nothing is asked, and the group says it waits for them", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide"); await tick(250);
+  asks.shift().json(found([], { read: 1 }));
+  await settle();
+  search.compose();
+  assert.equal(search.waiting, true);
+  assert.equal(headNote(search, 0), "Waiting for your words…");
+  assert.equal(emptyLine(search), "");
+  assert.equal(nothingLine(search), "No name matches. Waiting for your words…");
+  await tick(5000);
+  assert.equal(asks.length, 0, "not the next ask of sessions still being read either");
+  // Dropped: the same words are asked for again.
+  search.type("tide"); await tick(250);
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tide"]);
+  assert.equal(search.waiting, false);
+  // An answer that comes while words are composed asks nothing after it.
+  search.compose();
+  asks.shift().json(found([], { read: 1 }));
+  await settle(); await tick(5000);
+  assert.equal(asks.length, 0);
+  search.type("tides"); await tick(250);
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find?q=tides"]);
+  search.close();
+  assert.equal(search.composing, false);
+});
+
+test("words composed within the pause take back the ask that was waiting", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide");
+  search.compose();
+  await tick(5000);
+  assert.equal(asks.length, 0);
+  search.now();
+  assert.equal(asks.length, 0);
+});
+
+test("sessions the list holds no row for are counted, never passed off as not said", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide"); await tick(250);
+  asks.shift().json(found([{ id: "s1" }], { missed: 2 }));
+  await settle();
+  assert.equal(emptyLine(search, false, 1), "1 session that says this isn't in the list.");
+  assert.equal(nothingLine(search, false, 2), "No name matches. 2 sessions that say this aren't in the list.");
+  assert.equal(headNote(search, 3, 1), "3 sessions, last 14 days, 1 not in the list, 2 not readable");
+  assert.equal(headNote(search, 0, 1), "last 14 days, 2 not readable");
+});
+
 test("an answer that breaks off is no older server: the group stays and the words are asked for again", async t => {
   const { search, asks, tick } = await opened(t);
   search.type("tide"); await tick(250);

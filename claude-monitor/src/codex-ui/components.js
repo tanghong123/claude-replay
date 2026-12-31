@@ -380,6 +380,13 @@ function renderProcess(unit, state) {
   return `<section class="process-surface process-${tone} ${closed ? "closed" : ""}" data-process-surface data-process-key="${escapeText(key)}" data-process-state="${tone}" data-turn="${escapeText(unit.turn)}" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}" aria-label="Agent process"><div class="process-surface-headbar"><div class="process-surface-summary"><button class="process-section-toggle" type="button" data-process-toggle aria-expanded="${!closed}" title="${closed ? "Expand" : "Collapse"} this section">${svg("chev")}</button><span class="process-surface-label" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}">Agent process</span><span class="process-surface-preview"><span class="process-surface-words">${escapeText(preview)}</span></span>${fails.length ? failJumpHtml("process-fail", fails.map(call => call.id), failureTally(fails), "this section", "button", true) : ""}<span class="process-surface-count"><span class="process-surface-words">${unit.views.length} ${unit.views.length === 1 ? "event" : "events"}${updates ? ` · ${updates} ${updates === 1 ? "update" : "updates"}` : ""}${unit.owed ? ` · ${unit.owed} earlier still loading` : ""}</span></span><button class="process-bulk-toggle" type="button" data-process-bulk aria-pressed="false" title="Expand every detail in this section">${svg("expandStack")}</button></div></div><div class="process-surface-body">${events}${hidden ? `<button class="process-more" type="button" data-process-more aria-expanded="${expanded}"><span>${expanded ? "Show fewer" : `Show ${hidden} more`}</span>${svg("chev")}</button>` : ""}</div></section>`;
 }
 
+/** Does this unit, drawn now, show a head that `j` and `k` stop at (#s1456)? The page asks it of units it hasn't mounted.
+ *  A shut section shows none, nor does an event behind "Show N more". */
+export function hasStepHead(unit, state) {
+  if (unit.type !== "process" || state.processFolds.get(unit.key)) return false;
+  return !!element(renderProcess(unit, state)).querySelector(".process-event:not(.progressive-hidden) button.renderer-head");
+}
+
 /** A turn shown as the record the wire carried (parity #8) — the classic `{}` toggle. What the
  *  page has is the record, not markdown source, so "raw" is the record itself, exactly as the
  *  fallback renderer already shows an unknown kind. */

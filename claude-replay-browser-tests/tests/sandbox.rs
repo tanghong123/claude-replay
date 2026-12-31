@@ -137,7 +137,7 @@ fn open_windowed(fx: &Fixture, port: u16, tail_start: usize, phone: Option<(u32,
     );
     let budget = harness::eval(
         &tab,
-        &format!("(async function(){{ var r = await fetch('/turn-index?session={SID}&epoch=1&upto=1000000000'); var j = await r.json(); var rows = (j.turns || []).filter(function (t) {{ return t.r <= {tail_start}; }}); var row = rows[rows.length - 1]; return row ? j.bytes - row.o : null; }})()"),
+        &format!("(async function(){{ var j = {}; var rows = (j.turns || []).filter(function (t) {{ return t.r <= {tail_start}; }}); var row = rows[rows.length - 1]; return row ? j.bytes - row.o : null; }})()", harness::turn_index(SID)),
     )
     .as_i64()
     .expect("the tail's first turn in the monitor's index");

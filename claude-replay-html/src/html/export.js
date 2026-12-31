@@ -195,8 +195,9 @@
       // #s28: a file a shell command changed leads its note as an offered path, as a head's is.
       var x = p.x || "";
       if (p.file && p.file.path && p.file.name && x.indexOf(p.file.name) === 0) {
-        var line = el("span", null);
-        line.appendChild(toolPathLink(p.file, p.file.name));
+        var line = el("span", null), name = toolPathLink(p.file, p.file.name);
+        name.classList.add("note-file"); // its words read on into the note's (`hitsUnder`, #s1441)
+        line.appendChild(name);
         line.appendChild(document.createTextNode(x.slice(p.file.name.length)));
         note.appendChild(line);
       } else {
@@ -2399,6 +2400,8 @@
     // the fixed top bar: at 0 its head sat under the bar. `GOTO_Y` is assigned further down this
     // file, so a call before then reads the view's top.
     headLine() { return GOTO_Y || 0; }
+    // #s1456: a fold shows its own head, open or shut. One a filter hides is never asked for (`skipAt`).
+    hasHead(i) { return isFoldRec(records[i]); }
     // #s985: one row of a code pane (`CLASSIC_ROWS`), the line a wrap step holds.
     lineSelector() { return ".nrow"; }
     // #s986: the fixed top bar covers the view down to its bottom edge, and the turn bar stuck under
@@ -3187,15 +3190,37 @@
   // `holds`: a line fits there. Held sideways in Safari the keyboard leaves about 16px, under the
   // bar, which holds none (#s287); as a Home Screen app it leaves 126px, 15 of them below the turn
   // bar, which holds none either.
+  // While the bar rides the keyboard (`rideBar`) its bottom is where it is drawn, and its top is
+  // still read where the layout viewport has it (`barBox`), which the band is measured from.
   function visibleBand() {
     var bar = $("topbar"), turn = $("stickybar"), vv = window.visualViewport;
-    var b = bar ? bar.getBoundingClientRect() : null;
+    var b = bar ? barBox(bar) : null;
     var top = (b ? b.top : 0) + (vv ? vv.offsetTop : 0);
     var foot = top + (vv && vv.height < window.innerHeight ? vv.height : window.innerHeight);
     var cover = b ? b.bottom : top, t = b && turn ? turn.getBoundingClientRect() : null;
     if (t && t.height > 0) cover = Math.max(cover, b.top + (parseFloat(getComputedStyle(turn).top) || 0) + t.height);
     var clear = Math.max(top, cover), ctop = clear + 8, cfoot = foot - 8;
     return { origin: b ? b.top : 0, top: top, cover: cover, clear: clear, foot: foot, ctop: ctop, cfoot: cfoot, holds: cfoot - ctop >= LINE_H };
+  }
+  // #s1446: on an upright iPhone the keyboard lies over the page, and Safari pans it to lift the
+  // focused search field: the bar, fixed to the layout viewport's top, went off the glass with its
+  // field and arrows. While the field has the keyboard the bar is drawn down by that pan. A pinch is
+  // the reader's own pan (`scale`), and with the field unfocused there is no keyboard of ours (#s451).
+  // A button of the bar takes the field's focus as it is pressed, before its click: a bar put back at
+  // once left that click to the page under the finger, so it waits for the click (`barPressed`).
+  var barShift = 0, barPressed = false;
+  function rideBar() {
+    var vv = window.visualViewport, bar = $("topbar");
+    if (!vv || !bar || barPressed) return;
+    var typing = document.activeElement === $("q") && Math.abs(vv.scale - 1) < 0.01;
+    var shift = typing ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    if (shift === barShift) return;
+    barShift = shift;
+    bar.style.transform = shift ? "translateY(" + shift + "px)" : "";
+  }
+  function barBox(bar) {
+    var r = bar.getBoundingClientRect();
+    return { top: r.top - barShift, bottom: r.bottom };
   }
   // Is this element already comfortably readable where it sits — clear of the fixed
   // chrome at the top and inside what the reader can see (`visibleBand`)? Used by navigation that
@@ -3699,6 +3724,16 @@
   // `mark.hl` whatever it crosses. Enter cycles the global
   // hit index, materializing + marking `.cur` on the way (Shift+Enter goes back).
   var q = $("q");
+  q.addEventListener("focus", rideBar);
+  q.addEventListener("blur", rideBar);
+  var barTimer = 0, barLetGo = function () { clearTimeout(barTimer); if (barPressed) { barPressed = false; rideBar(); } };
+  $("topbar").addEventListener("mousedown", function () {
+    if (barShift) { clearTimeout(barTimer); barPressed = true; barTimer = setTimeout(barLetGo, 400); } // a press that ends in no click
+  });
+  window.addEventListener("click", barLetGo, true); // ahead of the button's own, which may measure the bar
+  if (window.visualViewport) {
+    ["resize", "scroll"].forEach(function (type) { window.visualViewport.addEventListener(type, rideBar); });
+  }
   // The keys that open it, from the shared table: "/" and the platform's ⌘F or Ctrl+F (#s509).
   q.placeholder = "Search transcript  ( " + shared.hintFor("search") + " )";
   var hitRecs = [];   // {rec, count, start} per record with hits, in stream order (#50)
@@ -4307,13 +4342,17 @@
     // the tool filter) has `offsetParent === null`, so it's skipped. Move relative
     // to whatever's focused now, so every stroke lands on the next visible one.
     var hs = all(".fold-h").filter(function (x) { return x.offsetParent !== null; });
-    if (!hs.length) return;
     var cur = hs.indexOf(document.activeElement);
     var next = cur < 0 ? (dir > 0 ? 0 : hs.length - 1) : cur + dir;
+    // #s1456: only what is near the view is mounted. Past the last head of it the engine brings in the next.
+    var far = hs[next] ? null : vw.stepBeyond(dir, ".fold-h", 160);
+    if (far) { far.focus({ preventScroll: true }); return; }
+    if (!hs.length) return;
     var h = hs[Math.max(0, Math.min(hs.length - 1, next))];
     h.focus({ preventScroll: true });
     var r = h.getBoundingClientRect();
-    if (r.top < 100 || r.bottom > window.innerHeight - 60) {
+    // A head in view stays where it is, but not while a step before this one still moves the view (#s1456).
+    if (r.top < 100 || r.bottom > window.innerHeight - 60 || vw.travels()) {
       // Stamped (#s905): `j` and `k` are no keys the browser scrolls with, so the keydown alone is
       // no move of the reader's (`inputMovesView`); the step that moves the view says it is one.
       vw.reveal(h, { top: 160, smooth: true, intent: true });

@@ -225,7 +225,7 @@ fn release_until(tab: &headless_chrome::Tab, done: &str, what: &str) {
 fn turn_offset(tab: &headless_chrome::Tab, n: i64) -> i64 {
     harness::eval(
         tab,
-        &format!("(async function(){{ var r = await fetch('/turn-index?session={SID}&epoch=1&upto=1000000'); var j = await r.json(); var t = (j.turns || []).filter(function (t) {{ return Number(t.turn) === {n}; }})[0]; return t ? t.o : null; }})()"),
+        &format!("(async function(){{ var j = {}; var t = (j.turns || []).filter(function (t) {{ return Number(t.turn) === {n}; }})[0]; return t ? t.o : null; }})()", harness::turn_index(SID)),
     )
     .as_i64()
     .expect("the turn in the index")
@@ -1017,7 +1017,13 @@ fn a_link_into_a_turn_on_its_way_lands_on_its_row_unless_the_reader_moves() {
         STATE,
     );
     // The record a link names: the first call nested in turn 7's first group of steps.
-    let facts = harness::eval(&tab, "(async function(){ var r = await fetch('/turn-index?session=SID&epoch=1&upto=1000000'); var j = await r.json(); return JSON.stringify(j.facts || []); })()".replace("SID", SID).as_str());
+    let facts = harness::eval(
+        &tab,
+        &format!(
+            "(async function(){{ var j = {}; return JSON.stringify(j.facts || []); }})()",
+            harness::turn_index(SID)
+        ),
+    );
     let facts: Vec<serde_json::Value> =
         serde_json::from_str(facts.as_str().unwrap_or("[]")).unwrap_or_default();
     let t7 = facts
@@ -1091,7 +1097,13 @@ fn the_fills_around_a_scrolled_reader_leave_what_they_see_where_it_is() {
         Duration::from_secs(10),
         STATE,
     );
-    let facts = harness::eval(&tab, "(async function(){ var r = await fetch('/turn-index?session=SID&epoch=1&upto=1000000'); var j = await r.json(); return JSON.stringify(j.facts || []); })()".replace("SID", SID).as_str());
+    let facts = harness::eval(
+        &tab,
+        &format!(
+            "(async function(){{ var j = {}; return JSON.stringify(j.facts || []); }})()",
+            harness::turn_index(SID)
+        ),
+    );
     let facts: Vec<serde_json::Value> =
         serde_json::from_str(facts.as_str().unwrap_or("[]")).unwrap_or_default();
     let t7 = facts
@@ -1761,7 +1773,7 @@ fn release_until_quiet(tab: &headless_chrome::Tab, what: &str) {
 /// here (`held`) and its bytes in the head: `{turns: [[number, bytes, held]…], last}`, `last` the head's
 /// last turn.
 const HEAD_TURNS: &str = r#"(async function(){
-  var r = await fetch('/turn-index?session=SID&epoch=1&upto=1000000'), j = await r.json(), tail = window.__tailFrom;
+  var j = INDEX, tail = window.__tailFrom;
   var turns = (j.turns || []).filter(function (t) { return t.o < tail; }).map(function (t) {
     var row = document.querySelector('#navigatorTurns .outline-turn-row[data-turn-number="' + t.turn + '"]');
     return [Number(t.turn), Math.min(t.end, tail) - t.o, !!row && !row.classList.contains('outline-turn-pending')];
@@ -1772,7 +1784,7 @@ const HEAD_TURNS: &str = r#"(async function(){
 /// The bytes of the head the page holds, by the Turns pane, and the head's last turn.
 fn head_held(tab: &headless_chrome::Tab) -> (i64, i64, serde_json::Value) {
     let v: serde_json::Value = serde_json::from_str(
-        harness::eval(tab, &HEAD_TURNS.replace("SID", SID))
+        harness::eval(tab, &HEAD_TURNS.replace("INDEX", &harness::turn_index(SID)))
             .as_str()
             .unwrap(),
     )
@@ -2319,7 +2331,7 @@ fn a_search_while_the_head_is_out_counts_the_whole_session() {
 fn head_turns(tab: &headless_chrome::Tab) -> i64 {
     harness::eval(
         tab,
-        &format!("(async function(){{ var r = await fetch('/turn-index?session={SID}&epoch=1&upto=1000000'); var j = await r.json(); return (j.turns || []).filter(function (t) {{ return t.o < window.__tailFrom; }}).length; }})()"),
+        &format!("(async function(){{ var j = {}; return (j.turns || []).filter(function (t) {{ return t.o < window.__tailFrom; }}).length; }})()", harness::turn_index(SID)),
     )
     .as_i64()
     .expect("the head's turns in the index")

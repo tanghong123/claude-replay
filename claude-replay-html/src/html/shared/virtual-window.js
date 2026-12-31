@@ -643,6 +643,10 @@ class VirtualWindow {
     this.push = this.finger = null;
     // The finger that hasn't said yet what it asks, and the smooth write it met on its way (`dragMeets`, #s1415).
     this.drag = this.met = null;
+    // The instant write that ended a smooth one on its way, and how far that one still had to go (`runsOver`, #s1455).
+    this.cut = null;
+    // The smooth write the browser is still drawing, kept when the engine forgets it (`markIntent`, #s1456).
+    this.sent = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -1374,13 +1378,19 @@ class VirtualWindow {
       this.recentWrites = [];
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
+      this.sent = this.wrote; this.cut = null;
       // It forgets the offset from before a clamp the engine took as its own too (#s1013): a range
       // is no offset for `readTop` to take in its place, and its path, which `ownScroll` walks, is
       // the belief now (#s1020). An instant write keeps it, as it keeps the writes before it.
       this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
+      // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456). A second
+      // write before any event has told of the first still has that frame to come (`runsOver`): a head brought in, then put on its line.
+      const left = this.sent ? this.sent.to - this.sent.last : this.cut ? this.cut.left : 0;
+      this.sent = null;
       this.wrote = this.frame.scrollTop();
+      this.cut = left ? { top: this.wrote, left } : null;
       this.met = null; // An instant write ends the browser's animation: no finger meets it now (#s1415).
       const now = performance.now();
       this.recentWrites = this.recentWrites.filter(write => now - write.at < ECHO_MS);
@@ -1744,6 +1754,7 @@ class VirtualWindow {
       if (old || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || (this.glides && !this.glidesFrom(event.target))) return true;
     }
     this.wrote.last = this.frame.stopScroll();
+    this.sent = null;
     this.trace("flight:stopped", { top: Math.round(this.wrote.last), to: Math.round(this.wrote.to) });
     if (this.following && this.endTop() - this.wrote.last > this.slacks.acquire) {
       this.following = false;
@@ -2025,12 +2036,11 @@ class VirtualWindow {
     if (typeof wrote === "number") {
       if (Math.abs(top - wrote) > 1) return false;
       this.latestHeard = true;
+      this.cut = null;
       return true;
     }
-    const forward = wrote.to >= wrote.from;
-    const onPath = forward ? top >= wrote.last - 1 && top <= wrote.to + 1 : top <= wrote.last + 1 && top >= wrote.to - 1;
+    const onPath = this.walks(wrote, top);
     if (!onPath) { this.forgetWrites(); return false; }
-    wrote.last = top;
     if (Math.abs(top - wrote.to) <= 1) {
       this.wrote = wrote.to;
       this.trace("arrived", { top: Math.round(top) });
@@ -2044,6 +2054,29 @@ class VirtualWindow {
       this.awaitTopRows();
     }
     return true;
+  }
+
+  /** Is `top` on the way of the smooth `write`, no further back than it was last seen? Notes that it was seen there. The
+   *  browser is done with one that has arrived, or that left its way. */
+  walks(write, top) {
+    const on = write.to >= write.from ? top >= write.last - 1 && top <= write.to + 1 : top <= write.last + 1 && top >= write.to - 1;
+    if (on) write.last = top;
+    if (this.sent === write && (!on || Math.abs(top - write.to) <= 1)) this.sent = null;
+    return on;
+  }
+
+  /** Is a scroll event at `top` the last of a smooth step that an instant write has just ended (#s1455)? Chrome's
+   *  compositor draws the animation, and the frame it has drawn by the time the write reaches it is added to the write:
+   *  the one event that comes stands a few px past the place, 3 to 260 measured, the way the step was going. It was taken
+   *  for the reader's own scroll, and the reader was left there. The write says all there is to know: no event has told
+   *  of it yet, no input has come since (`markIntent` forgets the write), and the event is no further from it than what
+   *  the step had left. In WebKit a flick that coasts sends events of its own, and a write on one stops it, so there
+   *  nothing is done (`dragMeets` has the test). */
+  runsOver(top) {
+    const cut = this.cut;
+    if (!cut || this.wrote !== cut.top || this.dragging || !this.glides || this.wheelGlides) return false;
+    const by = (top - cut.top) * Math.sign(cut.left);
+    return by > 0 && by <= Math.abs(cut.left) + 1;
   }
 
   /** Something around the mounted window changed size. Only a change in where the content BEGINS
@@ -2257,6 +2290,9 @@ class VirtualWindow {
    *  and it never teaches the estimator, whose means describe real content (a tail-first open's
    *  pending card used to teach the process mean, #s277). None by default. */
   placeholderAt() { return false; }
+
+  /** Whether an item, mounted, shows a head that `j` and `k` stop at (`stepBeyond`, #s1456). The page's own to say. */
+  hasHead() { return false; }
 
   /** Every mounted placeholder at its height in the sums, margins included (`itemHeight` counts
    *  them, and the neighbour stamps add some): its border box set, what the margins add read, and
@@ -2914,6 +2950,13 @@ class VirtualWindow {
     return first >= this.lo && last < this.hi;
   }
 
+  /** Is the item `position` names in the window round where the view is now? One that names none is. */
+  withinReach(position) {
+    if (!position || position.index == null) return true;
+    const { lo, hi } = this.rangeForScroll();
+    return position.index >= lo && position.index < hi;
+  }
+
   /** The window `P` asks for (framework I11): around the record it names — the anchor's, by
    *  identity, the model form's by index, the end's screenful while following — and around the
    *  raw offset only when there is no `P` at all. */
@@ -3055,6 +3098,7 @@ class VirtualWindow {
       let mounted = null;
       let quiet = false;
       let passed = false;
+      if (returning) this.sent = null; // The hide stopped the step, and no event says so (#s1456).
       if (returning) this.cameBack();
       if (options.range) {
         const range = typeof options.range === "function" ? options.range(p0) : options.range;
@@ -3089,10 +3133,12 @@ class VirtualWindow {
       if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
       else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // #s1432: a page laid out anew under a smooth step moves the step's place far off, and the rows mounted
-      // are the ones there: none is left where the view is. So the step ends at its place at once. It went on
+      // are the ones there: some of the view, or all of it, has none. So the step ends at its place at once. It went on
       // to where the place had been, over nothing at all, or took up the rows it met there for its own. The
       // reader asked for that place, so the tail doesn't wait for their hand either.
-      const stranded = shown && this.inFlight() && !this.viewportMounted();
+      // #s1456: a step to a row the window round the view doesn't reach ends there at once too. The window is mounted round
+      // the row, so the view has none, and the one mounted for the view then took the row out: the step was lost.
+      const stranded = shown && smooth && !this.viewportMounted() && (this.inFlight() || !this.withinReach(p0));
       if (stranded) smooth = false;
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
@@ -3131,6 +3177,13 @@ class VirtualWindow {
         // What the remount measured above content still on screen moves it: placed again from `P`
         // (a no-op when its anchor is not mounted), as the #191 branch above does.
         placed = this.placeAfter(p0, options, drift, smooth);
+      }
+      // The place may be one where no row is, in a transaction that chose no window (a row that grew, #s1455): the
+      // write's own event mounts none (`ownScroll`), so the rows there are mounted now.
+      if (stranded && (placed === "placed" || placed === "tail") && !this.viewportMounted()) {
+        const again = this.rangeForScroll();
+        mounted = this.mountRange(again.lo, again.hi, Infinity, null) || mounted;
+        placed = this.placeAfter(p0, { ...options, commanded: true }, drift, smooth);
       }
       // A position the reader asked for (§4.10) is `P` from here on; `syncPosition` keeps it.
       if (p0 && p0.commanded) this.position = p0;
@@ -3656,6 +3709,17 @@ class VirtualWindow {
       this.afterScroll();
       return;
     }
+    // A step the engine forgot may be what moved the view: where it is now is what is left of it (#s1456).
+    if (this.sent) this.walks(this.sent, top);
+    // Once: the write that puts the view back ends no step, so a second event past the place is the reader's.
+    const over = this.runsOver(top);
+    this.cut = null;
+    if (over) {
+      this.trace("flight:over", { top: Math.round(top), to: Math.round(this.wrote) });
+      this.transact("flight", { spontaneous: true, commanded: true });
+      this.afterScroll();
+      return;
+    }
     this.forgetWrites();
     // Theirs: a landing they asked for is theirs to leave (§4.10).
     this.releaseHold();
@@ -3876,6 +3940,26 @@ class VirtualWindow {
     const holder = row && item.contains(row) ? row : item;
     const shift = element.getBoundingClientRect().top - holder.getBoundingClientRect().top;
     return this.landingAt(index, item.dataset.unitKey, top - shift, holder === row ? row.dataset.blockIndex : null);
+  }
+
+  /** Is the view on its way to where the last step put it, as the browser has it (#s1456)? A key makes the engine forget. */
+  travels() { return !!this.sent; }
+
+  /** A step of `j` (`by` 1) or `k` (-1) past the heads mounted (#s1456): the next item that way with a head (`hasHead`) is
+   *  mounted, and its first head, or its last for `k`, stands `top` px down the view at once. Answers that head for the page
+   *  to focus, or null, with nothing moved, where there is none before the session's end or before a turn that isn't
+   *  loaded: a head in there would be passed over. `heads` finds the heads in an item. */
+  stepBeyond(by, heads, top) {
+    let index = by > 0 ? this.hi : this.lo - 1;
+    while (index >= 0 && index < this.count && !this.placeholderAt(index) && (this.skipAt(index) || !this.hasHead(index))) index += by;
+    if (index < 0 || index >= this.count || this.placeholderAt(index)) return null;
+    // The head's own place in the item is known once it is mounted: the second command puts it on the line, and decides.
+    this.jumpTo({ index, top }, { intent: true, decide: false });
+    const item = [...this.mount.children].find(child => Number(child.dataset.unitIndex) === index);
+    const shown = item ? [...item.querySelectorAll(heads)].filter(head => head.offsetParent !== null) : [];
+    const head = shown[by > 0 ? 0 : shown.length - 1] || null;
+    this.reveal(head || item, { top, intent: true });
+    return head;
   }
 
   /** Bring `element` to `top` px below the viewport's top. The page keeps its own "already on

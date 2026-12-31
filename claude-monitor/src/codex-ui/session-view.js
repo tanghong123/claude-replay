@@ -2959,8 +2959,11 @@ function landSaid() {
   if (target === undefined) {
     // Every match is known once every record is here, or the server has answered for the rest.
     if (recordStore.head ? !(facts && remoteSearch?.found) : records[0]?.kind === "pending") return;
+    // A server that gave up searched none of the earlier turns (#s1450): for a line written in one of
+    // them, the matches here are later turns', so the turn itself is where to go.
+    const unsearched = ask.ts != null && remoteSearch?.found?.failed && turn.from < owedIndex()?.upto;
     const nearest = list => list.reduce((best, r) => (best === undefined || Math.abs(r - turn.from) <= Math.abs(best - turn.from) ? r : best), undefined);
-    target = nearest(same) ?? nearest(matches);
+    if (!unsearched) target = nearest(same) ?? nearest(matches);
   }
   if (target === undefined) { saidAsk = null; if (ask.ts != null) jumpOrFetch(turn.from, "turn"); return; }
   recordState.match = matches.indexOf(target);
@@ -5633,16 +5636,20 @@ function holdLandedTurn(recordIndex) {
 }
 function stepHead(delta) {
   const heads = [...transcript.querySelectorAll("button.renderer-head")].filter(head => head.offsetParent !== null);
+  const at = heads.indexOf(viewRoot.active()), to = at < 0 ? (delta > 0 ? 0 : heads.length - 1) : at + delta;
+  // #s1456: only what is near the view is mounted. Past the last head of it the engine brings in the next.
+  const far = heads[to] ? null : viewport.stepBeyond(delta, "button.renderer-head", 160);
+  if (far) { far.focus({ preventScroll: true }); return; }
   if (!heads.length) return;
-  const at = heads.indexOf(viewRoot.active());
-  const next = at < 0 ? (delta > 0 ? 0 : heads.length - 1) : Math.max(0, Math.min(heads.length - 1, at + delta));
+  const next = Math.max(0, Math.min(heads.length - 1, to));
   heads[next].focus({ preventScroll: true });
   // The classic page's rule (its `stepHead`): a head clear of the top chrome and of the bottom
   // edge stays where it is; one that is not is brought to 160px, smoothly — the engine's own
   // animation, which the reader's wheel interrupts (framework §4.10). Parity with the reference;
   // this shell used to scroll the head in by its nearest edge, instantly.
   const r = heads[next].getBoundingClientRect(), v = viewport.scroller.getBoundingClientRect();
-  if (r.top < v.top + 100 || r.bottom > v.bottom - 60) viewport.reveal(heads[next], { top: 160, smooth: true, intent: true });
+  // Nor does it stay while a step before this one still moves the view (#s1456).
+  if (r.top < v.top + 100 || r.bottom > v.bottom - 60 || viewport.travels()) viewport.reveal(heads[next], { top: 160, smooth: true, intent: true });
   // A head already in view moves nothing, so it is no move of the reader's (#s905), as on the
   // classic page, which stamps nothing there.
   else viewport.markIntent(undefined, false);

@@ -21,9 +21,30 @@ session was last taken up: a hidden tab asks about once a minute, so its session
 A turn's length moves the generation as well, though it touches no block: it lands after the turn was drawn,
 and a page that stayed on the session went without it until something else moved the count.
 `a_session_let_go_and_taken_up_again_sends_its_newest_turn` and
-`a_page_that_comes_back_holds_what_a_new_server_draws`, in `serve.rs`. The epoch still starts at 1 each
-time (#s1444): a file rewritten, not appended to, while its session is let go leaves a page that was away with
-old turns above the new ones.
+`a_page_that_comes_back_holds_what_a_new_server_draws`, in `serve.rs`.
+**The epoch names one settled part, and a page keeps it past the session** (#s1444). It started at 1 each time,
+so where a file had been rewritten, not appended to, while its session was let go, a page that was away kept
+its old turns above the new ones; `/records`, `/turn-index` and `/search` took its number too. Now:
+- A session nothing is known of gets one made of its file's first line (`first_epoch`, `cache/admit.rs`). So
+  after its cache was deleted, or in a new server with `--no-cache`, a page keeps what it has where the file
+  still begins with that line, and starts over where it begins with another.
+- The number is kept in the first line of the entry's `meta.jsonl` (`epoch`), and a resume goes on under it. A
+  version before this one reads past it and serves 1, and an entry it wrote is served as 1.
+- A cold start after another takes a number no session had, the microseconds since 1970, but the old one
+  again where its first fold draws the whole old log again, byte for byte (`SharedSession::after`; the log's
+  length and digest are taken before it is cleared). Most sessions in their first turn, and every one with
+  `--no-cache`, start cold at each look, and a hidden tab looks once a minute: a new number each time would
+  draw the whole page again.
+- So a session that was only appended to is never drawn from the start again for its number. A page that a
+  version before this one served with `--no-cache` is, once.
+
+A file rewritten with its first line as it was can still be taken for one that was appended to. Where it is no
+shorter than the point a resume starts at, `recover` (`cache/admit.rs`) goes on from the old settled turns, and
+a page opened now is sent them as well: no number helps. And where the cache is gone too, a page that was away
+keeps its old turns, as it did before.
+`a_page_away_while_the_file_was_rewritten_holds_what_a_fresh_one_does`,
+`a_page_from_before_a_reset_a_lost_cache_or_another_fold_starts_over` and
+`a_session_only_appended_to_is_not_drawn_from_the_start_again`, in `serve.rs`.
 
 **What the reader set goes with its block** (#s1376). A page keeps folds, "show more" and the like by
 block id, and an id moves more often than at a pickup: the two runs of calls a queued marker stood

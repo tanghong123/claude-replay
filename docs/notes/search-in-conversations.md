@@ -72,8 +72,16 @@ characters, and again a second later while `read` is under `of`. A closed box as
 - The last answer's rows stay as they are while the next one is out, though they answer other words. So
   Return opens none of them unless an arrow chose it: it asks at once instead (`ConversationSearch.now`),
   and nobody is taken to a row they have not seen. A click on one opens it, with the words it was found by.
+- While an input method holds words (`compose`, #s1449) nothing is asked, not even the next ask of
+  sessions still being read, and the group says "Waiting for your words…" over the rows it keeps, which
+  Return treats as it does those of any other words. Committing or dropping them asks again. A real
+  composition is Chrome's `Input.imeSetComposition`: `while_words_are_composed_the_group_waits_for_them`.
 - With nothing found one line says how the search stands and what it covered (`nothingLine`), "there"
   when `agent:` or `project:` narrowed it: a session outside may well say the words.
+- A session found that the list holds no row for (just begun, or of a machine whose list failed) is not
+  drawn but counted, in that line or at the head's right: the box never says nobody said it (#s1450).
+- `agent:` is asked by the ids the list knows, so words typed before the list has come are asked again
+  when it does.
 - The rows go by when each line was said, the last first. The server's order, the session last used
   first, only decides which forty come.
 - Names come first and are cut at six only while conversations stand under them (`NAMES_CUT`). A row
@@ -88,6 +96,8 @@ was under way at `ts`, since the line quoted is the newest that holds the words;
 nearest match of that kind, then the nearest of any, then the turn itself.
 - Only a record that opens a turn has a time, so the turn is what `ts` finds. A copy's times are whole
   seconds and a turn's may hold a fraction, so a turn's is rounded down before the two are compared.
+- Where the session's own search gave up (five asks) the earlier turns were not searched, and for a line
+  written in one of them the page goes to that turn, not to a later match among those it holds (#s1450).
 - A long session opens with its end. The landing waits for the turn index, the turn's records and the
   server's search of what is not here yet, and goes when it has what it needs. A reader who scrolls,
   steps, types or opens another session first is not moved.

@@ -340,6 +340,17 @@ and
 `a_masked_client_s_shell_names_no_secret_in_its_title` (serve) and
 `a_masked_dump_shows_no_piece_of_a_secret_in_its_labels_or_title` (`tests/dump_html_mask.rs`).
 
+**Two longer cuts** (#s1452). A task's description comes cut at 8,191 characters (`taskq`'s record cuts it),
+longer than the strings above, so a secret that ran into the cut kept its first part in the task panel. A
+long string that ENDS in `…` is now looked at there as a short one is, a private key without its footer
+included; a `…` inside a long text is not a cut. And the end of a failed resume's output (400 bytes,
+`error_tail` in `claude-monitor/src/control.rs`) began wherever its length put it: a secret whose beginning
+was cut off has no shape, and no mask finds it. The tail now begins behind such a secret, for every client,
+masked or not. It is told from the last 64 KB of the output (it was 1.6 KB, which an agent's colours could fill).
+`a_long_text_is_covered_up_to_the_cut_it_ends_in`, `a_long_cut_text_masks_in_linear_time` (mask),
+`a_task_s_cut_description_shows_none_of_a_secret` (serve) and
+`a_failed_resumes_error_tail_starts_inside_no_secret` (control).
+
 **Every file view offers BOTH halves** (#272, the owner: "offering both for now"): showing the file
 in the page — or downloading it, for bytes the page does not show (`/file`'s `Content-Disposition:
 attachment`) — AND revealing it in the file manager, wherever the server offered each stamp

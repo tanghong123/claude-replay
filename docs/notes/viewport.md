@@ -19,7 +19,8 @@ seams inside them: each `reconciled` mount, every `place` (the source it wrote f
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
 back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
-or finger that ended it on its way, #s1411, #s1415), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+or finger that ended it on its way, #s1411, #s1415;
+`flight:over` is the one frame more of a step an instant write ended, #s1455), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
@@ -240,10 +241,46 @@ there.
 The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17
 frames in headless Chrome with no row in view at all (680 to 757px), until the view was still. To a head it met the rows
 there, took one of them for its place, and left the reader 21,000 to 57,000px above the head they had stepped to. So
-where no row is left in the view the placement is an instant one, and the tail doesn't wait for it as it waits under a
-reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
+where some of the view is left with no row the placement is an instant one, and the tail doesn't wait for it as it waits
+under a reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
 to where its place is now. `…_a_column_that_narrows_under_a_step_leaves_it_at_its_place` plays both, on both pages, and
 counts the frames as drawn; the contract plays them on a page made up for the engine (`madeUpPage`), and a row that grows.
+**The write that ends such a step has the step's next frame added to it in Chrome (#s1455).** The one scroll event that
+follows stands past the place, the way the step was going: by 2 to 4px where the step had hardly begun, by 65 to 260px at
+its fastest. It was taken for the reader's own scroll, so the head `k` went to was left at 95 on the classic page and at
+-110 to 141 on the app's, not on its line at 160. No clock is needed to know it (`runsOver`): no event has told of the
+write yet, no input has come since it, and the event is no further past it than the step still had to go. The place is
+written again, once (`flight:over` in the trace). A second write before that event, as when the page changes twice in one
+frame, keeps what the first knew of the step. In WebKit nothing is: a flick that coasts sends such events of its own,
+and a write on one stops it. `…_a_step_cut_short_by_a_row_that_grows_rests_on_its_line` holds it on both pages; the
+contract holds the rest, WebKit's silence by two user agents. A step that ends where no row is mounted, in a measure,
+has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end. One case is left: a change that
+sends a step on, smooth, to a new place has the same frame added to its new end (6px, once in some hundred steps), and no
+event says when that animation is over.
+**A step to a row the window doesn't reach is there at once (#s1456).** `k` with no head in focus goes to the last
+head mounted, up to 5,600px below. A step is placed with the window round its row, so the view had none; the window
+was then mounted round the view, and the row went out of it. The page moved by nothing, and the head that was in focus
+was gone: from 2,270px on, on both pages. So where the view is left bare and the row lies outside the window round the
+view (`withinReach`), the placement is an instant one. A row inside it is still there after that second mount, and the
+step to it glides as before, 3,200px in one play. Under a finger, in WebKit too, it is one write, as it was when it
+was smooth. A key makes the engine forget the step on its way (`markIntent`), but not the browser, and Chrome adds
+that step's next frame to the write that ends it (#s1455): asked for 60ms into another step, the head stood 23 to 55px
+short of its line. So what the browser is still drawing is kept apart (`sent`), until an event says it has arrived or
+left its way. `…_a_step_to_a_head_far_off_gets_there` holds the step on both pages; the contract holds the rest,
+WebKit by two user agents.
+**`j` and `k` go on past the heads mounted (#s1456).** The pages chose the next head among those mounted, so where it
+lay further off than the window goes, 1,500px past the view, a press kept the focus where it was and moved nothing.
+Now the engine goes through the items that way (`stepBeyond`), asks the page whether one has a head that shows
+(`hasHead`: a fold on the classic page, a section that isn't shut on the app's), mounts it and puts its nearest head
+on the line, all in the key's own task. So nothing is on its way that a record landing, a second press or the reader's
+wheel could meet. A row the filter hides is passed over. A turn that isn't loaded ends the search, since a head in it
+would be missed: `k` stays where it is there, as it did, and `[` is the key that has such a turn read. At the first
+and the last head a press still moves nothing. A head in view stays where it is, but for one asked for while a step
+before still moves the view (`travels`): `j` and then `k` left the focus on a head the glide took out of view. That
+one is brought back by a second glide, which may rest a frame's worth off its line, as above.
+`…_j_and_k_reach_every_head` and `…_steps_pressed_close_together` hold it on both pages, and
+`…_j_and_k_know_a_row_with_a_head_unseen` what each says of every kind of row; the contract holds the hidden rows, the
+turns not loaded and the ends.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to

@@ -3821,6 +3821,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(found([["p", "", ["strong", "", "\u0130\u0130"], " north ", ["em", "", "mast"], " \u0130x"]], "north mast"), [["north ", "mast"]], "a letter that lowercases to two units moves no mark after it");
   assert.deepEqual(found([["p", "", "a\u0130b"]], "\u0130".toLowerCase()), [["\u0130"]], "and is marked whole itself");
   assert.deepEqual(found(line, ""), [], "an empty query marks nothing");
+  // #s1441: a note's words begin with the changed file's name, a link with a class of each page's own.
+  for (const [tag, className] of [["span", "renderer-note-file"], ["a", "tool-path note-file"]]) {
+    assert.deepEqual(found([["p", "", [tag, className, "a.rs"], " changed"]], "a.rs changed"), [["a.rs", " changed"]], `${className} reads on into the note's words`);
+    assert.deepEqual(found([["p", "", [tag, className, "a.rs"]], ["p", "", "changed"]], "a.rschanged"), [], `${className} takes no run across two lines`);
+  }
+  assert.deepEqual(found([["div", "", ["a", "tool-path", "src/a.rs"], " changed"]], "a.rs changed"), [], "a head's path is no part of the words beside it");
   assert.ok(wholeAt("\u{1F600}mast", 2, 4) && !wholeAt("\u{20000}mast", 2, 4) && !wholeAt("mast\u{20000}", 0, 4), "a character of two units on either side is read whole");
   console.log("#s1438 phrases across marks passed");
 }
@@ -9217,10 +9223,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
 /** A page made up for the engine: rows of text (`chars` letters each) that wrap at the column's width, a clock and
  *  frames of its own, and a browser as far as the engine asks one: scroll events, observers, a smooth scroll of 400ms
- *  that an instant write ends, and an offset cut to the page's end whenever the layout is read. The engine is the real
+ *  that an instant write ends (`runsOver`: with the animation's next frame added to it, as in Chrome, #s1455), and an
+ *  offset cut to the page's end whenever the layout is read. `heads(i)` says how far down row `i` its heads are, one below
+ *  zero not shown, and `unloaded(i)` whether its turn isn't loaded (#s1456). The engine is the real
  *  one, its constructor and `transact` included (#s1432, #s1408). `close()` gives the globals back. */
-function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
-  let clock = 100000, ids = 0, tasks = [], at = 0, wide = width, known = width, flight = null, heardAt = 0;
+function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = false, heads = () => [], has = i => heads(i).some(down => down >= 0), unloaded = () => false }) {
+  let over = 0, clock = 100000, ids = 0, tasks = [], at = 0, wide = width, known = width, flight = null, heardAt = 0;
   const watchers = [], listeners = {}, rows = [], heights = [];
   const kept = ["performance", "setTimeout", "clearTimeout", "ResizeObserver", "getComputedStyle", "addEventListener"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -9234,6 +9242,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
   const pad = () => ({ style: { height: "0px" }, get px() { return parseFloat(this.style.height) || 0; }, getBoundingClientRect() { layOut(); return { top: HEAD - at }; } });
   const top = pad(), bottom = pad();
   const high = () => rows.reduce((sum, row) => sum + tall(row.i), 0), end = () => Math.max(0, HEAD + top.px + high() + bottom.px - view);
+  const glide = now => { const t = Math.min(1, (now - flight.since) / 400); return flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t); };
   const layOut = () => { at = Math.max(0, Math.min(at, end())); };
   const hear = (type, event = {}) => (listeners[type] || []).forEach(fn => fn({ type, timeStamp: clock, target: {}, ...event }));
   class Row {
@@ -9244,7 +9253,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
     replaceWith(row) { rows.splice(rows.indexOf(this), 1, row); }
     contains(el) { return el === this; }
     querySelector() { return null; }
-    querySelectorAll() { return []; }
+    closest(what) { return what === "[data-unit-key]" ? this : null; }
+    querySelectorAll(what) { return what === "head" ? heads(this.i).map((down, n) => ({ of: [this.i, n], offsetParent: down < 0 ? null : mount, closest: sel => sel === "[data-unit-key]" ? this : null, getBoundingClientRect: () => ({ top: this.getBoundingClientRect().top + down }) })) : []; }
     getBoundingClientRect() { layOut(); const y = HEAD + top.px - at + rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + tall(row.i), 0), height = tall(this.i); return { top: y, bottom: y + height, height, width: wide }; }
   }
   const mount = {
@@ -9254,7 +9264,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
   };
   const frame = {
     scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: event => !!event.thumb,
-    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { flight = null; at = to; } },
+    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { if (runsOver && flight) over = glide(clock + 16) - at; flight = null; at = to; } },
     stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
   };
   class Page extends VirtualWindow {
@@ -9265,6 +9275,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
     clearHeights() { heights.length = 0; }
     scaleHeights(by) { heights.forEach((px, i) => { heights[i] = px * by; }); }
     renderItem(i) { return new Row(i, this.identityAt(i)); }
+    hasHead(i) { return has(i); }
+    placeholderAt(i) { return unloaded(i); }
     remember() {} followChanged() {} afterRender() {} afterScroll() {}
   }
   const vw = new Page({ frame, mount: { top, window: mount, bottom }, overscan: 1500, slacks: { acquire: 2, hold: 80, heal: 80 }, userIntentMs: 300, rememberMs: 250, floors: { row: 60 }, ...options });
@@ -9281,7 +9293,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {} }) {
      *  view had no row in it as the frame was drawn. */
     frame() {
       clock += 16;
-      if (flight) { const t = Math.min(1, (clock - flight.since) / 400); at = flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t); if (t === 1) flight = null; }
+      if (flight) { at = glide(clock); if (clock - flight.since >= 400) flight = null; }
+      at += over; over = 0;
       layOut();
       if (at !== heardAt) { heardAt = at; hear("scroll"); }
       for (let turn = 0; turn < 4; turn++) for (const watcher of watchers) {
@@ -9569,4 +9582,183 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
     } finally { page.close(); }
   }
   console.log("#s1415 finger under a step cases passed");
+}
+
+// #s1455: in Chrome the write that ends a smooth step has the step's next frame added to it, and that frame's event is
+// no move of the reader's. WebKit's flick sends such events of its own, and there nothing is written for one.
+{
+  const agents = {
+    Chrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+    "Safari on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    "Safari on a Mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
+  };
+  /** A step to row 115 from `up` px above the session's end, ended at its place by a column that narrows 80ms into it:
+   *  how many times the place was written again (`back`), and where the row was soon after and at rest.
+   *  `then` runs once the step has ended, before the frame that tells of it. */
+  const play = ({ agent = "Chrome", up = 900, runsOver = true, options = { touchGlide: true }, then = () => {} } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent] }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), runsOver, options });
+    try {
+      page.rest(up);
+      page.vw.jumpTo({ index: 115, top: 20 }, { smooth: true, intent: true });
+      page.frames(80);
+      page.widen(500);
+      for (let n = 0; page.flying && n < 5; n++) page.frame();
+      const writes = [], { frame } = page.vw, { scrollTo } = frame, at = page.at;
+      frame.scrollTo = (y, smooth) => { writes.push(y); scrollTo(y, smooth); };
+      then(page);
+      page.frame();
+      const back = writes.filter(y => Math.abs(y - at) <= 1).length;
+      page.frames(16);
+      const soon = page.place(115);
+      page.frames(1500);
+      return { back, soon, row: page.place(115), held: !!(page.vw.position && page.vw.position.commanded), broken: page.vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  for (const up of [700, 900, 1300, 1900]) {
+    const out = play({ up });
+    assert.deepEqual([out.back, out.row, out.held, out.broken], [1, 20, true, []], `a step ended ${up}px above the end is put back on its line, once (#s1455)`);
+  }
+  assert.deepEqual([play({ runsOver: false }).back, play({ runsOver: false }).row], [0, 20], "a step the browser ends where it was told to is written once (#s1455)");
+  // The reader's own move, the other way or further than the step had to go, or after an input of theirs, is theirs.
+  for (const [what, by] of [["the other way", -40], ["further than the step went", 1500]]) {
+    const out = play({ runsOver: false, then: page => page.move(by) });
+    assert.deepEqual([out.held, out.soon], [false, 20 - by], `a move ${what} is the reader's (#s1455)`);
+  }
+  const wheeled = play({ runsOver: false, then: page => { page.hear("wheel", { deltaY: 40 }); page.move(40); } });
+  assert.deepEqual([wheeled.held, wheeled.soon], [false, -20], "a wheel the way the step went is the reader's (#s1455)");
+  // A second change in the same frame places it again before any event has told of the first write: the frame is still to come.
+  for (const up of [700, 900, 1300]) {
+    const out = play({ up, then: page => { page.widen(700); page.relaid(); } });
+    assert.deepEqual([out.row, out.held, out.broken], [20, true, []], `a step ended ${up}px above the end and placed twice in one frame rests on its line (#s1455)`);
+  }
+  // Once: the event after the one that was put back is the reader's too.
+  const twice = play({ then: page => { page.frame(); page.move(30); } });
+  assert.deepEqual([twice.held, twice.soon], [false, -10], "what comes after it is the reader's (#s1455)");
+  const heard = play({ runsOver: false, then: page => { page.frame(); page.move(30); } });
+  assert.deepEqual([heard.held, heard.soon], [false, -10], "…and so is one after the write's own event (#s1455)");
+  for (const agent of ["Safari on an iPhone", "Safari on a Mac"]) for (const options of [{ touchGlide: true }, {}]) {
+    const out = play({ agent, options });
+    assert.deepEqual([out.back, out.held], [0, false], `${agent}${options.touchGlide ? "" : ", on a page with no glide of its own"}: the place isn't written again on an event a flick may have sent (#s1455)`);
+  }
+  // A row above that grows as the step nears the end leaves its place where no row is, in a measure, which chooses no window.
+  const page = madeUpPage({ chars: unevenRows() });
+  try {
+    page.rest(2268);
+    page.vw.jumpTo({ index: 119, top: 160 }, { smooth: true, intent: true });
+    page.frames(320);
+    page.chars[112] += 300;
+    const bare = page.frames(1500);
+    assert.deepEqual([bare[bare.length - 1], page.vw.following], [0, true], "a step that ends where no row is has them mounted there (#s1455)");
+  } finally { page.close(); }
+  console.log("#s1455 step that runs over cases passed");
+}
+
+// #s1456: a smooth step to a row the window round the view doesn't reach. The window was mounted round the row, the view
+// had none, and the one mounted for the view took the row out again: the page moved by nothing.
+{
+  const agents = {
+    Chrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+    "Safari on an iPhone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    "Safari on a Mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15",
+  };
+  /** A step from `up` px above the session's end to row `index`: whether it glides, the frames with some of the view bare,
+   *  where its row rests, and what was written as it was asked for and `later`. `first`: another step before it, and how
+   *  long that one had when the key for this one came. */
+  const step = (index, { agent = "Chrome", up = 6000, finger = false, runsOver = false, first = null } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent] }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), runsOver, options: { touchGlide: true } });
+    try {
+      const { vw } = page, { frame } = vw, { scrollTo } = frame, writes = [];
+      page.rest(up);
+      if (finger) {
+        const touch = y => { const one = { identifier: 1, clientX: 0, clientY: y, target: {} }; return { touches: [one], changedTouches: [one] }; };
+        page.hear("touchstart", touch(300)); page.hear("touchmove", touch(280)); page.move(20); page.frame();
+      }
+      if (first) {
+        vw.jumpTo({ index: first.index, top: 160 }, { smooth: true, intent: true });
+        page.frames(first.ms);
+        assert.ok(page.flying, "the premise: the first step is on its way");
+        page.hear("keydown", { key: "k" });
+      }
+      frame.scrollTo = (y, smooth) => { writes.push(smooth ? "glides" : "at once"); scrollTo(y, smooth); };
+      vw.jumpTo({ index, top: 160 }, { smooth: true, intent: true });
+      const asked = writes.length, glides = page.flying, bare = page.frames(1500).filter(px => px > 0).length;
+      return { glides, bare, row: page.place(index), asked, later: writes.length - asked, held: !!(vw.position && vw.position.commanded), over: !vw.sent, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  // Nobody's hand is on the view here, and rows measured for the first time may have their row put back on its line.
+  const rest = index => { const { later, ...out } = step(index); return out; };
+  for (const index of [60, 85, 94, 108, 112, 116]) assert.deepEqual(rest(index), { glides: false, bare: 0, row: 160, asked: 1, held: true, over: true, broken: [] }, `a step to row ${index}, out of the window's reach, is there at once (#s1456)`);
+  // Within its reach a step glides as it did.
+  for (const index of [96, 98, 104, 106]) assert.deepEqual(rest(index), { glides: true, bare: 0, row: 160, asked: 1, held: true, over: true, broken: [] }, `a step to row ${index}, within the window's reach, glides (#s1456)`);
+  const edge = step(98, { up: 9000 });
+  assert.deepEqual([edge.glides, edge.row], [true, 160], "…so does one to a row at the edge of it, though the window round that row leaves the view bare (#s1456)");
+  // Under a finger or after one, in WebKit too, such a step is one write, as it was when it glided, and none follows it.
+  for (const agent of ["Safari on an iPhone", "Safari on a Mac", "Chrome"]) for (const index of [60, 98, 112]) {
+    const out = step(index, { agent, finger: true });
+    assert.deepEqual([out.asked, out.later, out.row], [1, 0, 160], `${agent}, a finger on the view: the step to row ${index} is written once (#s1456)`);
+  }
+  // A key makes the engine forget the step on its way, and the browser goes on with it: its next frame is added to the
+  // write that ends it, and is no move of the reader's (#s1455).
+  for (const ms of [32, 80, 160, 240]) {
+    const out = step(70, { runsOver: true, first: { index: 98, ms } });
+    assert.deepEqual([out.row, out.held], [160, true], `a step that is there at once, ${ms}ms into another, rests on its line (#s1456)`);
+  }
+  console.log("#s1456 step out of reach cases passed");
+
+  // Past the last head mounted: the next row that has one is brought in, and the head stands on the line at once.
+  const beyond = (by, { up = 14000, heads = () => [30], has, skipAt = () => false, unloaded = () => false, then = () => {}, first = null } = {}) => {
+    let far = false; // No row that is mounted is one of a turn that isn't loaded.
+    const page = madeUpPage({ chars: unevenRows(), heads, has, unloaded: i => far && unloaded(i), runsOver: !!first, options: { touchGlide: true, skipAt } });
+    try {
+      const { vw } = page, { frame } = vw, { scrollTo } = frame;
+      if (up) page.rest(up); else { vw.follow(); page.frames(1200); }
+      if (first) { vw.jumpTo({ index: first(vw), top: 160 }, { smooth: true, intent: true }); page.frames(80); assert.ok(page.flying && vw.travels(), "the premise: a step is on its way"); page.hear("keydown", { key: "j" }); assert.ok(vw.travels(), "a key leaves the browser drawing the step, and the engine says so (#s1456)"); }
+      const { lo, hi } = vw, from = page.at;
+      far = true;
+      let writes = 0; frame.scrollTo = (y, smooth) => { writes++; scrollTo(y, smooth); };
+      const head = vw.stepBeyond(by, "head", 160), at = head && Math.round(head.getBoundingClientRect().top), moved = page.at !== from;
+      assert.equal(vw.travels(), false, "a step past the heads mounted is there at once (#s1456)");
+      then(page); page.frames(1500);
+      return { lo, hi, head: head && head.of, at, rests: head && page.place(head.of[0]) + heads(head.of[0])[head.of[1]], moved, writes, landed: page.place(by > 0 ? hi : lo - 1), follows: vw.following, broken: vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally { page.close(); }
+  };
+  const lands = (out, head, what) => assert.deepEqual([out.head, out.at, out.rests, out.follows, out.broken], [head, 160, 160, false, []], `${what} (#s1456)`);
+  for (const up of [6000, 9000, 14000]) for (const by of [1, -1]) {
+    const next = beyond(by, { up });
+    if (by > 0 && next.hi === 120) { assert.deepEqual([next.head, next.moved, next.writes], [null, false, 0], "with the last row mounted there is none past it (#s1456)"); continue; }
+    lands(next, [by > 0 ? next.hi : next.lo - 1, 0], `${by > 0 ? "j" : "k"} past the heads mounted, ${up}px above the end`);
+    const two = beyond(by, { up, heads: () => [30, 200, 400] });
+    lands(two, [by > 0 ? two.hi : two.lo - 1, by > 0 ? 0 : 2], "a row with several heads is entered by the one nearest");
+    const shut = beyond(by, { up, heads: () => [-1, 200, 400, -1] });
+    lands(shut, [by > 0 ? shut.hi : shut.lo - 1, by > 0 ? 1 : 2], "a head that doesn't show is passed over");
+    const far = beyond(by, { up, heads: i => i % 20 === 5 ? [30] : [] });
+    if (by < 0 || far.hi <= 105) lands(far, [by > 0 ? Math.ceil((far.hi - 5) / 20) * 20 + 5 : Math.floor((far.lo - 6) / 20) * 20 + 5, 0], "the next row with a head may be a long way off");
+    const hides = beyond(by, { up, skipAt: i => i % 2 === 1 });
+    lands(hides, [by > 0 ? Math.ceil(hides.hi / 2) * 2 : Math.floor((hides.lo - 1) / 2) * 2, 0], "a row the page hides is passed over");
+    const during = beyond(by, { up, first: vw => vw.lo + 3 });
+    lands(during, [by > 0 ? during.hi : during.lo - 1, 0], "one asked for while a step is on its way");
+  }
+  // No head that way before the session's end, or before a turn that isn't loaded: nothing moves and nothing is written.
+  for (const by of [1, -1]) for (const [what, how] of [
+    ["with none left", { heads: () => [] }],
+    ["with none left but in rows the page hides", { skipAt: i => i < 60 || i > 100 , up: 9000, heads: i => i < 60 || i > 100 ? [30] : [] }],
+    ["at a turn that isn't loaded", { up: 9000, heads: i => i < 40 || i > 112 ? [30] : [], unloaded: i => i === 50 || i === 110 }],
+  ]) { const out = beyond(by, how); assert.deepEqual([out.head, out.moved, out.writes, out.broken], [null, false, 0, []], `${by > 0 ? "j" : "k"} ${what} moves nothing (#s1456)`); }
+  // A page that says a row has a head, and draws none: the view is at that row, with nothing to focus, and one who followed the end no longer does.
+  const none = beyond(-1, { up: 0, has: () => true, heads: () => [-1] });
+  assert.deepEqual([none.head, none.moved, none.landed, none.follows, none.broken], [null, true, 160, false, []], "a row that shows no head after all is landed on (#s1456)");
+  // The reader's own wheel right after it is theirs: nothing takes the view back.
+  const left = beyond(1, { then: page => { page.frame(); page.hear("wheel", { deltaY: -300 }); page.move(-300); } });
+  assert.deepEqual([left.at, left.rests, left.broken], [160, 460, []], "a wheel right after such a step is kept (#s1456)");
+  console.log("#s1456 step past the heads mounted cases passed");
 }

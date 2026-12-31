@@ -232,8 +232,7 @@ pub fn mask_message(text: &mut [u8]) -> usize {
 
 /// The shapes' pass over `bytes`; `note` keeps what it covers, for the short copies of it.
 fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
-    let mut masked = 0;
-    masked += mask_private_keys(bytes);
+    let (mut masked, open) = mask_private_keys(bytes);
     let mut i = 0;
     while i < bytes.len() {
         if !may_start(bytes[i]) {
@@ -268,6 +267,10 @@ fn mask_shapes(bytes: &mut [u8], mut note: Option<&mut Noted>) -> usize {
             continue;
         }
         i += 1;
+    }
+    // Last, so that a secret behind the header is noted first and its copies elsewhere are covered.
+    if let Some((from, to)) = open {
+        star(bytes, from, to);
     }
     masked
 }
@@ -335,6 +338,10 @@ impl Masker {
         let noted = &mut self.noted;
         each_string(body, |s| {
             masked += mask_shapes(s, Some(noted));
+            // A long text can end in a cut too (#s1452): a task's description, at 8,191 characters.
+            if s.len() > SHORT && s.ends_with(CUT) {
+                cut_shape_at(s, s.len() - CUT.len());
+            }
             cut |= s.len() <= SHORT && !cuts(s).is_empty();
         });
         // A second walk, since a record's label comes before the text it was cut from: made only
@@ -633,10 +640,13 @@ fn cuts(text: &[u8]) -> Vec<usize> {
 /// private key's block is `mask_private_keys`'s.
 fn cut_shapes(text: &mut [u8]) {
     for cut in cuts(text) {
-        let head = &text[..cut];
-        if let Some((from, to)) = cut_secret(head) {
-            star(text, from, to);
-        }
+        cut_shape_at(text, cut);
+    }
+}
+
+fn cut_shape_at(text: &mut [u8], cut: usize) {
+    if let Some((from, to)) = cut_secret(&text[..cut]) {
+        star(text, from, to);
     }
 }
 
@@ -659,9 +669,10 @@ fn cut_secret(head: &[u8]) -> Option<(usize, usize)> {
         }
         if head[i..].starts_with(b"eyJ") {
             let rest = &head[i + 3..];
+            // The dots first: they end the look soon where a long run is many such beginnings.
             if !rest.is_empty()
+                && rest.iter().filter(|&&b| b == b'.').nth(2).is_none()
                 && rest.iter().all(|&b| key_char(b) || b == b'.')
-                && rest.iter().filter(|&&b| b == b'.').count() <= 2
             {
                 return Some((i, end));
             }
@@ -934,8 +945,9 @@ fn url_password_at(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
 }
 
 /// The body of every `-----BEGIN … PRIVATE KEY-----` block, its header and footer left so the
-/// reader still sees that a key was there.
-fn mask_private_keys(bytes: &mut [u8]) -> usize {
+/// reader still sees that a key was there. Returns how many, and where one that was cut before its
+/// footer stands, which the caller covers.
+fn mask_private_keys(bytes: &mut [u8]) -> (usize, Option<(usize, usize)>) {
     const BEGIN: &[u8] = b"-----BEGIN ";
     const KEY: &[u8] = b"PRIVATE KEY-----";
     const END: &[u8] = b"-----END ";
@@ -945,7 +957,7 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
             .position(|w| w == needle)
             .map(|p| p + from)
     };
-    let mut masked = 0;
+    let (mut masked, mut open) = (0, None);
     let mut i = 0;
     while let Some(b) = find(bytes, BEGIN, i) {
         // The header is one short line: `PRIVATE KEY-----` closes it within 64 bytes, so it is looked
@@ -962,11 +974,11 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
         }
         let body = k + KEY.len();
         let Some(e) = find(bytes, END, body) else {
-            // A short string cut before the footer (#s1448): covered up to its last cut.
-            if bytes.len() <= SHORT {
-                if let Some(&cut) = cuts(bytes).last().filter(|&&cut| cut > body) {
-                    star(bytes, body, cut);
-                }
+            // A short string cut before the footer (#s1448), or a long one that ends in its cut
+            // (#s1452): covered up to its last cut.
+            if bytes.len() <= SHORT || bytes.ends_with(CUT) {
+                let last = cuts(bytes).last().copied();
+                open = last.filter(|&cut| cut > body).map(|cut| (body, cut));
             }
             break;
         };
@@ -974,7 +986,7 @@ fn mask_private_keys(bytes: &mut [u8]) -> usize {
         masked += 1;
         i = e + END.len();
     }
-    masked
+    (masked, open)
 }
 
 #[cfg(test)]
@@ -1365,6 +1377,71 @@ mod tests {
         );
     }
 
+    /// #s1452: so is a long one that ends in its cut, as a task's description does at 8,191
+    /// characters: a secret that ran into the cut kept its first part. What only reads like one
+    /// stays, and so does a long text whose `…` is not its end.
+    #[test]
+    fn a_long_text_is_covered_up_to_the_cut_it_ends_in() {
+        let fill = "Zq7";
+        let mut leaks = Vec::new();
+        for (name, secret) in every_shape(fill) {
+            for around in ["the tern flies ", "海鸥 \"q\"\n"] {
+                for left in 1..secret.len() {
+                    let lead: String = around.chars().cycle().take(8190 - left).collect();
+                    let text = format!("{lead} {}…", &secret[..left]);
+                    let out = masked_json(&serde_json::json!({ "description": text }));
+                    if shows(&out, fill) {
+                        leaks.push(format!("{name}, {left} of it: {}", &secret[..left]));
+                    }
+                }
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} leaks, first: {}",
+            leaks.len(),
+            leaks[0]
+        );
+        let lead = "the tern flies by night ".repeat(400);
+        for end in [
+            "read the docs of sk-learn…",
+            "send the bearer token…",
+            "open http://localhost:3000…",
+            "keys start with ghp_…",
+            "ghp_Zq7Z… is how it starts",
+        ] {
+            let v = serde_json::json!({ "description": format!("{lead}{end}") });
+            assert_eq!(masked_json(&v), v.to_string(), "{end}");
+        }
+    }
+
+    /// A private key's header with no footer covers a long cut text to its end; a token behind the
+    /// header is still noted, so its bare copy in a short string is covered too.
+    #[test]
+    fn a_token_behind_a_cut_private_key_is_covered_in_its_copies() {
+        let fill = "Zq7";
+        let token = fill.repeat(14);
+        let header = ["-----BEGIN RSA PRIVATE", "KEY-----"].join(" ");
+        let lead = "the tern flies by night ".repeat(60);
+        let text =
+            format!("{lead}{header} is how one starts. Authorization: Bearer {token} {lead}…");
+        let v = serde_json::json!({ "subject": format!("use {token} here"), "description": text });
+        let out = masked_json(&v);
+        assert!(!shows(&out, fill), "{}", &out[out.len() - 80..]);
+    }
+
+    /// The look before a long text's cut costs one pass, whatever stands there.
+    #[test]
+    fn a_long_cut_text_masks_in_linear_time() {
+        let started = std::time::Instant::now();
+        for run in ["eyJ.", "ghp_.", "sk-.", "Bearer ", "-", "https://a:"] {
+            let v = serde_json::json!({ "out": format!("{}…", run.repeat(100_000)) });
+            masked_json(&v);
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+
     /// #s1448: what a masked reply already covered is covered in its short copies too, edge or
     /// not, at every width a copy is cut to: a tool result's target (70), a command's preview
     /// (90), a list's snippet (160) and a member's title (60), beside their whole text.
@@ -1433,6 +1510,22 @@ mod tests {
         let out = masked_json(&v);
         assert!(out.contains("is petrelnest up?"), "{out}");
         assert!(!out.contains("tern:p"), "{out}");
+    }
+
+    /// #s1452: a password that only begins with digits is no port, and neither are more than five
+    /// of them with a mark behind.
+    #[test]
+    fn a_cut_password_that_begins_with_digits_is_covered() {
+        for left in ["2024Zq7Zq7", "20Zq7", "2024", "123456,", "123456`"] {
+            let text = format!("postgres://tern:{left}…");
+            let out = masked_json(&serde_json::json!({ "label": text }));
+            let kept = left == "2024"; // reads as a port: digits alone
+            assert_eq!(out.contains(left), kept, "{out}");
+        }
+        for port in ["2727`", "2727` ", "80,", "65535)"] {
+            let v = serde_json::json!({ "label": format!("see `http://127.0.0.1:{port}…") });
+            assert_eq!(masked_json(&v), v.to_string(), "{port}");
+        }
     }
 
     /// What reads like the start of a secret and is ordinary words stays as written.
