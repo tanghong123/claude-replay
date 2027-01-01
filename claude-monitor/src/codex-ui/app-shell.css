@@ -414,9 +414,11 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 .search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] :is(.search-result,.no-results){min-height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
+.searchbox:focus{outline:none}
 .jump-clear,.jump-cancel{display:none;flex:none;align-self:stretch;background:transparent;cursor:pointer}
 @media(pointer:coarse){
 .search-input>.kbd{display:none}
+.search-input>input{min-width:0}
 .jump-cancel{display:block;padding:0 2px 0 6px;color:var(--primary);font-size:15px}
 .search-input>input:not(:placeholder-shown)~.jump-clear{display:grid;place-items:center;width:40px;margin:0 -8px;color:var(--faint)}
 .jump-clear .icon{width:15px;height:15px}

@@ -80,6 +80,20 @@ test("opened again with what it was left with, the rows stand at once and the sa
   assert.equal(search.answer.sessions.length, 1);
 });
 
+test("left while other words' rows stood, half an answer for the words typed last takes their place (#s1483)", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide table");
+  await tick(250);
+  asks.shift().json(found([{ id: "a" }, { id: "b" }]));
+  await settle();
+  search.type("ferry");
+  search.open(search.leave());
+  assert.equal(search.waiting, true, "the rows held answer the words before");
+  asks.at(-1).json(found([{ id: "c" }], { read: 1 }));
+  await settle();
+  assert.deepEqual([search.waiting, search.answer.sessions.map(row => row.id)], [false, ["c"]]);
+});
+
 test("left before its answer came, the words are asked when it opens again, and an older server is asked only whether it searches (#s1483)", async t => {
   const { search, asks, tick } = await opened(t);
   search.type("tide table");
@@ -321,6 +335,25 @@ test("several machines: the most lines are a monitor's own number, and days that
   assert.equal(search.answer.sessions.length, 40);
   assert.equal(search.answer.more, true);
   assert.equal(headNote(search, 40), "first 40 sessions, recent sessions");
+});
+
+test("a machine upgraded since the box was closed is asked the words it opens again with (#s1483)", async t => {
+  const { asks, search, tick, ids } = several(t, "a");
+  search.open();
+  await tick(0);
+  asks.a.shift().status(404);
+  await tick(0);
+  search.type("tide");
+  assert.equal(search.served, false, "too old to search");
+  const left = search.leave();
+  search.open(left);
+  await tick(0);
+  asks.a.shift().json(found([], { read: 0, of: 0 }));
+  await tick(0);
+  assert.equal(asks.a[0]?.path, "/api/find?q=tide");
+  asks.a.shift().json(found([line("s1", 30)]));
+  await tick(0);
+  assert.deepEqual([search.failed, ids()], [false, ["a/s1"]]);
 });
 
 test("several machines: a slow one holds nobody up, and its lines join when they come", async t => {

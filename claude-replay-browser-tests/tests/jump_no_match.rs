@@ -771,6 +771,30 @@ fn the_chosen_row_and_the_scroll_stay_as_the_list_changes() {
         (0, Some(0)),
         "typed again: the first row is chosen, at the top: {d}"
     );
+
+    // The names stand latest active first. The first row in sight says something and goes to the top: the
+    // reader doesn't go with it, and the rows they look at stay.
+    let sight = "(function(){ var l = document.getElementById('searchResults'), t = l.getBoundingClientRect().top; return JSON.stringify([].filter.call(l.querySelectorAll('.search-result'), function (r) { return r.getBoundingClientRect().bottom > t; }).slice(0, 2).map(function (r) { return [r.querySelector('b').textContent, Math.round(r.getBoundingClientRect().top - t)]; })); })()";
+    eval(
+        &tab,
+        "document.getElementById('searchResults').scrollTop = 300; true",
+    );
+    let seen: Vec<(String, i64)> =
+        serde_json::from_str(eval(&tab, sight).as_str().unwrap()).unwrap();
+    let n: u32 = seen[0]
+        .0
+        .trim_start_matches("job-")
+        .parse()
+        .expect("a numbered job");
+    titled(&stores, n, &seen[0].0, 0);
+    until_dialog(
+        &tab,
+        |d| rows(d).first() == Some(&seen[0].0),
+        "the first job in sight at the top",
+    );
+    let now: Vec<(String, i64)> =
+        serde_json::from_str(eval(&tab, sight).as_str().unwrap()).unwrap();
+    assert_eq!(now[1], seen[1], "the rows in sight stay: {seen:?} {now:?}");
 }
 
 /// What holds the focus: a result row's name, else an element's id or tag.

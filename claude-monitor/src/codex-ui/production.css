@@ -2016,9 +2016,11 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
 /* #s1483 — the same box under a finger (agent-monitor-app#s487): an ✕ in the field that empties it and Cancel
    that closes it, where a keyboard's reader is told ESC; no row lit until an arrow is pressed. */
+.searchbox:focus{outline:none}
 .jump-clear,.jump-cancel{display:none;flex:none;align-self:stretch;background:transparent;cursor:pointer}
 @media(pointer:coarse){
   .search-input>.kbd{display:none}
+  .search-input>input{min-width:0}
   .jump-cancel{display:block;padding:0 2px 0 6px;color:var(--primary);font-size:15px}
   .search-input>input:not(:placeholder-shown)~.jump-clear{display:grid;place-items:center;width:40px;margin:0 -8px;color:var(--faint)}
   .jump-clear .icon{width:15px;height:15px}

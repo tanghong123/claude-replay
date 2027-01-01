@@ -186,12 +186,12 @@ fn a_drag_of_the_results_or_the_search_key_puts_the_keyboard_down() {
         up["third"]["x"].as_f64().unwrap(),
         up["third"]["y"].as_f64().unwrap(),
     );
+    // A finger that hardly moves is a tap's. Chrome holds such a move back itself, so the page is told of it here.
+    eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}; row.dispatchEvent(new TouchEvent('touchstart', {{ bubbles: true, touches: at({y}) }})); row.dispatchEvent(new TouchEvent('touchmove', {{ bubbles: true, touches: at({y} - 6) }})); return true; }})()"));
+    assert_eq!(read(&tab)["typing"], true, "a tap leaves the keyboard up");
     finger(&tab, "down", x, y);
-    finger(&tab, "move", x, y - 4.0);
-    let v = read(&tab);
-    assert_eq!(v["typing"], true, "a finger that hardly moves is a tap's");
     for step in 1..=6 {
-        finger(&tab, "move", x, y - 4.0 - 12.0 * f64::from(step));
+        finger(&tab, "move", x, y - 12.0 * f64::from(step));
     }
     until_box(&tab, "!b.typing", "the drag to end the typing");
     finger(&tab, "up", x, y);
@@ -218,13 +218,11 @@ fn a_drag_of_the_results_or_the_search_key_puts_the_keyboard_down() {
         "Search ends the typing and opens no row: {v}"
     );
     focus(&tab);
-    key(&tab, "ArrowDown");
-    let v = read(&tab);
-    assert_eq!(
-        v["lit"],
-        serde_json::json!(["Watch 2"]),
-        "an arrow lights its row"
-    );
+    for row in ["Watch 1", "Watch 2"] {
+        key(&tab, "ArrowDown");
+        let v = read(&tab);
+        assert_eq!(v["lit"], serde_json::json!([row]), "an arrow lights a row");
+    }
     key(&tab, "Enter");
     until(
         &tab,
@@ -327,6 +325,20 @@ fn the_box_opens_again_as_it_was_left() {
         "the place, after a reload: {v}"
     );
 
+    // Let go of while the box is open, as iOS does in the background: nothing was closed first.
+    scrolled(&tab, 250);
+    let left = read(&tab);
+    eval(&tab, "(function(){ Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } }); document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); return true; })()");
+    tab.reload(false, None).expect("the page once more");
+    until_list(&tab);
+    opened(&tab, COMMAND_K);
+    let v = until_box(&tab, &format!("{ALL} && b.at > 0"), "what the words find");
+    assert_eq!(
+        (&v["words"], &v["first"], &v["gap"]),
+        (&"lantern".into(), &left["first"], &left["gap"]),
+        "the place of an open box, after a reload: {v}"
+    );
+
     // Emptied, it is forgotten.
     typed(&tab, "");
     key(&tab, "Escape");
@@ -372,6 +384,17 @@ fn a_phone_s_box_opens_again_with_the_keyboard_down_and_has_a_cancel() {
         true,
         "the one is drawn as an ✕"
     );
+    // A narrow phone, or a large one that shows things larger: the field gives way, not Cancel.
+    phone(&tab, 320, 568);
+    let narrow = until_box(&tab, "innerWidth === 320", "the narrow phone");
+    assert!(
+        narrow["clear"]["hit"] == true && narrow["cancel"]["hit"] == true,
+        "both can be tapped at 320px: {narrow}"
+    );
+    phone(&tab, 402, 714);
+    until_box(&tab, "innerWidth === 402", "the phone again");
+    scrolled(&tab, 430);
+    let left = read(&tab);
     let tap = |v: &serde_json::Value, part: &str| {
         finger_tap(
             &tab,
@@ -389,6 +412,11 @@ fn a_phone_s_box_opens_again_with_the_keyboard_down_and_has_a_cancel() {
     assert!(
         again["typing"] == false && again["lit"] == serde_json::json!([]),
         "the keyboard stays down and no row is lit: {again}"
+    );
+    assert_eq!(
+        eval(&tab, "document.activeElement.getAttribute('role')"),
+        "dialog",
+        "the box has the focus, so a screen reader says that it opened"
     );
     tap(&again, "clear");
     let v = until_box(&tab, "b.words === ''", "the ✕ to empty the field");
@@ -454,6 +482,32 @@ fn rows_asked_for_again_take_none_away_and_move_nobody() {
     assert!(
         v["at"].as_f64().unwrap() > left["at"].as_f64().unwrap() + 50.0,
         "the rows did come above: {v}"
+    );
+
+    // Opened again, and moved with neither a press nor a wheel, as Tab to a row moves it: the next write
+    // leaves the reader where they went.
+    key(&tab, "Escape");
+    answer(1, 20, 23);
+    opened(&tab, COMMAND_K);
+    until(
+        &tab,
+        "window.__asked >= 1",
+        "the words asked again",
+        Duration::from_secs(10),
+        "window.__asked",
+    );
+    eval(&tab, "(function(){ document.querySelector('#searchResults .search-result').focus(); return true; })()");
+    let went = read(&tab);
+    assert!(
+        went["at"].as_f64().unwrap() < v["at"].as_f64().unwrap() - 100.0,
+        "the focus moved the results: {went}"
+    );
+    answer(1, 19, 24);
+    let v = until_box(&tab, "b.rows.length === 19", "the whole answer again");
+    assert_eq!(
+        (&v["first"], &v["gap"]),
+        (&went["first"], &went["gap"]),
+        "not thrown back: {v}"
     );
 }
 

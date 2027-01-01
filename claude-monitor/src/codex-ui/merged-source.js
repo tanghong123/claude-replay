@@ -199,7 +199,11 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     const mine = searched, each = () => [...mine.found.values()];
     for (const part of parts.values()) {
       if (words && !part.finds) mine.found.set(part.machine, { machine: part.machine, label: part.label, old: true });
-      else look(part, mine, path);
+      else {
+        // Too old as these words were asked, and it has answered a search since.
+        if (mine.found.get(part.machine)?.old) mine.found.delete(part.machine);
+        look(part, mine, path);
+      }
     }
     await new Promise(resolve => {
       let enough = false;

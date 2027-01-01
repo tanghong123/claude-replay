@@ -75,8 +75,10 @@ characters, and again a second later while `read` is under `of`. A closed box as
     them; half an answer replaces no whole one, or rows would go and come back.
   - The words are selected, so the next key begins new ones. Opened by a finger the field takes no focus, so
     no keyboard covers the rows.
-  - A place is a row's key and how far under the list's top it stood, not a scroll offset: what is asked
-    again may bring a row above it. It holds over every write, until the reader scrolls or types.
+  - A place is the rows in sight, each by its key and how far under the list's top it stood, not a scroll
+    offset: what is asked again may bring a row above them. It is where most of them are now, since any one
+    may go to the top as its session says something. It holds over every write, until the reader moves the
+    results, by whatever means, or types.
   - They last as long as the page, and over its loading again: iOS lets go of an app's page in the
     background. For that the words and the place, never what was found, are in `sessionStorage` (`am-jump`),
     which ends with the tab or the app. An emptied field is forgotten.

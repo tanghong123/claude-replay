@@ -38,7 +38,7 @@ class ConversationSearch {
     this.warm = new AbortController();
     this.ask("/api/find", this.warm);
     if (!left?.path) return;
-    Object.assign(this, { path: left.path, words: left.words, answer: left.answer, again: !!left.answer && whole(left.answer) });
+    Object.assign(this, { path: left.path, words: left.words, answer: left.answer, again: left.answer?.path === left.path && whole(left.answer) });
     this.send();
   }
   /** Close, and give what the next `open` takes to show the same again. */
@@ -106,6 +106,7 @@ class ConversationSearch {
     if (stop.signal.aborted) return;
     const found = reply?.t === "find" && Array.isArray(reply.sessions);
     // A host may answer a path it doesn't know with a page of its own.
+    const upgraded = found && words === null && this.served === false && this.path !== null;
     if (found) this.served = true;
     else if (status === 404 || (status >= 200 && status < 300)) this.served = false;
     // One that searched at the last opening and gives no answer now: nothing is promised for it.
@@ -120,6 +121,8 @@ class ConversationSearch {
       if (found && !whole(reply)) this.later(AGAIN);
       else if (found ? some(reply, "failed") : this.served !== false) this.later(RETRY);
     }
+    // The words, asked as the box opened, were told that nothing searches, and then something does.
+    if (upgraded) this.send();
     this.changed();
   }
 }
