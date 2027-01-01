@@ -1165,7 +1165,7 @@ mod tests {
             r#"autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false""#;
         let shell = include_str!("codex-ui/app-shell.html");
         assert!(
-            shell.contains(&format!(r#"<input id="searchInput" placeholder="Go to an agent, project or session…" {plain}>"#)),
+            shell.contains(&format!(r#"<input id="searchInput" placeholder="Go to an agent, project or session…" {plain} enterkeyhint="search">"#)),
             "⌘K's field"
         );
         let view: String = serde_json::from_str(
