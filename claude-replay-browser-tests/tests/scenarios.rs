@@ -11132,7 +11132,7 @@ fn scenario_a_follower_left_past_the_end_is_brought_back(
         var x = box.left + box.width / 2, y = box.top + box.height / 2, target = null;
         var touch = function (cy) {{ return new Touch({{ identifier: 7, target: target, clientX: x, clientY: cy }}); }};
         var g = window.__s1475 = {{}};
-        g.past = function (by) {{ s.scrollTop = s.scrollHeight - s.clientHeight + by; ev.dispatchEvent(new Event('scroll')); return g.by(); }};
+        g.past = function (by) {{ s.scrollTop = s.scrollHeight - s.clientHeight + by; ev.dispatchEvent(new Event('scroll')); return [g.by(), g.rows()]; }};
         g.by = function () {{ return Math.round(s.scrollTop - (s.scrollHeight - s.clientHeight)); }};
         g.rows = function () {{ return [...document.querySelectorAll('[data-unit-key]')].filter(function (e) {{ var r = e.getBoundingClientRect(); return r.height > 0 && r.bottom > box.top + 1 && r.top < box.top + box.height - 1; }}).length; }};
         g.send = function (type, cy) {{ if (type === 'touchstart') target = document.elementFromPoint(x, y); if (!target || !on.contains(target)) return 'the finger is not on the transcript';
@@ -11152,10 +11152,12 @@ fn scenario_a_follower_left_past_the_end_is_brought_back(
         is_following(tab, surface) && n("window.__s1475.by()").abs() <= 1,
         "{surface:?}: the page follows, at its end"
     );
-    let (by, rows) = (n("window.__s1475.past(30000)"), n("window.__s1475.rows()"));
+    // Read in the event's own task: the end may be back a millisecond later.
+    let past = eval(tab, "JSON.stringify(window.__s1475.past(30000))");
+    let past: Vec<i64> = serde_json::from_str(past.as_str().unwrap_or("[]")).unwrap_or_default();
     assert!(
-        by > 29_000 && rows == 0,
-        "{surface:?}: the view is past the end, no row in sight ({by}px, {rows} rows)"
+        past.len() == 2 && past[0] > 29_000 && past[1] == 0,
+        "{surface:?}: the view is past the end, no row in sight (px past, rows: {past:?})"
     );
     until(
         tab,
