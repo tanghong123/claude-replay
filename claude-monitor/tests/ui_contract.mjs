@@ -8183,7 +8183,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(previewSrc, /\.\.\.\(this\.actions\.detach === false \? \[\] : \[this\.newTab\]\)/, "the ↗ is kept out of the pane's head with detach off");
   assert.match(viewSource, /detach: shows\("detach"\)/, "the view tells the pane");
   // The app's keymap leaves a key it has no action for to the page, as the view's own does.
-  assert.match(appSource, /\(action, event\) => \{ const run = keyAction\(action\); return run \? run\(event\) : false; \}\);/, "the app takes no key it has no action for (#s509: the action sees the event, so ⌘F with no session selected is left to the browser)");
+  assert.match(appSource, /\(action, event\) => \{\n  if \(jumpOpen\(\) && !event\.metaKey && !event\.ctrlKey && !event\.altKey\) return false;\n  const run = keyAction\(action\); return run \? run\(event\) : false;\n\}\);/, "the app takes no key it has no action for (#s509: the action sees the event, so ⌘F with no session selected is left to the browser)");
   // #s595: a key reaches the view mounted when it comes, never the first view's keys copied at the
   // mount (a view mounted again on another machine has keys of its own), in the order the app's one
   // table gave: the sidebar's toggle, the list's keys, the app's search, the view's.

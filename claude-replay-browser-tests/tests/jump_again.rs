@@ -294,6 +294,12 @@ fn the_box_opens_again_as_it_was_left() {
         "Watch 3",
         "however it was closed"
     );
+    // The field left, as after a press beside the rows: a key is not the session's behind the box.
+    let bare = "(function(){ document.activeElement.blur(); var e = new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; })()";
+    assert_eq!(eval(&tab, bare), false, "j under the open box");
+    key(&tab, "Escape");
+    assert_eq!(eval(&tab, bare), true, "j with the box closed");
+    opened(&tab, COMMAND_K);
 
     // The page loaded again, as iOS does with one it let go of: the words and the place, asked for afresh.
     typed(&tab, "lantern");

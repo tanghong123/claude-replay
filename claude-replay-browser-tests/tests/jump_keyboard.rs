@@ -96,12 +96,13 @@ fn no_keyboard(tab: &headless_chrome::Tab) {
 }
 
 /// The dialog open with every session listed and its field focused. Asked again on every look, though the
-/// dialog follows the list by itself when it arrives after it was opened (#s1424).
+/// dialog follows the list by itself when it arrives after it was opened (#s1424). The conversations have
+/// answered too: their heads come with the answer, and push the rows down.
 fn open_jump(tab: &headless_chrome::Tab) {
     until(
         tab,
         &format!(
-            "(function(){{ if (!document.getElementById('searchLayer').classList.contains('production-open')) document.getElementById('searchBtn').click(); var f = document.getElementById('searchInput'); f.focus(); f.value = 'nest count'; f.dispatchEvent(new Event('input', {{ bubbles: true }})); return document.querySelectorAll('#searchResults .search-result').length >= {SESSIONS} && document.activeElement === f; }})()"
+            "(function(){{ if (!document.getElementById('searchLayer').classList.contains('production-open')) document.getElementById('searchBtn').click(); var f = document.getElementById('searchInput'); f.focus(); f.value = 'nest count'; f.dispatchEvent(new Event('input', {{ bubbles: true }})); var list = document.getElementById('searchResults'); return list.querySelectorAll('.search-result').length >= {SESSIONS} && document.activeElement === f && !!list.querySelector('.result-group') && !/Searching/.test(list.textContent); }})()"
         ),
         "the jump-to to list every session",
         Duration::from_secs(30),

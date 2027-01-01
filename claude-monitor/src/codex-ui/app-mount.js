@@ -1451,8 +1451,12 @@ function keyAction(action) {
   return action === "search" ? appKeys.search : viewHandle.keys[action];
 }
 // A key with no action here (a control a host switched off) is left to the page, as the view's own
-// binding leaves it; every action the keymap names has one in the app, so nothing changes for it.
-bindKeymap(document, target => (target?.closest?.(".tree-row") ? "list" : "view"), (action, event) => { const run = keyAction(action); return run ? run(event) : false; });
+// binding leaves it; every action the keymap names has one in the app, so nothing changes for it. Nor is a
+// bare key the session's while ⌘K's box stands over it with its field not focused (#s1483).
+bindKeymap(document, target => (target?.closest?.(".tree-row") ? "list" : "view"), (action, event) => {
+  if (jumpOpen() && !event.metaKey && !event.ctrlKey && !event.altKey) return false;
+  const run = keyAction(action); return run ? run(event) : false;
+});
 addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape" && jumpOpen()) { event.preventDefault(); closeGlobalSearch(); } });
 
 arrangeList();
