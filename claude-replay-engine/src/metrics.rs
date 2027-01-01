@@ -2325,27 +2325,21 @@ mod price_tests {
             ("claude-haiku-3-5", p("0.8", "1", "0.08", "4")),
             ("claude-3-5-haiku-20241022", p("0.8", "1", "0.08", "4")),
             ("claude-3-haiku-20240307", p("0.25", "0.3", "0.03", "1.25")),
-            // #s713: the 2026 rate (it doubles from 2027-01-01); a thinking level is the model's.
-            ("gemini-3.8-flash", p("0.75", "0.75", "0.075", "3.75")),
-            (
-                "gemini-3.8-flash-medium",
-                p("0.75", "0.75", "0.075", "3.75"),
-            ),
-            ("gemini-3.8-flash-high", p("0.75", "0.75", "0.075", "3.75")),
+            // #s713, #s714: the rate from 2027-01-01, twice 2026's; a thinking level is the model's.
+            ("gemini-3.8-flash", p("1.5", "1.5", "0.15", "7.5")),
+            ("gemini-3.8-flash-medium", p("1.5", "1.5", "0.15", "7.5")),
+            ("gemini-3.8-flash-high", p("1.5", "1.5", "0.15", "7.5")),
             ("gemini-4-neon-high", p("3", "3", "0.15", "15")),
             ("gemini-4-neon-xhigh", p("3", "3", "0.15", "15")),
             ("gemini-4-hydrogen-low", p("1.5", "1.5", "0.075", "7.5")),
             // #s729: Carbon and Argon at the rate the page prints from 2026-12-01.
             ("gemini-4-carbon-medium", p("4", "4", "0.2", "20")),
             ("gemini-4-argon-high", p("4", "4", "0.2", "20")),
-            // #s739: Gemini 3.6 Flash at 3.8 Flash's 2026 rate; Gemini 3.1 Pro (High) by name at
+            // #s739: Gemini 3.6 Flash at 3.8 Flash's rate; Gemini 3.1 Pro (High) by name at
             // the preview's rate under 200,000 prompt tokens (`long_prompt_over`, below).
-            ("gemini-3.6-flash", p("0.75", "0.75", "0.075", "3.75")),
-            (
-                "gemini-3.6-flash-medium",
-                p("0.75", "0.75", "0.075", "3.75"),
-            ),
-            ("gemini-3.6-flash-high", p("0.75", "0.75", "0.075", "3.75")),
+            ("gemini-3.6-flash", p("1.5", "1.5", "0.15", "7.5")),
+            ("gemini-3.6-flash-medium", p("1.5", "1.5", "0.15", "7.5")),
+            ("gemini-3.6-flash-high", p("1.5", "1.5", "0.15", "7.5")),
             ("gemini-3.1-pro-preview", p("2", "2", "0.2", "12")),
             ("gemini-3.1-pro-high", p("2", "2", "0.2", "12")),
             ("gpt-6-astra", p("10", "12.5", "1", "50")),

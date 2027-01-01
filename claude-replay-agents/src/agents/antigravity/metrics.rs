@@ -268,7 +268,7 @@ mod tests {
         let metrics = acc.finish();
         assert!(!metrics.cost_partial, "every token is priced");
         let cost = metrics.cost_usd.expect("gemini-3.8-flash-medium is priced");
-        let expected = (9689.0 * 0.75 + 400.0 * 0.075 + 120.0 * 3.75) / 1e6;
+        let expected = (9689.0 * 1.5 + 400.0 * 0.15 + 120.0 * 7.5) / 1e6;
         assert!(
             (cost - expected).abs() < 1e-12,
             "cost {cost}, expected {expected}"

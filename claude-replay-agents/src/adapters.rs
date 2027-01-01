@@ -1057,7 +1057,7 @@ mod antigravity_class_tests {
                 .0
                 .expect("Gemini 3.1 Pro is priced")
         };
-        let flash = (500_000.0 * 0.75 + 50_000.0 * 0.075 + 1000.0 * 3.75) / 1e6;
+        let flash = (500_000.0 * 1.5 + 50_000.0 * 0.15 + 1000.0 * 7.5) / 1e6;
         let want = priced(true, 150_001) + priced(false, 150_000) + flash;
         let cost = metrics.cost_usd.expect("every step is priced");
         assert!((cost - want).abs() < 1e-12, "{cost}, expected {want}");
