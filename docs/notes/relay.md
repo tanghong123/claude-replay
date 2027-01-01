@@ -99,8 +99,10 @@ Claude session, and it takes both of:
   dequeued message, a compaction, a type not on the list or a line that doesn't parse is false.
 - **The screen** (`control::claude_prompt_stands`, the last look's in herdr, one captured then in tmux):
   an input box; no `esc to interrupt` in or below it; no spinner line above it (a frame at column 0 and
-  `…`, `●` under reduced motion); and not a helper's view (the box's `Message @<helper>…`, or `◯ main`
-  in the list below). The transcript can't stand alone: a compaction writes nothing until it ends.
+  `…`, `●` under reduced motion); not a helper's box (`Message @<helper>…`); and, as positive proof of
+  the session's own view, `main`'s row filled in the list below the box (`⏺ main`, `●` off macOS, `❯`
+  before it in a focused list; a helper's view shows `◯ main`). Seeing no sign of a turn proves nothing of
+  a layout nobody measured. The transcript can't stand alone: a compaction writes nothing until it ends.
 
 Every other guard is as it was: a draft, no box, a dialog, a client wait, copy mode, the foreground.
 
@@ -115,6 +117,9 @@ herdr servers (manual and bypass modes, 40 to 160 columns, reduced motion):
 - A helper's view (opened from the list below the box): what is typed goes to the helper. Once that
   helper ends while another runs, the screen has no spinner, and record, herdr and transcript all read as
   at the prompt: only `Message @<helper>…` and `◯ main` say otherwise.
+- The list below the box, under a one-line status line: `⏺ main` stands in every pane of 16 rows or more
+  (40 to 194 columns, manual and bypass modes, one and two helpers; at 16 and 17 rows the helpers' rows
+  are cut and `main` stays). At 15 rows and fewer no list is drawn at all (measured at 104 columns).
 - The agent list focused, the session's own view shown: a paste returns to the input, and Enter submits
   to the session.
 - A helper that ends between the last look and the Enter starts a turn, and the message is queued. Its
@@ -125,7 +130,9 @@ herdr servers (manual and bypass modes, 40 to 160 columns, reduced motion):
 one); after a local command or a compaction, until the next turn ends; background work that no
 `pendingBackgroundAgentCount` counts; a pause whose lines outgrow the tail the transcript is read
 from (256 KiB, `INFLIGHT_TAIL_BYTES`: measured over 47 transcripts, 2 of 3,505 pauses with a helper
-pending), so that the `turn_duration` lies before it; a session of another agent. An idle or `shell`
+pending), so that the `turn_duration` lies before it; a screen whose list below the box is cut off or
+absent (a pane of 15 rows or fewer under a one-line status line, or a layout that draws it otherwise);
+a session of another agent. An idle or `shell`
 record needs none of this, so it is typed to as before, a finished helper's view still shown
 included.
 
@@ -134,6 +141,7 @@ The cases: `the_agent_is_typed_to_only_while_idle` (the whole table, with and wi
 `a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown`,
 `a_claude_prompt_stands_in_a_tmux_capture`, and in `tests/relay.rs`
 `a_relay_is_typed_at_the_prompt_beside_a_background_helper`,
+`a_relay_beside_a_background_helper_needs_the_list_s_main_row`,
 `a_relay_waits_for_a_turn_running_beside_a_background_helper`,
 `a_relay_queued_as_its_helper_finishes_is_delivered`,
 `a_relay_to_a_session_with_a_background_shell_alone_is_delivered` and

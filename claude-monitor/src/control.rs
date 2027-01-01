@@ -1500,9 +1500,13 @@ pub fn herdr_input_line(screen: &str) -> InputLine {
 /// `✻ Waiting for 1 background agent to finish`. So either mark is a turn running, and so is a
 /// screen with no input box.
 ///
-/// A helper's view is no prompt of the session's either: what is typed there goes to the helper.
-/// It shows the box's placeholder `Message @<helper>…`, and in the list below the box `main` is
-/// not the row shown (`◯ main`).
+/// Seeing neither mark proves nothing of a layout nobody measured, and a helper's view is no
+/// prompt of the session's: what is typed there goes to the helper (its box says
+/// `Message @<helper>…`). So the screen must also SHOW that the view is the session's own: the
+/// list below the box has `main` as the row shown, its circle filled (`⏺ main`, `●` as the
+/// client draws it off macOS, `❯` before it where the list has the focus). A helper's view
+/// shows `◯ main`. A pane of 15 rows or fewer draws no list under a one-line status line, so it
+/// reads busy.
 pub fn claude_prompt_stands(screen: &str) -> bool {
     const SPINNER: [char; 7] = ['·', '✢', '✳', '✶', '✻', '✽', '*'];
     let raw: Vec<&str> = screen.lines().collect();
@@ -1523,13 +1527,18 @@ pub fn claude_prompt_stands(screen: &str) -> bool {
     if from_box.iter().any(|l| l.contains("esc to interrupt")) {
         return false;
     }
-    let helper_view = lines[body.start]
+    let helper_box = lines[body.start]
         .strip_prefix("\u{276f}\u{a0}")
-        .is_some_and(|l| l.starts_with("Message @"))
-        || from_box
-            .iter()
-            .any(|l| l.trim_start_matches(['\u{276f}', ' ']).trim_end() == "\u{25ef} main");
-    if helper_view {
+        .is_some_and(|l| l.starts_with("Message @"));
+    // Only below the box: a reply's bullet above it is drawn with the same circle.
+    let main_shown = lines[body.end + 1..].iter().any(|line| {
+        let row = line.trim_start();
+        let row = row.strip_prefix('\u{276f}').unwrap_or(row).trim_start();
+        row.strip_prefix(['\u{23fa}', '\u{25cf}'])
+            .and_then(|row| row.strip_prefix(" main"))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    });
+    if helper_box || !main_shown {
         return false;
     }
     // A spinner line a narrow pane wrapped goes on indented; the tip under it is its own (`⎿`).
@@ -4419,10 +4428,12 @@ mod tests {
         let rule = "\u{2500}".repeat(60);
         let labelled = format!("{} helper work \u{2500}", "\u{2500}".repeat(46));
         let empty = "\u{276f}\u{a0}";
-        let idle_footer = "  \u{23f8} manual mode on \u{b7} \u{2193} to manage";
-        let busy_footer =
-            "  \u{23f8} manual mode on \u{b7} esc to interrupt \u{b7} \u{2193} to manage";
         let panel = "\n  \u{23fa} main\n  \u{25ef} general-purpose  Some work   35s";
+        let mode = "  \u{23f8} manual mode on \u{b7} \u{2193} to manage";
+        let idle_footer = &format!("{mode}\n{panel}");
+        let busy_footer = &format!(
+            "  \u{23f8} manual mode on \u{b7} esc to interrupt \u{b7} \u{2193} to manage\n{panel}"
+        );
         let drawn = |above: &str, top: &str, input: &str, below: &str| {
             format!("\u{23fa} A reply.\n\n{above}\n\n{top}\n{input}\n{rule}\n{below}\n")
         };
@@ -4432,7 +4443,25 @@ mod tests {
         for (name, screen) in [
             (
                 "waiting for a helper",
-                drawn(waiting, &rule, empty, &format!("{idle_footer}{panel}")),
+                drawn(waiting, &rule, empty, idle_footer),
+            ),
+            (
+                "the helper rows cut by a short pane",
+                drawn(waiting, &rule, empty, &format!("{mode}\n\n  \u{23fa} main")),
+            ),
+            (
+                "the list focused",
+                drawn(
+                    waiting,
+                    &rule,
+                    empty,
+                    "  \u{2191}/\u{2193} to select\n\n\u{276f} \u{23fa} main\n  \u{25ef} \
+                     general-purpose  Some work",
+                ),
+            ),
+            (
+                "the circle drawn off macOS",
+                drawn(waiting, &rule, empty, &format!("{mode}\n\n  \u{25cf} main")),
             ),
             (
                 "the waiting line wrapped",
@@ -4465,7 +4494,8 @@ mod tests {
             assert!(claude_prompt_stands(&screen), "{name}:\n{screen}");
         }
 
-        let mut running = vec![
+        let mut running =
+            vec![
             (
                 "the spinner and the footer".to_string(),
                 drawn(spinner, &rule, empty, busy_footer),
@@ -4480,8 +4510,26 @@ mod tests {
                     spinner,
                     &rule,
                     empty,
-                    "  \u{23f5}\u{23f5} bypass permissions on \u{b7} esc to i\u{2026}",
+                    &format!(
+                        "  \u{23f5}\u{23f5} bypass permissions on \u{b7} esc to i\u{2026}\n{panel}"
+                    ),
                 ),
+            ),
+            (
+                "no list drawn".to_string(),
+                drawn(waiting, &rule, empty, "  week 6%"),
+            ),
+            (
+                "the list cut off below the footer".to_string(),
+                drawn(waiting, &rule, empty, mode),
+            ),
+            (
+                "main's row above the box only".to_string(),
+                drawn("  \u{23fa} main", &rule, empty, mode),
+            ),
+            (
+                "a row that only begins with the word".to_string(),
+                drawn(waiting, &rule, empty, &format!("{mode}\n\n  \u{23fa} mainline")),
             ),
             (
                 "a spinner a narrow pane wrapped, its tip under it".to_string(),

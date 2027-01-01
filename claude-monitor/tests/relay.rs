@@ -800,6 +800,51 @@ fn a_relay_is_typed_at_the_prompt_beside_a_background_helper() {
     }
 }
 
+/// aries#s8007: the screen must show the session's own view, `main` filled in the list below the
+/// box. A pane too short to draw the list waits; one that cuts only the helpers' rows, or whose
+/// list has the focus, is typed to.
+#[test]
+fn a_relay_beside_a_background_helper_needs_the_list_s_main_row() {
+    let list = "\n\n  \u{23fa} main\n  \u{25ef} general-purpose  Some work   35s\n";
+    let under = format!("  \u{23f8} manual mode on \u{b7} \u{2193} to manage{list}");
+    for (row, cut) in [
+        ("the list cut off", list),
+        ("nothing below the box", under.as_str()),
+    ] {
+        let w = World::new("l");
+        w.stands_beside_a_helper();
+        let screen = beside(WAITING, "\u{276f}\u{a0}");
+        assert!(screen.contains(cut), "{row}: {screen}");
+        w.shows(&screen.replace(cut, ""));
+        let (line, stderr, code) = w.relay("l1", "hello", true);
+        assert_eq!(
+            (line.as_str(), code),
+            ("waiting: the agent is busy", 75),
+            "{row}: {stderr}"
+        );
+        assert!(w.sent().is_empty(), "{row}: nothing typed");
+    }
+    let whole = beside(WAITING, "\u{276f}\u{a0}");
+    for (row, screen) in [
+        (
+            "main alone",
+            whole.replace("  \u{25ef} general-purpose  Some work   35s\n", ""),
+        ),
+        (
+            "the list focused",
+            whole.replace("  \u{23fa} main", "\u{276f} \u{23fa} main"),
+        ),
+    ] {
+        assert_ne!(screen, whole, "{row}");
+        let w = World::new("f");
+        w.stands_beside_a_helper();
+        w.shows(&screen);
+        w.starts_on_enter("f1");
+        let (line, stderr, code) = w.relay("f1", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{row}: {stderr}");
+    }
+}
+
 /// aries#s8007: a helper that finishes between the last look and the Enter starts a turn, so the
 /// message is queued instead of starting one. The queue's own line in the transcript holds it, so
 /// it is `delivered`.
