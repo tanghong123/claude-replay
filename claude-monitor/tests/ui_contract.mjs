@@ -31,7 +31,7 @@ import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTa
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, ageMinutes, shownAge, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
@@ -1460,9 +1460,10 @@ console.log("reveal cases passed");
 }
 assert.match(listSource, /\b(?:families|machineFamilies)\(rows\)/, "the tree clusters fork families through the tested function (machine by machine since #s738, the #s738 cases)");
 
-// #s206: the flat list — every family the tree shows, across agents and projects, in the server's
-// calm order: active families (the last ten minutes) tied and named in turn, then the rest newest
-// first, a stable key under every tie; families form within their project, as in the tree.
+// #s206: the flat list — every family the tree shows, across agents and projects, newest first by
+// the age each row prints, by name only between rows that print the same age (Hong, 2027-01-01,
+// agent-monitor-app#s495), a stable key under every tie; families form within their project, as in
+// the tree. These rows print no age of their own, so their times are read in the same steps.
 {
   const now = 1_000_000;
   const tree = [
@@ -1484,18 +1485,47 @@ assert.match(listSource, /\b(?:families|machineFamilies)\(rows\)/, "the tree clu
   ];
   const flat = flatFamilies(tree, now);
   assert.deepEqual(flat.map(f => [f.rep.id, f.agent.id, f.project.name]), [
-    ["kappa", "codex", "cx"],
     ["zeta", "claude", "r"],
+    ["kappa", "codex", "cx"],
     ["mu", "claude", "p2"],
     ["twin", "codex", "cx"],
     ["nu", "claude", "r"],
     ["xi", "codex", "cx"]
-  ], "active families tied by name (case aside), the rest newest first, a stable key between equals");
+  ], "newest first, a minute ago before three, a stable key between equals");
   assert.deepEqual(flat.find(f => f.rep.id === "nu").forks.map(r => r.id), ["nuFork"], "a family keeps its forks, and is placed by its newest member");
   assert.equal(flat.find(f => f.rep.id === "nu").latest, now - 5000);
   assert.deepEqual(flatFamilies(tree, now).map(f => f.key), flat.map(f => f.key), "the same data gives the same list");
-  assert.equal(CALM_SECS, 600, "the calm window is the server's ACTIVE_WINDOW");
+  assert.equal(CALM_SECS, 600, "the tree's calm window is the server's ACTIVE_WINDOW");
   assert.deepEqual(flatFamilies([], now), []);
+  // agent-monitor-app#s495: by the age a row prints, and by name only within one age.
+  const clock = 1_700_000_000;
+  const aged = (rows, at = clock) => flatFamilies([{ id: "claude", projects: [{ id: "p:/r", name: "r", rows: rows.map(([id, activity, secs, more]) => ({ id, name: id, activity, activityTs: clock - secs, ...more })) }] }], at).map(f => f.rep.id);
+  assert.deepEqual(aged([["Dogwood", "just now", 2], ["alder", "3m", 181], ["birch", "3m", 239], ["cedar", "just now", 55]]), ["cedar", "Dogwood", "alder", "birch"], "two at just now and two at the same minute: each pair by name (case aside), the newer pair first");
+  assert.deepEqual(aged([["birch", "3m", 181], ["alder", "3m", 239]]), ["alder", "birch"], "rows that print the same minute are equal, whichever wrote last");
+  assert.deepEqual(aged([["alder", "1m", 61], ["birch", "just now", 59]]), ["birch", "alder"], "a row that has grown a minute old goes below one still at just now");
+  assert.deepEqual(aged([["b", "1h 2m", 3725], ["a", "1h 2m", 3779], ["c", "1h 1m", 3661], ["y2", "yesterday", 90000], ["y1", "yesterday", 170000], ["d1", "12d", 1036800], ["d0", "12d", 1100000], ["d2", "2d", 172800], ["none", "—", clock]]), ["c", "a", "b", "y1", "y2", "d2", "d0", "d1", "none"], "and so at any age: an hour and a minute, yesterday, days; a row with no time last");
+  // The words win over this page's clock: the server wrote them as it scanned, each machine by its own.
+  assert.deepEqual(aged([["alder", "2m", 119], ["birch", "1m", 125], ["cedar", "1m", 90]], clock + 20), ["birch", "cedar", "alder"], "the list goes by what it shows, never a 2m above a 1m");
+  assert.deepEqual(aged([["alder", "3m", 200], ["birch", "a moment ago", 20], ["cedar", "1m", 70]]), ["birch", "cedar", "alder"], "a host's words the page does not know are placed by their time");
+  // A fork family stands by the age its row prints, its newest member's.
+  assert.deepEqual(aged([["root", "2h", 7200, { family: "root" }], ["fork", "1m", 65, { family: "root", isFork: true }], ["lone", "5m", 300]]), ["root", "lone"]);
+  assert.equal(shownAge(families([{ id: "root", family: "root", activityTs: 1, activity: "2h" }, { id: "fork", family: "root", isFork: true, activityTs: 9, activity: "1m" }])[0]), "1m", "a family prints its newest member's age");
+  assert.equal(shownAge(families([{ id: "root", activityTs: 1, activity: "2h" }])[0]), "2h");
+  // Every wording of the server's (`AGES`, held to `human_age` by a test there), newest first: the
+  // same words the same number, older words a greater one, none unknown.
+  const table = readFileSync(new URL("../src/index.rs", import.meta.url), "utf8").match(/const AGES: &\[\(u64, &str\)\] = &\[([\s\S]*?)\];/)[1];
+  const ages = [...table.matchAll(/\(([\d_]+), "([^"]+)"\)/g)].map(([, secs, words]) => [Number(secs.replaceAll("_", "")), words]);
+  assert.ok(ages.length >= 15, `the server's table is read: ${ages.length}`);
+  ages.forEach(([secs, words], i) => {
+    const minutes = ageMinutes(words);
+    assert.ok(Number.isFinite(minutes), `${words} is known`);
+    if (!i) return;
+    const before = ageMinutes(ages[i - 1][1]);
+    assert.ok(words === ages[i - 1][1] ? minutes === before : minutes > before, `${words} after ${ages[i - 1][1]}`);
+    assert.deepEqual(aged([["b", words, secs], ["a", "", secs]]), ["a", "b"], `a row with no words of its own reads ${secs} s as ${words}`);
+  });
+  assert.equal(ageMinutes("—"), Infinity);
+  for (const words of ["", "soon", "3 min", "m", "h"]) assert.equal(ageMinutes(words), null, `${JSON.stringify(words)} is not one of the server's ages`);
   console.log("flat list cases passed");
 }
 assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the flat list orders through the tested function");
