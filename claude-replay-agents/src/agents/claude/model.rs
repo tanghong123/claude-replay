@@ -484,17 +484,19 @@ fn compact_summary(s: &str) -> Option<Message> {
 
 /// What a compaction's summary record says the agent was also given beside the summary (#s1469,
 /// Claude Code 2.1.358): a list of items, each a `kind` and a `text`, and held to the other keys
-/// its kind was met with: a "user" may have `answers` (an id of 32 letters and digits, naming what
-/// the message answers) and `brief`; a "note" none; a "reply" has `at` and may have `isCut`; a
+/// its kind was met with: a "user" may have `answers` (an id of 32 letters and digits; by its name,
+/// what the message answers, but no other record here holds that id) and `brief`; a "note" none; a
+/// "reply" has `at` and may have `isCut`; a
 /// "call" has `id`, `name`, `input` and `at`. Measured on maunakea, 2026-12-31: on records with
-/// `isCompactSummary` true. `brief` is a text of 5 characters, one of two values, on one item of
-/// each sub-agent's list and on none of a main session's; what it says is not known. `isCut` was
-/// true on each of the 6 replies that had it, each longer than any of the 135 without: by that it
-/// marks a reply that was cut. Neither is drawn, and neither changes the count. The notes are the
-/// client's own words about the list, and some "user" items are its marks for a stopped turn:
-/// neither is a message. The client says that of a long reply only the start and the end are kept,
-/// so the texts are not all whole. REVISIT: a kind that is none of the four, a key or a type not
-/// named here, or the list on another record.
+/// `isCompactSummary` true. `brief` is "other" or "asked", on one item of each sub-agent's list and
+/// on none of a main session's: the same value as the `brief` of the sub-agent's own prompt record
+/// (#s923, in `RECORD_KEYS_BY_TYPE`) in all 53 compared. `isCut` was true on each of the 6 replies
+/// that had it, each longer than any of the 135 without: by that it marks a reply that was cut.
+/// Neither is drawn, and neither changes the count. The notes are the client's own words about the
+/// list, and some "user" items are its marks for a stopped turn: neither is a message. The client
+/// says that of a long reply only the start and the end are kept, so the texts are not all whole.
+/// REVISIT: a kind that is none of the four, a key or a type not named here, or the list on another
+/// record.
 const EARLIER_MESSAGES: &str = "earlierMessages";
 
 /// Beside the list (#s1469): `true` on every record measured. What it says is not known. REVISIT
@@ -540,7 +542,8 @@ fn earlier_key_as_measured(kind: &str, key: &str, x: &Value) -> bool {
         ("user", "answers") => x
             .as_str()
             .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
-        ("user", "brief") | ("call", "id" | "name") => x.is_string(),
+        ("user", "brief") => matches!(x.as_str(), Some("other" | "asked")),
+        ("call", "id" | "name") => x.is_string(),
         ("reply", "isCut") => x.is_boolean(),
         ("reply" | "call", "at") => x.is_u64(),
         ("call", "input") => x.is_object(),
@@ -3047,7 +3050,7 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // summary and four more prompts, copied with the rest.
             "forkedFrom",
             // #s923 (client 2.1.339): a string on the prompt that hands a sub-agent its brief,
-            // always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
+            // then always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
             // hong-devserver, 62 in 58 on denali; none in a main session. Each is a user record
             // whose content is a plain string, with no `origin`, `turnOrigin` or `promptSource`:
             // on line 1, the opening prompt, and in 5 files (4 on denali) on a later prompt too,
@@ -3056,10 +3059,11 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // as `madeBy` does on a reply; only "other" was seen, and that reading is not
             // measured. Unread: the Agents pane already names each sub-agent, its type and its
             // prompt. A later `brief` marks where a resumed sub-agent gets its new prompt, the
-            // start of its next round, a structural signal #s917 may use. REVISIT: (1) a value
-            // other than "other" (a brief the model or a caller wrote, which may bear on how a
-            // sub-agent's prompt is drawn); (2) the key on a main-session record or on another
-            // record type.
+            // start of its next round, a structural signal #s917 may use. Since 2.1.353 a second
+            // value is written, "asked" (173 prompt records on maunakea, 2026-12-31, #s1469); what
+            // it tells has not been looked at. REVISIT: (1) what "asked" says (it may bear on how a
+            // sub-agent's prompt is drawn), or a third value, which nothing reports; (2) the key on
+            // a main-session record or on another record type.
             "brief",
         ],
     ),
@@ -11214,7 +11218,7 @@ fn added_context_note(hook: &str, text: &str) -> Option<String> {
 
 /// The words for a hook that failed (#236, #s1467): `<hook> failed (exit N): <first line>`, the
 /// line from its stderr, else from its stdout. `ran` follows the exit code where how the hook ran
-/// is worth saying, so that a narrow page still shows the code.
+/// is worth saying, so that the opened card on a narrow page still shows the code.
 fn failed_hook_note(a: &Value, hook: &str, ran: &str) -> String {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
     let mut out = format!("{hook} failed");
@@ -14286,7 +14290,7 @@ mod tests {
             "input": {"command": "SKUA"}, "text": "SKUA kept", "at": 4});
         let mut answered = item("user");
         answered["answers"] = "a1".repeat(16).into();
-        answered["brief"] = "SKUA".into();
+        answered["brief"] = "asked".into();
         let mut reply = item("reply");
         reply["at"] = 4.into();
         reply["isCut"] = true.into();
@@ -14367,7 +14371,8 @@ mod tests {
         let measured = serde_json::json!([
             {"kind": "user", "text": "a"},
             {"kind": "user", "text": "b", "answers": id},
-            {"kind": "user", "text": "b", "brief": "c"},
+            {"kind": "user", "text": "b", "brief": "other"},
+            {"kind": "user", "text": "b", "brief": "asked"},
             {"kind": "reply", "text": "e", "at": 4, "isCut": true},
             {"kind": "user", "text": "[Request interrupted by user]"},
             {"kind": "note", "text": "d"},
@@ -14429,6 +14434,10 @@ mod tests {
             (
                 "a brief that is no text",
                 serde_json::json!([{"kind": "user", "text": "a", "brief": 1}]),
+            ),
+            (
+                "a brief of a third word",
+                serde_json::json!([{"kind": "user", "text": "a", "brief": "third"}]),
             ),
             (
                 "an answers that is no id",

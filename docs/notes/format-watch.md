@@ -260,11 +260,12 @@ were pasted or relayed to the agent), and the client says that of a long reply o
 the end are kept. Both keys are in the `user` census and judged by value (`record_value_known`): the
 list where every item is of the four kinds with a text and holds its kind's other keys and no more,
 the flag beside it (`earlierMessagesSawNoMemory`) only as `true`, both only on a compaction's
-summary. A "user" may have `answers` (an id of 32 letters and digits, naming what the message
-answers) and `brief`; a "note" has none; a "reply" has `at` and may have `isCut`; a "call" has `id`,
-`name`, `input` (an object) and `at`. Anything else reports under the key's row, and such an item is
-not counted. `brief` is a text of 5 characters, one of two values, on one item of each sub-agent's
-list and on none of a main session's (49 lists); what it says is not known. `isCut` was true on all
+summary. A "user" may have `answers` (an id of 32 letters and digits; by its name, what the message
+answers, but the id was found in no other record) and `brief`; a "note" has none; a "reply" has `at`
+and may have `isCut`; a "call" has `id`, `name`, `input` (an object) and `at`. Anything else reports
+under the key's row, and such an item is not counted. `brief` is "other" or "asked", on one item of
+each sub-agent's list and on none of a main session's: the value that the sub-agent's own prompt
+record has under the same key (#s923) in all 53 compared. `isCut` was true on all
 6 replies that had it, 2,184 to 2,467 characters long, where the 135 without were 1,764 at most: by
 that it marks a reply that was cut. Nothing is drawn of either, and a cut reply counts as a reply.
 REVISIT a kind that is none of the four, or a key or type not named here. Measured on 2026-12-31 on
