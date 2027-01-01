@@ -1404,7 +1404,10 @@ fn note_op(
 /// The shared-review routes (#s10), on the detached tab's prefix only: `GET review` is the store's
 /// state; `POST review/fetch` brings the machine's copy up to date and answers the state after it,
 /// and with `{rightStore}` takes the reader's yes to another store at the store's address;
-/// `POST review/push {ids}` sends those unpushed records (a person's press, so `--viewer`);
+/// `POST review/push {ids}` sends those unpushed records (a person's press, so `--viewer`), or with
+/// `auto: true` those the reader's standing instruction sends without a press;
+/// `POST review/auto-push {on}` is that instruction, off until the reader turns it on, and
+/// `{unticked, page}` what an open push list took out of it;
 /// `POST review/pair {email, name, override?}` confirms the pairing an agent asked for, or answers
 /// 400 with the store's words when the email is not the server account's and nothing was ticked.
 /// Each runs `mdrev-cli review …` for the document's checkout, with the viewer key.
@@ -1456,12 +1459,14 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             if let Some(r) = req.deny_mutation("POST") {
                 return r;
             }
-            // mdrev 1.1.109's auto-push marks a push that no press asked for with `auto: true`. This
-            // host doesn't offer it (`review/auto-push` is 404), so such a push is refused here too:
-            // passed on without its mark, it would go to the store as the reader's own press.
-            if !matches!(body.get("auto"), None | Some(Value::Bool(false))) {
-                return status("404 Not Found", error("auto-push is not offered here"));
-            }
+            // mdrev's auto-push (#s1460) marks a push no press asked for with `auto: true`. Any other
+            // word for it is refused: passed on without its mark, it would go as the reader's press.
+            let auto = match body.get("auto") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return status("400 Bad Request", error("auto is true or false")),
+            };
+            let with_code = body.get("withCode").and_then(Value::as_bool) == Some(true);
             let ids: Vec<&str> = body
                 .get("ids")
                 .and_then(Value::as_array)
@@ -1470,6 +1475,25 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             if ids.iter().any(|id| !record_id(id)) {
                 return status("400 Bad Request", error("no such record id"));
             }
+            if auto {
+                // It names what goes, and code never goes without a press.
+                if ids.is_empty() || with_code {
+                    return status(
+                        "400 Bad Request",
+                        error("an automatic push names its records and takes no code"),
+                    );
+                }
+                // `review push --auto` splits off what waits for a press, and doesn't ask whether
+                // the reader turned auto-push on: the page does, from an answer that may be old.
+                let now = run(&["review", "status"]);
+                if now.code != 0 {
+                    return gateway(&now);
+                }
+                let now: Value = serde_json::from_slice(&now.out).unwrap_or(Value::Null);
+                if now.pointer("/autoPush/on").and_then(Value::as_bool) != Some(true) {
+                    return status("409 Conflict", error("auto-push is off: nothing was sent"));
+                }
+            }
             let joined = ids.join(",");
             let mut args = vec!["review", "push"];
             if !ids.is_empty() {
@@ -1477,8 +1501,11 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             }
             // The reader ticked "push the branch too": the notes sit on commits no remote has, and
             // the viewer offers to push that branch first (mdrev 1.1.28, as its own host does).
-            if body.get("withCode").and_then(Value::as_bool) == Some(true) {
+            if with_code {
                 args.push("--with-code");
+            }
+            if auto {
+                args.push("--auto");
             }
             args.push("--viewer");
             let out = run(&args);
@@ -1486,6 +1513,63 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
                 return gateway(&out);
             }
             HttpResponse::json(String::from_utf8_lossy(&out.out).into_owned())
+        }
+        // mdrev 1.1.109's auto-push (#s1460, the contract's "Auto-push, the reader's own standing
+        // instruction"): the reader's switch, and what an open push list took out of it, held on this
+        // machine so that no page's timer sends it. Both are kept by mdrev-cli for the person this
+        // machine is paired as, and it refuses an agent; the answer is the state after them.
+        ("POST", "review/auto-push") => {
+            if let Some(r) = req.deny_mutation("POST") {
+                return r;
+            }
+            let bad = |why: &str| status("400 Bad Request", error(why));
+            let on = match body.get("on") {
+                None => None,
+                Some(Value::Bool(on)) => Some(*on),
+                Some(_) => return bad("on is true or false"),
+            };
+            // The list's whole set: an id this side can't read is refused, never left out, since a
+            // record left out of the set is one the next automatic push sends.
+            let unticked = match body.get("unticked") {
+                None => None,
+                Some(Value::Array(ids)) => {
+                    let ids: Option<Vec<&str>> = ids
+                        .iter()
+                        .map(|id| id.as_str().filter(|id| record_id(id)))
+                        .collect();
+                    match ids {
+                        Some(ids) => Some(ids.join(",")),
+                        None => return bad("no such record id"),
+                    }
+                }
+                Some(_) => return bad("unticked is a list of record ids"),
+            };
+            if on.is_none() && unticked.is_none() {
+                return bad("expected {on} or {unticked, page}");
+            }
+            let mut args = vec!["review", "auto-push"];
+            if let Some(on) = on {
+                args.push(if on { "--on" } else { "--off" });
+            }
+            if let Some(ids) = &unticked {
+                // An empty set is passed on: it lets go of what this page's list held.
+                args.extend(["--unticked", ids]);
+                // Whose list it is, so one page's list never lets go of another's. A name that is not
+                // one is left out, and the hold is then kept under a terminal's name (the contract).
+                if let Some(page) = body
+                    .get("page")
+                    .and_then(Value::as_str)
+                    .filter(|p| page_name(p))
+                {
+                    args.extend(["--page", page]);
+                }
+            }
+            args.push("--viewer");
+            let out = run(&args);
+            if out.code != 0 {
+                return cli_error(&out);
+            }
+            state()
         }
         ("POST", "review/pair") => {
             if let Some(r) = req.deny_mutation("POST") {
@@ -1600,8 +1684,6 @@ fn review(rel: &Release, d: &Doc, req: &Request, route: &str, viewer: &Viewer) -
             args.push("--viewer");
             json_or_error(run(&args))
         }
-        // `review/auto-push` (mdrev 1.1.109) stays here: the 404 is how a host says it does not
-        // offer it, and the page then sends no note by itself, whatever `autoPush.on` says.
         _ => HttpResponse::not_found("no such route"),
     }
 }
@@ -1641,6 +1723,15 @@ fn record_id(id: &str) -> bool {
         && !id.starts_with('-')
         && id
             .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A push list's page as mdrev's own hosts take its name: a letter or digit, then letters, digits,
+/// `-` and `_`, 64 at most, so it can never reach the CLI as an option.
+fn page_name(p: &str) -> bool {
+    p.len() <= 64
+        && p.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && p.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -1963,7 +2054,9 @@ printf '%s notes=%s key=%s\n' "$*" "${MDREV_NOTES_KEY:+set}" "${MDREV_VIEWER_KEY
 case "$1" in
   review)
     case "$2" in
-      status) echo '{"configured":true,"paired":false,"pending":[]}' ;;
+      status) if [ -f "$here/auto" ]; then echo '{"configured":true,"paired":{"email":"me@example.com"},"pending":[],"autoPush":{"on":'"$(cat "$here/auto")"',"ids":[],"held":[]}}'; else echo '{"configured":true,"paired":false,"pending":[]}'; fi ;;
+      auto-push) if [ ! -f "$here/auto" ]; then echo "mdrev-cli: this machine is not paired with a review store" >&2; exit 1; fi
+        case "$*" in *--on*) printf true > "$here/auto" ;; *--off*) printf false > "$here/auto" ;; esac; echo '{}' ;;
       fetch) case "$*" in *"--right-store dead"*) echo "mdrev-cli: another store is there now" >&2; exit 1 ;; esac; echo '{"fetched":true}' ;;
       push) echo '{"sent":["shr-1"]}' ;;
       pair) case "$*" in *nobody@*) echo "mdrev-cli: that email is not the account's" >&2; exit 1 ;; esac; echo '{"paired":true}' ;;
@@ -2434,37 +2527,6 @@ esac
             "another stamp"
         );
         assert_eq!(log(), before, "nothing ran");
-        // mdrev 1.1.109's auto-push is not offered: `review/auto-push` is the contract's 404
-        // whatever it asks, after which the page sends no note by itself.
-        for body in [
-            json!({ "on": true }),
-            json!({ "on": false }),
-            json!({ "unticked": [], "page": "p" }),
-        ] {
-            let body = body.to_string().into_bytes();
-            assert_eq!(
-                tab("POST", "review/auto-push", "", &body, true).code,
-                "404 Not Found"
-            );
-            // A page that may not write is turned away before any route, as from every other read
-            // of the document.
-            assert_eq!(
-                tab("POST", "review/auto-push", "", &body, false).code,
-                "401 Unauthorized"
-            );
-        }
-        // Nor does a push that says it goes by itself: only one the reader pressed reaches the CLI.
-        for auto in [json!(true), json!("true"), json!(1), Value::Null] {
-            let body = json!({ "ids": ["shr-1"], "auto": auto })
-                .to_string()
-                .into_bytes();
-            assert_eq!(
-                tab("POST", "review/push", "", &body, true).code,
-                "404 Not Found",
-                "{auto}"
-            );
-        }
-        assert_eq!(log(), before, "nothing ran");
         ok(tab(
             "POST",
             "review/push",
@@ -2843,6 +2905,210 @@ esac
             "a note filed shared is a thread"
         );
         assert_eq!(calls(&f), before, "nothing shared reached mdrev-cli");
+    }
+
+    /// #s1460: mdrev's auto-push on the detached tab's prefix. The reader's switch and what an open
+    /// push list took out of it go to mdrev-cli with the viewer key; a push that says it goes by
+    /// itself is sent only while the switch is on, naming its records and never the code; and none
+    /// of it is the pane's, an unpaired page's or another site's.
+    #[test]
+    fn the_detached_tab_keeps_the_reader_s_auto_push_switch() {
+        let f = fx("auto-push");
+        let held = Mutex::new(Held::default());
+        let key = Viewer {
+            state_dir: f.kit.join("state"),
+            key: "k3y".into(),
+            kind: KeyKind::Viewer,
+        };
+        let q = doc_query(&f, "docs/doc.md");
+        let ask = |request: Request, route: &str| {
+            contract(
+                Some(&f.rel),
+                Some(&f.live),
+                &request,
+                route,
+                &held,
+                Some(&key),
+            )
+        };
+        let tab = |route: &str, body: &Value| {
+            let body = body.to_string().into_bytes();
+            let r = ask(req("POST", &q, &body, true), route);
+            (r.code, String::from_utf8_lossy(&r.body).into_owned())
+        };
+        let log = || calls(&f);
+        // What the call after `before` ran, one line each, without the checkout and the keys.
+        let ran = |before: &str| -> Vec<String> {
+            log()[before.len()..]
+                .lines()
+                .map(|l| l.split(" --root ").next().unwrap().to_string())
+                .collect()
+        };
+        let push = |auto: Value| json!({ "ids": ["shr-1", "shr-2"], "auto": auto });
+
+        // Unpaired there is nobody to keep the switch for: 400 with mdrev-cli's words.
+        let (code, said) = tab("review/auto-push", &json!({ "on": true }));
+        assert_eq!(code, "400 Bad Request");
+        assert!(said.contains("not paired"), "{said}");
+        // And a push that says it goes by itself has no standing instruction behind it.
+        let before = log();
+        let (code, said) = tab("review/push", &push(json!(true)));
+        assert_eq!(code, "409 Conflict");
+        assert!(said.contains("auto-push is off"), "{said}");
+        assert_eq!(ran(&before), ["review status"], "asked, and nothing sent");
+
+        // Paired, and never turned on: the same.
+        std::fs::write(f.kit.join("auto"), "false").unwrap();
+        let before = log();
+        assert_eq!(tab("review/push", &push(json!(true))).0, "409 Conflict");
+        assert_eq!(ran(&before), ["review status"], "asked, and nothing sent");
+
+        // The switch, and the state after it as the answer.
+        let before = log();
+        let (code, said) = tab("review/auto-push", &json!({ "on": true }));
+        assert_eq!(code, "200 OK", "{said}");
+        let state: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(state["autoPush"]["on"], true, "{said}");
+        assert_eq!(
+            ran(&before),
+            ["review auto-push --on --viewer", "review status"]
+        );
+        // On, a push goes by itself with its mark, for mdrev-cli to split off what still waits.
+        let before = log();
+        assert_eq!(tab("review/push", &push(json!(true))).0, "200 OK");
+        assert_eq!(
+            ran(&before),
+            [
+                "review status",
+                "review push --ids shr-1,shr-2 --auto --viewer"
+            ]
+        );
+        // A press stays a press: it asks nothing of the switch and carries no mark.
+        for press in [
+            json!({ "ids": ["shr-1"] }),
+            json!({ "ids": ["shr-1"], "auto": false }),
+        ] {
+            let before = log();
+            assert_eq!(tab("review/push", &press).0, "200 OK");
+            assert_eq!(ran(&before), ["review push --ids shr-1 --viewer"]);
+        }
+
+        // What an open list took out: its whole set under its page's name, and the empty set, which
+        // lets go. A name that is not one is left out (the contract), never a reason to drop the hold.
+        for (body, want) in [
+            (
+                json!({ "unticked": ["shr-1", "shr-2"], "page": "tab-7_a" }),
+                "review auto-push --unticked shr-1,shr-2 --page tab-7_a --viewer",
+            ),
+            (
+                json!({ "unticked": [], "page": "tab-7_a" }),
+                "review auto-push --unticked  --page tab-7_a --viewer",
+            ),
+            (
+                json!({ "unticked": ["shr-1"] }),
+                "review auto-push --unticked shr-1 --viewer",
+            ),
+            (
+                json!({ "unticked": ["shr-1"], "page": "--on" }),
+                "review auto-push --unticked shr-1 --viewer",
+            ),
+            (
+                json!({ "unticked": ["shr-1"], "page": "a".repeat(65) }),
+                "review auto-push --unticked shr-1 --viewer",
+            ),
+            (
+                json!({ "unticked": ["shr-1"], "page": 7 }),
+                "review auto-push --unticked shr-1 --viewer",
+            ),
+            (
+                json!({ "on": false, "unticked": ["shr-1"], "page": "p" }),
+                "review auto-push --off --unticked shr-1 --page p --viewer",
+            ),
+        ] {
+            let before = log();
+            let (code, said) = tab("review/auto-push", &body);
+            assert_eq!(code, "200 OK", "{body}: {said}");
+            assert_eq!(ran(&before), [want, "review status"], "{body}");
+        }
+        // The last of them turned it off, and nothing goes by itself from then on.
+        let before = log();
+        assert_eq!(tab("review/push", &push(json!(true))).0, "409 Conflict");
+        assert_eq!(ran(&before), ["review status"]);
+
+        // What this side can't read is 400 and runs nothing: never a set with a record missing from
+        // it, a mark dropped from a push, or a push of everything, or of the code, by itself.
+        std::fs::write(f.kit.join("auto"), "true").unwrap();
+        let before = log();
+        for body in [
+            json!({}),
+            json!({ "page": "p" }),
+            json!({ "on": "true" }),
+            json!({ "on": 1 }),
+            json!({ "on": null }),
+            json!({ "on": true, "unticked": "shr-1" }),
+            json!({ "on": true, "unticked": null }),
+            json!({ "unticked": ["shr-1", "--on"] }),
+            json!({ "unticked": ["shr-1,shr-2"] }),
+            json!({ "unticked": ["shr-1", 7] }),
+            json!({ "unticked": [""] }),
+        ] {
+            let (code, _) = tab("review/auto-push", &body);
+            assert_eq!(code, "400 Bad Request", "{body}");
+        }
+        for body in [
+            push(json!("true")),
+            push(json!(1)),
+            push(Value::Null),
+            json!({ "auto": true }),
+            json!({ "ids": [], "auto": true }),
+            json!({ "ids": ["shr-1"], "auto": true, "withCode": true }),
+        ] {
+            let (code, _) = tab("review/push", &body);
+            assert_eq!(code, "400 Bad Request", "{body}");
+        }
+        // Nor does any of it from a page that may not write, another site, the pane, or for a
+        // document whose stamp it doesn't hold.
+        let unstamped = q.replace("cap=", "cap=0");
+        for (route, body) in [
+            ("review/auto-push", json!({ "on": true })),
+            (
+                "review/auto-push",
+                json!({ "unticked": ["shr-1"], "page": "p" }),
+            ),
+            ("review/push", push(json!(true))),
+        ] {
+            let body = body.to_string().into_bytes();
+            let elsewhere = Request {
+                origin_ok: false,
+                ..req("POST", &q, &body, true)
+            };
+            for (who, code, want) in [
+                (
+                    "unpaired",
+                    ask(req("POST", &q, &body, false), route).code,
+                    "401 Unauthorized",
+                ),
+                ("another site", ask(elsewhere, route).code, "403 Forbidden"),
+                (
+                    "another stamp",
+                    ask(req("POST", &unstamped, &body, true), route).code,
+                    "403 Forbidden",
+                ),
+                (
+                    "the pane",
+                    call(&f, &held, route, &req("POST", &q, &body, true)).code,
+                    "404 Not Found",
+                ),
+                (
+                    "a read",
+                    ask(req("GET", &q, &body, true), route).code,
+                    "404 Not Found",
+                ),
+            ] {
+                assert_eq!(code, want, "{who}, {route}");
+            }
+        }
+        assert_eq!(log(), before, "nothing ran");
     }
 
     #[test]
