@@ -272,7 +272,7 @@ export const APP_CHROME = Object.freeze([
   ".drawer-handle", ".drawer-scrim", ".head-actions",
   ".nav", ".nav-tooltip", ".navbtn",
   ".result-copy", ".result-group", ".result-kind", ".result-line", ".result-machine-note", ".result-more", ".result-note", ".result-said", ".result-top", ".result-why",
-  ".search-input", ".search-layer", ".search-result", ".search-result-machine-stale", ".search-result-stale", ".search-results", ".searchbox",
+  ".jump-cancel", ".jump-clear", ".search-input", ".search-layer", ".search-result", ".search-result-machine-stale", ".search-result-stale", ".search-results", ".searchbox",
   ".side-head", ".side-list-head", ".sidebar", ".sidebar-collapse", ".sidebar-mini", ".sidebar-mini-badge", ".sidebar-mini-button", ".sidebar-mini-separator", ".sidebar-resizer",
   ".toast",
   ".write-control", ".write-help", ".write-info", ".write-reason",
@@ -688,7 +688,7 @@ export function arrangedGate(sel, alternatives, body = "") {
  *    the list is the drawer, `#app.app-drawer`: below 554px with a mouse, a touch window too narrow to
  *    keep the view wider than 760px beside the rail, and a phone held sideways.
  *  - **The phone reader.** A rule for the view's parts the app's file styles (the outline's sheets,
- *    the task card, the toast above the dock, the inputs a phone's keyboard would zoom into) stands
+ *    the task card, the toast above the dock, the jump-to's height, the inputs a phone's keyboard would zoom into) stands
  *    where the view is the phone reader (`#sessionView.pl-phone`), which the app says on the page's root
  *    (`view-phone`, app-mount.js): asked by a `:has()`, a rule that ends in a bare `button` or `input` made
  *    any text change restyle every one of them on the page (#s1245).
@@ -712,7 +712,7 @@ const APP_QUERIES = new Map([
 export const APP_KEPT_QUERIES = Object.freeze(["@media(max-width:1180px)", "@media(max-width:900px)", "@media(pointer:coarse)and(max-height:500px)and(min-width:900px)"]);
 const DRAWER_PART = /(?:\.sidebar|\.side-head|\.side-list-head|#machinesHead|#machinesBtn|\.tree-row|\.tree|\.drawer-scrim|\.drawer-handle|\.sidebar-mini|\.sidebar-resizer|#sidebarCollapse|\.section-view-scrim|\.section-view-menu|\.session-filter-options)(?![\w-])/;
 const APP_GRID = /^(?:\.app|#app)(?:\.preview-off)?$/;
-const PHONE_VIEW_PART = /(?:\.navigator-options|\.toast)(?![\w-])|^(?:input|textarea|select)(?![\w-])|\s(?:button)$/;
+const PHONE_VIEW_PART = /(?:\.navigator-options|\.toast|\.search-layer)(?![\w-])|^(?:input|textarea|select)(?![\w-])|\s(?:button)$/;
 export const APP_ARRANGED = Object.freeze({ drawer: "#app.app-drawer", listed: "#app:not(.app-drawer)", phone: ":root.view-phone" });
 export function appGate(sel, mode, body = "") {
   if (mode === "dropped") return { kind: "dropped" };

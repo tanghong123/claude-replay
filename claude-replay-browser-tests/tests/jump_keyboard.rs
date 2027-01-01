@@ -348,7 +348,7 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         "the keyboard gone, the dialog is where it was"
     );
 
-    // With a row in sight Return opens it, as ever.
+    // With a row in sight Return ends the typing all the same (#s1483), and opens the row an arrow is on.
     eval(
         &tab,
         "(function(){ document.getElementById('searchInput').focus(); return true; })()",
@@ -356,10 +356,21 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
     keyboard(&tab, 48, 41, 41);
     until_size(&tab, "beside");
     eval(&tab, enter);
+    let v = read(&tab);
+    assert!(
+        v["open"] == true && v["typing"] == false && eval(&tab, "location.href") == was,
+        "a phone's Return opens nothing: {v}"
+    );
+    eval(
+        &tab,
+        "(function(){ var f = document.getElementById('searchInput'); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); return true; })()",
+    );
+    until_size(&tab, "beside");
+    eval(&tab, enter);
     until(
         &tab,
         "!document.getElementById('searchLayer').classList.contains('production-open') && location.href.indexOf('session=') >= 0",
-        "Return to open the row it shows",
+        "Return to open the row an arrow is on",
         Duration::from_secs(5),
         "location.href",
     );

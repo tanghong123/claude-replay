@@ -69,6 +69,17 @@ which knows no page; `app-mount.js` draws). It asks once without words as the bo
 server read what is new and tells the page whether that server searches at all: until it has answered,
 and after a 404, the box is the name finder it was. Then it asks 250 ms after the last key, from two
 characters, and again a second later while `read` is under `of`. A closed box asks nothing.
+- **It opens as it was left** (#s1483, agent-monitor-app#s487: "the previous search results are lost, and I
+  need to type again"): the words, their rows and the place in them, however it was closed.
+  - `leave` gives what `open` takes back. The rows stand at once and the same words are asked again behind
+    them; half an answer replaces no whole one, or rows would go and come back.
+  - The words are selected, so the next key begins new ones. Opened by a finger the field takes no focus, so
+    no keyboard covers the rows.
+  - A place is a row's key and how far under the list's top it stood, not a scroll offset: what is asked
+    again may bring a row above it. It holds over every write, until the reader scrolls or types.
+  - They last as long as the page, and over its loading again: iOS lets go of an app's page in the
+    background. For that the words and the place, never what was found, are in `sessionStorage` (`am-jump`),
+    which ends with the tab or the app. An emptied field is forgotten.
 - With fewer than two characters in it, a box whose server searches says over the names that it searches
   conversations too, and how far back (`scopeLine`, #s1476): a reader of the empty box had taken it for a finder
   of names. It stands over them because the names may be eighty rows. Until the session list has come it isn't

@@ -52,6 +52,50 @@ test("the box asks as it opens, without words, and says nothing of conversations
   assert.equal(headNote(search, 0), "Searching…");
 });
 
+test("opened again with what it was left with, the rows stand at once and the same words are asked again (#s1483)", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide table");
+  await tick(250);
+  asks.shift().json(found([{ id: "a" }, { id: "b" }]));
+  await settle();
+  const left = search.leave();
+  assert.equal(search.answer, null, "closed, nothing is held");
+  search.open(left);
+  assert.deepEqual([search.shown, search.waiting, search.answer.sessions.length], [true, false, 2], "the rows, and no word of a search");
+  assert.deepEqual(asks.map(ask => ask.path), ["/api/find", "/api/find?q=tide%20table"], "asked at once, with no pause for typing");
+  asks.shift();
+  // Half an answer takes no row away, and is asked for again; the whole one is taken.
+  asks.shift().json(found([{ id: "a" }], { read: 1 }));
+  await settle();
+  assert.equal(search.answer.sessions.length, 2);
+  await tick(1000);
+  asks.shift().json(found([{ id: "c" }, { id: "a" }, { id: "b" }]));
+  await settle();
+  assert.equal(search.answer.sessions.length, 3);
+  // Other words typed: their half answer shows, as ever.
+  search.type("tide");
+  await tick(250);
+  asks.shift().json(found([{ id: "a" }], { read: 1 }));
+  await settle();
+  assert.equal(search.answer.sessions.length, 1);
+});
+
+test("left before its answer came, the words are asked when it opens again, and an older server is asked only whether it searches (#s1483)", async t => {
+  const { search, asks, tick } = await opened(t);
+  search.type("tide table");
+  search.open(search.leave());
+  assert.equal(search.waiting, true, "nothing was found yet");
+  assert.equal(asks.at(-1).path, "/api/find?q=tide%20table");
+  asks.at(-1).fail();
+  await settle();
+  assert.equal(search.failed, true);
+  const bare = search.leave();
+  search.open({ ...bare, path: null, words: "" });
+  asks.length = 0;
+  await tick(5000);
+  assert.equal(asks.length, 0, "with no words there is nothing to ask again");
+});
+
 test("an empty box says that it searches conversations too, and how far back, once the server has said that it does (#s1476)", async t => {
   const { search, asks } = rig(t);
   assert.equal(scopeLine(search), "", "closed");

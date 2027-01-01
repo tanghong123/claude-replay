@@ -55,7 +55,7 @@ button{border:0}
 .kbd{font:10px var(--mono);border:1px solid rgba(31,38,45,.10);background:var(--panel);border-radius:6px;padding:3px 6px;color:var(--faint)}
 .search-results{max-height:min(56vh,520px);overflow:auto;padding:8px}
 .search-result{width:100%;min-height:54px;background:transparent;border-radius:10px;display:flex;align-items:center;gap:14px;padding:8px 11px;text-align:left;cursor:pointer}
-.search-result:hover,.search-result.active{background:color-mix(in srgb,var(--hover) 72%,transparent)}
+.search-result.active{background:color-mix(in srgb,var(--hover) 72%,transparent)}
 .result-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
 .result-copy b{font-weight:530;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .result-copy small{color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -414,6 +414,17 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 .search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] :is(.search-result,.no-results){min-height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
+.jump-clear,.jump-cancel{display:none;flex:none;align-self:stretch;background:transparent;cursor:pointer}
+@media(pointer:coarse){
+.search-input>.kbd{display:none}
+.jump-cancel{display:block;padding:0 2px 0 6px;color:var(--primary);font-size:15px}
+.search-input>input:not(:placeholder-shown)~.jump-clear{display:grid;place-items:center;width:40px;margin:0 -8px;color:var(--faint)}
+.jump-clear .icon{width:15px;height:15px}
+.search-layer:not([data-arrowed]) .search-result.active{background:transparent}
+}
+:where(:root.view-phone) .search-layer:not([data-keyboard]) .searchbox{display:flex;flex-direction:column;max-height:calc(100% - 14px - env(safe-area-inset-bottom))}
+:where(:root.view-phone) .search-layer:not([data-keyboard]) .search-input{flex:none}
+:where(:root.view-phone) .search-layer:not([data-keyboard]) .search-results{flex:0 1 auto;min-height:0;max-height:none}
 .rail-flyout{position:fixed;z-index:60;width:292px;max-width:calc(100vw - 80px);max-height:calc(100vh - 16px);display:flex;flex-direction:column;padding:8px 6px;border:1px solid var(--line);border-radius:12px;background:var(--bg);box-shadow:0 16px 44px rgba(34,43,73,.16);animation:pop .12s ease-out}
 .rail-flyout[hidden]{display:none}
 .rail-flyout-head{flex:none;padding:3px 8px 7px;color:var(--faint);font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}

@@ -2014,6 +2014,22 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] :is(.search-result,.no-results){min-height:min(44px,calc(var(--jump-room) - 4px))}
 .search-layer[data-keyboard="beside"] .result-said .result-line{line-height:1.35}
+/* #s1483 — the same box under a finger (agent-monitor-app#s487): an ✕ in the field that empties it and Cancel
+   that closes it, where a keyboard's reader is told ESC; no row lit until an arrow is pressed. */
+.jump-clear,.jump-cancel{display:none;flex:none;align-self:stretch;background:transparent;cursor:pointer}
+@media(pointer:coarse){
+  .search-input>.kbd{display:none}
+  .jump-cancel{display:block;padding:0 2px 0 6px;color:var(--primary);font-size:15px}
+  .search-input>input:not(:placeholder-shown)~.jump-clear{display:grid;place-items:center;width:40px;margin:0 -8px;color:var(--faint)}
+  .jump-clear .icon{width:15px;height:15px}
+  .search-layer:not([data-arrowed]) .search-result.active{background:transparent}
+}
+/* …and on a phone with no keyboard up, results as tall as the screen has room for. */
+@media(max-width:760px),(pointer:coarse) and (max-height:500px){
+  .search-layer:not([data-keyboard]) .searchbox{display:flex;flex-direction:column;max-height:calc(100% - 14px - env(safe-area-inset-bottom))}
+  .search-layer:not([data-keyboard]) .search-input{flex:none}
+  .search-layer:not([data-keyboard]) .search-results{flex:0 1 auto;min-height:0;max-height:none}
+}
 
 /* #300 — the collapsed rail's flyout: beside the 64px rail, over the transcript, holding either one
    agent's projects and sessions (the tree's own rows) or the sidebar's filter sheet. It keeps inside

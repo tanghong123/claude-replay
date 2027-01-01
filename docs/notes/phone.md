@@ -136,12 +136,26 @@ ends above the keyboard, so its last row can be reached. Under 200px it goes to 
 and rows of 44px; under 100px its rows stand beside its field, one row in sight,
 and the field, a row and the words for no match are 4px shorter than the room where that is under 48px (Safari left 44
 on 2026-12-31, and a quoted line of 44.4px lost its letters' tails). Under 44px, as in the
-16px, no row fits: there Return puts the keyboard down and the rows show, as the find pill's Return does.
+16px, no row fits: the rows show once the keyboard is down.
 A key of an input method's composition is left to it. A press on a row leaves the focus in the field, or
 the rows would move from under it before its release. No keyboard, a pinch or a field without the focus:
 nothing is written, and the dialog is as its rules draw it (`tests/jump_keyboard.rs`; the classic page has
 no such dialog). A conversation's row (#s1437) quotes two lines at most, and one under 200px; under 100px
 the groups' heads and notes go, so the one row in sight is a row.
+
+**Putting that keyboard away** (#s1483, agent-monitor-app#s487: "there is no way to hide the keyboard when
+search is done"). The iPhone app takes away iOS's bar over the keyboard, and with it the only key that hides
+one, so the page does it, in two ways:
+- A finger that drags the results 10px ends the typing. It is read from the finger and not from the list's
+  scroll, which the page moves as well.
+- The keyboard's own key reads Search (`enterkeyhint`), ends the typing and opens no row: the first row is
+  one the reader never chose. Once an arrow is pressed the keys are a real keyboard's, and Return opens the
+  row it stands on.
+
+The box then takes the screen's height. Where the pointer is coarse, Cancel stands in ESC's place and closes
+it, an ✕ in the field empties it to type again, and no row is lit until an arrow is pressed: a list under a
+finger has no chosen row. With a mouse only the chosen row is lit, never the one the pointer rests on as well;
+iOS leaves `:hover` on the row last tapped, so two rows had stood lit (`tests/jump_again.rs`).
 
 **The transcript moves up and down only** (#s1186, Hong, on his iPhone: "The whole transcript can be
 dragged sideways", about a third of the screen blank). It was `overflow:auto` on both axes, so one

@@ -11,7 +11,7 @@ import { checkAssets, useBackend } from "./backend.js";
 import { mergedBackend } from "./merged-source.js";
 import { machineNote, machineShortLabel } from "./session-list.js";
 import { APP_SHELL_MARKUP } from "./app-shell-markup.js";
-import { WIDE_PHONE_QUERY } from "./shared/capabilities.js";
+import { onPhone, WIDE_PHONE_QUERY } from "./shared/capabilities.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { controlState, indexState, persist as persistIndex, searchState, selectedRow } from "./state.js";
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
@@ -49,6 +49,9 @@ let listCame = false, resultsWritten = null, jumpMoved = false;
 // the names past the sixth.
 let conversations = null, namesOpen = false;
 let jumpHeld = false, jumpWanted = false, jumpRelease = 0;
+// …and (#s1483) what it was closed with (the words stand in the field), the place in the results to go back
+// to until the reader moves, and whether an arrow was pressed since the box was opened or typed in.
+let jumpLeft = null, jumpBack = null, jumpArrowed = false;
 // Whether the page holds the web app already: it is drawn once per page and never taken away.
 let appMounted = false;
 
@@ -391,13 +394,69 @@ function parentShown(parentId) {
   try { const child = location.href; history.replaceState({}, "", sessionUrl(parentId)); history.pushState({}, "", child); } catch (_) {}
   synthesizedFor = indexState.selected;
 }
-function openGlobalSearch() {
-  page.byId("searchLayer").classList.add("production-open"); page.byId("searchInput").value = ""; conversations.open(); jumpFromTop(); page.byId("searchInput").focus();
+const jumpOpen = () => page.byId("searchLayer").classList.contains("production-open");
+/** ⌘K's box opens as it was left (#s1483, agent-monitor-app#s487): the words, what they found, the place in
+ *  the results. They are selected, so the next key replaces them; on a touch screen, opened by a tap, the
+ *  field takes no focus, so the results have the screen and the keyboard stays down. */
+function openGlobalSearch(event) {
+  const field = page.byId("searchInput"), kept = field.value !== "";
+  if (!jumpOpen()) {
+    page.byId("searchLayer").classList.add("production-open");
+    conversations.open(kept ? jumpLeft : null);
+    if (kept) {
+      jumpBack = jumpLeft?.place ?? null;
+      arrowed(false); askConversations(); renderGlobalSearch();
+      if (jumpBack) goToPlace(jumpBack);
+    } else jumpFromTop();
+  }
+  if (kept && coarseScreen.matches && event?.type === "click") return;
+  field.focus(); field.select();
 }
-function closeGlobalSearch() { page.byId("searchLayer").classList.remove("production-open"); conversations.close(); }
+function closeGlobalSearch() {
+  jumpLeft = { ...conversations.leave(), place: jumpBack || placeInResults(searchState.globalResults) };
+  page.byId("searchLayer").classList.remove("production-open");
+  rememberJump();
+}
+/** The words and the place, for a page the system lets go of and loads again, as iOS does with the app's in
+ *  the background. They go with the tab, or the app; what was found is asked for again. */
+const JUMP_KEY = "am-jump";
+function rememberJump() {
+  const words = page.byId("searchInput").value;
+  try {
+    if (words) sessionStorage.setItem(JUMP_KEY, JSON.stringify({ words, place: jumpLeft?.place ?? null, names: namesOpen }));
+    else sessionStorage.removeItem(JUMP_KEY);
+  } catch (_) {}
+}
+function recallJump() {
+  let held = null;
+  try { held = JSON.parse(sessionStorage.getItem(JUMP_KEY) || "null"); } catch (_) {}
+  if (typeof held?.words !== "string" || !held.words) return;
+  page.byId("searchInput").value = held.words;
+  jumpLeft = { place: held.place ?? null }; namesOpen = held.names === true;
+}
+/** Where the reader is in the results, whose rows are `rows`: the first row in sight and how far under the
+ *  list's top it begins. Null at the top, where a new row is to be seen. */
+function placeInResults(rows) {
+  const list = page.byId("searchResults"); if (!list.scrollTop) return null;
+  const top = list.getBoundingClientRect().top;
+  const row = [...list.querySelectorAll("[data-global-index]")].find(each => each.getBoundingClientRect().bottom > top);
+  return { key: rows[row?.dataset.globalIndex]?.key ?? null, gap: row ? row.getBoundingClientRect().top - top : 0, at: list.scrollTop };
+}
+/** Put the results back at `place`: by its row wherever that is now, or as far down as it was. */
+function goToPlace(place) {
+  const list = page.byId("searchResults"), index = searchState.globalResults.findIndex(row => row.key === place.key);
+  const row = index < 0 ? null : list.querySelector(`[data-global-index="${index}"]`);
+  const to = row ? list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top - place.gap : place.at;
+  if (Math.abs(to - list.scrollTop) >= 1) list.scrollTop = to;
+}
+/** An arrow was pressed, or the box begins again: on a touch screen no row is lit until one is. */
+function arrowed(on) {
+  jumpArrowed = on;
+  const layer = page.byId("searchLayer"); if (layer.hasAttribute("data-arrowed") !== on) layer.toggleAttribute("data-arrowed", on);
+}
 /** The box was just opened or typed in: the choice is the first row, and the results show it. */
 function jumpFromTop() {
-  jumpMoved = false; namesOpen = false; renderGlobalSearch();
+  jumpMoved = false; namesOpen = false; jumpBack = null; arrowed(false); renderGlobalSearch();
   const list = page.byId("searchResults"); if (list.scrollTop) list.scrollTop = 0;
 }
 /** Under these heights of what a touch keyboard leaves of the page, the jump-to is laid out small at its
@@ -559,7 +618,7 @@ function renderGlobalSearch() {
     if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
   }
   // A row may hold the focus: which one is read by its key, before the rows are replaced.
-  const results = page.byId("searchResults"), focused = page.active();
+  const results = page.byId("searchResults"), focused = page.active(), before = searchState.globalResults;
   const held = results.contains(focused) ? searchState.globalResults[focused.dataset.globalIndex]?.key ?? null : null;
   searchState.globalResults = rows; searchState.globalIndex = at;
   const drawn = (row, index) => {
@@ -591,10 +650,12 @@ function renderGlobalSearch() {
       + group("In conversations", headNote(conversations, said.length, unlisted), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
       + (said.length && conversations.answer.more ? `<div class="result-note">More sessions say this. Type more of the words to narrow them.</div>` : "");
   // Written only when it reads differently: the list is read every few seconds, and a write replaces
-  // every row (docs/notes/page-performance.md). A write keeps the results' scroll where it was,
-  // since nothing is laid out between the old rows and the new.
+  // every row (docs/notes/page-performance.md). A reader down the results stays at the row they are at,
+  // wherever the write puts it (#s1483): what is asked again behind the rows may bring one above them.
   if (html === resultsWritten) return;
+  const place = jumpBack || placeInResults(before);
   results.innerHTML = html; resultsWritten = html;
+  if (place) goToPlace(place);
   // The same row gets the focus back, or the box when that row is gone.
   if (held !== null) (results.querySelector(`[data-global-index="${rows.findIndex(row => row.key === held)}"]`) || page.byId("searchInput")).focus({ preventScroll: true });
 }
@@ -613,7 +674,17 @@ function redrawJump() {
 function holdJump() { jumpHeld = true; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 5000); }
 function liftJump() { if (!jumpHeld) return; clearTimeout(jumpRelease); jumpRelease = setTimeout(letJumpGo, 400); }
 function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
-page.byId("searchResults").addEventListener("pointerdown", holdJump);
+page.byId("searchResults").addEventListener("pointerdown", () => { jumpBack = null; holdJump(); });
+page.byId("searchResults").addEventListener("wheel", () => { jumpBack = null; }, { passive: true });
+// A finger that drags the results puts the keyboard away (#s1483), as a list does in an iPhone's own apps:
+// the app's keyboard has no key for it. Read from the finger, since the page moves the list itself as well.
+let dragFrom = null;
+page.byId("searchResults").addEventListener("touchstart", event => { dragFrom = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
+page.byId("searchResults").addEventListener("touchmove", event => {
+  const field = page.byId("searchInput");
+  if (dragFrom === null || page.active() !== field || Math.abs(event.touches[0].clientY - dragFrom) < 10) return;
+  dragFrom = null; field.blur();
+}, { passive: true });
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
 for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
 // The box says what it searches once the server has said that it searches conversations.
@@ -626,7 +697,15 @@ conversations = new ConversationSearch({
     redrawJump();
   },
 });
+recallJump();
+// A page the system lets go of is told nothing first, so an open box is remembered as the page goes out of sight.
+addEventListener("visibilitychange", () => { if (document.hidden && jumpOpen()) { jumpLeft = { ...jumpLeft, place: jumpBack || placeInResults(searchState.globalResults) }; rememberJump(); } });
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
+// On a touch screen the field's ✕ empties it to type again and Cancel closes the box, as the session's own
+// search has one control for each (docs/notes/phone.md). The press leaves the focus where it is.
+page.byId("searchClear").onmousedown = event => event.preventDefault();
+page.byId("searchClear").onclick = () => { page.byId("searchInput").value = ""; askConversations(); jumpFromTop(); page.byId("searchInput").focus(); };
+page.byId("searchCancel").onclick = closeGlobalSearch;
 // An input method's letters are not words yet: what they become is asked for once it commits them, which
 // Chrome says after the last input and Safari before it. Until then the group says it waits for them.
 page.byId("searchInput").oninput = event => { if (event.isComposing) conversations.compose(); else askConversations(); jumpFromTop(); };
@@ -636,6 +715,8 @@ function chooseGlobal(index) {
   const row = searchState.globalResults[index]; if (!row) return;
   // The rest of the names, the choice on the first of them.
   if (row.kind === "more") { namesOpen = jumpMoved = true; searchState.globalIndex = index; renderGlobalSearch(); return; }
+  // The row gone to is the one chosen when the box is opened again.
+  if (index !== searchState.globalIndex) { searchState.globalIndex = index; jumpMoved = true; renderGlobalSearch(); }
   closeGlobalSearch();
   // A row the sidebar is not showing: opening it clears what hides it — the bucket filter to All
   // (owner, 2026-09-26), and Include hidden for a hidden one — or the reader lands in a session
@@ -661,7 +742,7 @@ page.byId("searchInput").onkeydown = event => {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault(); if (!n) return;
     searchState.globalIndex = (searchState.globalIndex + (event.key === "ArrowDown" ? 1 : n - 1)) % n;
-    jumpMoved = true;
+    jumpMoved = true; jumpBack = null; arrowed(true);
     renderGlobalSearch();
     // Keep the highlight in view by moving the LIST's own offset — never scrollIntoView, which the
     // contract bans from this file because the browser may move the transcript with it.
@@ -675,9 +756,11 @@ page.byId("searchInput").onkeydown = event => {
     }
   } else if (event.key === "Enter") {
     event.preventDefault();
-    // Where the keyboard leaves no room for a row (Safari held sideways, its tab bar and a keyboard's
-    // candidates shown: 16px), Return puts it down and the rows show, as the find pill's does (#s287).
-    if (jumpRoom && jumpRoom < JUMP_ROW) { page.byId("searchInput").blur(); return; }
+    // A keyboard on the glass: Return, which reads Search there, ends the typing and opens nothing (#s1483).
+    // The keyboard goes down and the rows have the screen, as the find pill's does (#s287). With an arrow
+    // pressed the keys are a keyboard's own, and Return goes to the row it moved to, unless none has room.
+    const onGlass = coarseScreen.matches && (onPhone() || jumpRoom > 0);
+    if ((jumpRoom && jumpRoom < JUMP_ROW) || (onGlass && !jumpArrowed)) { conversations.now(); page.byId("searchInput").blur(); return; }
     // Nothing found yet, or lines that answer the words before these: Return asks at once, and opens
     // nothing the reader has not seen.
     const row = searchState.globalResults[searchState.globalIndex];
@@ -1058,7 +1141,7 @@ var mobileShell;
     if (event.key !== "Escape" || event.defaultPrevented || !app.classList.contains("app-drawer") || app.classList.contains("mobile-detail") || WIDE.matches) return;
     // A dialog over the drawer closes by the browser's own Escape, which a mark would take from it; ⌘K's box by its
     // own listener, which is bound after this one.
-    if (page.$("dialog[open]") || page.byId("searchLayer").classList.contains("production-open")) return;
+    if (page.$("dialog[open]") || jumpOpen()) return;
     event.preventDefault();
     setDrawer(false);
   });
@@ -1354,7 +1437,7 @@ function keyAction(action) {
 // A key with no action here (a control a host switched off) is left to the page, as the view's own
 // binding leaves it; every action the keymap names has one in the app, so nothing changes for it.
 bindKeymap(document, target => (target?.closest?.(".tree-row") ? "list" : "view"), (action, event) => { const run = keyAction(action); return run ? run(event) : false; });
-addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape" && page.byId("searchLayer").classList.contains("production-open")) { event.preventDefault(); closeGlobalSearch(); } });
+addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape" && jumpOpen()) { event.preventDefault(); closeGlobalSearch(); } });
 
 arrangeList();
 listHandle.start();

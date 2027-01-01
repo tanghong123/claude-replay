@@ -16,6 +16,8 @@ function findPath(words, agents = [], projects = []) {
 
 /** Over several machines (merged-source.js), whether one of them stands at `state` with its search. */
 const some = (reply, state) => (reply.machines || []).some(entry => entry.state === state);
+/** Whether everything that was to be searched has been. */
+const whole = reply => !(reply.read < reply.of || some(reply, "searching"));
 
 /** The search behind the group. `fetch` asks the server the list is read from; `changed()` is called when
  *  what the group shows may have changed. */
@@ -25,8 +27,9 @@ class ConversationSearch {
     this.close();
   }
   /** The box opened: the server is asked without words, which has it read what was said since, and tells
-   *  whether it searches conversations at all (an older monitor answers 404). */
-  open() {
+   *  whether it searches conversations at all (an older monitor answers 404). `left` is what `leave` gave
+   *  when it closed (#s1483): its rows stand at once, and the same words are asked again behind them. */
+  open(left = null) {
     this.close();
     this.isOpen = true;
     // One that didn't search may have been upgraded: not known again, or words typed before it has
@@ -34,12 +37,21 @@ class ConversationSearch {
     this.served ||= null;
     this.warm = new AbortController();
     this.ask("/api/find", this.warm);
+    if (!left?.path) return;
+    Object.assign(this, { path: left.path, words: left.words, answer: left.answer, again: !!left.answer && whole(left.answer) });
+    this.send();
+  }
+  /** Close, and give what the next `open` takes to show the same again. */
+  leave() {
+    const { path, words, answer } = this;
+    this.close();
+    return { path, words, answer };
   }
   /** The box closed: nothing is asked any more, and an answer still out is dropped. */
   close() {
     this.warm?.abort();
     this.stop();
-    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, failed: false, composing: false });
+    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, again: false, failed: false, composing: false });
   }
   /** What the reader has typed: `words` as they are, and the agents and projects they narrowed to. The
    *  last answer's rows stay until the new one comes. */
@@ -51,7 +63,7 @@ class ConversationSearch {
     this.composing = false;
     if (!this.isOpen || (path === this.path && !composed)) return;
     this.stop();
-    Object.assign(this, { path, words, failed: false });
+    Object.assign(this, { path, words, again: false, failed: false });
     if (path === null) this.answer = null;
     else if (this.served !== false) this.later(PAUSE);
   }
@@ -103,8 +115,9 @@ class ConversationSearch {
     if (found) { this.days = Number(reply.days) || null; this.everywhere = (reply.machines || []).every(entry => entry.state === "searched"); }
     if (words !== null) {
       this.failed = !found;
-      if (found) this.answer = { ...reply, path, words };
-      if (found && (reply.read < reply.of || some(reply, "searching"))) this.later(AGAIN);
+      // Asked again behind rows that said it all (#s1483): half an answer would take some of them away.
+      if (found && !(this.again && !whole(reply))) Object.assign(this, { answer: { ...reply, path, words }, again: false });
+      if (found && !whole(reply)) this.later(AGAIN);
       else if (found ? some(reply, "failed") : this.served !== false) this.later(RETRY);
     }
     this.changed();
