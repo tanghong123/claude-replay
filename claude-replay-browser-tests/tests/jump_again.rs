@@ -279,11 +279,7 @@ fn the_box_opens_again_as_it_was_left() {
     std::thread::sleep(Duration::from_millis(1500));
     let later = read(&tab);
     for part in ["rows", "first", "gap", "chosen"] {
-        assert_eq!(
-            later[part],
-            left_or_chosen(&left, &again, part),
-            "{part}, asked again: {later}"
-        );
+        assert_eq!(later[part], again[part], "{part}, asked again: {later}");
     }
 
     typed(&tab, "Watch 3");
@@ -336,18 +332,6 @@ fn the_box_opens_again_as_it_was_left() {
     key(&tab, "Escape");
     assert_eq!(opened(&tab, COMMAND_K)["words"], "");
     assert!(eval(&tab, "sessionStorage.getItem('am-jump')").is_null());
-}
-
-fn left_or_chosen<'a>(
-    left: &'a serde_json::Value,
-    again: &'a serde_json::Value,
-    part: &str,
-) -> &'a serde_json::Value {
-    if part == "chosen" {
-        &again[part]
-    } else {
-        &left[part]
-    }
 }
 
 /// On a phone it opens again with the keyboard down. Its field has an ✕ that empties it to type again, and
