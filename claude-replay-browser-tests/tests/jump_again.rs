@@ -189,11 +189,17 @@ fn a_drag_of_the_results_or_the_search_key_puts_the_keyboard_down() {
     // A finger that hardly moves is a tap's. Chrome holds such a move back itself, so the page is told of it here.
     eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}; row.dispatchEvent(new TouchEvent('touchstart', {{ bubbles: true, touches: at({y}) }})); row.dispatchEvent(new TouchEvent('touchmove', {{ bubbles: true, touches: at({y} - 6) }})); return true; }})()"));
     assert_eq!(read(&tab)["typing"], true, "a tap leaves the keyboard up");
-    // One that drags it just far enough: iOS takes its release for a tap on the row under it, unless it is told not to.
-    let release = eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}, send = function (type, touches) {{ var e = new TouchEvent(type, {{ bubbles: true, cancelable: true, touches: touches }}); row.dispatchEvent(e); return e.defaultPrevented; }}; send('touchstart', at({y})); var tapped = send('touchend', []); send('touchstart', at({y})); send('touchmove', at({y} - 16)); return JSON.stringify([tapped, send('touchend', []), document.activeElement.id]); }})()"));
+    // One that drags it 10px ends the typing. iOS then stops its own scroll, so the page moves the list with the
+    // finger, until the browser is seen to; and what iOS takes for a tap as the finger lifts presses nothing.
+    let told = eval(&tab, &format!("(function(){{ var list = document.getElementById('searchResults'), row = list.querySelectorAll('.search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}, send = function (type, touches) {{ row.dispatchEvent(new TouchEvent(type, {{ bubbles: true, cancelable: true, touches: touches }})); }}, said = [], look = function () {{ said.push([document.activeElement.id === 'searchInput', Math.round(list.scrollTop)]); }}; list.scrollTop = 0; send('touchstart', at({y})); send('touchmove', at({y} - 8)); look(); send('touchmove', at({y} - 16)); look(); send('touchmove', at({y} - 40)); look(); send('touchmove', at({y} - 20)); look(); send('touchend', []); row.click(); document.getElementById('searchInput').focus(); list.scrollTop = 0; send('touchstart', at({y})); send('touchmove', at({y} - 12)); look(); list.scrollTop = 90; send('touchmove', at({y} - 30)); look(); send('touchend', []); row.click(); list.scrollTop = 0; return JSON.stringify(said); }})()"));
     assert_eq!(
-        release, "[false,true,\"\"]",
-        "a tap's release is a press, a drag's is not"
+        told, "[[true,0],[false,16],[false,40],[false,20],[false,12],[false,90]]",
+        "8px, 16px, 40px and back to 20px; then 12px, and a list the browser moves"
+    );
+    let v = read(&tab);
+    assert!(
+        v["open"] == true && v["href"] == up["href"],
+        "what follows a drag's release opens no row: {v}"
     );
     focus(&tab);
     finger(&tab, "down", x, y);

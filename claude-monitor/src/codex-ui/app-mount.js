@@ -691,16 +691,22 @@ function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
 page.byId("searchResults").addEventListener("pointerdown", () => { jumpBack = null; holdJump(); });
 page.byId("searchResults").addEventListener("wheel", () => { jumpBack = null; }, { passive: true });
 // A finger that drags the results puts the keyboard away (#s1483), as a list does in an iPhone's own apps:
-// the app's keyboard has no key for it. Read from the finger, since the page moves the list itself as well. Its
-// release presses nothing: iOS, where a drag of some 16px did not scroll the list, opened the row under it.
-let dragFrom = null, dragged = false;
-page.byId("searchResults").addEventListener("touchstart", event => { dragged = false; dragFrom = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
+// the app's keyboard has no key for it. Read from the finger, since the page moves the list itself as well. iOS
+// stops its own scroll as the keyboard goes, so the page moves the list with the finger to the end of that drag,
+// unless the browser still does; and iOS may press the row under the finger as it lifts, which opens nothing.
+let dragFrom = null, dragTop = 0, dragPut = 0, dragged = false, draggedAt = 0;
+page.byId("searchResults").addEventListener("touchstart", event => { dragged = false; dragTop = event.currentTarget.scrollTop; dragFrom = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
 page.byId("searchResults").addEventListener("touchmove", event => {
-  const field = page.byId("searchInput");
-  if (dragFrom === null || page.active() !== field || Math.abs(event.touches[0].clientY - dragFrom) < 10) return;
-  dragFrom = null; dragged = true; field.blur();
+  const list = event.currentTarget, field = page.byId("searchInput"), by = dragFrom === null ? 0 : dragFrom - event.touches[0].clientY;
+  if (!dragged) {
+    if (Math.abs(by) < 10 || page.active() !== field) return;
+    dragged = true; dragPut = list.scrollTop; field.blur();
+  } else if (Math.abs(list.scrollTop - dragPut) >= 1) dragFrom = null;
+  draggedAt = event.timeStamp;
+  if (dragFrom === null || Math.abs(dragTop + by - dragPut) < 1) return;
+  list.scrollTop = dragTop + by; dragPut = list.scrollTop;
 }, { passive: true });
-page.byId("searchResults").addEventListener("touchend", event => { if (dragged && event.cancelable) event.preventDefault(); }, { passive: false });
+page.byId("searchResults").addEventListener("touchend", event => { if (dragged) draggedAt = event.timeStamp; }, { passive: true });
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
 for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
 // The box says what it searches once the server has said that it searches conversations.
@@ -744,7 +750,7 @@ function chooseGlobal(index) {
   // on that line. The view is asked for afresh, since another machine's session mounts a new one.
   if (row.kind === "said" && viewHandle.session() && viewHandle.session() === place(row.sid)?.id) viewHandle.find(row.words, { ts: row.found.ts, who: row.found.who });
 }
-page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
+page.byId("searchResults").onclick = event => { if (dragged && event.timeStamp - draggedAt < 400) return; const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
 // A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
 // and the rows would move from under the press before its release made it a click.
 page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index]")) event.preventDefault(); };
