@@ -104,18 +104,18 @@ monitor there), or in a form this version does not read.
   a validated cache let sessions of hundreds of megabytes open in seconds; the cache is the
   monitor's, on the disk of the machine it runs on, so reopening a session, even after a
   restart, parses only what was written since.
-- **Fast, precise search.** `⌘K` finds a session by its name, or by what was said in it if it
-  was active in the last 14 days, and opens it on that line (since 1.736.0). Inside a session
-  it searches as you type, across the whole session rather than the part on screen: in a
-  600-turn session of about 8 MB of text, each keystroke updates the match count for the whole
-  session in typically about 10 ms (about 20 ms for whole words, measured on an Apple M4 Pro);
-  a session with over about 10 MB of text searches on Enter, as does one whose earlier turns
-  are still loading, where the monitor answers for the part not yet loaded. `⌘F` (`Ctrl+F` off
-  a Mac) opens the session's search; a second press is the browser's own find. A prefix at the
-  start of the box is a filter grammar: `u` your turns, `a` the agent's replies, `t` thinking,
-  `o` tools, and the letters combine (`ua:`); `o(…)` narrows the tools (`o(B)` is Bash,
-  `o(Bash,Read)` two tools); `w` matches whole words only; a colon ends the prefix, as in `w:
-  tag`.
+- **Fast, precise search.** `⌘K` finds a session by its name, or by what was said in it if it was
+  active in the last 14 days, and opens it on that line (since 1.736.0). With nothing typed it
+  lists your past searches, to run one again. Inside a session it searches as you type, across
+  the whole session rather than the part on screen: in a 600-turn session of about 8 MB of text,
+  each keystroke updates the match count for the whole session in typically about 10 ms (about 20
+  ms for whole words, measured on an Apple M4 Pro); a session with over about 10 MB of text
+  searches on Enter, as does one whose earlier turns are still loading, where the monitor answers
+  for the part not yet loaded. `⌘F` (`Ctrl+F` off a Mac) opens the session's search; a second
+  press is the browser's own find. A prefix at the start of the box is a filter grammar: `u` your
+  turns, `a` the agent's replies, `t` thinking, `o` tools, and the letters combine (`ua:`);
+  `o(…)` narrows the tools (`o(B)` is Bash, `o(Bash,Read)` two tools); `w` matches whole words
+  only; a colon ends the prefix, as in `w: tag`.
 - **File preview.** A text file a session mentions opens in a preview pane, in the bundled
   mdrev viewer, highlighted by language with numbered lines. A file the session itself created
   opens wherever it lives: one Claude Code's Write tool made, or one a Codex patch (0.147 or

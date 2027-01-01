@@ -16,7 +16,7 @@ import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { controlState, indexState, persist as persistIndex, searchState, selectedRow } from "./state.js";
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
-import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
+import { parseJumpQuery, listHasCome, emptyJumpMessage, PAST_SHOWN, readPast, dropPast, keepPast } from "./jump-query.js";
 import { ConversationSearch, scopeLine, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "./conversations.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
@@ -414,6 +414,7 @@ function openGlobalSearch(event) {
   field.focus(); field.select();
 }
 function closeGlobalSearch() {
+  keepSearch();
   jumpLeft = { ...conversations.leave(), place: jumpPlace(searchState.globalResults) };
   page.byId("searchLayer").classList.remove("production-open");
   rememberJump();
@@ -434,6 +435,31 @@ function recallJump() {
   if (typeof held?.words !== "string" || !held.words) return;
   page.byId("searchInput").value = held.words;
   jumpLeft = { place: held.place ?? null }; namesOpen = held.names === true;
+}
+/** The past searches, offered over the names while the field is empty (#s1493). They are this browser's own,
+ *  for as long as it keeps the page's settings, and read each time, since another tab may have added one. */
+const PAST_KEY = "am-prod-searches";
+let pastOpen = false;
+function pastSearches() { try { return readPast(localStorage.getItem(PAST_KEY)); } catch (_) { return []; } }
+function storePast(list) {
+  try {
+    const said = JSON.stringify(list);
+    if (!list.length) localStorage.removeItem(PAST_KEY);
+    else if (localStorage.getItem(PAST_KEY) !== said) localStorage.setItem(PAST_KEY, said);
+  } catch (_) {}
+}
+/** The words are a past search once the reader is done with them: the box closed or gone out of sight, its
+ *  field emptied or typed over whole. Not at a key, or each beginning of them would be one. Words that found
+ *  nothing are not kept, nor ones whose rows still answer the words before. */
+function keepSearch() {
+  if (searchState.globalResults.some(row => !row.stale)) storePast(keepPast(pastSearches(), page.byId("searchInput").value));
+}
+/** A past search's ✕, or the group's Clear. The focus goes to the field when its button had it. */
+function forgetSearch(button) {
+  const held = page.byId("searchResults").contains(page.active()), row = searchState.globalResults[button.dataset.forget];
+  storePast(row ? dropPast(pastSearches(), row.label) : []);
+  renderGlobalSearch();
+  if (held) page.byId("searchInput").focus({ preventScroll: true });
 }
 /** Where the reader is in the results, whose rows are `rows`: the rows in sight, each with how far under the
  *  list's top it begins. Null at the top, where a new row is to be seen. */
@@ -470,7 +496,7 @@ function arrowed(on) {
 }
 /** The box was just opened or typed in: the choice is the first row, and the results show it. */
 function jumpFromTop() {
-  jumpMoved = false; namesOpen = false; jumpBack = null; arrowed(false); renderGlobalSearch();
+  jumpMoved = namesOpen = pastOpen = false; jumpBack = null; arrowed(false); renderGlobalSearch();
   const list = page.byId("searchResults"); if (list.scrollTop) list.scrollTop = 0;
 }
 /** Under these heights of what a touch keyboard leaves of the page, the jump-to is laid out small at its
@@ -608,16 +634,25 @@ function askConversations() {
   const { agentAsked } = jumpRules(jq), agents = jq.agents.length ? listHandle.grouped().filter(agentAsked).map(agent => agent.id) : [];
   conversations.type(jq.words, agents.length ? agents : jq.agents, jq.projects);
 }
+/** The past searches' rows, while the field is empty: the first few, and a row that brings the rest. */
+function pastRows() {
+  const all = pastSearches(), cut = !pastOpen && all.length > PAST_SHOWN + 1;
+  return [
+    ...(cut ? all.slice(0, PAST_SHOWN) : all).map(words => ({ key: `past ${words}`, kind: "past", label: words, why: [] })),
+    ...(cut ? [{ key: "more past", kind: "more", label: `${all.length - PAST_SHOWN} more searches`, why: [] }] : []),
+  ];
+}
 /** Names are cut here while conversations are listed under them, or a common word fills the box. */
 const NAMES_CUT = 6;
 function renderGlobalSearch() {
   const query = page.byId("searchInput").value.trim(), jq = parseJumpQuery(query);
-  const names = globalRows(jq), said = saidRows(jq);
+  const past = query ? [] : pastRows(), names = globalRows(jq), said = saidRows(jq);
   const chosen = searchState.globalResults[searchState.globalIndex]?.key;
   // A reader already past the sixth name keeps them all when conversations arrive under them.
   if (said.length && jumpMoved && names.findIndex(row => row.key === chosen) >= NAMES_CUT) namesOpen = true;
   const cut = said.length && !namesOpen && names.length > NAMES_CUT + 1;
   const rows = [
+    ...past,
     ...names.slice(0, cut ? NAMES_CUT : said.length && namesOpen ? names.length : 80),
     ...(cut ? [{ key: "more names", kind: "more", label: `${names.length - NAMES_CUT} more names`, why: [] }] : []),
     ...said,
@@ -625,8 +660,9 @@ function renderGlobalSearch() {
   // The list can change under an open dialog (#s1424). A reader who moved the choice chose a ROW, so
   // it stays on that row wherever it now is (by its key: two rows can open one session), or on the
   // nearest number when it is gone. One who has only typed chose nothing: the choice stays on the
-  // FIRST row, not on the row that was first, so Enter goes to the best match of what is shown.
-  let at = 0;
+  // FIRST row, not on the row that was first, so Enter goes to the best match of what is shown. Past
+  // searches stand over the choice: in an empty box Enter goes to the first name, as it did without them.
+  let at = rows.length > past.length ? past.length : 0;
   if (jumpMoved) {
     at = rows.findIndex(row => row.key === chosen);
     if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
@@ -637,6 +673,7 @@ function renderGlobalSearch() {
   searchState.globalResults = rows; searchState.globalIndex = at;
   const drawn = (row, index) => {
     if (row.kind === "more") return `<button class="search-result result-more ${index === at ? "active" : ""}" data-global-index="${index}">${row.label}</button>`;
+    if (row.kind === "past") return `<div class="result-past"><button class="search-result ${index === at ? "active" : ""}" data-global-index="${index}"><span class="result-copy"><b>${escapeText(row.label)}</b></span></button><button class="result-forget" data-forget="${index}" title="Remove this search" aria-label="Remove the search ${escapeText(row.label)}">${svg("x")}</button></div>`;
     // A machine not answering (#s603) is said first, then what hides the row in the sidebar.
     const title = [row.trouble?.words, row.why.length ? `The sidebar is not showing this (${row.why.join(", ")}) — opening it shows it there again` : ""].filter(Boolean).join(" · ");
     // The machine's note in the list's amber, the sidebar's words beside it kept faint, then how long
@@ -654,11 +691,13 @@ function renderGlobalSearch() {
   const there = jq.agents.length + jq.projects.length > 0;
   const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
   const unlisted = unlistedSaid(), scope = listCame ? scopeLine(conversations, !!merged) : "";
+  // Over the names alone: with the field empty nothing was looked for in the conversations.
+  const pastGroup = drawn0 => `<div class="result-group"><b>Recent searches</b><button class="result-clear" data-forget="all" aria-label="Clear the recent searches">Clear</button></div>${drawn0.join("")}`;
   const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there, unlisted) : "";
   // Words typed before anyone has said whether conversations are searched: no name, but that isn't all yet.
   const asking = listCame && conversations.served === null && conversations.path !== null;
   const html = asking && !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there))}</div>`
-    : !conversations.shown || !listCame ? (scope && `<div class="result-note">${escapeText(scope)}</div>`) + (html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`)
+    : !conversations.shown || !listCame ? (scope && `<div class="result-note">${escapeText(scope)}</div>`) + (past.length ? pastGroup(html0.slice(0, past.length)) + (names.length ? group("Names", "", "") : "") : "") + (html0.slice(past.length).join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`)
     : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there, unlisted) + (apart && ` ${apart}.`))}</div>`
     : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
       + group("In conversations", headNote(conversations, said.length, unlisted), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
@@ -726,22 +765,33 @@ conversations = new ConversationSearch({
 });
 recallJump();
 // A page the system lets go of is told nothing first, so an open box is remembered as the page goes out of sight.
-addEventListener("visibilitychange", () => { if (document.hidden && jumpOpen()) { jumpLeft = { ...jumpLeft, place: jumpPlace(searchState.globalResults) }; rememberJump(); } });
+addEventListener("visibilitychange", () => { if (document.hidden && jumpOpen()) { keepSearch(); jumpLeft = { ...jumpLeft, place: jumpPlace(searchState.globalResults) }; rememberJump(); } });
 page.byId("searchBtn").onclick = openGlobalSearch; page.byId("sidebarMiniSearch").onclick = openGlobalSearch;
 // On a touch screen the field's ✕ empties it to type again and Cancel closes the box, as the session's own
 // search has one control for each (docs/notes/phone.md). The press leaves the focus where it is.
 page.byId("searchClear").onmousedown = event => event.preventDefault();
-page.byId("searchClear").onclick = () => { page.byId("searchInput").value = ""; askConversations(); jumpFromTop(); page.byId("searchInput").focus(); };
+page.byId("searchClear").onclick = () => { keepSearch(); page.byId("searchInput").value = ""; askConversations(); jumpFromTop(); page.byId("searchInput").focus(); };
 page.byId("searchCancel").onclick = closeGlobalSearch;
 // An input method's letters are not words yet: what they become is asked for once it commits them, which
 // Chrome says after the last input and Safari before it. Until then the group says it waits for them.
 page.byId("searchInput").oninput = event => { if (event.isComposing) conversations.compose(); else askConversations(); jumpFromTop(); };
 page.byId("searchInput").addEventListener("compositionend", () => { askConversations(); jumpFromTop(); });
+// The whole of the words is about to go: typed over, deleted, or an input method begins in their place.
+for (const type of ["beforeinput", "compositionstart"]) page.byId("searchInput").addEventListener(type, event => {
+  const { selectionStart, selectionEnd, value } = event.target;
+  if (!event.isComposing && value && !selectionStart && selectionEnd === value.length) keepSearch();
+});
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {
   const row = searchState.globalResults[index]; if (!row) return;
-  // The rest of the names, the choice on the first of them.
-  if (row.kind === "more") { namesOpen = jumpMoved = true; searchState.globalIndex = index; renderGlobalSearch(); return; }
+  // The rest of the names, or of the past searches, the choice on the first of them.
+  if (row.kind === "more") { if (row.key === "more past") pastOpen = true; else namesOpen = true; jumpMoved = true; searchState.globalIndex = index; renderGlobalSearch(); return; }
+  // A past search is made again, at once. A keyboard on the glass goes down, as at its own Search key.
+  if (row.kind === "past") {
+    page.byId("searchInput").value = row.label; askConversations(); conversations.now(); jumpFromTop();
+    if (onGlass()) page.byId("searchInput").blur();
+    return;
+  }
   // The row gone to is the one chosen when the box is opened again.
   if (index !== searchState.globalIndex) { searchState.globalIndex = index; jumpMoved = true; renderGlobalSearch(); }
   closeGlobalSearch();
@@ -755,10 +805,12 @@ function chooseGlobal(index) {
   // on that line. The view is asked for afresh, since another machine's session mounts a new one.
   if (row.kind === "said" && viewHandle.session() && viewHandle.session() === place(row.sid)?.id) viewHandle.find(row.words, { ts: row.found.ts, who: row.found.who });
 }
-page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
+page.byId("searchResults").onclick = event => { const forget = event.target.closest("[data-forget]"); if (forget) { forgetSearch(forget); return; } const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
 // A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
 // and the rows would move from under the press before its release made it a click.
-page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index]")) event.preventDefault(); };
+page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index],[data-forget]")) event.preventDefault(); };
+/** Whether the keyboard, if one is up, is on the glass. */
+const onGlass = () => coarseScreen.matches && (onPhone() || jumpRoom > 0);
 // A jump-to is done from the keyboard: ↑/↓ move the highlight, Enter goes. The demo's own handler
 // never runs here, so without this Enter did nothing (#294's gap, found by #296's case).
 page.byId("searchInput").onkeydown = event => {
@@ -788,8 +840,7 @@ page.byId("searchInput").onkeydown = event => {
     // A keyboard on the glass: Return, which reads Search there, ends the typing and opens nothing (#s1483).
     // The keyboard goes down and the rows have the screen, as the find pill's does (#s287). With an arrow
     // pressed the keys are a keyboard's own, and Return goes to the row it moved to, unless none has room.
-    const onGlass = coarseScreen.matches && (onPhone() || jumpRoom > 0);
-    if ((jumpRoom && jumpRoom < JUMP_ROW) || (onGlass && !jumpArrowed)) { conversations.now(); page.byId("searchInput").blur(); return; }
+    if ((jumpRoom && jumpRoom < JUMP_ROW) || (onGlass() && !jumpArrowed)) { conversations.now(); page.byId("searchInput").blur(); return; }
     // Nothing found yet, or lines that answer the words before these: Return asks at once, and opens
     // nothing the reader has not seen.
     const row = searchState.globalResults[searchState.globalIndex];
