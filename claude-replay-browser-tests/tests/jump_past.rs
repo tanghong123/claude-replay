@@ -337,6 +337,10 @@ fn enter_in_an_empty_box_goes_to_a_name_in_sight_or_nowhere() {
     m.pair(&tab);
     m.open(&tab, "?ui=app");
     until_list(&tab);
+    // With no past search: the name Enter goes to, the newest row's.
+    let first = open(&tab)["chosen"].clone();
+    assert!(first.is_string(), "a name is chosen: {first}");
+    press(&tab, "Escape");
     eval(&tab, "localStorage.setItem('am-prod-searches', JSON.stringify(['dusk', 'say \"lantern\"', 'report', 'four', 'five', 'six', 'seven', 'eight'])); true");
     for (height, listed, more) in [
         (800, 5, "3 more searches"),
@@ -354,7 +358,7 @@ fn enter_in_an_empty_box_goes_to_a_name_in_sight_or_nowhere() {
         let v = open(&tab);
         assert_eq!(
             (v["past"].as_array().map(Vec::len), &v["more"], &v["chosen"]),
-            (Some(listed), &more.into(), &"Watch 1".into()),
+            (Some(listed), &more.into(), &first),
             "{height}: {v}"
         );
         assert!(

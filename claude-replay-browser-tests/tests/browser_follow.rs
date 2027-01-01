@@ -37714,7 +37714,7 @@ fn titles_of(rows: &[(String, String)]) -> Vec<&str> {
 /// From now on the page reads the index with the ages of `window.__ages` (`{ id: [words, seconds] }`)
 /// in place of the server's own, and counts the answers it was handed with them.
 const AGES_STUB: &str = r#"(function () {
-  window.__ages = null; window.__answers = 0;
+  window.__ages = null; window.__answers = 0; window.__hold = false; window.__handOver = null;
   var fetched = window.fetch;
   var age = function (v) {
     if (Array.isArray(v)) { v.forEach(age); return; }
@@ -37730,8 +37730,10 @@ const AGES_STUB: &str = r#"(function () {
       if (!r.ok) return r;
       return r.json().then(function (body) {
         age(body);
-        window.__answers++;
-        return new Response(JSON.stringify(body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+        var answered = new Response(JSON.stringify(body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+        if (!window.__hold) { window.__answers++; return answered; }
+        window.__hold = false;
+        return new Promise(function (hand) { window.__handOver = function () { window.__handOver = null; window.__answers++; hand(answered); }; });
       });
     });
   };
@@ -37876,15 +37878,28 @@ fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() 
     let (was, at) = (open(), middle("cedar"));
     mouse(Mouse::MouseMoved, at, 0);
     mouse(Mouse::MousePressed, at, 1);
-    set_ages(&tab, [(now, 1), ("4m", 241), ("2m", 121), (now, 2)]);
+    set_ages(&tab, [(now, 1), ("2m", 121), ("4m", 241), (now, 2)]);
     order(
         [
             ("alder", now),
             ("dogwood", now),
-            ("cedar", "2m"),
-            ("birch", "4m"),
+            ("birch", "2m"),
+            ("cedar", "4m"),
         ],
         "a mouse's press holds nothing",
+    );
+    assert_eq!(
+        harness::eval(
+            &tab,
+            &format!(
+                "String({}.contains(document.elementFromPoint({}, {})))",
+                row("birch"),
+                at.0,
+                at.1
+            )
+        ),
+        "true",
+        "birch is under the pointer now"
     );
     mouse(Mouse::MouseReleased, at, 0);
     std::thread::sleep(Duration::from_millis(600));
@@ -37894,24 +37909,28 @@ fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() 
         "the press opens the row it went down on or none, never the one that came under it: {now_open}"
     );
     // 4. Under a finger the list keeps still, and the tap opens the row it is on.
-    let at = middle("birch");
-    list_finger(&tab, Some(at));
-    harness::eval(
-        &tab,
-        "window.__order = []; new MutationObserver(function () { window.__order.push(performance.now()); }).observe(document.getElementById('tree'), { childList: true }); 'ok'",
-    );
+    //    An answer with new ages is kept back at the page until the finger is down.
     let map = serde_json::json!({ AGED[0].0: ["5m", 301], AGED[1].0: [now, 1], AGED[2].0: ["3m", 181], AGED[3].0: ["1m", 61] });
     harness::eval(
         &tab,
-        &format!("window.__ages = {map}; window.__answers = 0; 'ok'"),
+        &format!("window.__ages = {map}; window.__hold = true; 'ok'"),
     );
-    std::thread::sleep(Duration::from_millis(900));
+    harness::until(
+        &tab,
+        "!!window.__handOver",
+        "an index answer with the new ages, kept back at the page",
+        Duration::from_secs(20),
+        "window.__answers",
+    );
+    list_finger(&tab, Some(middle("birch")));
+    harness::eval(&tab, "window.__handOver(); 'ok'");
+    std::thread::sleep(Duration::from_millis(300));
     order(
         [
             ("alder", now),
             ("dogwood", now),
-            ("cedar", "2m"),
-            ("birch", "4m"),
+            ("birch", "2m"),
+            ("cedar", "4m"),
         ],
         "nothing moves under a finger",
     );

@@ -5605,9 +5605,6 @@ mod tests {
 
     use super::*;
 
-    /// The page merges several machines' projects and rows by the server's calm rule (#s615,
-    /// #s738), so its window is this one; a change here that missed the shared module would order
-    /// one machine's tree and a merged one differently.
     /// Every step of a printed age, newest first: seconds ago, and the words. The page's one list
     /// by activity goes by these words (`ageMinutes` in session-list.js, agent-monitor-app#s495),
     /// and the node contract reads this table, so a wording added here that the page does not know
@@ -5648,6 +5645,9 @@ mod tests {
         );
     }
 
+    /// The page merges several machines' projects and rows by the server's calm rule (#s615,
+    /// #s738), so its window is this one; a change here that missed the shared module would order
+    /// one machine's tree and a merged one differently.
     #[test]
     fn the_page_s_tree_keeps_the_server_s_calm_window() {
         let js = include_str!("codex-ui/session-list.js");

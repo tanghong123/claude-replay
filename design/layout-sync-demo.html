@@ -328,10 +328,8 @@ function families(rows) {
   for (const f of fams.values()) f.latest = Math.min(f.rep.mins, ...f.forks.map(x => x.mins));
   return [...fams.values()];
 }
-const byActivity = (a, b) => {
-  const act = f => f.latest < 10;
-  return (act(b) - act(a)) || (act(a) ? 0 : a.latest - b.latest) || a.rep.title.localeCompare(b.rep.title);
-};
+// Newest first, the name only between equal ages (agent-monitor-app#s495).
+const byActivity = (a, b) => a.latest - b.latest || a.rep.title.localeCompare(b.rep.title);
 const sourceReadable = () => state.avail === "ok" || (state.avail === "fails" && !state.failed);
 
 // ---- Rendering ----

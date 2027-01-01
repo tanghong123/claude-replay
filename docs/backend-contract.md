@@ -176,7 +176,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
 | `lastRecordAt` | RFC 3339 string or null, optional | while `stateReason` is `quiet`, the date of the last record the session or one of its sub-agents wrote; null for any other reason, and when nothing says. The page counts "Last updated 12 min ago" from it |
 | `activityTs` | number, epoch seconds | the last activity |
-| `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
+| `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`). The one list by activity is ordered by it, and by the name between equal ages |
 | `startTs` | number, optional | the first event |
 | `ignoreKey` | string | `s:<id>` |
 | `hidden` | bool | hidden by its own key or its group's |
