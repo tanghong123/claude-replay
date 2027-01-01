@@ -6,7 +6,7 @@
 //! on an iPhone 17 Pro in Safari (`docs/notes/phone.md`). The app shell alone: the classic page has no
 //! such dialog.
 //!
-//! Ports 3238, 3239 and 3240.
+//! Ports 3238, 3239, 3240 and 3258.
 
 mod harness;
 
@@ -437,6 +437,69 @@ fn a_row_pressed_over_the_keyboard_stays_under_the_press_and_opens() {
         &tab,
         &format!("!document.getElementById('searchLayer').classList.contains('production-open') && location.href.indexOf('{}') >= 0", sid(nth)),
         "the row pressed to open",
+        Duration::from_secs(5),
+        "location.href",
+    );
+}
+
+/// A drag of the results puts the keyboard down, and for 400ms the press iOS makes of its release opens
+/// nothing (#s1483). A tap in that time is the reader's own, which a touch begins: it opens the row it is on.
+/// The drag, that press and the tap are one script, so a slow machine cannot put the tap after the 400ms.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_tap_right_after_a_drag_of_the_results_opens_the_row_it_is_on() {
+    let _serial = serial();
+    let (_m, _b, tab) = world(3258, "jump-keyboard-drag-tap", Some((402, 714)));
+    open_jump(&tab);
+    keyboard(&tab, 415, 0, 0);
+    until_size(&tab, "tall");
+    let before = read(&tab);
+    let (x, y) = (
+        (n(&before, "second", "l") + n(&before, "second", "r")) / 2.0,
+        (n(&before, "second", "t") + n(&before, "second", "b")) / 2.0,
+    );
+    let was = eval(&tab, "location.href");
+    // The finger lifts 40px up, and the press and the tap are both there, on the row in sight at that point.
+    let said = eval(
+        &tab,
+        &format!(
+            r#"(function(){{
+  var x = {x}, from = {y}, y = from - 40, layer = document.getElementById('searchLayer');
+  function row() {{ return document.elementFromPoint(x, y).closest('.search-result'); }}
+  function touch(on, type, at) {{ on.dispatchEvent(new TouchEvent(type, {{ bubbles: true, cancelable: true, touches: at === null ? [] : [new Touch({{ identifier: 9, target: on, clientX: x, clientY: at }})] }})); }}
+  function press(on) {{ ['mousedown', 'mouseup', 'click'].forEach(function (type) {{ on.dispatchEvent(new MouseEvent(type, {{ bubbles: true, cancelable: true, clientX: x, clientY: y }})); }}); }}
+  function open() {{ return layer.classList.contains('production-open'); }}
+  var held = document.elementFromPoint(x, from).closest('.search-result');
+  touch(held, 'touchstart', from); touch(held, 'touchmove', from - 20); touch(held, 'touchmove', y); touch(held, 'touchend', null);
+  var said = {{ typing: document.activeElement.id === 'searchInput', moved: document.getElementById('searchResults').scrollTop }};
+  press(row()); said.pressed = open() && location.href;
+  if (!open()) return JSON.stringify(said);
+  var on = row(); said.name = on.querySelector('b').textContent;
+  touch(on, 'touchstart', y); touch(on, 'touchend', null); press(on); said.tapped = !open();
+  return JSON.stringify(said);
+}})()"#
+        ),
+    );
+    let said: serde_json::Value =
+        serde_json::from_str(said.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        said["typing"] == false && said["moved"] == 40,
+        "the drag ended the typing and moved the list with the finger: {said}"
+    );
+    assert_eq!(
+        said["pressed"], was,
+        "the press that follows the release opens nothing: {said}"
+    );
+    assert_eq!(said["tapped"], true, "a tap of its own opens a row: {said}");
+    let nth: u32 = said["name"]
+        .as_str()
+        .and_then(|t| t.rsplit(' ').next())
+        .and_then(|t| t.parse().ok())
+        .expect("the row tapped names its session");
+    until(
+        &tab,
+        &format!("location.href.indexOf('{}') >= 0", sid(nth)),
+        "the row tapped to open",
         Duration::from_secs(5),
         "location.href",
     );
