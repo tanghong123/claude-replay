@@ -504,7 +504,7 @@ function openSectionMenu(key, label, anchor) {
       placeSectionMenu();
     });
     document.addEventListener("pointerdown", event => { if (sectionMenu && !sectionMenu.hidden && !sectionMenu.contains(event.target) && event.target !== sectionScrim && !event.target.closest?.("[data-section-view]")) closeSectionMenu(false); }, { capture: true, signal });
-    document.addEventListener("keydown", event => { if (sectionMenu && !sectionMenu.hidden && listEscape(event)) { event.stopPropagation(); closeSectionMenu(true); } }, { capture: true, signal });
+    document.addEventListener("keydown", event => { if (sectionMenu && !sectionMenu.hidden && listEscape(event)) { tookEscape(event); event.stopPropagation(); closeSectionMenu(true); } }, { capture: true, signal });
     addEventListener("resize", () => { if (sectionMenu.hidden) return; placeSheet(); placeSectionMenu(); }, { signal });
   }
   if (sectionMenuKey === key && !sectionMenu.hidden) { closeSectionMenu(false); return; }
@@ -1086,7 +1086,7 @@ filterSheet.addEventListener("click", event => {
   setBuckets(next);
 });
 document.addEventListener("click", event => { if (!filterSheet.hidden && !filterSheet.contains(event.target) && !filterBtn.contains(event.target) && !filterMini.contains(event.target)) toggleFilterSheet(false); }, { signal });
-document.addEventListener("keydown", event => { if (!filterSheet.hidden && listEscape(event)) toggleFilterSheet(false); }, { signal });
+document.addEventListener("keydown", event => { if (!filterSheet.hidden && listEscape(event)) { tookEscape(event); toggleFilterSheet(false); } }, { signal });
 
 // The collapsed rail's flyouts (#300, the owner: "only showing the agent icon is point-less, please
 // show the projects and sessions for the agent in a float window", and the same for the filter).
@@ -1259,8 +1259,8 @@ railFlyout.addEventListener("keydown", event => {
 // it closes on Escape then, and leaves the key and the focus where they were.
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape" || railFlyout.hidden) return;
-  if (listEscape(event)) { event.stopPropagation(); shutRailFlyout(true); }
-  else if (!railFlyoutPinned && hovered(railFlyout, railMarks, filterMini)) shutRailFlyout(false);
+  if (listEscape(event)) { tookEscape(event); event.stopPropagation(); shutRailFlyout(true); }
+  else if (!railFlyoutPinned && hovered(railFlyout, railMarks, filterMini)) { tookEscape(event); shutRailFlyout(false); }
 }, { capture: true, signal });
 document.addEventListener("pointerdown", event => { if (!railFlyout.hidden && !railFlyout.contains(event.target) && !railMarks.contains(event.target) && !filterMini.contains(event.target)) closeRailFlyout(false); }, { capture: true, signal });
 addEventListener("resize", () => { if (!railFlyout.hidden) placeRailFlyout(); }, { signal });
@@ -1593,6 +1593,8 @@ if (keyboardMode === "engaged") {
   for (const type of ["pointerdown", "mousedown", "focusin"]) document.addEventListener(type, event => { engaged = inList(event.target); }, { capture: true, signal });
 }
 function listEscape(event) { return event.key === "Escape" && (engaged || inList(event.target)); }
+/** The Escape closed something, and the app's own page says so, as the view's does (agent-monitor-app#s481). */
+function tookEscape(event) { if (keyboardMode === "page") event.preventDefault(); }
 function hovered(...nodes) { return nodes.some(node => !!node && node.matches(":hover")); }
 
 tree.innerHTML = `<div class="no-results">${SCANNING_TEXT}</div>`; treeWritten = null;

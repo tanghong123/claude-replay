@@ -789,6 +789,10 @@ if (keyboardMode === "engaged") {
 // cancels its mousedown, a scrollbar) left a menu open by the control holding the focus, deaf to
 // its Escape.
 const viewEscape = event => event.key === "Escape" && (engaged || inView(event.target));
+// The Escape closed something, and the app's own page says so (`preventDefault`): macOS else takes it as well, and the
+// Mac app leaves its full screen (agent-monitor-app#s481). One that closes nothing is never marked. A host's page
+// (`keyboard: "engaged"`) hears every Escape unmarked, as it was promised (#s535).
+const tookEscape = event => { if (keyboardMode === "page") event.preventDefault(); };
 const hovered = (...nodes) => nodes.some(node => !!node && node.matches(":hover"));
 
 // #s25: the pane changes the TRANSCRIPT's layout only where it is a grid column (a wide desktop).
@@ -876,6 +880,7 @@ const preview = new Preview({ openTab, phone: () => layout.phone(), layoutChange
 // its other menus do; a focus inside it goes back to its button.
 addEventListener("keydown", event => {
   if (!viewEscape(event) || preview.moreMenu.hidden) return;
+  tookEscape(event);
   if (preview.moreMenu.contains(viewRoot.active())) preview.moreBtn.focus();
   preview.setMore(false);
 }, { signal });
@@ -4953,6 +4958,7 @@ panesMenu.onclick = event => {
   addEventListener("keydown", event => {
     if (event.key !== "Escape" || !panesMenu.classList.contains("open")) return;
     if (!viewEscape(event) && !hovered(panesTrigger, panesMenu)) return;
+    tookEscape(event);
     if (panesMenu.contains(viewRoot.active())) panesTrigger.focus();
     setPanesMenu(false);
   }, { signal });
@@ -5056,6 +5062,7 @@ panesMenu.onclick = event => {
     // card on the next.
     if (popover.contains(sessionCopyMenu) && sessionCopyMenu.classList.contains("open")) return;
     if (!viewEscape(event) && (pinned || !hovered(popover, ...triggers))) return;
+    tookEscape(event);
     pinned = false;
     if (popover.contains(viewRoot.active())) {
       const drawn = node => node.getClientRects().length > 0;
@@ -5226,7 +5233,7 @@ taskPopover.addEventListener("click", event => {
   // By the task's key, not its place in the list: a task before it may go while the card is open (#s756).
   if (find) { const key = find.dataset.taskFind, tasks = recordState.meta?.tasks || [], task = tasks.find((t, i) => String(t.id ?? i) === key); closeTaskPopover(false); if (task) findTaskRecord(task, key); }
 });
-document.addEventListener("keydown", event => { if (viewEscape(event) && !taskPopover.hidden) { event.stopPropagation(); closeTaskPopover(); } }, { capture: true, signal });
+document.addEventListener("keydown", event => { if (viewEscape(event) && !taskPopover.hidden) { tookEscape(event); event.stopPropagation(); closeTaskPopover(); } }, { capture: true, signal });
 document.addEventListener("pointerdown", event => { if (!taskPopover.hidden && !taskPopover.contains(event.target) && !event.target.closest("[data-task-open]")) closeTaskPopover(false, event.target === taskScrim ? event : null); }, { signal });
 const scrimLifted = event => {
   if (scrimPointer == null || event.pointerId !== scrimPointer) return;
@@ -5714,15 +5721,16 @@ byId("turnPrev").onclick = () => stepTurn(-1); byId("turnNext").onclick = () => 
 // on it too (#s557).
 addEventListener("keydown", event => {
   if (viewEscape(event)) {
-    setSessionCopyMenu(false); setPopover(null);
     const active = viewRoot.active(), cluster = viewRoot.$(".header-search-cluster");
+    if ([sessionCopyMenu, readingOptions, byId("navigatorOptions")].some(menu => menu.classList.contains("open")) || cluster?.contains(active) || cluster?.classList.contains("search-held")) tookEscape(event);
+    setSessionCopyMenu(false); setPopover(null);
     // Out of the box but still in the search (Safari gives a pressed button no focus, so the blur of
     // the field left it on nothing), Escape leaves it the same way (#s531).
     if (active && cluster?.contains(active)) leaveSearch(active);
     else if (cluster?.classList.contains("search-held") && (!active || active.tagName === "BODY")) leaveSearch(null);
     releaseSearch();
   }
-  else if (event.key === "Escape" && hovered(sessionTitle, sessionCopyMenu)) setSessionCopyMenu(false);
+  else if (event.key === "Escape" && hovered(sessionTitle, sessionCopyMenu) && sessionCopyMenu.classList.contains("open")) { tookEscape(event); setSessionCopyMenu(false); }
 }, { signal });
 
 // #313 — while a session loads, a veil over the session area says so. It dims what is below the top
@@ -6347,6 +6355,7 @@ var phoneDock, placeDockJump;
     if (!openPane) return;
     const glyph = overlayGlyph;
     if (!viewEscape(event) && !(glyph && hovered(...overlayArea()))) return;
+    tookEscape(event);
     const active = viewRoot.active(), back = !!glyph && inOverlayArea(active);
     // A ring on the glyph only for a reader on the keyboard: an overlay a key opened or a key moved
     // through. One only a mouse or a finger used gets its focus back unringed, where the browser

@@ -39607,6 +39607,77 @@ fn a_click_in_a_growing_transcript_leaves_its_keys_a_scroller_no_redraw_takes() 
 /// (#s488), so in Safari a key after a live redraw still scrolls; a blur on leaving the search put
 /// the focus on nothing again, and Page Up after the next redraw scrolled nothing until another
 /// click. Chrome scrolls either way, so this case reads the focus a key depends on, as #s488's does:
+/// agent-monitor-app#s481: an Escape that closes something in the app's page is marked as used (`defaultPrevented`), and
+/// one that closes nothing is not. The Mac app in full screen gives macOS every Escape the page leaves, and macOS then
+/// leaves full screen: the search box closed, and the window with it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then() {
+    let _serial = serial();
+    let base = harness::base("escape-used");
+    let stores = harness::Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000048100";
+    stores.claude_session(sid, &harness::long_session(6, harness::Shape::default()));
+    let m = harness::Monitor::spawn(harness::Kind::V1, 3431, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    harness::resize(&tab, 1400.0, 900.0);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "document.querySelectorAll('#transcript .virtual-window .turn').length > 0 && !!document.querySelector('.tree-row')",
+        "the session and the list are drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    let open = |id: &str| format!("document.getElementById('{id}').classList.contains('open')");
+    let info = "['outlineFooterInfo', 'outlineRailInfo'].map(function (id) { return document.getElementById(id); }).find(function (e) { return e && e.getBoundingClientRect().width > 0; }).click()";
+    // What opens each, and how it shows that it is open. The drawer is the last, in a narrower window.
+    let layers = [
+        ("the search box", "document.getElementById('searchBtn').click()".to_string(), "document.getElementById('searchLayer').classList.contains('production-open')".to_string()),
+        ("the list's filter", "document.getElementById('filterBtn').click()".to_string(), "!document.getElementById('sessionFilter').hidden".to_string()),
+        ("the Reading menu", "document.getElementById('readingBtn').click()".to_string(), open("readingOptions")),
+        ("the search's filter", "document.getElementById('filterTranscriptBtn').click()".to_string(), open("navigatorOptions")),
+        ("Info", info.to_string(), open("infoPopover")),
+        ("the session's menu", "document.getElementById('sessionTitle').focus()".to_string(), "document.querySelector('.session-copy-menu').classList.contains('open')".to_string()),
+        ("the session's search", "document.getElementById('transcriptSearchInput').focus()".to_string(), "document.activeElement === document.getElementById('transcriptSearchInput')".to_string()),
+        ("the drawer", "if (document.getElementById('app').classList.contains('mobile-detail')) document.getElementById('drawerHandle').click()".to_string(), "(function (a) { return a.contains('app-drawer') && !a.contains('mobile-detail'); })(document.getElementById('app').classList)".to_string()),
+    ];
+    let mut seen = Vec::new();
+    for (what, opens, shown) in &layers {
+        if *what == "the drawer" {
+            // Under the rail's own width, with a mouse.
+            harness::resize(&tab, 500.0, 900.0);
+            harness::until(
+                &tab,
+                "document.getElementById('app').classList.contains('app-drawer')",
+                "the list is a drawer",
+                Duration::from_secs(10),
+                "document.getElementById('app').className",
+            );
+        }
+        harness::eval(&tab, &format!("{opens}; 'ok'"));
+        harness::until(&tab, shown, what, Duration::from_secs(10), shown);
+        let used = harness::probe(&tab, &format!("{PRESS}('Escape')"));
+        std::thread::sleep(Duration::from_millis(300));
+        let still = harness::probe(&tab, shown);
+        let second = harness::probe(&tab, &format!("{PRESS}('Escape')"));
+        seen.push(serde_json::json!({ "what": what, "used": used, "still open": still, "used again, with nothing open": second }));
+    }
+    let wrong: Vec<_> = seen
+        .iter()
+        .filter(|one| {
+            one["used"] != true
+                || one["still open"] != false
+                || one["used again, with nothing open"] != false
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "an Escape marked wrongly, or a layer left open: {wrong:#?}"
+    );
+}
+
 /// ⌘F (Ctrl+F off a Mac) from the clicked transcript opens the search and a second press is the
 /// browser's; Escape puts the focus back on the transcript, where a redraw leaves it; so does Escape
 /// after a click on the field, and after the field lost the focus to nothing (Safari gives a pressed

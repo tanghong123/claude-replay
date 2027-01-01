@@ -611,11 +611,12 @@ fn while_nobody_answers_the_box_does_not_pass_for_a_finder_of_names() {
     three(&stores);
     let m = Monitor::spawn(Kind::V1, 3429, &dir, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
     answer_find(
         &tab,
         "function () { return window.__up ? null : new Response('{}', { status: 504 }); }",
     );
-    opened(&m, &tab, &sid(4));
+    opened(&m, &tab, &sid(1));
 
     for (typed, note, none) in [
         (

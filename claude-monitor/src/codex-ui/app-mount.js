@@ -1056,6 +1056,7 @@ var mobileShell;
   // Esc closes an open drawer (#s431 stage 3: a mouse reader's drawer too), unless a layer took it.
   addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.defaultPrevented || !app.classList.contains("app-drawer") || app.classList.contains("mobile-detail") || WIDE.matches) return;
+    event.preventDefault();
     setDrawer(false);
   });
   setDrawer(!app.classList.contains("mobile-detail"));
@@ -1350,7 +1351,7 @@ function keyAction(action) {
 // A key with no action here (a control a host switched off) is left to the page, as the view's own
 // binding leaves it; every action the keymap names has one in the app, so nothing changes for it.
 bindKeymap(document, target => (target?.closest?.(".tree-row") ? "list" : "view"), (action, event) => { const run = keyAction(action); return run ? run(event) : false; });
-addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape") closeGlobalSearch(); });
+addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openGlobalSearch(); } else if (event.key === "Escape" && page.byId("searchLayer").classList.contains("production-open")) { event.preventDefault(); closeGlobalSearch(); } });
 
 arrangeList();
 listHandle.start();
