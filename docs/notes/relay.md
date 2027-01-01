@@ -123,12 +123,16 @@ herdr servers (manual and bypass modes, 40 to 160 columns, reduced motion):
 
 **What still reads busy**, and so waits: a turn that ended with no `turn_duration` (interrupted, for
 one); after a local command or a compaction, until the next turn ends; background work that no
-`pendingBackgroundAgentCount` counts; a session of another agent. An idle or `shell` record needs none
-of this, so it is typed to as before, a finished helper's view still shown included.
+`pendingBackgroundAgentCount` counts; a pause whose lines outgrow the tail the transcript is read
+from (256 KiB, `INFLIGHT_TAIL_BYTES`: measured over 47 transcripts, 2 of 3,505 pauses with a helper
+pending), so that the `turn_duration` lies before it; a session of another agent. An idle or `shell`
+record needs none of this, so it is typed to as before, a finished helper's view still shown
+included.
 
 The cases: `the_agent_is_typed_to_only_while_idle` (the whole table, with and without `at_prompt`),
 `a_turn_ended_beside_a_helper_is_read_from_the_tail` (in core's `liveness.rs`),
-`a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown`, and in `tests/relay.rs`
+`a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown`,
+`a_claude_prompt_stands_in_a_tmux_capture`, and in `tests/relay.rs`
 `a_relay_is_typed_at_the_prompt_beside_a_background_helper`,
 `a_relay_waits_for_a_turn_running_beside_a_background_helper`,
 `a_relay_queued_as_its_helper_finishes_is_delivered`,

@@ -4581,6 +4581,42 @@ mod tests {
         assert!(claude_prompt_stands(&reply), "{reply}");
     }
 
+    /// aries#s8007: the same screen as `tmux capture-pane -p -e` hands it to the gate: each
+    /// colour its own SGR run, one left open across a line's end.
+    #[test]
+    fn a_claude_prompt_stands_in_a_tmux_capture() {
+        let rule = "\u{2500}".repeat(60);
+        let grey = "\u{1b}[38;5;248m";
+        let drawn = |above: &str, footer: &str| {
+            [
+                "\u{1b}[38;5;231m\u{23fa}\u{1b}[39m A reply.",
+                "",
+                above,
+                "",
+                &format!("\u{1b}[38;5;244m{rule} a-name \u{2500}"),
+                "\u{1b}[39m\u{276f}\u{a0}",
+                &format!("\u{1b}[38;5;244m{rule}"),
+                &format!("\u{1b}[39m  {grey}\u{23f8} manual mode on\u{1b}[39m {footer}\u{1b}[39m"),
+                "",
+                "  \u{1b}[1m\u{23fa} main\u{1b}[0m",
+                &format!("  {grey}\u{25ef} general-purpose  Some work   \u{1b}[39m   {grey}35s"),
+                "",
+            ]
+            .join("\n")
+        };
+        let idle = drawn(
+            "\u{1b}[38;5;244m\u{273b} Waiting for 1 background agent to finish\u{1b}[39m",
+            &format!("{grey}\u{b7} \u{2193} to manage"),
+        );
+        assert!(claude_prompt_stands(&idle), "{idle}");
+        let mid_turn = drawn(
+            "\u{1b}[38;5;174m\u{273d}\u{1b}[39m \u{1b}[38;5;174mPondering\u{2026}\u{1b}[39m \
+             \u{1b}[38;5;246m(5s \u{b7} \u{2193} 87 tokens)\u{1b}[39m",
+            &format!("{grey}\u{b7} esc to interrupt \u{b7} \u{2193} to manage"),
+        );
+        assert!(!claude_prompt_stands(&mid_turn), "{mid_turn}");
+    }
+
     /// #s819: a caller's hooks. Its gate sees herdr's status at the last look and holds with
     /// nothing typed; its last word before the first byte runs once, after every check, and can
     /// hold too; and a bracketed send is ONE paste whose markers go on after the prompt's own
