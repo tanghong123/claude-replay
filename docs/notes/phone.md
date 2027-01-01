@@ -152,7 +152,7 @@ one, so the page does it, in two ways:
   with the finger to the end of that drag; and a short drag's release is a tap to it about as often as not, one
   `touchend` can't prevent. Held sideways the box has changed its shape under the finger by then, and that tap
   landed in the field's row. So a press in the box within 400ms of a drag does nothing, unless a touch of its own
-  began it.
+  began it (`tests/jump_again.rs`; a row tapped in that time, `tests/jump_keyboard.rs`).
 - The keyboard's own key reads Search (`enterkeyhint`), ends the typing and opens no row: the first row is
   one the reader never chose. Once an arrow is pressed the keys are a real keyboard's, and Return opens the
   row it stands on.
