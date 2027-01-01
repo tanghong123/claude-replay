@@ -164,7 +164,8 @@ impl World {
         // A relay is killed where a file says so (#s1215): `die.enter` as its Enter arrives,
         // `die.proof` once the Enter landed and the transcript has `append.jsonl`. `race.jsonl`
         // is another relay's record, and its message, put there as this one takes its look.
-        // `@NOW@` in a line to append is the time it is appended.
+        // `@NOW@` in a line to append is the time it is appended. `agent.after.json` is what
+        // herdr says of the agent once the pane has taken a paste.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
@@ -181,7 +182,8 @@ case "$1 $2" in
       stamp '{d}/append.jsonl' >> '{t}'
       rm -f '{d}/race.jsonl'
     fi
-    cat '{d}/agent.json' ;;
+    if [ -f '{d}/sent.jsonl' ] && [ -f '{d}/agent.after.json' ]; then cat '{d}/agent.after.json'
+    else cat '{d}/agent.json'; fi ;;
   'pane read')
     if [ -f '{d}/stop.pid' ]; then
       p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP "$p"; i=0
@@ -858,6 +860,77 @@ fn a_relay_queued_as_its_helper_finishes_is_delivered() {
     let (line, stderr, code) = w.relay("q1", "hello", true);
     assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
     assert_eq!(w.statuses(), ["typing", "delivered"]);
+}
+
+/// aries#s8007: a delivery that only the at-prompt witness let through says so on every line the
+/// ledger holds of it, from the one written before the first byte, so that one which ends
+/// `unknown` or `failed`, or whose relay dies, is counted too. No other delivery carries the mark.
+#[test]
+fn a_relay_typed_beside_a_background_helper_is_marked_in_the_ledger() {
+    let marks = |w: &World| -> Vec<Option<Value>> {
+        w.ledger()
+            .iter()
+            .map(|r| r.get("besideHelper").cloned())
+            .collect()
+    };
+    let yes = Some(json!(true));
+    let helper = || {
+        let w = World::new("mk");
+        w.stands_beside_a_helper();
+        w
+    };
+
+    // Each of the two readings the witness lets through, together and alone.
+    for (record, herdr) in [("busy", "working"), ("busy", "done"), ("idle", "working")] {
+        let w = helper();
+        w.record(record);
+        w.herdr_says(herdr);
+        w.starts_on_enter("mk1");
+        let (line, stderr, code) = w.relay("mk1", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+        assert_eq!(
+            marks(&w),
+            [yes.clone(), yes.clone()],
+            "record {record}, herdr {herdr}"
+        );
+    }
+
+    // Not seen to start, then found by a repeat: the settled line keeps it.
+    let w = helper();
+    let (line, stderr, code) = w.relay("mk2", "hello", true);
+    assert_eq!(code, 4, "{line} {stderr}");
+    assert_eq!(marks(&w), [yes.clone(), yes.clone()], "unknown");
+    w.appends(&w.typed(&w.envelope("mk2", "Aries", "hong-devserver")));
+    w.is_delivered("mk2", "seen late");
+    assert_eq!(
+        marks(&w),
+        [yes.clone(), yes.clone(), yes.clone()],
+        "settled"
+    );
+
+    // Left in the input, not sent: a dialog opened once the text was there.
+    let w = helper();
+    std::fs::write(w.dir.join("agent.after.json"), agent(&w.sid, "blocked")).unwrap();
+    let (line, stderr, code) = w.relay("mk3", "hello", true);
+    assert_eq!(code, 1, "{line} {stderr}");
+    assert_eq!(w.statuses(), ["typing", "failed"]);
+    assert_eq!(marks(&w), [yes.clone(), yes.clone()], "failed");
+
+    // Killed as its first byte arrives: the one line there is has it.
+    let w = helper();
+    w.killed("mk4", "text");
+    assert_eq!(marks(&w), [yes], "killed");
+
+    // No mark on a delivery that needed no witness, whatever the transcript and screen say.
+    for (record, herdr) in [("idle", "done"), ("shell", "idle")] {
+        let w = helper();
+        w.record(record);
+        w.herdr_says(herdr);
+        w.starts_on_enter("mk5");
+        let (line, stderr, code) = w.relay("mk5", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+        assert_eq!(marks(&w), [None, None], "record {record}, herdr {herdr}");
+    }
 }
 
 /// aries#s8007: `busy` and `working` still wait unless both the transcript and the screen say the

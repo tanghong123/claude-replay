@@ -136,6 +136,19 @@ a session of another agent. An idle or `shell`
 record needs none of this, so it is typed to as before, a finished helper's view still shown
 included.
 
+**The ledger marks a delivery made this way** (aries#s8007, Aries' condition on the loosening): where
+the last look passed only by these two witnesses (a record `busy`, or herdr `working`, that would else
+have waited), every line of that relay carries `"besideHelper": true`, from the `typing` line written
+before the first byte, so one that ends `unknown` or `failed`, or whose relay dies, is counted too.
+No other line has the key, and nothing else in a line or an answer changes. To count them on a Mac, as
+far back as its ledger still remembers:
+
+```
+jq -rR 'fromjson? | select(.besideHelper) | [.fromBox, .fromName, .id] | @tsv' <state dir>/relayed.jsonl | sort -u | wc -l
+```
+
+An id's last line says how it ended.
+
 The cases: `the_agent_is_typed_to_only_while_idle` (the whole table, with and without `at_prompt`),
 `a_turn_ended_beside_a_helper_is_read_from_the_tail` (in core's `liveness.rs`),
 `a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown`,
@@ -144,6 +157,7 @@ The cases: `the_agent_is_typed_to_only_while_idle` (the whole table, with and wi
 `a_relay_beside_a_background_helper_needs_the_list_s_main_row`,
 `a_relay_waits_for_a_turn_running_beside_a_background_helper`,
 `a_relay_queued_as_its_helper_finishes_is_delivered`,
+`a_relay_typed_beside_a_background_helper_is_marked_in_the_ledger`,
 `a_relay_to_a_session_with_a_background_shell_alone_is_delivered` and
 `a_relay_beside_a_background_helper_keeps_every_other_guard`.
 
@@ -162,6 +176,7 @@ Mac for the id of every relayed message a session got, and a message whose id ha
 each line keeps its `id`, `sid`, `fromName` and `at`, and an id's first line (`typing`) is written before
 the message is typed. Forgetting an id 30 days after its last record is no trouble there: that job looks
 at the last 48 hours. A change to any of this names aries#s5905 and is told to Aries before it ships.
+The added `besideHelper` (above, aries#s8007) changes none of them: that job passes over it.
 
 **A repeat of a relay that was killed** (#s1215). A relay killed between its two records leaves the
 first, `typing`, and the message may be with the agent, unsent in its input, or nowhere. A repeat of an

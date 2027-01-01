@@ -1075,6 +1075,8 @@ fn attempt(
     let answered: RefCell<Option<Outcome>> = RefCell::new(None);
     let typed_before: RefCell<Option<Value>> = RefCell::new(None);
     let from_len = Cell::new(0u64);
+    // Whether the last look passed only by the at-prompt witness (aries#s8007).
+    let beside_helper = Cell::new(false);
     let gate = |herdr: Option<&str>, screen: &dyn Fn() -> String| {
         let status = claude_replay_core::claude_registry::status_now(
             &target.sessions_dir,
@@ -1084,7 +1086,17 @@ fn attempt(
         // Only a busy record or a working herdr asks the transcript and the screen (aries#s8007).
         let at_prompt = (status.as_deref() == Some("busy") || herdr == Some("working"))
             && stands_at_prompt(&target, screen);
+        beside_helper.set(at_prompt);
         idle_verdict(status.as_deref(), herdr, at_prompt)
+    };
+    // A line of this relay's in the ledger. One the witness alone let through is marked on
+    // every line, so that it is counted however it ends.
+    let row = |at: &str, status: &str| {
+        let mut row = record(a, at, status, &target, via);
+        if beside_helper.get() {
+            row["besideHelper"] = json!(true);
+        }
+        row
     };
     // The record goes in before the first byte; a relay of the same id that got here first
     // stops this one, which then answers as a repeat, once the ledger's lock is let go.
@@ -1116,7 +1128,7 @@ fn attempt(
                 .unwrap_or(0),
         );
         let at = crate::state::rfc3339_now();
-        if let Err(e) = ledger.append(&record(a, &at, "typing", &target, via)) {
+        if let Err(e) = ledger.append(&row(&at, "typing")) {
             return refuse(Outcome::Failed(format!(
                 "the relay ledger could not be written, so nothing was typed: {e}"
             )));
@@ -1174,7 +1186,7 @@ fn attempt(
         )
     });
     let at = typed_at.borrow().clone();
-    match ledger.finish(&record(a, &at, status, &target, via)) {
+    match ledger.finish(&row(&at, status)) {
         Ok(true) => Outcome::Delivered(String::new()),
         Ok(false) => outcome,
         Err(e) => {
