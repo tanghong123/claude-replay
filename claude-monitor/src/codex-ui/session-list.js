@@ -353,6 +353,18 @@ export function ageMinutes(text) {
   return hours || minutes ? Number(hours || 0) * 60 + Number(minutes || 0) : null;
 }
 
+/** A printed age as it reads `minutes` later, in the same words: for the rows of a machine that has
+ *  stopped answering, which would otherwise say "just now" for as long as it is gone (#s1497). Words
+ *  this does not know, and a row with no time, stay as they are. */
+export function olderAge(text, minutes) {
+  const from = ageMinutes(text);
+  if (from === null || from === Infinity || !(minutes >= 1)) return text;
+  const age = from + Math.floor(minutes), days = Math.floor(age / DAY_MINUTES);
+  if (days) return days === 1 ? "yesterday" : `${days}d`;
+  const hours = Math.floor(age / 60);
+  return hours ? `${hours}h${age % 60 ? ` ${age % 60}m` : ""}` : `${age}m`;
+}
+
 /** The same steps from a time, for a host whose rows print no age, or print it in other words. */
 function minutesSince(ts, now) {
   if (!ts) return Infinity;

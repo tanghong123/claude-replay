@@ -140,7 +140,8 @@ A server answers for its own machine. The kit's merged source (`mergedBackend`),
 gives the list to show several machines' sessions in one, answers this route in the page from each
 machine's reply: it adds `machine` to each group and row, writes each id and key `<machine>/<the
 machine's own>`, and adds `machines`, how each machine answered. No server writes those, and
-nothing here changes for one. It names each machine's `hiddenUnlisted` with its `machine` and key
+nothing here changes for one. A machine that has stopped answering keeps its last rows, and each row's
+`activity` goes on growing by how long ago that answer came. It names each machine's `hiddenUnlisted` with its `machine` and key
 written the same way. It leaves out `emptyAgents`, so a list of several machines draws no
 line about agents without a session.
 

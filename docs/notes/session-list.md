@@ -222,7 +222,10 @@ flyout, and "Not in …" under another app's list. A fork family stands by its n
 its row prints, and a side session still lifts its starter (`nestSideSessions`). The tree by project
 keeps the calm order of 2026-08-08, in `index.rs` and `calmOrder`. A mouse holds nothing (the list is
 redrawn under it, as before, and a press that straddles the redraw opens no other row); a finger holds
-the list until its tap is over (#s1105). Cases:
+the list until its tap is over (#s1105). On a list over several machines, one that stops answering keeps
+its last rows, and their ages go on growing (`olderAge`, in `mergedBackend`, by how long ago it last
+answered), so they sink; its "just now" would otherwise hold them at the top for as long as it is gone
+(#s1497). Cases:
 `the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one`,
 `a_session_that_grows_older_drops_below_a_newer_one_in_an_open_list_by_activity`.
 

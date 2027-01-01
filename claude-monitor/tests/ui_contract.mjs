@@ -31,7 +31,7 @@ import { unitMoves, agentRecordTargets, currentTurnIndex, failedCalls, failureTa
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, ageMinutes, shownAge, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, ageMinutes, olderAge, shownAge, emptyAgentsLine, hiddenTotal, unlistedHides, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { blockMoves, joinMoves, movedTo, moveKept, openFormed } from "../../claude-replay-html/src/html/shared/block-moves.js";
@@ -1525,6 +1525,14 @@ assert.match(listSource, /\b(?:families|machineFamilies)\(rows\)/, "the tree clu
     assert.deepEqual(aged([["b", words, secs], ["a", "", secs]]), ["a", "b"], `a row with no words of its own reads ${secs} s as ${words}`);
   });
   assert.equal(ageMinutes("—"), Infinity);
+  // #s1497: an age that goes on growing where its machine has stopped answering, in the same words.
+  for (const [, words] of ages) {
+    assert.equal(olderAge(words, 0), words);
+    assert.equal(olderAge(words, ageMinutes("2h 5m")), olderAge(olderAge(words, 120), 5), `${words} grows the same in one step or two`);
+    if (words !== "just now") assert.equal(olderAge("just now", ageMinutes(words)), words, `just now grows into ${words}`);
+  }
+  assert.deepEqual([olderAge("just now", 0.9), olderAge("59m", 1), olderAge("23h 59m", 1), olderAge("yesterday", 24 * 60)], ["just now", "1h", "yesterday", "2d"]);
+  for (const words of ["—", "", "soon", undefined]) assert.equal(olderAge(words, 600), words, `${words} stays as it is`);
   for (const words of ["", "soon", "3 min", "m", "h"]) assert.equal(ageMinutes(words), null, `${JSON.stringify(words)} is not one of the server's ages`);
   console.log("flat list cases passed");
 }
@@ -8666,7 +8674,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const index = sid => ({
     groups: [
       { kind: "project", label: "x", secondary: "~/code/x", ignoreKey: "p:~/code/x", hidden: false, rows: [
-        { id: sid, agent: "claude", name: `${sid} title`, family: sid, ignoreKey: `s:${sid}` },
+        { id: sid, agent: "claude", name: `${sid} title`, family: sid, ignoreKey: `s:${sid}`, activity: sid === "sa" ? "2m" : "just now" },
         { id: `${sid}-w`, agent: "claude", name: "worker", family: `${sid}-w`, startedBy: sid, ignoreKey: `s:${sid}-w` },
         { id: `${sid}-side`, agent: "claude", name: "side", family: `${sid}-side`, sideOf: sid, ignoreKey: `s:${sid}-side` },
       ] },
@@ -8749,6 +8757,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(late.machines.map(entry => [entry.machine, entry.state, entry.since]), [["a", "live", new Date(clock).toISOString()], ["b", "stale", new Date(answeredAt).toISOString()]], "b stale since it last answered");
   assert.match(late.machines[1].error, /no answer in/, "saying why");
   assert.ok(late.groups.flatMap(group => group.rows).some(row => row.id === "b/sb"), "b's last rows kept");
+  // #s1497: and they go on growing older, so they sink in the one list by activity, where "just now"
+  // had kept them above a's for as long as b was gone.
+  const ages = answer => answer.groups.flatMap(group => group.rows).filter(row => /\/s[ab]$/.test(row.id)).map(row => [row.id, row.activity]);
+  assert.deepEqual(ages(late), [["a/sa", "2m"], ["b/sb", "1m"]], "one minute after b's last answer");
+  clock += 3 * 3600_000;
+  assert.deepEqual(ages(await read()), [["a/sa", "2m"], ["b/sb", "3h 1m"]], "three hours later, a answering and b not");
+  assert.equal(merged.locate("b/sb").row.activity, "just now", "b's own answer is left as b wrote it");
+  clock = answeredAt + 60_000;
   const asks = b.asked.filter(path => path === "/api/sessions").length;
   const again = Date.now();
   await read();
