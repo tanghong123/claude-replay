@@ -197,8 +197,34 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
     m.pair(&tab);
     opened(&m, &tab, &sid(4));
 
+    // Empty, the box says that it searches conversations too, and how far back (#s1476), over the names.
+    for (typed, rows) in [("", 4), ("q", 0)] {
+        type_in(&tab, typed);
+        until(
+            &tab,
+            &format!("JSON.parse({BOX}).notes.length === 1"),
+            "the line that says what else is searched",
+            Duration::from_secs(15),
+            BOX,
+        );
+        let shown = read(&tab, BOX);
+        assert_eq!(
+            shown["notes"],
+            serde_json::json!([
+                "Type two characters or more to also search the conversations of the last 14 days."
+            ])
+        );
+        assert_eq!(names(&shown, "").len(), rows, "{typed:?}: {shown}");
+    }
+    assert_eq!(
+        read(&tab, BOX)["none"],
+        "No agent, project or session name matches.",
+        "one character that no name holds is still said to match none"
+    );
+
     type_in(&tab, "Tide Table");
     let shown = listed(&tab, 3);
+    assert_eq!(shown["notes"], serde_json::json!([]));
     assert_eq!(shown["hint"], "Search names and conversations…");
     assert_eq!(
         shown["heads"],
@@ -542,6 +568,12 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     let shown = read(&tab, BOX);
     assert_eq!(shown["heads"], serde_json::json!([]));
     assert_eq!(names(&shown, ""), ["Harbour import"]);
+    type_in(&tab, "");
+    assert_eq!(
+        read(&tab, BOX)["notes"],
+        serde_json::json!([]),
+        "empty, it promises nothing it can't do (#s1476)"
+    );
     assert_eq!(shown["hint"], "Go to an agent, project or session…");
     type_in(&tab, "tide table");
     std::thread::sleep(Duration::from_millis(600));

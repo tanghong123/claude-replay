@@ -111,6 +111,10 @@ class ConversationSearch {
 
 /** The days the server looked at, in the group's words. */
 const window_ = days => (days ? `last ${days} days` : "recent sessions");
+/** The line of a box with too little in it to search for (#s1476): that it searches conversations too, and how far
+ *  back. "" once words are asked for, and where the server doesn't search. `several`: over several machines. */
+const inviteLine = (search, several = false) => (!search.isOpen || search.served !== true || search.path !== null ? ""
+  : `Type two characters or more to also search ${search.days ? `the conversations of the ${window_(search.days)}` : "recent conversations"}${several ? ", on all machines" : ""}.`);
 /** What stands at the right of the group's head: how far the search is, or what it covered. `rows` is how
  *  many of its rows are drawn. */
 function headNote(search, rows, unlisted = 0) {
@@ -176,4 +180,4 @@ function agoText(ts, now) {
   return minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
 }
 
-export { ConversationSearch, findPath, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText };
+export { ConversationSearch, findPath, inviteLine, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText };

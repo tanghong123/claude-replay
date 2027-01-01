@@ -2,7 +2,7 @@
 // answers, and the group's words. The clock is node's own mock, so no case waits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ConversationSearch, findPath, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
+import { ConversationSearch, findPath, inviteLine, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "../src/codex-ui/conversations.js";
 import { plainQuery } from "../src/codex-ui/view-model.js";
 import { mergedBackend } from "../src/codex-ui/merged-source.js";
 import { splitQuery } from "../../claude-replay-html/src/html/shared/search.js";
@@ -50,6 +50,31 @@ test("the box asks as it opens, without words, and says nothing of conversations
   assert.equal(search.shown, true);
   assert.equal(changes(), 1);
   assert.equal(headNote(search, 0), "Searching…");
+});
+
+test("an empty box says that it searches conversations too, and how far back, once the server has said that it does (#s1476)", async t => {
+  const { search, asks } = rig(t);
+  assert.equal(inviteLine(search), "", "closed");
+  search.open();
+  assert.equal(inviteLine(search), "", "not known to search yet");
+  asks.shift().json(found());
+  await settle();
+  const words = "Type two characters or more to also search the conversations of the last 14 days.";
+  assert.equal(inviteLine(search), words);
+  assert.equal(inviteLine(search, true), "Type two characters or more to also search the conversations of the last 14 days, on all machines.");
+  search.type("t");
+  assert.equal(inviteLine(search), words, "one character is not enough yet");
+  search.type("ti");
+  assert.equal(inviteLine(search), "", "the group's own head says it from here");
+  search.type("");
+  assert.equal(inviteLine(search), words);
+  search.days = null;
+  assert.equal(inviteLine(search), "Type two characters or more to also search recent conversations.");
+  search.close();
+  search.open();
+  asks.pop().status(404);
+  await settle();
+  assert.equal(inviteLine(search), "", "a server without the search");
 });
 
 test("words typed before a server without the route has answered are not asked", async t => {
