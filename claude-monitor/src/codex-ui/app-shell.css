@@ -408,7 +408,7 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 @media(pointer:coarse){
 .result-past .search-result{min-height:44px}
 .result-forget{width:44px}
-.result-clear{min-height:44px;min-width:44px;margin:-14px -6px -14px auto;padding:0 6px;text-align:right;font-size:13px}
+.result-clear{min-height:44px;min-width:44px;margin:-2px -6px -5px auto;padding:0 6px;text-align:right;font-size:13px}
 }
 .search-layer[data-keyboard]{transform:translateY(var(--jump-top))}
 .search-layer[data-keyboard] .search-results{max-height:min(56vh,520px,calc(var(--jump-room) - 8vh - 72px))}
@@ -424,6 +424,7 @@ button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparen
 .search-layer[data-keyboard="beside"] .search-results{flex:1;min-width:0;max-height:calc(var(--jump-room) - 4px);padding:0 8px 0 0}
 .search-layer:is([data-keyboard="small"],[data-keyboard="beside"]) .result-line{-webkit-line-clamp:1;margin-top:0}
 .search-layer[data-keyboard="small"] .result-group{padding:3px 11px;margin-top:0}
+.search-layer[data-keyboard="small"] .result-clear{margin-block:-14px}
 .search-layer[data-keyboard="beside"] :is(.result-group,.result-note){display:none}
 .search-layer[data-keyboard="beside"] .no-results{padding:0 11px;display:grid;align-content:center;text-align:left;line-height:1.4}
 .search-layer[data-keyboard="beside"] .search-input{height:min(44px,calc(var(--jump-room) - 4px))}

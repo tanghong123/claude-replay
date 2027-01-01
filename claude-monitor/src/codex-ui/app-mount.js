@@ -450,14 +450,13 @@ function storePast(list) {
 }
 /** The words are a past search once the reader is done with them: the box closed or gone out of sight, its
  *  field emptied or typed over whole. Not at a key, or each beginning of them would be one. Words that found
- *  nothing are not kept, nor ones whose rows still answer the words before. */
-function keepSearch() {
-  if (searchState.globalResults.some(row => !row.stale)) storePast(keepPast(pastSearches(), page.byId("searchInput").value));
-}
+ *  nothing are not kept, nor ones whose rows still answer the words before, nor letters an input method holds. */
+function keepSearch() { if (foundSome()) storePast(keepPast(pastSearches(), page.byId("searchInput").value)); }
+const foundSome = () => !conversations.composing && searchState.globalResults.some(row => !row.stale);
 /** A past search's ✕, or the group's Clear. The focus goes to the field when its button had it. */
 function forgetSearch(button) {
   const held = page.byId("searchResults").contains(page.active()), row = searchState.globalResults[button.dataset.forget];
-  storePast(row ? dropPast(pastSearches(), row.label) : []);
+  if (row) storePast(dropPast(pastSearches(), row.label)); else if (button.dataset.forget === "all") storePast([]);
   renderGlobalSearch();
   if (held) page.byId("searchInput").focus({ preventScroll: true });
 }
@@ -636,10 +635,12 @@ function askConversations() {
 }
 /** The past searches' rows, while the field is empty: the first few, and a row that brings the rest. */
 function pastRows() {
-  const all = pastSearches(), cut = !pastOpen && all.length > PAST_SHOWN + 1;
+  // In a low window two of them, or the name Enter goes to would be under the list's fold.
+  const all = pastSearches(), few = !coarseScreen.matches && window.innerHeight < 720 ? 2 : PAST_SHOWN;
+  const cut = !pastOpen && all.length > few + 1;
   return [
-    ...(cut ? all.slice(0, PAST_SHOWN) : all).map(words => ({ key: `past ${words}`, kind: "past", label: words, why: [] })),
-    ...(cut ? [{ key: "more past", kind: "more", label: `${all.length - PAST_SHOWN} more searches`, why: [] }] : []),
+    ...(cut ? all.slice(0, few) : all).map(words => ({ key: `past ${words}`, kind: "past", label: words, why: [] })),
+    ...(cut ? [{ key: "more past", kind: "more", label: `${all.length - few} more searches`, why: [] }] : []),
   ];
 }
 /** Names are cut here while conversations are listed under them, or a common word fills the box. */
@@ -661,15 +662,17 @@ function renderGlobalSearch() {
   // it stays on that row wherever it now is (by its key: two rows can open one session), or on the
   // nearest number when it is gone. One who has only typed chose nothing: the choice stays on the
   // FIRST row, not on the row that was first, so Enter goes to the best match of what is shown. Past
-  // searches stand over the choice: in an empty box Enter goes to the first name, as it did without them.
-  let at = rows.length > past.length ? past.length : 0;
+  // searches stand over the choice: in an empty box Enter goes to the first name, as it did without them,
+  // and nowhere while no name has come: no row is chosen then.
+  let at = past.length;
   if (jumpMoved) {
     at = rows.findIndex(row => row.key === chosen);
     if (at < 0) at = Math.max(0, Math.min(searchState.globalIndex, rows.length - 1));
   }
   // A row may hold the focus: which one is read by its key, before the rows are replaced.
   const results = page.byId("searchResults"), focused = page.active(), before = searchState.globalResults;
-  const held = results.contains(focused) ? searchState.globalResults[focused.dataset.globalIndex]?.key ?? null : null;
+  const forget = results.contains(focused) ? focused.dataset.forget : undefined;
+  const held = results.contains(focused) ? searchState.globalResults[forget ?? focused.dataset.globalIndex]?.key ?? forget ?? null : null;
   searchState.globalResults = rows; searchState.globalIndex = at;
   const drawn = (row, index) => {
     if (row.kind === "more") return `<button class="search-result result-more ${index === at ? "active" : ""}" data-global-index="${index}">${row.label}</button>`;
@@ -710,7 +713,8 @@ function renderGlobalSearch() {
   results.innerHTML = html; resultsWritten = html;
   if (place) goToPlace(place);
   // The same row gets the focus back, or the box when that row is gone.
-  if (held !== null) (results.querySelector(`[data-global-index="${rows.findIndex(row => row.key === held)}"]`) || page.byId("searchInput")).focus({ preventScroll: true });
+  const back = forget === "all" ? forget : rows.findIndex(row => row.key === held);
+  if (held !== null) (results.querySelector(`[data-${forget === undefined ? "global-index" : "forget"}="${back}"]`) || page.byId("searchInput")).focus({ preventScroll: true });
 }
 /** Draw ⌘K again for what the list now holds (#s1424). Closed, nothing is computed. Under a press it
  *  is only wanted: a row replaced between a finger's touch, or a button's press, and its click gets
@@ -774,12 +778,19 @@ page.byId("searchClear").onclick = () => { keepSearch(); page.byId("searchInput"
 page.byId("searchCancel").onclick = closeGlobalSearch;
 // An input method's letters are not words yet: what they become is asked for once it commits them, which
 // Chrome says after the last input and Safari before it. Until then the group says it waits for them.
-page.byId("searchInput").oninput = event => { if (event.isComposing) conversations.compose(); else askConversations(); jumpFromTop(); };
+// Words taken away a letter, a word or a line at a time: what they were as that began, a search once nothing is left.
+let deleted = "";
+page.byId("searchInput").oninput = event => {
+  if (deleted && !event.target.value.trim()) { storePast(keepPast(pastSearches(), deleted)); deleted = ""; }
+  if (event.isComposing) conversations.compose(); else askConversations(); jumpFromTop();
+};
 page.byId("searchInput").addEventListener("compositionend", () => { askConversations(); jumpFromTop(); });
 // The whole of the words is about to go: typed over, deleted, or an input method begins in their place.
 for (const type of ["beforeinput", "compositionstart"]) page.byId("searchInput").addEventListener(type, event => {
   const { selectionStart, selectionEnd, value } = event.target;
-  if (!event.isComposing && value && !selectionStart && selectionEnd === value.length) keepSearch();
+  const whole = value && !selectionStart && selectionEnd === value.length;
+  if (!event.isComposing && whole) keepSearch();
+  if (event.type === "beforeinput") deleted = whole || !/^delete/.test(event.inputType) ? "" : deleted || (foundSome() ? value : "");
 });
 /** Go to a ⌘K row — by click, or Enter on the highlighted one. */
 function chooseGlobal(index) {
@@ -821,8 +832,9 @@ page.byId("searchInput").onkeydown = event => {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault(); if (!n) return;
     // Where no row is lit yet, under a finger, the first arrow lights the chosen one.
-    const step = coarseScreen.matches && !jumpArrowed ? 0 : event.key === "ArrowDown" ? 1 : n - 1;
-    searchState.globalIndex = (searchState.globalIndex + step) % n;
+    const down = event.key === "ArrowDown", step = coarseScreen.matches && !jumpArrowed ? 0 : down ? 1 : n - 1;
+    // None is chosen while past searches stand alone: the arrow begins at the end it comes from.
+    searchState.globalIndex = searchState.globalIndex < n ? (searchState.globalIndex + step) % n : down ? 0 : n - 1;
     jumpMoved = true; jumpBack = null; arrowed(true);
     renderGlobalSearch();
     // Keep the highlight in view by moving the LIST's own offset — never scrollIntoView, which the

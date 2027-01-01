@@ -7,8 +7,8 @@
 mod harness;
 
 use harness::{
-    assistant_at, base, chrome_tab, eval, finger_tap, phone, rfc3339_secs_ago, serial, until,
-    user_at, Kind, Monitor, Stores,
+    assistant_at, base, chrome_tab, eval, finger_tap, mouse_window, phone, rfc3339_secs_ago,
+    serial, until, user_at, Kind, Monitor, Stores,
 };
 use headless_chrome::Tab;
 use std::time::Duration;
@@ -33,14 +33,18 @@ fn watches(stores: &Stores) {
 
 /// The box: its words, whether its field has the focus, the past searches it lists, the row that brings the
 /// rest, how many other rows there are, the one that is chosen, and where to press the second past search, its
-/// ✕ and the group's Clear: the middle of each, its size, and whether a press there reaches it.
+/// ✕ and the group's Clear: the middle of each, its size, whether a press there reaches it, and how many
+/// pixels of its height do. `under` is how far the chosen row ends below the list's own end.
 const BOX: &str = r#"(function(){
   var field = document.getElementById('searchInput'), list = document.getElementById('searchResults'), all = function (s) { return [].slice.call(list.querySelectorAll(s)); };
   var name = function (r) { return r ? (r.querySelector('b') || r).textContent : null; };
-  var spot = function (e) { if (!e) return null; var r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x: x, y: y, w: r.width, h: r.height, hit: e.contains(document.elementFromPoint(x, y)) }; };
+  var spot = function (e) { if (!e) return null; var r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, tall = 0;
+    for (var at = Math.ceil(r.top); at < r.bottom; at++) tall += e.contains(document.elementFromPoint(x, at)) ? 1 : 0;
+    return { x: x, y: y, w: r.width, h: r.height, hit: e.contains(document.elementFromPoint(x, y)), tall: tall }; };
+  var lit = list.querySelector('.active');
   return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), words: field.value, typing: document.activeElement === field,
     heads: all('.result-group>b').map(name), past: all('.result-past .search-result').map(name), more: name(all('.result-more')[0]),
-    rest: all('.search-result').length - all('.result-past .search-result').length - all('.result-more').length, said: all('.result-said').length, chosen: name(list.querySelector('.active')),
+    rest: all('.search-result').length - all('.result-past .search-result').length - all('.result-more').length, said: all('.result-said').length, chosen: name(lit), under: lit ? lit.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom : null,
     row: spot(all('.result-past .search-result')[1]), forget: spot(all('.result-forget')[1]), clear: spot(list.querySelector('.result-clear')) });
 })()"#;
 
@@ -219,6 +223,185 @@ fn an_empty_box_offers_the_past_searches() {
     );
 }
 
+/// Words are kept however their field is emptied, and never the letters an input method still holds.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_field_emptied_by_hand_keeps_its_words_and_no_half_typed_ones() {
+    use headless_chrome::{browser::tab::ModifierKey, protocol::cdp::Input};
+    let _serial = serial();
+    let dir = base("jump-past-emptied");
+    let stores = Stores::new(&dir);
+    watches(&stores);
+    let m = Monitor::spawn(Kind::V1, 3426, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, "?ui=app");
+    until_list(&tab);
+    open(&tab);
+    types(&tab, "lantern");
+    for _ in 0.."lantern".len() {
+        press(&tab, "Backspace");
+    }
+    let v = until_box(&tab, "b.words === ''", "the field emptied by letters");
+    assert_eq!(v["past"], past(&["lantern"]), "{v}");
+    types(&tab, "dusk");
+    tab.press_key_with_modifiers("Backspace", Some(&[ModifierKey::Ctrl]))
+        .expect("the key");
+    let v = until_box(&tab, "b.words === ''", "the field emptied by its word");
+    assert_eq!(v["past"], past(&["dusk", "lantern"]), "{v}");
+    // An input method begins over the whole of the last words: those are a search, and its letters, which a
+    // name has too, are not one yet.
+    types(&tab, "report");
+    eval(
+        &tab,
+        "document.getElementById('searchInput').select(); true",
+    );
+    tab.call_method(Input::ImeSetComposition {
+        text: "wat".into(),
+        selection_start: 3,
+        selection_end: 3,
+        replacement_start: None,
+        replacement_end: None,
+    })
+    .expect("letters composed");
+    until_box(&tab, "b.words === 'wat' && b.rest > 0", "the letters");
+    eval(&tab, "(function(){ Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } }); document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); delete document.hidden; return true; })()");
+    assert_eq!(
+        eval(&tab, "localStorage.getItem('am-prod-searches')"),
+        "[\"report\",\"dusk\",\"lantern\"]",
+        "letters still being composed are no search"
+    );
+}
+
+/// The list changes under the box: the focus stays on the ✕ or the Clear that had it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_focus_stays_on_a_past_search_s_buttons_as_the_list_changes() {
+    let _serial = serial();
+    let dir = base("jump-past-focus");
+    let stores = Stores::new(&dir);
+    watches(&stores);
+    let m = Monitor::spawn(Kind::V1, 3427, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, "?ui=app");
+    until_list(&tab);
+    eval(&tab, "localStorage.setItem('am-prod-searches', JSON.stringify(['dusk', 'lantern', 'report'])); true");
+    open(&tab);
+    for (n, label) in [
+        (8, "Remove the search lantern"),
+        (9, "Clear the recent searches"),
+    ] {
+        eval(
+            &tab,
+            &format!(
+                "document.querySelector('#searchResults [aria-label=\"{label}\"]').focus(); true"
+            ),
+        );
+        let id = format!("5e5510a1-0000-4000-8000-{:012}", 3_426_000 + n);
+        stores.claude_session(
+            &id,
+            &format!(
+                "{{\"type\":\"ai-title\",\"aiTitle\":\"Watch {n}\",\"sessionId\":\"{id}\"}}\n{}",
+                user_at("Anything to report?", &rfc3339_secs_ago(5))
+            ),
+        );
+        until(
+            &tab,
+            &format!(
+                "document.getElementById('searchResults').textContent.indexOf('Watch {n}') >= 0"
+            ),
+            "the new session's row",
+            Duration::from_secs(40),
+            BOX,
+        );
+        assert_eq!(
+            eval(&tab, "document.activeElement.getAttribute('aria-label')"),
+            label
+        );
+    }
+}
+
+/// In a low window the name Enter goes to is in sight under the searches. Before any name has come Enter makes
+/// no search the reader didn't choose, and an arrow begins at the list's end.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn enter_in_an_empty_box_goes_to_a_name_in_sight_or_nowhere() {
+    use headless_chrome::protocol::cdp::Page;
+    let _serial = serial();
+    let dir = base("jump-past-enter");
+    let stores = Stores::new(&dir);
+    watches(&stores);
+    let m = Monitor::spawn(Kind::V1, 3426, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, "?ui=app");
+    until_list(&tab);
+    eval(&tab, "localStorage.setItem('am-prod-searches', JSON.stringify(['dusk', 'say \"lantern\"', 'report', 'four', 'five', 'six', 'seven', 'eight'])); true");
+    for (height, listed, more) in [
+        (800, 5, "3 more searches"),
+        (600, 2, "6 more searches"),
+        (520, 2, "6 more searches"),
+    ] {
+        mouse_window(&tab, 1280, height);
+        until(
+            &tab,
+            &format!("window.innerHeight === {height}"),
+            "the window's height",
+            Duration::from_secs(10),
+            "window.innerHeight",
+        );
+        let v = open(&tab);
+        assert_eq!(
+            (v["past"].as_array().map(Vec::len), &v["more"], &v["chosen"]),
+            (Some(listed), &more.into(), &"Watch 1".into()),
+            "{height}: {v}"
+        );
+        assert!(
+            v["under"].as_f64().unwrap() <= 0.5,
+            "the chosen name is in sight at {height}: {v}"
+        );
+        press(&tab, "Escape");
+    }
+    open(&tab);
+    assert_eq!(
+        eval(
+            &tab,
+            "document.querySelectorAll('.result-forget')[1].getAttribute('aria-label')"
+        ),
+        "Remove the search say \"lantern\""
+    );
+
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: "var real = window.fetch; window.fetch = function (input) { return /\\/api\\/sessions/.test(String(input && input.url || input)) ? new Promise(function () {}) : real.apply(this, arguments); };".into(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("a list that never comes");
+    m.open(&tab, "?ui=app&held");
+    until(
+        &tab,
+        "!!document.getElementById('searchBtn').onclick",
+        "the page",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    let v = open(&tab);
+    assert_eq!(
+        (&v["rest"], &v["chosen"]),
+        (&0.into(), &serde_json::Value::Null),
+        "searches alone, and none of them chosen: {v}"
+    );
+    press(&tab, "Enter");
+    let v = read(&tab);
+    assert_eq!((&v["words"], &v["open"]), (&"".into(), &true.into()), "{v}");
+    press(&tab, "ArrowDown");
+    assert_eq!(read(&tab)["chosen"], "dusk");
+    press(&tab, "Enter");
+    assert_eq!(read(&tab)["words"], "dusk", "the one an arrow chose");
+}
+
 /// On a phone: a finger makes one again and the keyboard goes down; each target is 44px. A page that goes out
 /// of sight keeps its words, as iOS may end it there. Only the first few stand over the names.
 #[test]
@@ -256,6 +439,7 @@ fn a_finger_makes_a_past_search_again() {
         assert!(
             v[part]["hit"] == true
                 && v[part]["h"].as_f64().unwrap() >= 44.0
+                && v[part]["tall"].as_f64().unwrap() >= 43.0
                 && v[part]["w"].as_f64().unwrap() >= 44.0,
             "{part} can be tapped: {v}"
         );
