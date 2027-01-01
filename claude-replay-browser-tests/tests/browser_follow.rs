@@ -37406,7 +37406,8 @@ fn the_app_shell_nests_a_desktop_side_session_under_its_starter() {
 /// #s206 (the owner): a toggle in the session filter's sheet lists the sessions as ONE list by
 /// activity, with no agent or project heads; each row keeps its project's name and its agent's
 /// mark under the title; Collapse every group and Expand every group go while it is on and come
-/// back with the tree; the choice survives a reload; the order is the server's calm one.
+/// back with the tree; the choice survives a reload; the order is newest first by the age each row
+/// prints (agent-monitor-app#s495; the cases after this one have its ties and its moves).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_lists_the_sessions_by_activity_alone() {
@@ -37458,9 +37459,8 @@ fn the_app_shell_lists_the_sessions_by_activity_alone() {
         "the tree has its group controls: {tree}"
     );
     assert_eq!(tree["toggle"], "false", "the toggle starts off: {tree}");
-    // 2. On: one list, no heads, the calm order — the two active sessions tied and by name, then
-    //    the rest newest first — each row naming its project and agent; the group controls gone,
-    //    the filter glyph not.
+    // 2. On: one list, no heads, newest first — a minute ago before three, whatever their names —
+    //    each row naming its project and agent; the group controls gone, the filter glyph not.
     let click = |sel: &str| {
         let r = eval(&tab, &format!("(function () {{ var el = document.querySelector('{sel}'); if (!el) return 'missing'; el.click(); return 'ok'; }})()"), false);
         assert_eq!(r.as_str(), Some("ok"), "clicked {sel}");
@@ -37468,8 +37468,8 @@ fn the_app_shell_lists_the_sessions_by_activity_alone() {
     click("#filterBtn");
     click("#sessionFilter [data-flat]");
     let want = serde_json::json!([
-        ["kappa live", "cx", "Codex"],
         ["zeta live", "r", "Claude Code"],
+        ["kappa live", "cx", "Codex"],
         ["mu old", "p2", "Claude Code"],
         ["nu older", "r", "Claude Code"],
         ["xi oldest", "cx", "Codex"]
@@ -37504,7 +37504,7 @@ fn the_app_shell_lists_the_sessions_by_activity_alone() {
     assert_eq!(
         placed(&flat),
         want,
-        "one list in the calm order, each row naming its project and agent: {flat}"
+        "one list, newest first, each row naming its project and agent: {flat}"
     );
     assert_eq!(flat["heads"], 0, "no agent or project heads: {flat}");
     let rows = flat["rows"].as_array().cloned().unwrap_or_default();
@@ -37626,6 +37626,382 @@ fn the_app_shell_lists_the_sessions_by_activity_alone() {
         "and so are the group controls: {back}"
     );
     drop(monitor);
+}
+
+const AGED: [(&str, &str); 4] = [
+    ("f4950001-0000-4000-8000-000000000495", "alder"),
+    ("f4950002-0000-4000-8000-000000000495", "birch"),
+    ("f4950003-0000-4000-8000-000000000495", "cedar"),
+    ("f4950004-0000-4000-8000-000000000495", "dogwood"),
+];
+
+/// A Claude session of `title` whose last line is `secs` old, its file's time too.
+fn aged_session(stores: &Stores, sid: &str, title: &str, secs: u64) {
+    let path = stores.claude_session(
+        sid,
+        &format!(
+            "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\",\"sessionId\":\"{sid}\"}}\n{}{}",
+            harness::user_at(title, &harness::rfc3339_secs_ago(secs + 5)),
+            harness::history::assistant_phased_at("Done.", &harness::rfc3339_secs_ago(secs), true)
+        ),
+    );
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(secs))
+        .unwrap();
+}
+
+/// The list by activity over the four sessions of [`AGED`], `secs` old, on a screen of 820 by 1180
+/// where the list stands beside the session, the first of them open.
+fn aged_list(
+    port: u16,
+    case: &str,
+    secs: [u64; 4],
+) -> (
+    Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    Stores,
+) {
+    let base = base(case);
+    let stores = Stores::new(&base);
+    for ((sid, title), secs) in AGED.iter().zip(secs) {
+        aged_session(&stores, sid, title, secs);
+    }
+    let m = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    m.pair(&tab);
+    harness::phone(&tab, 820, 1180);
+    harness::eval(
+        &tab,
+        "localStorage.setItem('am-prod-session-flat', '1'); 'ok'",
+    );
+    m.open(&tab, &format!("?ui=app&session={}", AGED[0].0));
+    harness::until(
+        &tab,
+        "document.querySelectorAll('#tree .tree-row.session.flat').length === 4 && !!document.querySelector('.transcript .turn.user') && document.getElementById('tree').getBoundingClientRect().width > 0",
+        "the four sessions in one list beside the open one",
+        Duration::from_secs(30),
+        "location.href + ' ' + document.getElementById('app').className + ' ' + document.getElementById('tree').innerText",
+    );
+    (m, browser, tab, stores)
+}
+
+/// Each row of the list by activity, top to bottom: its title and the age it prints.
+fn rows_and_ages(tab: &headless_chrome::Tab) -> Vec<(String, String)> {
+    let v = harness::probe(
+        tab,
+        "Array.from(document.querySelectorAll('#tree .tree-row.session.flat')).map(function (r) { return [r.querySelector('.tree-title').textContent, r.querySelector('.session-age').textContent]; })",
+    );
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            (
+                r[0].as_str().unwrap_or("").to_string(),
+                r[1].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn titles_of(rows: &[(String, String)]) -> Vec<&str> {
+    rows.iter().map(|r| r.0.as_str()).collect()
+}
+
+/// From now on the page reads the index with the ages of `window.__ages` (`{ id: [words, seconds] }`)
+/// in place of the server's own, and counts the answers it was handed with them.
+const AGES_STUB: &str = r#"(function () {
+  window.__ages = null; window.__answers = 0;
+  var fetched = window.fetch;
+  var age = function (v) {
+    if (Array.isArray(v)) { v.forEach(age); return; }
+    if (!v || typeof v !== 'object') return;
+    var to = v.id && window.__ages[v.id];
+    if (to) { v.activity = to[0]; v.activityTs = Math.floor(Date.now() / 1000) - to[1]; }
+    Object.keys(v).forEach(function (k) { age(v[k]); });
+  };
+  window.fetch = function (input) {
+    var answer = fetched.apply(this, arguments);
+    if (!window.__ages || !/\/api\/sessions(\?|$)/.test(String(input && input.url || input))) return answer;
+    return answer.then(function (r) {
+      if (!r.ok) return r;
+      return r.json().then(function (body) {
+        age(body);
+        window.__answers++;
+        return new Response(JSON.stringify(body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+      });
+    });
+  };
+  return 'ok';
+})()"#;
+
+/// The ages the page reads from its next index answer on, in the order of [`AGED`], and that answer
+/// met: two more are waited for, since the first may have been asked for before.
+fn set_ages(tab: &headless_chrome::Tab, ages: [(&str, u64); 4]) {
+    let map: serde_json::Map<String, serde_json::Value> = AGED
+        .iter()
+        .zip(ages)
+        .map(|((sid, _), (words, secs))| (sid.to_string(), serde_json::json!([words, secs])))
+        .collect();
+    harness::eval(
+        tab,
+        &format!(
+            "window.__ages = {}; window.__answers = 0; 'ok'",
+            serde_json::Value::Object(map)
+        ),
+    );
+    harness::until(
+        tab,
+        "window.__answers >= 2",
+        "two index answers with the ages asked for",
+        Duration::from_secs(30),
+        "window.__answers",
+    );
+}
+
+/// Hong, 2027-01-01 (agent-monitor-app#s495): "build by recency first. Only use name to break a tie
+/// (e.g. both are “just now” or one minute old, etc)". Two at just now and two at the same minute
+/// stand by name, the newer pair first; a session that grows a minute old drops below one still at
+/// just now, and one that writes again rises, both while the list is open. Then an age that changes
+/// under the pointer: the row moves with its age, the focus the keyboard gave it stays on it, and a
+/// press the move runs through opens no other session; under a finger nothing moves until the tap
+/// has opened the row it was on.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchMouseEvent, DispatchMouseEventTypeOption as Mouse, MouseButton,
+    };
+    let _serial = serial();
+    let (_m, _b, tab, _stores) = aged_list(3432, "list-by-age", [3 * 3600; 4]);
+    harness::eval(&tab, AGES_STUB);
+    let now = "just now";
+    let order = |want: [(&str, &str); 4], why: &str| {
+        let rows = rows_and_ages(&tab);
+        let want: Vec<(String, String)> = want
+            .iter()
+            .map(|(t, a)| (t.to_string(), a.to_string()))
+            .collect();
+        assert_eq!(rows, want, "{why}");
+    };
+    // 1. Ties. The times run against the names within each pair, so only the words can tie them.
+    set_ages(&tab, [("3m", 239), ("3m", 185), (now, 50), (now, 2)]);
+    order(
+        [
+            ("cedar", now),
+            ("dogwood", now),
+            ("alder", "3m"),
+            ("birch", "3m"),
+        ],
+        "the two at just now first, by name, then the two at three minutes, by name",
+    );
+    // 2. One grows older past another while the list is open.
+    set_ages(&tab, [("3m", 239), ("3m", 185), ("1m", 61), (now, 2)]);
+    order(
+        [
+            ("dogwood", now),
+            ("cedar", "1m"),
+            ("alder", "3m"),
+            ("birch", "3m"),
+        ],
+        "a minute old, cedar is below the one still at just now",
+    );
+    // 3. Under a mouse: birch writes again with the pointer on it and the keyboard's focus in it.
+    let row = |title: &str| {
+        let sid = AGED.iter().find(|a| a.1 == title).unwrap().0;
+        format!("document.querySelector('#tree .tree-row.session[data-session=\"{sid}\"]')")
+    };
+    let middle = |title: &str| {
+        let at = harness::probe(&tab, &format!("(function () {{ var r = {}.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; }})()", row(title)));
+        (at[0].as_f64().unwrap(), at[1].as_f64().unwrap())
+    };
+    let mouse = |kind: Mouse, (x, y): (f64, f64), buttons: u32| {
+        tab.call_method(DispatchMouseEvent {
+            Type: kind,
+            x,
+            y,
+            modifiers: None,
+            timestamp: None,
+            button: Some(MouseButton::Left),
+            buttons: Some(buttons),
+            click_count: Some(1),
+            force: None,
+            tangential_pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            twist: None,
+            delta_x: None,
+            delta_y: None,
+            pointer_Type: None,
+        })
+        .unwrap();
+    };
+    let open = || {
+        harness::eval(
+            &tab,
+            "new URLSearchParams(location.search).get('session') || ''",
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+    };
+    tab.press_key("Shift").unwrap();
+    harness::eval(
+        &tab,
+        &format!("{}.focus({{ preventScroll: true }}); 'ok'", row("birch")),
+    );
+    mouse(Mouse::MouseMoved, middle("birch"), 0);
+    set_ages(&tab, [("3m", 239), (now, 1), ("1m", 61), (now, 2)]);
+    order(
+        [
+            ("birch", now),
+            ("dogwood", now),
+            ("cedar", "1m"),
+            ("alder", "3m"),
+        ],
+        "birch rises under the pointer with the age it prints",
+    );
+    assert_eq!(
+        harness::eval(
+            &tab,
+            &format!("String(document.activeElement === {})", row("birch"))
+        ),
+        "true",
+        "and the keyboard's focus is still on it"
+    );
+    // A press the move runs through: down on cedar, and by the lift another row is there.
+    let (was, at) = (open(), middle("cedar"));
+    mouse(Mouse::MouseMoved, at, 0);
+    mouse(Mouse::MousePressed, at, 1);
+    set_ages(&tab, [(now, 1), ("4m", 241), ("2m", 121), (now, 2)]);
+    order(
+        [
+            ("alder", now),
+            ("dogwood", now),
+            ("cedar", "2m"),
+            ("birch", "4m"),
+        ],
+        "a mouse's press holds nothing",
+    );
+    mouse(Mouse::MouseReleased, at, 0);
+    std::thread::sleep(Duration::from_millis(600));
+    let now_open = open();
+    assert!(
+        now_open == was || now_open == AGED[2].0,
+        "the press opens the row it went down on or none, never the one that came under it: {now_open}"
+    );
+    // 4. Under a finger the list keeps still, and the tap opens the row it is on.
+    let at = middle("birch");
+    list_finger(&tab, Some(at));
+    harness::eval(
+        &tab,
+        "window.__order = []; new MutationObserver(function () { window.__order.push(performance.now()); }).observe(document.getElementById('tree'), { childList: true }); 'ok'",
+    );
+    let map = serde_json::json!({ AGED[0].0: ["5m", 301], AGED[1].0: [now, 1], AGED[2].0: ["3m", 181], AGED[3].0: ["1m", 61] });
+    harness::eval(
+        &tab,
+        &format!("window.__ages = {map}; window.__answers = 0; 'ok'"),
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    order(
+        [
+            ("alder", now),
+            ("dogwood", now),
+            ("cedar", "2m"),
+            ("birch", "4m"),
+        ],
+        "nothing moves under a finger",
+    );
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!(
+            "new URLSearchParams(location.search).get('session') === '{}'",
+            AGED[1].0
+        ),
+        "the tap to open birch, the row it was on",
+        Duration::from_secs(15),
+        "location.search",
+    );
+    harness::until(
+        &tab,
+        "document.querySelector('#tree .tree-row.session.flat .tree-title').textContent === 'birch'",
+        "the list to follow once the finger is gone",
+        Duration::from_secs(20),
+        "document.getElementById('tree').innerText",
+    );
+    order(
+        [
+            ("birch", now),
+            ("dogwood", "1m"),
+            ("cedar", "3m"),
+            ("alder", "5m"),
+        ],
+        "then it goes by the new ages",
+    );
+}
+
+/// A printed age in minutes, for a case to judge the list's order by.
+fn age_in_minutes(words: &str) -> u64 {
+    if words == "just now" {
+        return 0;
+    }
+    words
+        .split(' ')
+        .map(|part| {
+            let (n, unit) = part.split_at(part.len() - 1);
+            n.parse::<u64>().unwrap_or_else(|_| panic!("{words:?}"))
+                * if unit == "h" { 60 } else { 1 }
+        })
+        .sum()
+}
+
+/// The same with the server's own ages and nothing stubbed: alder and birch wrote within the last
+/// minute and stand by name, and as alder's age passes a minute it goes below birch, in a list left
+/// open and untouched. In every picture of the list on the way no row is above a newer one, and rows
+/// that print the same age are in the order of their names.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_session_that_grows_older_drops_below_a_newer_one_in_an_open_list_by_activity() {
+    let _serial = serial();
+    let (_m, _b, tab, stores) = aged_list(3433, "list-grows-older", [3 * 3600; 4]);
+    // Written once the page is up, so a slow start of the browser costs none of the minute.
+    aged_session(&stores, AGED[0].0, AGED[0].1, 35);
+    aged_session(&stores, AGED[1].0, AGED[1].1, 1);
+    let (mut tied, mut dropped) = (false, false);
+    let mut seen: Vec<Vec<(String, String)>> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !dropped && Instant::now() < deadline {
+        let rows = rows_and_ages(&tab);
+        for pair in rows.windows(2) {
+            let (a, b) = (age_in_minutes(&pair[0].1), age_in_minutes(&pair[1].1));
+            assert!(
+                a < b || (a == b && pair[0].0 < pair[1].0),
+                "no row above a newer one, equal ages by name: {rows:?}"
+            );
+        }
+        let top: Vec<(&str, &str)> = rows
+            .iter()
+            .take(2)
+            .map(|r| (r.0.as_str(), r.1.as_str()))
+            .collect();
+        tied |= top == [("alder", "just now"), ("birch", "just now")];
+        dropped = tied && top == [("birch", "just now"), ("alder", "1m")];
+        if seen.last() != Some(&rows) {
+            seen.push(rows);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(tied, "both at just now, by name: {seen:?}");
+    assert!(dropped, "then alder, a minute old, below birch: {seen:?}");
+    assert_eq!(
+        titles_of(&rows_and_ages(&tab))[2..],
+        ["cedar", "dogwood"],
+        "the two of three hours ago stay below, by name"
+    );
 }
 
 /// What the flat list looks like on a phone: whether the two group controls and the filter glyph
