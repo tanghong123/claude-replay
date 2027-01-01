@@ -707,6 +707,11 @@ page.byId("searchResults").addEventListener("touchmove", event => {
   list.scrollTop = dragTop + by; dragPut = list.scrollTop;
 }, { passive: true });
 page.byId("searchResults").addEventListener("touchend", event => { if (dragged) draggedAt = event.timeStamp; }, { passive: true });
+// That press lands where the finger was once the box has changed its shape: on a row, or held sideways on the
+// field, its ✕ or Cancel, which would bring the keyboard back, empty the words or close the box. A touch anywhere
+// in the box is a press of its own.
+page.byId("searchLayer").addEventListener("touchstart", () => { dragged = false; }, { capture: true, passive: true });
+for (const type of ["mousedown", "click"]) page.byId("searchLayer").addEventListener(type, event => { if (dragged && event.timeStamp - draggedAt < 400) { event.preventDefault(); event.stopImmediatePropagation(); } }, { capture: true });
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
 for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
 // The box says what it searches once the server has said that it searches conversations.
@@ -750,7 +755,7 @@ function chooseGlobal(index) {
   // on that line. The view is asked for afresh, since another machine's session mounts a new one.
   if (row.kind === "said" && viewHandle.session() && viewHandle.session() === place(row.sid)?.id) viewHandle.find(row.words, { ts: row.found.ts, who: row.found.who });
 }
-page.byId("searchResults").onclick = event => { if (dragged && event.timeStamp - draggedAt < 400) return; const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
+page.byId("searchResults").onclick = event => { const item = event.target.closest("[data-global-index]"); if (item) chooseGlobal(Number(item.dataset.globalIndex)); };
 // A press on a row leaves the focus in the field (#s1427): taking it would put the keyboard's room away,
 // and the rows would move from under the press before its release made it a click.
 page.byId("searchResults").onmousedown = event => { if (event.target.closest("[data-global-index]")) event.preventDefault(); };

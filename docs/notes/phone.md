@@ -150,7 +150,9 @@ one, so the page does it, in two ways:
   scroll, which the page moves as well. Two things iOS does then, both measured on the iPhone 17 Pro Simulator:
   its own scroll stops as the field loses the focus (1 to 4px of a 90 to 180px drag), so the page moves the list
   with the finger to the end of that drag; and a short drag's release is a tap to it about as often as not, one
-  `touchend` can't prevent, so a click within 400ms of a drag opens no row.
+  `touchend` can't prevent. Held sideways the box has changed its shape under the finger by then, and that tap
+  landed in the field's row. So a press in the box within 400ms of a drag does nothing, unless a touch of its own
+  began it.
 - The keyboard's own key reads Search (`enterkeyhint`), ends the typing and opens no row: the first row is
   one the reader never chose. Once an arrow is pressed the keys are a real keyboard's, and Return opens the
   row it stands on.

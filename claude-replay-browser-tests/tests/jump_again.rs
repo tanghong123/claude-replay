@@ -201,6 +201,18 @@ fn a_drag_of_the_results_or_the_search_key_puts_the_keyboard_down() {
         v["open"] == true && v["href"] == up["href"],
         "what follows a drag's release opens no row: {v}"
     );
+    // Held sideways the box changes its shape under the finger, and that press lands on the field, its ✕ or
+    // Cancel: it does nothing there either. A touch of their own presses them, however soon.
+    focus(&tab);
+    let pressed = eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], field = document.getElementById('searchInput'), at = function (e, y) {{ return [new Touch({{ identifier: 9, target: e, clientX: {x}, clientY: y }})]; }}, send = function (e, type, touches) {{ e.dispatchEvent(new TouchEvent(type, {{ bubbles: true, cancelable: true, touches: touches }})); }}, down = function () {{ var m = new MouseEvent('mousedown', {{ bubbles: true, cancelable: true }}); field.dispatchEvent(m); return m.defaultPrevented; }}, said = []; send(row, 'touchstart', at(row, {y})); send(row, 'touchmove', at(row, {y} - 16)); send(row, 'touchend', []); said.push(down()); document.getElementById('searchClear').click(); document.getElementById('searchCancel').click(); said.push(field.value, document.getElementById('searchLayer').classList.contains('production-open')); send(field, 'touchstart', at(field, 80)); said.push(down()); return JSON.stringify(said); }})()"));
+    assert_eq!(
+        pressed, "[true,\"lantern\",true,false]",
+        "the press after a drag, then a touch of the field's own"
+    );
+    eval(
+        &tab,
+        "document.getElementById('searchResults').scrollTop = 0; true",
+    );
     focus(&tab);
     finger(&tab, "down", x, y);
     for step in 1..=6 {
