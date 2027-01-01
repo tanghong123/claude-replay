@@ -1530,14 +1530,19 @@ pub fn claude_prompt_stands(screen: &str) -> bool {
     let helper_box = lines[body.start]
         .strip_prefix("\u{276f}\u{a0}")
         .is_some_and(|l| l.starts_with("Message @"));
-    // Only below the box: a reply's bullet above it is drawn with the same circle.
-    let main_shown = lines[body.end + 1..].iter().any(|line| {
+    // Only below the box: a reply's bullet above it is drawn with the same circle. And only the
+    // list's own row, the last `main` with a circle, under the blank line the list opens with: a
+    // status line may say `\u{25cf} main` of a branch.
+    let below = &lines[body.end + 1..];
+    let main_shown = below.iter().enumerate().rev().find_map(|(at, line)| {
         let row = line.trim_start();
         let row = row.strip_prefix('\u{276f}').unwrap_or(row).trim_start();
-        row.strip_prefix(['\u{23fa}', '\u{25cf}'])
-            .and_then(|row| row.strip_prefix(" main"))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-    });
+        let rest = row
+            .strip_prefix(['\u{23fa}', '\u{25cf}', '\u{25ef}'])?
+            .strip_prefix(" main")?;
+        (rest.is_empty() || rest.starts_with(' '))
+            .then(|| !row.starts_with('\u{25ef}') && at > 0 && below[at - 1].trim().is_empty())
+    }) == Some(true);
     if helper_box || !main_shown {
         return false;
     }
@@ -4460,6 +4465,15 @@ mod tests {
                 ),
             ),
             (
+                "a status line naming a branch main over the list",
+                drawn(
+                    waiting,
+                    &rule,
+                    empty,
+                    &format!("  \u{25cf} main  week 6%\n{idle_footer}"),
+                ),
+            ),
+            (
                 "the circle drawn off macOS",
                 drawn(waiting, &rule, empty, &format!("{mode}\n\n  \u{25cf} main")),
             ),
@@ -4585,6 +4599,37 @@ mod tests {
                     &rule,
                     empty,
                     "\n\u{276f} \u{25ef} main\n  \u{23fa} general-purpose",
+                ),
+            ),
+            (
+                "a helper shown, the status line naming a branch main".to_string(),
+                drawn(
+                    waiting,
+                    &rule,
+                    empty,
+                    &format!(
+                        "  \u{25cf} main  week 6%\n{mode}\n\n  \u{25ef} main\n  \u{23fa} \
+                         general-purpose  Some work"
+                    ),
+                ),
+            ),
+            (
+                "no list drawn, the status line naming a branch main".to_string(),
+                drawn(
+                    waiting,
+                    &rule,
+                    empty,
+                    &format!("  \u{25cf} main  week 6%\n{mode}"),
+                ),
+            ),
+            (
+                "a helper named main shown".to_string(),
+                drawn(
+                    waiting,
+                    &labelled,
+                    empty,
+                    "  \u{2191}/\u{2193} to select\n\n  \u{25ef} main\n\u{276f} \u{23fa} \
+                     main  Some work",
                 ),
             ),
             (
