@@ -599,7 +599,6 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     );
 }
 
-/// A press under way is not disturbed by the rows that come.
 /// agent-monitor-app#s482: nobody has answered yet whether conversations are searched. The box says so beside the names
 /// it found and where it found none, and lists what was said as soon as an answer comes.
 #[test]
@@ -648,6 +647,7 @@ fn while_nobody_answers_the_box_does_not_pass_for_a_finder_of_names() {
 }
 
 /// The first pass over the sessions: the group says how far it has got, shows what it has, and fills in.
+/// A press under way is not disturbed by the rows that come.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn while_the_sessions_are_being_read_the_group_says_how_far() {

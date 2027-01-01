@@ -62,6 +62,9 @@ test("an empty box says that it searches conversations too, and how far back, on
   const words = "Type two characters or more to also search the conversations of the last 14 days.";
   assert.equal(scopeLine(search), words);
   assert.equal(scopeLine(search, true), "Type two characters or more to also search the conversations of the last 14 days, on all machines.");
+  search.compose();
+  assert.equal(scopeLine(search), "Waiting for your words…", "an input method holds words: not too few of them");
+  search.type("");
   search.type("t");
   assert.equal(scopeLine(search), words, "one character is not enough yet");
   search.type("ti");
@@ -77,6 +80,25 @@ test("an empty box says that it searches conversations too, and how far back, on
   assert.equal(scopeLine(search), "", "a server without the search");
   search.type("ti");
   assert.equal(scopeLine(search), "Only names are searched here, not conversations.");
+});
+
+test("the empty box names every machine only where each has answered, and promises nothing once nobody answers (#s1476)", async t => {
+  const { search, asks } = rig(t);
+  const one = "Type two characters or more to also search the conversations of the last 14 days.";
+  search.open();
+  asks.shift().json(found([], { machines: [{ key: "a", state: "searched" }, { key: "b", state: "old" }] }));
+  await settle();
+  assert.equal(scopeLine(search, true), one, "one machine is too old to search");
+  search.close();
+  search.open();
+  asks.pop().json(found([], { machines: [{ key: "a", state: "searched" }, { key: "b", state: "searched" }] }));
+  await settle();
+  assert.equal(scopeLine(search, true), one.replace(".", ", on all machines."));
+  search.close();
+  search.open();
+  asks.pop().status(504);
+  await settle();
+  assert.equal(scopeLine(search, true), "", "it searched at the last opening, and gives no answer now");
 });
 
 test("while nobody has answered whether conversations are searched, the box says that, never only that no name matches (agent-monitor-app#s482)", async t => {

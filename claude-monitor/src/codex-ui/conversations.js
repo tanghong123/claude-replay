@@ -21,7 +21,7 @@ const some = (reply, state) => (reply.machines || []).some(entry => entry.state 
  *  what the group shows may have changed. */
 class ConversationSearch {
   constructor({ fetch, changed = () => {} }) {
-    Object.assign(this, { fetch, changed, served: null, days: null });
+    Object.assign(this, { fetch, changed, served: null, days: null, everywhere: false });
     this.close();
   }
   /** The box opened: the server is asked without words, which has it read what was said since, and tells
@@ -96,9 +96,11 @@ class ConversationSearch {
     // A host may answer a path it doesn't know with a page of its own.
     if (found) this.served = true;
     else if (status === 404 || (status >= 200 && status < 300)) this.served = false;
+    // One that searched at the last opening and gives no answer now: nothing is promised for it.
+    else if (words === null && this.path === null) this.served = null;
     // Words typed before that was known are asked by nobody.
     if (this.served === false) this.stop();
-    if (found) this.days = Number(reply.days) || null;
+    if (found) { this.days = Number(reply.days) || null; this.everywhere = (reply.machines || []).every(entry => entry.state === "searched"); }
     if (words !== null) {
       this.failed = !found;
       if (found) this.answer = { ...reply, path, words };
@@ -113,11 +115,13 @@ class ConversationSearch {
 const window_ = days => (days ? `last ${days} days` : "recent sessions");
 /** What the box says over its names while the group isn't drawn (#s1476): with too little typed to search for, that
  *  it searches conversations too, and how far back; with words typed, that it doesn't, or that nobody answers
- *  (agent-monitor-app#s482: names alone, with not a word of the rest). `several`: over several machines. */
+ *  (agent-monitor-app#s482: names alone, with not a word of the rest). `several`: over several machines; all of
+ *  them are named only where each has just answered, as one may be too old to search, or silent. */
 function scopeLine(search, several = false) {
   if (!search.isOpen || search.shown) return "";
   if (search.path !== null) return search.served === false ? "Only names are searched here, not conversations." : search.failed ? "The conversations gave no answer, trying again." : "";
-  return search.served ? `Type two characters or more to also search ${search.days ? `the conversations of the ${window_(search.days)}` : "recent conversations"}${several ? ", on all machines" : ""}.` : "";
+  if (search.served && search.composing) return "Waiting for your words…";
+  return search.served ? `Type two characters or more to also search ${search.days ? `the conversations of the ${window_(search.days)}` : "recent conversations"}${several && search.everywhere ? ", on all machines" : ""}.` : "";
 }
 /** What stands at the right of the group's head: how far the search is, or what it covered. `rows` is how
  *  many of its rows are drawn. */

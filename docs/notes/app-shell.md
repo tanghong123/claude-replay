@@ -105,8 +105,11 @@ new control in that row is measured against the minimum, not the default, and th
 nothing is not (agent-monitor-app#s481). WebKit hands a key the page left unmarked on to macOS, and macOS leaves full
 screen on Escape: the Mac app's search box closed, and its full screen with it. The app keeps no list of what is open. A
 layer that closes on Escape calls `tookEscape(event)` where it closes, in the view and in the list, and the app's own
-layers mark it themselves. A page that embeds the view (`keyboard: "engaged"`) hears every Escape unmarked (#s535).
-`the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then` opens each layer and holds both halves.
+layers mark it themselves. One press closes one layer: the drawer waits while ⌘K's box or a dialog is over it, and a
+dialog's Escape is left unmarked, as the browser closes it. A page that embeds the view (`keyboard: "engaged"`) hears
+Escape unmarked (#s535), but for the one in the session's search field, which was always marked.
+`the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then` opens eight of the layers and holds both
+halves.
 
 `src/codex-ui/{reference.css,reference-shell.html,icons.js}` are **generated**, extracted
 byte-for-byte from `design/agent-monitor-codex-demo.html` by

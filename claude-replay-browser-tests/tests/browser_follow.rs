@@ -39602,11 +39602,6 @@ fn a_click_in_a_growing_transcript_leaves_its_keys_a_scroller_no_redraw_takes() 
     );
 }
 
-/// #s531, from #s488's review: leaving the session's search by Escape gives the keys back to the
-/// transcript the search took them from. After a click on its text the transcript holds the focus
-/// (#s488), so in Safari a key after a live redraw still scrolls; a blur on leaving the search put
-/// the focus on nothing again, and Page Up after the next redraw scrolled nothing until another
-/// click. Chrome scrolls either way, so this case reads the focus a key depends on, as #s488's does:
 /// agent-monitor-app#s481: an Escape that closes something in the app's page is marked as used (`defaultPrevented`), and
 /// one that closes nothing is not. The Mac app in full screen gives macOS every Escape the page leaves, and macOS then
 /// leaves full screen: the search box closed, and the window with it.
@@ -39664,6 +39659,32 @@ fn the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then() {
         let second = harness::probe(&tab, &format!("{PRESS}('Escape')"));
         seen.push(serde_json::json!({ "what": what, "used": used, "still open": still, "used again, with nothing open": second }));
     }
+    // One press, one layer: ⌘K's box over the open drawer, then the drawer; and a dialog, which the browser closes
+    // itself, as long as nothing marks the key.
+    let (drawer, search) = (&layers[7], &layers[0]);
+    harness::eval(&tab, &format!("{}; {}; 'ok'", drawer.1, search.1));
+    harness::until(
+        &tab,
+        search.2.as_str(),
+        "the box over the drawer",
+        Duration::from_secs(10),
+        search.2.as_str(),
+    );
+    let over = |js: &str| {
+        harness::probe(
+            &tab,
+            &format!("[{PRESS}('Escape'), {}, {}, {js}]", search.2, drawer.2),
+        )
+    };
+    let box_first = over("null");
+    harness::eval(&tab, "(function () { var d = document.createElement('dialog'); d.id = '__d'; d.textContent = 'Stop?'; document.body.append(d); d.showModal(); return 'ok'; })()");
+    let dialog_over = over("document.getElementById('__d').remove()");
+    let then_drawer = over("null");
+    assert_eq!(
+        (&box_first, &dialog_over, &then_drawer),
+        (&serde_json::json!([true, false, true, null]), &serde_json::json!([false, false, true, null]), &serde_json::json!([true, false, false, null])),
+        "marked, the box open, the drawer open: the box shuts first, a dialog's Escape is left alone, the drawer shuts last"
+    );
     let wrong: Vec<_> = seen
         .iter()
         .filter(|one| {
@@ -39678,6 +39699,11 @@ fn the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then() {
     );
 }
 
+/// #s531, from #s488's review: leaving the session's search by Escape gives the keys back to the
+/// transcript the search took them from. After a click on its text the transcript holds the focus
+/// (#s488), so in Safari a key after a live redraw still scrolls; a blur on leaving the search put
+/// the focus on nothing again, and Page Up after the next redraw scrolled nothing until another
+/// click. Chrome scrolls either way, so this case reads the focus a key depends on, as #s488's does:
 /// ⌘F (Ctrl+F off a Mac) from the clicked transcript opens the search and a second press is the
 /// browser's; Escape puts the focus back on the transcript, where a redraw leaves it; so does Escape
 /// after a click on the field, and after the field lost the focus to nothing (Safari gives a pressed

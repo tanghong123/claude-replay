@@ -1056,6 +1056,9 @@ var mobileShell;
   // Esc closes an open drawer (#s431 stage 3: a mouse reader's drawer too), unless a layer took it.
   addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.defaultPrevented || !app.classList.contains("app-drawer") || app.classList.contains("mobile-detail") || WIDE.matches) return;
+    // A dialog over the drawer closes by the browser's own Escape, which a mark would take from it; ⌘K's box by its
+    // own listener, which is bound after this one.
+    if (page.$("dialog[open]") || page.byId("searchLayer").classList.contains("production-open")) return;
     event.preventDefault();
     setDrawer(false);
   });
