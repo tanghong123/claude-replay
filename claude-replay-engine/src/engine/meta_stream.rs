@@ -790,6 +790,15 @@ pub struct StreamHeader {
     /// against a different file that happens to sit at the same path.
     pub anchor: u32,
     pub versions: Versions,
+    /// The number the session's settled part is served under (#s1444), which a page keeps beside
+    /// what it holds: a resume goes on under it. 0 until it is known. A stream from before it was
+    /// kept has none, and every session was served as 1 then.
+    #[serde(default = "every_session_s_epoch")]
+    pub epoch: u64,
+}
+
+fn every_session_s_epoch() -> u64 {
+    1
 }
 
 /// What must match for a cached stream to be reusable at all.

@@ -51,6 +51,7 @@ impl MetaWriter {
         &mut self,
         src: &Path,
         versions: crate::engine::meta_stream::Versions,
+        epoch: u64,
     ) -> std::io::Result<()> {
         self.file.set_len(0)?;
         self.file.rewind()?;
@@ -59,13 +60,18 @@ impl MetaWriter {
         writeln!(
             self.file,
             "{}",
-            serde_json::to_string(&StreamHeader { anchor, versions })?
+            serde_json::to_string(&StreamHeader {
+                anchor,
+                versions,
+                epoch
+            })?
         )?;
         Ok(())
     }
 
     /// Create the stream, writing its header. Truncates any existing file — the caller has
-    /// already decided the old one is unusable (a rejected cache, or a fold reset).
+    /// already decided the old one is unusable (a rejected cache, or a fold reset). The epoch is
+    /// written once the session has one (`reset`).
     pub fn create(
         dir: &Path,
         src: &Path,
@@ -76,6 +82,7 @@ impl MetaWriter {
         let header = StreamHeader {
             anchor: anchor_of(src)?,
             versions,
+            epoch: 0,
         };
         writeln!(file, "{}", serde_json::to_string(&header)?)?;
         Ok(Self { file })

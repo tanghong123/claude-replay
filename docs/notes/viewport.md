@@ -19,7 +19,8 @@ seams inside them: each `reconciled` mount, every `place` (the source it wrote f
 the correction, the reader's drift, and `smooth` for the browser's own animation) or
 `place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
 back as an event — every event of a smooth write until `arrived`, or until `flight:stopped`, the reader's wheel
-or finger that ended it on its way, #s1411, #s1415), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+or finger that ended it on its way, #s1411, #s1415;
+`flight:over` is the one frame more of a step an instant write ended, #s1455), estimate application (`estimates:pending` / `estimates:applied` — the sums take
 a new estimate only at rest, #194, and never inside a size report, #s1345: it moves the pads, and Safari then raises a
 `ResizeObserver loop` error at the window, as it reads every watched size before it reports any), a tail placement waiting for rest (`tail:deferred`) and the
 `rest` that runs what waited, `reshaped` and `measured`, `anchor:passed` (a measure held the record the
@@ -240,10 +241,22 @@ there.
 The step kept its way all the same. To the session's end it went on to where the end had been, over nothing: 5 to 17
 frames in headless Chrome with no row in view at all (680 to 757px), until the view was still. To a head it met the rows
 there, took one of them for its place, and left the reader 21,000 to 57,000px above the head they had stepped to. So
-where no row is left in the view the placement is an instant one, and the tail doesn't wait for it as it waits under a
-reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
+where some of the view is left with no row the placement is an instant one, and the tail doesn't wait for it as it waits
+under a reader's hand (`stranded`). Where the rows stay, a column that widens or an answer that grows, the step goes on, smooth,
 to where its place is now. `…_a_column_that_narrows_under_a_step_leaves_it_at_its_place` plays both, on both pages, and
 counts the frames as drawn; the contract plays them on a page made up for the engine (`madeUpPage`), and a row that grows.
+**The write that ends such a step has the step's next frame added to it in Chrome (#s1455).** The one scroll event that
+follows stands past the place, the way the step was going: by 2 to 4px where the step had hardly begun, by 65 to 260px at
+its fastest. It was taken for the reader's own scroll, so the head `k` went to was left at 95 on the classic page and at
+-110 to 141 on the app's, not on its line at 160. No clock is needed to know it (`runsOver`): no event has told of the
+write yet, no input has come since it, and the event is no further past it than the step still had to go. The place is
+written again, once (`flight:over` in the trace). A second write before that event, as when the page changes twice in one
+frame, keeps what the first knew of the step. In WebKit nothing is: a flick that coasts sends such events of its own,
+and a write on one stops it. `…_a_step_cut_short_by_a_row_that_grows_rests_on_its_line` holds it on both pages; the
+contract holds the rest, WebKit's silence by two user agents. A step that ends where no row is mounted, in a measure,
+has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end. One case is left: a change that
+sends a step on, smooth, to a new place has the same frame added to its new end (6px, once in some hundred steps), and no
+event says when that animation is over.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to

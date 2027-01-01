@@ -145,6 +145,10 @@ Waiting on the outline's drawers is `harness::until_drawers_settle` — the app'
 signal (each open body painted at the height it declared), because `drawers-animating` clears
 260 ms after a toggle while the paint can land a second later, which reads exactly like a
 drawer that never opened.
+**A tap in the drawer waits until its target holds still and is what the tap would meet** (#s1445): the
+drawer counts as open once it has slid in, while its rows may still be folding open, and a tap on Search
+then met something else. `phone_tap` in `jump_no_match.rs` waits for both, and its finger case holds the
+fold off to show it.
 **A phone search case waits until the page has heard a move, never for a fixed time** (#s1425): after a
 typing, a step or a wheel with `until_moves_land`, after bringing the transcript up or down with
 `put_output_at` or `bring_transcript`. A loaded box can deliver a move's scroll event 0.7 s after it.

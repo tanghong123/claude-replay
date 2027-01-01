@@ -333,7 +333,9 @@ this have to survive a process restart?*
   guard is the fix** — a cursor whose `committed_id` exceeds `n_committed` must resync whatever
   the epoch says. Local, self-evident, and it holds however the mismatch arose. (`epoch` already
   starts at 1 so a default `epoch == 0` cursor mismatches on its first pull, `shared.rs:97-98`;
-  this extends the same instinct to the case it misses.) **Ships in step 2.**
+  this extends the same instinct to the case it misses.) **Ships in step 2.** *(Since #s1444 `epoch` is
+  kept, in the stream's header, for the case the guard can't see: a file rewritten to as many blocks as
+  the client holds, or more. `docs/notes/loading-records.md`.)*
 
 **Typed fields settle versioning.** A new field arrives with `#[serde(default)]` and an older
 record still loads, so `Versions` carries only format + fold — **not** a build id — and the cache

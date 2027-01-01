@@ -39,22 +39,32 @@ class ConversationSearch {
   close() {
     this.warm?.abort();
     this.stop();
-    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, failed: false });
+    Object.assign(this, { isOpen: false, warm: null, path: null, words: "", answer: null, failed: false, composing: false });
   }
   /** What the reader has typed: `words` as they are, and the agents and projects they narrowed to. The
    *  last answer's rows stay until the new one comes. */
   type(words, agents = [], projects = []) {
     const path = [...words].length < FEWEST ? null : findPath(words, agents, projects);
-    if (!this.isOpen || path === this.path) return;
+    // What an input method held is committed, or dropped: the same words are asked again, as `compose`
+    // put off whatever was to be asked.
+    const composed = this.composing;
+    this.composing = false;
+    if (!this.isOpen || (path === this.path && !composed)) return;
     this.stop();
     Object.assign(this, { path, words, failed: false });
     if (path === null) this.answer = null;
     else if (this.served !== false) this.later(PAUSE);
   }
+  /** An input method holds words that are not committed yet (#s1449): nothing is asked until it lets them
+   *  go, and the rows held answer the words before. */
+  compose() {
+    this.composing = true;
+    clearTimeout(this.timer); this.timer = 0;
+  }
   /** Return came before the pause was over: ask at once. */
   now() { if (this.timer && !this.failed && this.waiting) this.send(); }
   /** Whether the rows held, if any, answer other words than the ones typed. */
-  get waiting() { return this.path !== null && this.answer?.path !== this.path; }
+  get waiting() { return this.path !== null && (this.composing || this.answer?.path !== this.path); }
   /** Whether the group is drawn: something to look for was typed, and the server looks. */
   get shown() { return this.isOpen && this.served === true && this.path !== null; }
 
@@ -63,7 +73,8 @@ class ConversationSearch {
     this.out?.abort();
     this.timer = 0; this.out = null;
   }
-  later(ms) { this.timer = setTimeout(() => this.send(), ms); }
+  // An answer may come while words are being composed: what it would ask next waits for them too.
+  later(ms) { if (!this.composing) this.timer = setTimeout(() => this.send(), ms); }
   send() {
     this.stop();
     this.out = new AbortController();
@@ -102,29 +113,37 @@ class ConversationSearch {
 const window_ = days => (days ? `last ${days} days` : "recent sessions");
 /** What stands at the right of the group's head: how far the search is, or what it covered. `rows` is how
  *  many of its rows are drawn. */
-function headNote(search, rows) {
+function headNote(search, rows, unlisted = 0) {
+  if (search.composing) return "Waiting for your words…";
   if (search.failed) return "no answer, trying again";
   if (search.waiting) return "Searching…";
   const { read, of, more, missed } = search.answer;
   if (read < of) return `${read} of ${of} sessions read`;
   // Said beside rows too: the line looked for may be in one of those.
-  const past = missed ? `, ${missed} not readable` : "";
+  const past = (unlisted && rows ? `, ${unlisted} not in the list` : "") + (missed ? `, ${missed} not readable` : "");
   if (!rows) return window_(search.days) + past;
   return `${more ? "first " : ""}${rows} ${rows === 1 ? "session" : "sessions"}, ${window_(search.days)}${past}`;
 }
+/** Sessions that say the words and have no row in the list (#s1450): one just begun, or one of a machine
+ *  whose list did not come. */
+const unlistedLine = count => (count === 1 ? "1 session that says this isn't in the list" : `${count} sessions that say this aren't in the list`);
 /** The line under the head when no row is drawn, or "" while the head says it all. It names the days, so
- *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched. */
-function emptyLine(search, there = false) {
+ *  nobody reads it as "never said"; `there` when an agent or a project narrowed what was searched.
+ *  `unlisted` is how many of the sessions found the list doesn't hold. */
+function emptyLine(search, there = false, unlisted = 0) {
   if (search.waiting) return "";
+  if (unlisted) return `${unlistedLine(unlisted)}.`;
   if (search.answer.read < search.answer.of || some(search.answer, "searching")) return "Nothing so far.";
   const { missed } = search.answer;
   return `No session active ${there ? "there " : ""}in the ${search.days ? window_(search.days) : "days searched"} says this.${missed ? ` ${missed} could not be read.` : ""}`;
 }
 /** The one line of a box that has found neither a name nor a conversation. */
-function nothingLine(search, there = false) {
+function nothingLine(search, there = false, unlisted = 0) {
   const names = `No name matches${there ? " there" : ""}`;
+  if (search.composing) return `${names}. Waiting for your words…`;
   if (search.failed) return `${names}. The conversations gave no answer, trying again.`;
   if (search.waiting) return `${names}. Searching conversations…`;
+  if (unlisted) return `${names}. ${emptyLine(search, there, unlisted)}`;
   const { read, of } = search.answer;
   if (read < of) return `${names}. ${read} of ${of} sessions read, nothing so far.`;
   if (some(search.answer, "searching")) return `${names}, and nothing in the conversations so far.`;

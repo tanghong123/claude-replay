@@ -643,6 +643,8 @@ class VirtualWindow {
     this.push = this.finger = null;
     // The finger that hasn't said yet what it asks, and the smooth write it met on its way (`dragMeets`, #s1415).
     this.drag = this.met = null;
+    // The instant write that ended a smooth one on its way, and how far that one still had to go (`runsOver`, #s1455).
+    this.cut = null;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -1380,7 +1382,10 @@ class VirtualWindow {
       this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
+      // A second write before any event has told of the first still has that frame to come (`runsOver`).
+      const left = this.inFlight() ? this.wrote.to - this.wrote.last : this.cut && this.cut.top === this.wrote ? this.cut.left : 0;
       this.wrote = this.frame.scrollTop();
+      this.cut = left ? { top: this.wrote, left } : null;
       this.met = null; // An instant write ends the browser's animation: no finger meets it now (#s1415).
       const now = performance.now();
       this.recentWrites = this.recentWrites.filter(write => now - write.at < ECHO_MS);
@@ -2025,6 +2030,7 @@ class VirtualWindow {
     if (typeof wrote === "number") {
       if (Math.abs(top - wrote) > 1) return false;
       this.latestHeard = true;
+      this.cut = null;
       return true;
     }
     const forward = wrote.to >= wrote.from;
@@ -2044,6 +2050,20 @@ class VirtualWindow {
       this.awaitTopRows();
     }
     return true;
+  }
+
+  /** Is a scroll event at `top` the last of a smooth step that an instant write has just ended (#s1455)? Chrome's
+   *  compositor draws the animation, and the frame it has drawn by the time the write reaches it is added to the write:
+   *  the one event that comes stands a few px past the place, 3 to 260 measured, the way the step was going. It was taken
+   *  for the reader's own scroll, and the reader was left there. The write says all there is to know: no event has told
+   *  of it yet, no input has come since (`markIntent` forgets the write), and the event is no further from it than what
+   *  the step had left. In WebKit a flick that coasts sends events of its own, and a write on one stops it, so there
+   *  nothing is done (`dragMeets` has the test). */
+  runsOver(top) {
+    const cut = this.cut;
+    if (!cut || this.wrote !== cut.top || this.dragging || !this.glides || this.wheelGlides) return false;
+    const by = (top - cut.top) * Math.sign(cut.left);
+    return by > 0 && by <= Math.abs(cut.left) + 1;
   }
 
   /** Something around the mounted window changed size. Only a change in where the content BEGINS
@@ -3089,7 +3109,7 @@ class VirtualWindow {
       if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
       else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // #s1432: a page laid out anew under a smooth step moves the step's place far off, and the rows mounted
-      // are the ones there: none is left where the view is. So the step ends at its place at once. It went on
+      // are the ones there: some of the view, or all of it, has none. So the step ends at its place at once. It went on
       // to where the place had been, over nothing at all, or took up the rows it met there for its own. The
       // reader asked for that place, so the tail doesn't wait for their hand either.
       const stranded = shown && this.inFlight() && !this.viewportMounted();
@@ -3131,6 +3151,13 @@ class VirtualWindow {
         // What the remount measured above content still on screen moves it: placed again from `P`
         // (a no-op when its anchor is not mounted), as the #191 branch above does.
         placed = this.placeAfter(p0, options, drift, smooth);
+      }
+      // The place may be one where no row is, in a transaction that chose no window (a row that grew, #s1455): the
+      // write's own event mounts none (`ownScroll`), so the rows there are mounted now.
+      if (stranded && (placed === "placed" || placed === "tail") && !this.viewportMounted()) {
+        const again = this.rangeForScroll();
+        mounted = this.mountRange(again.lo, again.hi, Infinity, null) || mounted;
+        placed = this.placeAfter(p0, { ...options, commanded: true }, drift, smooth);
       }
       // A position the reader asked for (§4.10) is `P` from here on; `syncPosition` keeps it.
       if (p0 && p0.commanded) this.position = p0;
@@ -3653,6 +3680,14 @@ class VirtualWindow {
     // event is the move's all the same.
     if (!(waited && waited.held) && this.ownScroll(top)) {
       this.trace("scroll:own", { top: Math.round(top) });
+      this.afterScroll();
+      return;
+    }
+    // Once: the write that puts the view back ends no step, so a second event past the place is the reader's.
+    if (this.runsOver(top)) {
+      this.trace("flight:over", { top: Math.round(top), to: Math.round(this.wrote) });
+      this.cut = null;
+      this.transact("flight", { spontaneous: true, commanded: true });
       this.afterScroll();
       return;
     }

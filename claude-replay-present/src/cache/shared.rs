@@ -6,7 +6,10 @@
 //! thread to tail the source (fold appended lines), then updates the zones and bumps the counters
 //! per design §9a:
 //!
-//! - **`epoch`** bumps on a **reset** (truncation/rewrite) — outstanding cursors then resync.
+//! - **`epoch`** bumps on a **reset** (truncation/rewrite) — outstanding cursors then resync. It
+//!   names one settled part to whoever kept the number, and a page keeps it past the session: a
+//!   resume goes on under the entry's, and a cold start takes one no session had, unless it draws
+//!   the settled part it replaces again ([`after`](SharedSession::after), #s1444).
 //! - **`provisional_gen`** bumps whenever the **finalized** provisional the client received is
 //!   no longer a prefix of the current one: a **commit** (the committed prefix grew), an
 //!   **in-place back-patch** (the follower's `patch_floor` signal), a turn's **length** (it lands
@@ -139,8 +142,12 @@ struct Inner<S: BlockStore> {
     // Boxed: a follower (reader buffers + accumulator) dwarfs the rest of this struct.
     follower: Box<FollowParser<S>>,
     /// Session validity token. A client cursor with a stale `epoch` resyncs. Starts at 1 so a
-    /// default (`epoch == 0`) cursor from a fresh client mismatches and resyncs on its first pull.
+    /// default (`epoch == 0`) cursor from a fresh client mismatches and resyncs on its first pull;
+    /// a [`SessionCache`](super::SessionCache) gives its sessions their own.
     epoch: u64,
+    /// On a cold start, the settled part this one replaces, until the first fold tells whether it
+    /// is drawn again.
+    replaces: Option<Replaced<S>>,
     /// The current open-turn generation — see the module docs / `super::stream`. 0 until the first
     /// tick that folds anything, which gives it the open turn's fingerprint.
     provisional_gen: u64,
@@ -173,6 +180,14 @@ struct Inner<S: BlockStore> {
     /// It is deliberately NOT `meta.is_none()`: a cache-less session has no writer either and
     /// must keep folding.
     frozen: bool,
+}
+
+/// A log a cold start cleared, as its length and digest, and the epoch it was served under.
+struct Replaced<S> {
+    epoch: u64,
+    len: u64,
+    digest: u64,
+    read: fn(&S, u64) -> Option<u64>,
 }
 
 const MAX_SAFE_META_GEN: u64 = (1u64 << 53) - 1;
@@ -296,6 +311,18 @@ impl<S: BlockStore> Inner<S> {
     fn count(&mut self, reset: bool, moved: bool, durations: Vec<Option<u64>>) {
         let moved = moved || !durations.starts_with(&self.prev_durations);
         self.prev_durations = durations;
+        // The first fold after a cold start has read the whole file. Where the settled part begins
+        // with the one before, byte for byte, a page may keep what it has. A turn has to be open:
+        // to a page whose own is gone, an empty one under the same number reads as no news.
+        if let Some(old) = self.replaces.take() {
+            let again = (old.read)(self.follower.store(), old.len) == Some(old.digest);
+            if again && self.follower.provisional_len() > 0 {
+                self.epoch = old.epoch;
+                if let Some(w) = &mut self.meta {
+                    w.reset_pending = true;
+                }
+            }
+        }
         if reset {
             self.epoch += 1;
         }
@@ -313,7 +340,7 @@ impl<S: BlockStore> Inner<S> {
         w.reset_pending |= reset;
         if w.reset_pending {
             if w.meta
-                .reset(self.follower.path(), w.versions.clone())
+                .reset(self.follower.path(), w.versions.clone(), self.epoch)
                 .is_err()
             {
                 return;
@@ -363,6 +390,7 @@ impl<S: BlockStore> SharedSession<S> {
             inner: Mutex::new(Inner {
                 follower: Box::new(follower),
                 epoch: 1,
+                replaces: None,
                 provisional_gen: 0,
                 meta_gen,
                 n_provisional: 0,
@@ -371,6 +399,22 @@ impl<S: BlockStore> SharedSession<S> {
                 meta: None,
                 frozen: false,
             }),
+        }
+    }
+
+    /// This session under the epoch its entry was served under.
+    pub(crate) fn under(mut self, epoch: u64) -> Self {
+        let inner = self.inner.get_mut();
+        inner.unwrap_or_else(|e| e.into_inner()).epoch = epoch;
+        self
+    }
+
+    /// What pages may hold of this session.
+    pub(crate) fn served(&self) -> super::Served {
+        let g = super::lock_recover(&self.inner);
+        super::Served {
+            epoch: g.epoch,
+            committed: g.follower.committed_len(),
         }
     }
 
@@ -730,8 +774,8 @@ impl<S: BlockStore> SharedSession<S> {
     }
 
     /// Whether a panic has poisoned this session's inner lock — its state may be torn mid-
-    /// update, so the owner should DROP it and materialize a fresh session (the new epoch
-    /// resyncs clients). Every accessor here already
+    /// update, so the owner should DROP it and materialize a fresh session (a client keeps its
+    /// settled part where that is the same, #s1444). Every accessor here already
     /// recovers the guard (no PoisonError cascade); this signal is how the state itself gets
     /// replaced rather than served torn.
     pub fn poisoned(&self) -> bool {
@@ -775,6 +819,12 @@ pub trait DurableStore: BlockStore + Sized {
     /// since we let go", and it costs one `stat`.
     fn backing_len(&self) -> u64;
 
+    /// A number for the first `len` bytes of the backing, to compare within this process: the same
+    /// for the same bytes. `None` where there are fewer, or for a store whose blocks no page holds.
+    fn digest(&self, _len: u64) -> Option<u64> {
+        None
+    }
+
     /// Adopt a restored prefix of exactly `n` committed blocks whose header is `meta`.
     ///
     /// Two things happen together because they are one event. The backing is cut to `n` (I6) —
@@ -786,14 +836,39 @@ pub trait DurableStore: BlockStore + Sized {
 }
 
 impl<S: DurableStore> SharedSession<S> {
+    /// This session, not folded yet, in the place of one last `served` so, whose log was as
+    /// `before` says (#s1444). It gets an epoch no session had, so that a page drops what it holds;
+    /// but the old one again where its first fold draws all of that log again. A new one each
+    /// time would have a page draw a whole session again at every look, once a minute from a
+    /// hidden tab, where each start is a cold one: with `--no-cache`, and in a session's first turn.
+    pub(crate) fn after(self, served: Option<super::Served>, before: &super::Before) -> Self {
+        let Some(served) = served else {
+            let first = super::admit::first_epoch(super::lock_recover(&self.inner).follower.path());
+            return self.under(first);
+        };
+        let mut new = self.under(super::admit::new_epoch());
+        // A log with fewer blocks than were served was cut or lost, and so tells nothing; nor does
+        // one begun by a process that ended before it knew its number (0).
+        let known = served.epoch > 0 && before.committed >= served.committed;
+        let log = before.log.filter(|_| known);
+        let inner = new.inner.get_mut().unwrap_or_else(|e| e.into_inner());
+        inner.replaces = log.map(|(len, digest)| Replaced {
+            epoch: served.epoch,
+            len,
+            digest,
+            read: S::digest,
+        });
+        new
+    }
+
     /// A session restored from a durable cache (#96 §6.3): an ordinary live follower whose
     /// accumulator is rebuilt from the record stream and whose reader starts at
     /// `resume.replay_from`, so the bytes below it are never re-read.
     ///
-    /// `epoch` starts at 1, exactly as a cold open does. A resumed session is not a new epoch —
-    /// it is the same session continuing, and a client that kept its cursor across the restart
-    /// stays caught up: with the settled part always, with the open turn where that is unchanged
-    /// since it was taken up (`open_turn_gen`). Else it is sent the open turn once more.
+    /// A resumed session is not a new epoch: it is the same session continuing, under the epoch its
+    /// entry names (`under`), and a client that kept its cursor across the restart stays caught
+    /// up: with the settled part always, with the open turn where that is unchanged since it was
+    /// taken up (`open_turn_gen`). Else it is sent the open turn once more.
     pub fn resume(
         agent: Agent,
         path: &Path,

@@ -187,6 +187,15 @@ fn a_phone_held_sideways_keeps_the_jump_to_s_field_and_a_row_above_the_keyboard(
         "48px: a row can be read beside it: {v}"
     );
 
+    // …and 44px, which it leaves at times: a name's row beside the field is whole there too (#s1437).
+    keyboard(&tab, 44, 41, 41);
+    until_room(&tab, 44);
+    let v = read(&tab);
+    assert!(
+        whole_in(&v, "input", 41.0, 44.0) && whole_in(&v, "first", 41.0, 44.0),
+        "44px: the field and a name's row are whole: {v}"
+    );
+
     // Safari's floating bar not shown: 68px, 31px down.
     keyboard(&tab, 68, 31, 31);
     until(

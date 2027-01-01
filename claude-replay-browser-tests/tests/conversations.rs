@@ -1,7 +1,7 @@
 //! The search in all conversations (#s1437, `docs/notes/search-in-conversations.md`): the second group of
 //! ⌘K's box, and where a row of it lands. The app shell alone: the offline page holds one session.
 //!
-//! Ports 3401 to 3409, and 3412 to 3416.
+//! Ports 3401 to 3409, and 3412 to 3420.
 
 mod harness;
 
@@ -1068,4 +1068,238 @@ fn over_an_older_monitor_the_arrows_add_no_rows() {
     }
     let after = eval(&tab, rows).as_i64();
     assert_eq!(before, after, "rows before and after seven arrows");
+}
+
+/// While an input method composes, nothing is asked, and the group says it waits: the rows it keeps are of
+/// the words before (#s1449). The composition is Chrome's own, committed once and dropped once.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn while_words_are_composed_the_group_waits_for_them() {
+    use headless_chrome::protocol::cdp::Input;
+    let _serial = serial();
+    let dir = base("conversations-composing");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let m = Monitor::spawn(Kind::V1, 3417, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    answer_find(&tab, "function () { return null; }");
+    m.pair(&tab);
+    opened(&m, &tab, &sid(1));
+    type_in(&tab, "tide table");
+    listed(&tab, 3);
+    let compose = |text: &str| {
+        let caret = text.encode_utf16().count() as u32;
+        tab.call_method(Input::ImeSetComposition {
+            text: text.into(),
+            selection_start: caret,
+            selection_end: caret,
+            replacement_start: None,
+            replacement_end: None,
+        })
+        .expect("words composed");
+    };
+    let head = |note: &str| {
+        until(
+            &tab,
+            &format!("(function(){{ var b = JSON.parse({BOX}); return b.heads.length > 0 && b.heads[b.heads.length - 1][1] === '{note}'; }})()"),
+            note,
+            Duration::from_secs(10),
+            BOX,
+        );
+    };
+    let asks = "window.__finds.length";
+    let before = eval(&tab, asks).as_i64();
+    compose(" once");
+    head("Waiting for your words…");
+    // A Return nobody chose a row for opens none of those kept.
+    press(&tab, "Enter");
+    // Longer than the pause after a key: nothing was asked, and nothing was going to be.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(eval(&tab, asks).as_i64(), before, "no ask while composing");
+    let shown = read(&tab, BOX);
+    assert_eq!(shown["open"], true, "{shown}");
+    assert_eq!(names(&shown, "said").len(), 3, "the rows are kept: {shown}");
+    // Committed: the words are asked for.
+    tab.call_method(Input::InsertText {
+        text: " once".into(),
+    })
+    .expect("words committed");
+    head("1 session, last 14 days");
+    // Composed and dropped: the words are those asked before, and the group no longer waits.
+    compose(" x");
+    head("Waiting for your words…");
+    compose("");
+    head("1 session, last 14 days");
+    assert_eq!(
+        eval(&tab, "document.getElementById('searchInput').value").as_str(),
+        Some("tide table once")
+    );
+}
+
+/// A session that says the words and has no row in the list is not passed off as never said (#s1450).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_session_the_list_does_not_hold_is_not_passed_off_as_never_said() {
+    let _serial = serial();
+    let dir = base("conversations-unlisted");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let m = Monitor::spawn(Kind::V1, 3418, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    let line = |id: &str| {
+        format!(
+            "{{ id: '{id}', ts: 1, who: 'user', text: 'the quagmire', at: 4, len: 8, hits: 1 }}"
+        )
+    };
+    answer_find(
+        &tab,
+        &format!(
+            "function (url) {{ if (!/q=/.test(url)) return null; return new Response(JSON.stringify({{ t: 'find', days: 14, more: false, read: 3, of: 3, sessions: window.__one ? [{}, {}] : [{}] }}), {{ status: 200 }}); }}",
+            line(&sid(1)),
+            line(&sid(999)),
+            line(&sid(999))
+        ),
+    );
+    m.pair(&tab);
+    opened(&m, &tab, &sid(1));
+    type_in(&tab, "quagmire");
+    until(
+        &tab,
+        &format!("/not in the list|isn't in the list|says this/.test(JSON.parse({BOX}).none)"),
+        "the line for what was found",
+        Duration::from_secs(10),
+        BOX,
+    );
+    assert_eq!(
+        read(&tab, BOX)["none"],
+        "No name matches. 1 session that says this isn't in the list."
+    );
+    // Beside a row of one the list does hold, the head counts the other.
+    eval(&tab, "window.__one = true");
+    type_in(&tab, "quagmire ");
+    type_in(&tab, "the quagmire");
+    let shown = listed(&tab, 1);
+    assert_eq!(
+        shown["heads"][0][1],
+        "1 session, last 14 days, 1 not in the list"
+    );
+}
+
+/// `agent:` typed before the list has come names no id yet, and is asked again when the list does (#s1450).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn an_agent_typed_before_the_list_has_come_is_asked_again_by_its_id() {
+    use headless_chrome::protocol::cdp::Page;
+    let _serial = serial();
+    let dir = base("conversations-early-agent");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let m = Monitor::spawn(Kind::V1, 3419, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    answer_find(&tab, "function () { return null; }");
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: "(function(){ var real = window.fetch, held = [], holding = true; window.__releaseList = function () { holding = false; while (held.length) held.shift()(); }; window.__listHeld = function () { return held.length; }; window.fetch = function (input, init) { var self = this; if (holding && /\\/api\\/sessions/.test(String(input && input.url || input))) return new Promise(function (res) { held.push(function () { res(real.call(self, input, init)); }); }); return real.call(self, input, init); }; })();".into(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the list is held");
+    m.pair(&tab);
+    m.open(&tab, "?ui=app");
+    until(
+        &tab,
+        "window.__listHeld && window.__listHeld() > 0 && !!document.getElementById('searchBtn').onclick",
+        "the app, its list on the way",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    // "code" is in the agent's name, and is no agent's id.
+    type_in(&tab, "agent:code tide table");
+    until(
+        &tab,
+        "window.__finds.some(function (u) { return /agent=code/.test(u); })",
+        "asked as typed",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__finds)",
+    );
+    eval(&tab, "window.__releaseList()");
+    let shown = listed(&tab, 3);
+    assert_eq!(names(&shown, "said").len(), 3, "{shown}");
+}
+
+/// The session's own search gives up, so its earlier turns are not searched: the row still goes to the
+/// turn its line was written in, not to a later match among the turns that are here (#s1450).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_line_is_landed_on_by_its_turn_when_the_sessions_search_gives_up() {
+    use headless_chrome::protocol::cdp::Page;
+    let _serial = serial();
+    let dir = base("conversations-gave-up");
+    let stores = Stores::new(&dir);
+    let mut lines = filler(30, 100 * MIN);
+    lines.push(user_at("What of the lantern?", &rfc3339_secs_ago(95 * MIN)));
+    lines.push(assistant_at(
+        "The lantern is lit at dusk.",
+        &rfc3339_secs_ago(94 * MIN),
+    ));
+    lines.extend(filler(80, 2 * MIN));
+    // Among the last turns, a command that names the word: a match of the session's search, and nothing
+    // anybody said.
+    let ts = rfc3339_secs_ago(MIN);
+    lines.push(user_at("Tidy up.", &ts));
+    lines.push(format!(
+        "{}\n{}\n",
+        serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"role": "assistant",
+            "content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "ls lantern"}}]}}),
+        serde_json::json!({"type": "user", "timestamp": ts, "message": {"role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "b1", "content": "none"}]}}),
+    ));
+    lines.push(assistant_at("Done.", &ts));
+    session(&stores, &sid(90), "Night watch", &lines);
+    session(&stores, &sid(91), "Day watch", &filler(3, MIN));
+    let m = Monitor::spawn(Kind::V1, 3420, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    queue_the_head(&tab, false);
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source: "(function(){ var real = window.fetch; window.__gaveUp = 0; window.fetch = function (input, init) { if (/\\/search\\?/.test(String(input && input.url || input))) { window.__gaveUp++; return Promise.resolve(new Response('no', { status: 500 })); } return real.call(this, input, init); }; })();".into(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the session's search fails");
+    m.pair(&tab);
+    m.open(
+        &tab,
+        &format!("?ui=app&session={}&tailBudget=9000", sid(91)),
+    );
+    drawn(&tab);
+    eval(&tab, "window.__tailFrom = null");
+    type_in(&tab, "lantern");
+    listed(&tab, 1);
+    click_row(&tab, "Night watch");
+    // The page asks five times, three seconds apart. The earlier turns are read only after that, so the
+    // turn is not in hand when the page chooses where to go.
+    until(
+        &tab,
+        "window.__gaveUp >= 5",
+        "the session's search gives up",
+        Duration::from_secs(40),
+        LANDED,
+    );
+    eval(
+        &tab,
+        "setInterval(function () { window.__release(1); }, 30)",
+    );
+    let there = r#"(function(){
+      var view = document.querySelector('.transcript').getBoundingClientRect();
+      return [].some.call(document.querySelectorAll('.virtual-window [data-record-kind="user"]'), function (e) {
+        var r = e.getBoundingClientRect(); return /What of the lantern/.test(e.textContent) && r.height > 0 && r.top >= view.top - 1 && r.bottom <= view.bottom; });
+    })()"#;
+    until(
+        &tab,
+        there,
+        "the turn the line was written in",
+        Duration::from_secs(20),
+        LANDED,
+    );
 }

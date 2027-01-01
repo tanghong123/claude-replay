@@ -60,7 +60,15 @@ part of the window the reader sees, in rect coordinates, from the top bar's top 
 `innerHeight` at the whole window and measures rects from the visible part's top (an iPhone 17 Pro
 upright: 714, the visible part 376 at offsetTop 186, the bar at −186), while Chrome zoomed in
 measures them from the layout viewport's top; the bar is fixed at the layout top, so the one rule
-covers both. A hit counts as already on screen only inside the band, below what covers the band's
+covers both. While the search field has the keyboard, the bar rides that pan (`rideBar`, #s1446): fixed to the
+layout viewport's top, it left the glass upright, its field and arrows with it (Simulator, its top at
+−214 to −360). It is drawn down by `visualViewport.offsetTop` at no pinch zoom, and the band goes on
+being measured from where the layout has it (`barBox`), its bottom from where it is drawn; the
+browser cases' band (`band_hit`) takes the ride back off
+(`classic_page_a_phone_s_search_bar_stays_on_the_glass_when_the_keyboard_pans_the_page`). A press on
+another of its buttons takes the field's focus before the click, so the bar goes back only once the
+click has landed (`barPressed`,
+`classic_page_a_finger_on_the_search_bar_s_other_buttons_meets_them_while_the_keyboard_is_up`). A hit counts as already on screen only inside the band, below what covers the band's
 top where it shows: the top bar, and the turn bar stuck under it (#s1017). The turn bar counts to
 the depth #s986's `coveredBand` gives it, to the bottom it has where it sticks, lit or not. The band
 measures it from the bar's top, since both stick to the layout viewport's top; `coveredBand` measures
@@ -178,7 +186,11 @@ is ONE `mark.search-mark` (`mark.hl` on the classic page), on its first piece, a
 a `-more` mark painted with it, so what counts or steps by marks counts hits; what asks whether a hit
 is in sight sideways asks of all its pieces (`hitRect`). Raw view shows a prompt's own stars, so there a
 phrase across them is counted and not marked. The cases are
-`{classic_page,app_shell}_finds_a_phrase_across_marks`. On this Mac's own sessions, 60 of 2,226 phrases
+`{classic_page,app_shell}_finds_a_phrase_across_marks`.
+A command's note begins with the name of a file it changed, as a link with a class (the app shell's
+`renderer-note-file`, the classic page's `tool-path note-file`), so both are in `RUN_CLASSES` too: a
+phrase that began with the name was counted and not marked (#s1441). A head's path has `tool-path`
+alone and stays apart from the words beside it. The same two cases hold it, with a contract row. On this Mac's own sessions, 60 of 2,226 phrases
 taken from prompts and replies were not found before, 12 after (2026-12-30).
 
 **The hits a search marks come into sight sideways as they are marked** (#s1056), as typed and
