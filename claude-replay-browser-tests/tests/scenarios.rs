@@ -38701,8 +38701,14 @@ fn app_shell_says_what_a_compaction_kept() {
 /// A running session hands out a compaction's divider, with the files put back after it, before the
 /// summary is written (#s1469). A page open by then has drawn a divider with nothing to unfold.
 /// When the summary comes it fills that divider with no reload, and a reader who stopped above the
-/// end keeps their place. The fold names the divider, not the last block, as what changed
-/// (`note_patch` in `replay.rs`): without that the page keeps the empty one.
+/// end keeps their place.
+///
+/// Two signals tell the page that a block it holds changed: the fold names the divider
+/// (`note_patch` in `replay.rs`), and the live session compares the open turn with the one it
+/// served before (`prefix_intact` in `shared.rs`). Either alone is enough, so the case stays green
+/// with one of them taken out, and is red on both pages with both out, the divider left empty for
+/// good. It is red too when the fold stops reaching over the files to the divider. That the fold
+/// names the divider is held by `a_late_summary_reports_the_divider_it_fills`.
 fn scenario_a_late_summary_fills_the_divider_already_drawn(
     page: &Opened,
     fx: &Fixture,

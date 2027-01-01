@@ -105,9 +105,12 @@ new control in that row is measured against the minimum, not the default, and th
 nothing is not (agent-monitor-app#s481). WebKit hands a key the page left unmarked on to macOS, and macOS leaves full
 screen on Escape: the Mac app's search box closed, and its full screen with it. The app keeps no list of what is open. A
 layer that closes on Escape calls `tookEscape(event)` where it closes, in the view and in the list, and the app's own
-layers mark it themselves. One press closes one layer: the drawer waits while ⌘K's box or a dialog is over it, and a
-dialog's Escape is left unmarked, as the browser closes it. A page that embeds the view (`keyboard: "engaged"`) hears
-Escape unmarked (#s535), but for the one in the session's search field, which was always marked.
+layers mark it themselves. The drawer waits while ⌘K's box or a dialog is over it, so there one press closes one layer,
+and a dialog's Escape is left unmarked, as the browser closes it. Layers that each listen for themselves close together:
+one press closes ⌘K's box and a pinned Info under it, or Info and the Reading menu beside it. A page that embeds the view
+or the list (`keyboard: "engaged"`) hears Escape unmarked (#s535, #s559), but for two places that always mark it: the
+session's search field, with its drop-down, and the review sheet. The list's rail flyout and its section menu stop the
+key instead, so the host's page does not hear it at all (#s1482).
 `the_app_marks_an_escape_as_used_when_it_closed_something_and_only_then` opens eight of the layers and holds both
 halves.
 

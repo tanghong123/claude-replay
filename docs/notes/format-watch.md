@@ -291,8 +291,10 @@ first), `a_divider_waiting_for_its_summary_is_made_durable_as_before`,
 `a_compaction_divider_filled_past_its_files_counts_what_it_folds` (the TUI) and the two browser
 cases above. A page that is open when the summary comes fills the divider it has drawn, with no
 reload, and keeps the reader's place: `classic_page_fills_a_divider_whose_summary_comes_late` and
-`app_shell_fills_a_divider_whose_summary_comes_late` (#s1478), which fail when the fold stops
-naming that divider as changed (`note_patch` in `replay.rs`).
+`app_shell_fills_a_divider_whose_summary_comes_late` (#s1478). Two signals tell it: the fold names
+the divider as changed (`note_patch` in `replay.rs`) and the live session compares the open turn
+with the one it served before (`prefix_intact` in `shared.rs`). The browser cases fail with both
+out, not with one; the fold's own is held by `a_late_summary_reports_the_divider_it_fills`.
 
 **The word on a sub-agent's prompt is known only as "other" or "asked"** (#s923, #s1477). The key
 `brief` stands on a sub-agent's user records: the prompt that hands it its brief, a later prompt and
