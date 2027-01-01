@@ -490,7 +490,7 @@ fn compact_summary(s: &str) -> Option<Message> {
 /// "call" has `id`, `name`, `input` and `at`. Measured on maunakea, 2026-12-31: on records with
 /// `isCompactSummary` true. `brief` is "other" or "asked", on one item of each sub-agent's list and
 /// on none of a main session's: the same value as the `brief` of the sub-agent's own prompt record
-/// (#s923, in `RECORD_KEYS_BY_TYPE`) in all 53 compared. `isCut` was true on each of the 6 replies
+/// (`BRIEF`) in all 53 compared. `isCut` was true on each of the 6 replies
 /// that had it, each longer than any of the 135 without: by that it marks a reply that was cut.
 /// Neither is drawn, and neither changes the count. The notes are the client's own words about the
 /// list, and some "user" items are its marks for a stopped turn: neither is a message. The client
@@ -502,6 +502,38 @@ const EARLIER_MESSAGES: &str = "earlierMessages";
 /// Beside the list (#s1469): `true` on every record measured. What it says is not known. REVISIT
 /// when it arrives `false`, and look at that record before knowing it.
 const EARLIER_MESSAGES_SAW_NO_MEMORY: &str = "earlierMessagesSawNoMemory";
+
+/// A word on a sub-agent's user records (#s923, client 2.1.339), "other" or "asked": on the prompt
+/// that hands it its brief, on a later prompt and on a compaction's summary.
+///
+/// Where it stands, measured 2026-12-08: 65 records in 60 sub-agent transcripts on hong-devserver,
+/// 62 in 58 on denali, none in a main session, every one "other". Each is a prompt with no
+/// `origin`, `turnOrigin` or `promptSource`: on line 1, and in 5 files (4 on denali) on a later one
+/// too, hours on, by its place the prompt that resumes the sub-agent (likely a SendMessage hand-in;
+/// not checked against the parent). A later prompt's marks the start of the sub-agent's next round,
+/// a structural signal #s917 may use.
+///
+/// What "asked" says was looked for and not found (#s1477). Measured on one Mac, 2027-01-01,
+/// clients 2.1.341 to 2.1.358, each prompt once: "asked" is on 21 of 241 opening prompts, the last
+/// by 2.1.357, and on none of the 101 by 2.1.358 (173 prompts on maunakea had it, #s1469). It is
+/// not who wrote the brief: of the 51 calls found in the parents, 12 of "asked" and 39 of "other",
+/// each is the model's own (`madeBy` "model"), and no call read holds either word. It is no resume:
+/// all 21 are opening prompts. Nor does it follow the call: both words were met on the same four
+/// types of agent, with a model named for it and without, and in turns the person opened. And it
+/// can change: one sub-agent opened with "asked" has "other" on its compaction's summary, where the
+/// other 81 summaries repeat their prompt's "other".
+///
+/// So neither word is drawn: the Agents pane names each sub-agent, its type and its prompt, and
+/// nothing measured says that either word would change those. Known only as these two words, on a
+/// record that names its sub-agent (`agentId`, on all 354 records measured): a third word, or the
+/// key on a main session's record or on another record type, reports. REVISIT on such a report, or
+/// once something says what the words mean.
+const BRIEF: &str = "brief";
+
+/// Whether a `brief` is one of the two words met (`BRIEF`).
+fn is_brief_word(x: &Value) -> bool {
+    matches!(x.as_str(), Some("other" | "asked"))
+}
 
 /// What the divider's line counts one `earlierMessages` item as (#s1469).
 #[derive(Debug, Clone, Copy)]
@@ -542,7 +574,7 @@ fn earlier_key_as_measured(kind: &str, key: &str, x: &Value) -> bool {
         ("user", "answers") => x
             .as_str()
             .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
-        ("user", "brief") => matches!(x.as_str(), Some("other" | "asked")),
+        ("user", BRIEF) => is_brief_word(x),
         ("call", "id" | "name") => x.is_string(),
         ("reply", "isCut") => x.is_boolean(),
         ("reply" | "call", "at") => x.is_u64(),
@@ -3049,22 +3081,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // measurement. On the branch measured, 5 `user` records had it: the parent's compact
             // summary and four more prompts, copied with the rest.
             "forkedFrom",
-            // #s923 (client 2.1.339): a string on the prompt that hands a sub-agent its brief,
-            // then always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
-            // hong-devserver, 62 in 58 on denali; none in a main session. Each is a user record
-            // whose content is a plain string, with no `origin`, `turnOrigin` or `promptSource`:
-            // on line 1, the opening prompt, and in 5 files (4 on denali) on a later prompt too,
-            // hours on, by its place the prompt that resumes the sub-agent (likely a SendMessage
-            // hand-in; not checked against the parent). The value reads as who wrote the brief,
-            // as `madeBy` does on a reply; only "other" was seen, and that reading is not
-            // measured. Unread: the Agents pane already names each sub-agent, its type and its
-            // prompt. A later `brief` marks where a resumed sub-agent gets its new prompt, the
-            // start of its next round, a structural signal #s917 may use. Since 2.1.353 a second
-            // value is written, "asked" (173 prompt records on maunakea, 2026-12-31, #s1469); what
-            // it tells has not been looked at. REVISIT: (1) what "asked" says (it may bear on how a
-            // sub-agent's prompt is drawn), or a third value, which nothing reports; (2) the key on
-            // a main-session record or on another record type.
-            "brief",
+            // #s923, #s1477: judged by value (`record_value_known`); its constant says what was
+            // measured.
+            BRIEF,
         ],
     ),
     (
@@ -3723,6 +3742,8 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         EARLIER_MESSAGES_SAW_NO_MEMORY => {
             injection_of(record) == Injected::CompactSummary && x == &Value::Bool(true)
         }
+        // #s1477: either word, on a record that names its sub-agent.
+        BRIEF => is_brief_word(x) && record.get("agentId").is_some_and(Value::is_string),
         _ => true,
     }
 }
@@ -17534,6 +17555,61 @@ mod tests {
         );
     }
 
+    /// #s1477: `brief` is known only as the two words met, on a record that names its sub-agent. A
+    /// third word is reported by the sweep under the key's own row, and so are a value that is no
+    /// word and either word on a main session's record. Known whatever it held, as it was, every
+    /// one of those passed in silence.
+    #[test]
+    fn a_brief_is_known_only_as_measured() {
+        unknown_watch_keys(true);
+        let prompt = |sid: &str, agent: bool, brief: Value| {
+            let mut record = serde_json::json!({"type": "user", "version": "2.1.358",
+                "sessionId": sid, "uuid": "u1", "timestamp": "2027-01-01T01:00:01.000Z",
+                "brief": brief, "message": {"role": "user", "content": "count the tern nests"}});
+            if agent {
+                record["agentId"] = "a1477".into();
+                record["isSidechain"] = true.into();
+            }
+            record
+        };
+        let reported = |agent: bool, brief: &Value| {
+            let record = prompt("s-s1477", agent, brief.clone());
+            unknown_record_keys(&record, "user", &[]) == [BRIEF]
+        };
+        for word in ["other", "asked"] {
+            let word = Value::from(word);
+            assert!(!reported(true, &word), "{word} on a sub-agent's prompt");
+            assert!(reported(false, &word), "{word} on a main session's prompt");
+        }
+        for value in [
+            "third".into(),
+            "Asked".into(),
+            "".into(),
+            Value::Null,
+            true.into(),
+            serde_json::json!(["asked"]),
+        ] {
+            assert!(reported(true, &value), "{value} on a sub-agent's prompt");
+        }
+        // The sweep itself: silent on the two words, a row for a third.
+        let rows = |sid: &str| -> Vec<String> {
+            unknown_shapes()
+                .into_iter()
+                .filter(|s| s.at == UnknownAt::RecordKey && s.example.as_deref() == Some(sid))
+                .map(|s| s.name)
+                .collect()
+        };
+        for word in ["other", "asked"] {
+            parse(&format!("{}\n", prompt("s-s1477-two", true, word.into())));
+        }
+        assert_eq!(rows("s-s1477-two"), Vec::<String>::new());
+        parse(&format!(
+            "{}\n",
+            prompt("s-s1477-third", true, "third".into())
+        ));
+        assert_eq!(rows("s-s1477-third"), ["user.brief"]);
+    }
+
     /// #s457: the 2.1.322 `contextUsage` copy of the report on /context's output record is known,
     /// not reported while the sweep asks, and a key the census does not hold beside it still is.
     /// Removing the key from the system arm of the census turns this red. The made-up key is named
@@ -27185,6 +27261,9 @@ mod tests {
                     API_REFUSAL_CYBER_VERIFICATION => serde_json::json!({"type": "inactive"}),
                     "subtype" => Value::from("model_refusal_fallback"),
                     "apiRefusalCategory" => Value::from("cyber"),
+                    // #s1477: a sub-agent's word, on a record that names the sub-agent.
+                    BRIEF => Value::from("other"),
+                    "agentId" => Value::from("a1477"),
                     _ => Value::Null,
                 };
                 obj.insert((*k).to_string(), value);

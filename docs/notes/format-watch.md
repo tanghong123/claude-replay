@@ -289,7 +289,21 @@ one. The cases: `a_compaction_summary_joins_its_divider_past_the_files_put_back`
 `a_late_summary_reports_the_divider_it_fills` (a running session, whose divider was handed out
 first), `a_divider_waiting_for_its_summary_is_made_durable_as_before`,
 `a_compaction_divider_filled_past_its_files_counts_what_it_folds` (the TUI) and the two browser
-cases above.
+cases above. A page that is open when the summary comes fills the divider it has drawn, with no
+reload, and keeps the reader's place: `classic_page_fills_a_divider_whose_summary_comes_late` and
+`app_shell_fills_a_divider_whose_summary_comes_late` (#s1478). Two signals tell it: the fold names
+the divider as changed (`note_patch` in `replay.rs`) and the live session compares the open turn
+with the one it served before (`prefix_intact` in `shared.rs`). The browser cases fail with both
+out, not with one; the fold's own is held by `a_late_summary_reports_the_divider_it_fills`.
+
+**The word on a sub-agent's prompt is known only as "other" or "asked"** (#s923, #s1477). The key
+`brief` stands on a sub-agent's user records: the prompt that hands it its brief, a later prompt and
+a compaction's summary. What "asked" says was looked for and not found. On one Mac, 2027-01-01, it
+is on 21 of 241 opening prompts, by clients 2.1.341 to 2.1.357, and the calls behind both words
+look the same (the model's own, on the same four types of agent, in turns the person opened), so
+neither word is drawn. The constant `BRIEF` in the Claude adapter has the counts. A third word, or
+the key on a main session's record, reports (`record_value_known`): REVISIT then, or once something
+says what the words mean. The case: `a_brief_is_known_only_as_measured`.
 
 **A background hook's answer is known only as a failure** (#s1467, Claude Code 2.1.358). A hook
 set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not

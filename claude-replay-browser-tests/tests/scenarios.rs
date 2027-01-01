@@ -38696,6 +38696,140 @@ fn app_shell_says_what_a_compaction_kept() {
     scenario_a_compaction_says_what_it_kept(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a summary that comes late fills the divider an open page has drawn (#s1478)
+
+/// A running session hands out a compaction's divider, with the files put back after it, before the
+/// summary is written (#s1469). A page open by then has drawn a divider with nothing to unfold.
+/// When the summary comes it fills that divider with no reload, and a reader who stopped above the
+/// end keeps their place.
+///
+/// Two signals tell the page that a block it holds changed: the fold names the divider
+/// (`note_patch` in `replay.rs`), and the live session compares the open turn with the one it
+/// served before (`prefix_intact` in `shared.rs`). Either alone is enough, so the case stays green
+/// with one of them taken out, and is red on both pages with both out, the divider left empty for
+/// good. It is red too when the fold stops reaching over the files to the divider. That the fold
+/// names the divider is held by `a_late_summary_reports_the_divider_it_fills`.
+fn scenario_a_late_summary_fills_the_divider_already_drawn(
+    page: &Opened,
+    fx: &Fixture,
+    surface: Surface,
+) {
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    eval(tab, "window.__s1478 = true; 1");
+    settle();
+    // What the divider has to unfold, closed as it is: the classic page's parts are in its body, and
+    // the app shell's head is a button only when there is something under it.
+    let read = "(function(){ \
+        var all = [...document.querySelectorAll('#stream .fold[data-kind=\"compaction\"], .renderer')] \
+          .filter(function (c) { var h = c.querySelector('.fold-h, .renderer-head'); return h && /context compacted/i.test(h.textContent); }); \
+        var c = all[0], body = c && c.querySelector('.fold-b'); \
+        return { dividers: all.length, \
+          filled: !!c && (body ? body.childElementCount > 0 : !!c.querySelector('button.renderer-head')), \
+          text: c ? c.innerText.replace(/\\s+/g, ' ').trim() : '', \
+          files: ['nests.md', 'burrows.md'].filter(function (f) { return document.body.innerText.indexOf(f) >= 0; }).length, \
+          sameLoad: window.__s1478 === true }; \
+      })()";
+    let before = harness::probe(tab, read);
+    assert_eq!(
+        (&before["dividers"], &before["filled"], &before["files"]),
+        (
+            &serde_json::json!(1),
+            &serde_json::json!(false),
+            &serde_json::json!(2)
+        ),
+        "{surface:?}: the premise: one empty divider and the two files after it are drawn: {before}"
+    );
+    scroll_by(tab, surface, -300);
+    settle();
+    until_engine_quiet(tab);
+    let (row, top) = root_at_top(tab, surface);
+    assert!(
+        !row.is_empty() && !is_following(tab, surface),
+        "{surface:?}: the premise: the reader stopped above the end, on {row:?}"
+    );
+
+    let summary = serde_json::json!({"type": "user", "isCompactSummary": true,
+        "isVisibleInTranscriptOnly": true, "timestamp": now_minus(5),
+        "message": {"role": "user", "content": "Forty nests so far."}});
+    harness::append(&fx.path, &format!("{summary}\n"));
+    until(
+        tab,
+        &format!("{read}.filled"),
+        "the late summary to fill the divider already drawn",
+        Duration::from_secs(20),
+        &format!("JSON.stringify({read})"),
+    );
+    settle();
+    until_engine_quiet(tab);
+    let now = top_of(tab, surface, &row);
+    assert!(
+        (now - top).abs() <= 4.0,
+        "{surface:?}: the reader stays where they read: {row} was {top}px below the top, now {now}px"
+    );
+
+    // Unfolded, it is the summary, on the same page load, and it stands nowhere else.
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the end again");
+    settle();
+    eval(tab, "(function(){ var c = [...document.querySelectorAll('#stream .fold[data-kind=\"compaction\"], .renderer')].filter(function (c) { var h = c.querySelector('.fold-h, .renderer-head'); return h && /context compacted/i.test(h.textContent); })[0]; c.querySelector('.fold-h, button.renderer-head').click(); return 1; })()");
+    settle();
+    let after = harness::probe(tab, read);
+    assert!(
+        after["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Forty nests so far.")),
+        "{surface:?}: the divider unfolds to its summary: {after}"
+    );
+    assert_eq!(
+        (&after["dividers"], &after["files"], &after["sameLoad"]),
+        (
+            &serde_json::json!(1),
+            &serde_json::json!(2),
+            &serde_json::json!(true)
+        ),
+        "{surface:?}: still one divider and two files, with no reload: {after}"
+    );
+}
+
+/// Twelve plain turns, then one whose compaction is under way: its boundary and the two files put
+/// back are written, its summary not yet.
+fn compaction_under_way_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the tern nests.", &now_minus(60));
+    t += &assistant_at("Forty nests on the north shore.", &now_minus(55));
+    t += &harness::compaction_at(&now_minus(20));
+    t += &harness::carried_file_at("/w/nests.md", "nests.md", &now_minus(20));
+    t += &harness::carried_file_at("/w/burrows.md", "burrows.md", &now_minus(20));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_fills_a_divider_whose_summary_comes_late() {
+    let _serial = serial();
+    let fx = compaction_under_way_fixture("scenario-compaction-late-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_late_summary_fills_the_divider_already_drawn(&page, &fx, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_fills_a_divider_whose_summary_comes_late() {
+    let _serial = serial();
+    let fx = compaction_under_way_fixture("scenario-compaction-late-app");
+    let page = open(Surface::AppShell, &fx, 9498);
+    scenario_a_late_summary_fills_the_divider_already_drawn(&page, &fx, Surface::AppShell);
+}
+
 // ── scenario: a reply the safety classifier stopped is marked (#s378)
 
 /// Claude Code keeps a reply the safety classifier stopped (its thinking alone), records the

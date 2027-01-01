@@ -791,7 +791,8 @@ if (keyboardMode === "engaged") {
 const viewEscape = event => event.key === "Escape" && (engaged || inView(event.target));
 // The Escape closed something, and the app's own page says so (`preventDefault`): macOS else takes it as well, and the
 // Mac app leaves its full screen (agent-monitor-app#s481). One that closes nothing is never marked. A host's page
-// (`keyboard: "engaged"`) hears every Escape unmarked, as it was promised (#s535).
+// (`keyboard: "engaged"`) hears Escape unmarked, as it was promised (#s535), but for the search field's and the review
+// sheet's, which mark it themselves everywhere.
 const tookEscape = event => { if (keyboardMode === "page") event.preventDefault(); };
 const hovered = (...nodes) => nodes.some(node => !!node && node.matches(":hover"));
 
