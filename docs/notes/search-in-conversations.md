@@ -70,8 +70,11 @@ server read what is new and tells the page whether that server searches at all: 
 and after a 404, the box is the name finder it was. Then it asks 250 ms after the last key, from two
 characters, and again a second later while `read` is under `of`. A closed box asks nothing.
 - With fewer than two characters in it, a box whose server searches says over the names that it searches
-  conversations too, and how far back (`inviteLine`, #s1476): a reader of the empty box had taken it for a finder
+  conversations too, and how far back (`scopeLine`, #s1476): a reader of the empty box had taken it for a finder
   of names. It stands over them because the names may be eighty rows.
+- With words typed, a box without the group says why: nobody has answered yet, or only names are searched here.
+  The Mac app's relay once refused `/api/find` with a 404, and the box fell back to names without a word
+  (agent-monitor-app#s482). The app's own test now holds its relay to the route table in `conform.mjs`.
 - The last answer's rows stay as they are while the next one is out, though they answer other words. So
   Return opens none of them unless an arrow chose it: it asks at once instead (`ConversationSearch.now`),
   and nobody is taken to a row they have not seen. A click on one opens it, with the words it was found by.

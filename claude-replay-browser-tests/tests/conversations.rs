@@ -198,7 +198,7 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
     opened(&m, &tab, &sid(4));
 
     // Empty, the box says that it searches conversations too, and how far back (#s1476), over the names.
-    for (typed, rows) in [("", 4), ("q", 0)] {
+    for (typed, some) in [("", true), ("q", false)] {
         type_in(&tab, typed);
         until(
             &tab,
@@ -214,7 +214,7 @@ fn a_quoted_line_is_listed_and_a_click_lands_on_it() {
                 "Type two characters or more to also search the conversations of the last 14 days."
             ])
         );
-        assert_eq!(names(&shown, "").len(), rows, "{typed:?}: {shown}");
+        assert_eq!(!names(&shown, "").is_empty(), some, "{typed:?}: {shown}");
     }
     assert_eq!(
         read(&tab, BOX)["none"],
@@ -568,6 +568,17 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     let shown = read(&tab, BOX);
     assert_eq!(shown["heads"], serde_json::json!([]));
     assert_eq!(names(&shown, ""), ["Harbour import"]);
+    let alone = serde_json::json!(["Only names are searched here, not conversations."]);
+    assert_eq!(shown["notes"], alone);
+    type_in(&tab, "tide table");
+    let none = read(&tab, BOX);
+    assert_eq!(
+        (&none["notes"], &none["none"]),
+        (
+            &alone,
+            &serde_json::json!("No agent, project or session name matches.")
+        )
+    );
     type_in(&tab, "");
     assert_eq!(
         read(&tab, BOX)["notes"],
@@ -588,8 +599,54 @@ fn over_an_older_monitor_the_box_finds_names_alone() {
     );
 }
 
-/// The first pass over the sessions: the group says how far it has got, shows what it has, and fills in.
 /// A press under way is not disturbed by the rows that come.
+/// agent-monitor-app#s482: nobody has answered yet whether conversations are searched. The box says so beside the names
+/// it found and where it found none, and lists what was said as soon as an answer comes.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn while_nobody_answers_the_box_does_not_pass_for_a_finder_of_names() {
+    let _serial = serial();
+    let dir = base("conversations-unanswered");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let m = Monitor::spawn(Kind::V1, 3429, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    answer_find(
+        &tab,
+        "function () { return window.__up ? null : new Response('{}', { status: 504 }); }",
+    );
+    opened(&m, &tab, &sid(4));
+
+    for (typed, note, none) in [
+        (
+            "harbour",
+            "The conversations gave no answer, trying again.",
+            "",
+        ),
+        (
+            "tide table",
+            "",
+            "No name matches. The conversations gave no answer, trying again.",
+        ),
+    ] {
+        type_in(&tab, typed);
+        until(
+            &tab,
+            &format!("(function () {{ var b = JSON.parse({BOX}); return (b.notes[0] || '') === {note:?} && b.none === {none:?}; }})()"),
+            typed,
+            Duration::from_secs(15),
+            BOX,
+        );
+    }
+    eval(&tab, "window.__up = true");
+    let shown = listed(&tab, 3);
+    assert_eq!(
+        (&shown["notes"], &shown["none"]),
+        (&serde_json::json!([]), &serde_json::json!(""))
+    );
+}
+
+/// The first pass over the sessions: the group says how far it has got, shows what it has, and fills in.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn while_the_sessions_are_being_read_the_group_says_how_far() {

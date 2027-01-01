@@ -17,7 +17,7 @@ import { controlState, indexState, persist as persistIndex, searchState, selecte
 import { sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS } from "./shared/state-labels.js";
 import { bindKeymap, hintFor } from "./shared/keymap.js";
 import { parseJumpQuery, listHasCome, emptyJumpMessage } from "./jump-query.js";
-import { ConversationSearch, inviteLine, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "./conversations.js";
+import { ConversationSearch, scopeLine, headNote, emptyLine, nothingLine, machinesLine, whoSaid, quoted, agoText } from "./conversations.js";
 import { toastTime } from "./toast-time.js";
 import { escapeText } from "./view-model.js";
 import { mountSessionList, OPTIONAL_CONTROLS as LIST_CONTROLS } from "./session-list-view.js";
@@ -580,9 +580,12 @@ function renderGlobalSearch() {
   const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
   const there = jq.agents.length + jq.projects.length > 0;
   const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
-  const unlisted = unlistedSaid(), invite = inviteLine(conversations, !!merged);
+  const unlisted = unlistedSaid(), scope = scopeLine(conversations, !!merged);
   const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there, unlisted) : "";
-  const html = !conversations.shown || !listCame ? (invite && `<div class="result-note">${escapeText(invite)}</div>`) + (html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`)
+  // Words typed before anyone has said whether conversations are searched: no name, but that isn't all yet.
+  const asking = listCame && conversations.served === null && conversations.path !== null;
+  const html = asking && !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there))}</div>`
+    : !conversations.shown || !listCame ? (scope && `<div class="result-note">${escapeText(scope)}</div>`) + (html0.join("") || `<div class="no-results">${emptyJumpMessage(query, listCame, indexState.scanFailed, indexState.machines)}</div>`)
     : !rows.length ? `<div class="no-results">${escapeText(nothingLine(conversations, there, unlisted) + (apart && ` ${apart}.`))}</div>`
     : (from ? group("Names", "", html0.slice(0, from).join("")) : "")
       + group("In conversations", headNote(conversations, said.length, unlisted), (apart && `<div class="result-note">${escapeText(apart)}</div>`) + (html0.slice(from).join("") || (none && `<div class="result-note">${escapeText(none)}</div>`)))
