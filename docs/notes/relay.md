@@ -23,7 +23,8 @@ could"; one switch, `relay::RELAY_REQUIRES_PANE_GRANT`, off, while the page's se
 answers still ask the grant), and the page's herdr or tmux send with `TypeHooks`: at the transport's last look the agent must be idle,
 its record's `status` re-read as `idle` or `shell` (measured for #s819 over 18 sessions on
 2026-12-03: `shell` is a turn that ended with background shells running, and herdr read each such
-pane `done` or `idle`; `busy` read `working`), and in a herdr pane herdr's `idle` or `done`. A tmux
+pane `done` or `idle`; `busy` read `working`), and in a herdr pane herdr's `idle` or `done`; or it
+must stand at its prompt beside a background helper (aries#s8007, below). A tmux
 pane in copy mode is left alone, since someone may be reading its scrollback: the relay waits
 (`the pane is in copy mode`) and never runs `copy-mode -q`, which the page's send still does
 (`TypeHooks::leave_copy_mode`). The message is one envelope, `<relayed-session-message from-name
@@ -84,6 +85,55 @@ in a bare environment, a stand-in herdr on PATH, and a copy of `bash` named `cla
 `herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
 `a_relay_waits_for_a_busy_agent_and_a_draft`, `a_relay_not_seen_in_the_transcript_is_unknown`
 (no case grants a pane).
+
+**A session at its prompt beside a background helper is typed to** (aries#s8007). While a helper (the
+Agent tool, in the background) runs, a session standing at its empty prompt reads `busy` in its record
+and `working` in herdr (sometimes `done`), and a message waited for hours. `idle_verdict` takes a third
+fact, `at_prompt`: with it the record's `busy` and herdr's `working` pass, and nothing else changes; no
+refusal's words moved. It is asked only where the record reads `busy` or herdr `working`, only of a
+Claude session, and it takes both of:
+- **The transcript** (`liveness::turn_ended_beside_helpers`): the tail ends with a whole line; its last
+  main-chain `turn_duration` counts `pendingBackgroundAgentCount` of 1 or more; and every main-chain line
+  after it is one the client writes with no turn running (`WRITTEN_AT_THE_PROMPT`, a `system`
+  `informational` or `bridge_status`, queued messages all taken out again). A prompt or a reply, a
+  dequeued message, a compaction, a type not on the list or a line that doesn't parse is false.
+- **The screen** (`control::claude_prompt_stands`, the last look's in herdr, one captured then in tmux):
+  an input box; no `esc to interrupt` in or below it; no spinner line above it (a frame at column 0 and
+  `…`, `●` under reduced motion); and not a helper's view (the box's `Message @<helper>…`, or `◯ main`
+  in the list below). The transcript can't stand alone: a compaction writes nothing until it ends.
+
+Every other guard is as it was: a draft, no box, a dialog, a client wait, copy mode, the foreground.
+
+Measured on 2027-01-01, client 2.1.358 and herdr 0.9.5, on scratch sessions in private tmux and
+herdr servers (manual and bypass modes, 40 to 160 columns, reduced motion):
+- At the prompt with one or two helpers: record `busy`, herdr `working`; above the box
+  `✻ Waiting for 1 background agent to finish` (no `…`); no `esc to interrupt`.
+- A running turn, a foreground tool and `/compact`: a spinner above the box (`✽ Boondoggling… (5s · ↓ 87
+  tokens)`, `● Effecting…` under reduced motion) and `esc to interrupt` in the footer. At 40 columns the
+  footer is cut to `esc to i…`, and with the agent list focused it is replaced: the spinner alone shows
+  the turn.
+- A helper's view (opened from the list below the box): what is typed goes to the helper. Once that
+  helper ends while another runs, the screen has no spinner, and record, herdr and transcript all read as
+  at the prompt: only `Message @<helper>…` and `◯ main` say otherwise.
+- The agent list focused, the session's own view shown: a paste returns to the input, and Enter submits
+  to the session.
+- A helper that ends between the last look and the Enter starts a turn, and the message is queued. Its
+  `queue-operation` `enqueue` line holds the text, the whole of a long paste the box shows folded
+  (`[Pasted text #1 +7 lines]`), so the proof still finds the id: `delivered`.
+
+**What still reads busy**, and so waits: a turn that ended with no `turn_duration` (interrupted, for
+one); after a local command or a compaction, until the next turn ends; background work that no
+`pendingBackgroundAgentCount` counts; a session of another agent. An idle or `shell` record needs none
+of this, so it is typed to as before, a finished helper's view still shown included.
+
+The cases: `the_agent_is_typed_to_only_while_idle` (the whole table, with and without `at_prompt`),
+`a_turn_ended_beside_a_helper_is_read_from_the_tail` (in core's `liveness.rs`),
+`a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown`, and in `tests/relay.rs`
+`a_relay_is_typed_at_the_prompt_beside_a_background_helper`,
+`a_relay_waits_for_a_turn_running_beside_a_background_helper`,
+`a_relay_queued_as_its_helper_finishes_is_delivered`,
+`a_relay_to_a_session_with_a_background_shell_alone_is_delivered` and
+`a_relay_beside_a_background_helper_keeps_every_other_guard`.
 
 **Agent mail relies on the relay as it is** (#s1202, the answer of the relay's maintainer to aries#s3485).
 Its daemon will wake an agent through `agent-monitor relay` on that agent's own Mac (step 11 of its design,

@@ -1489,6 +1489,67 @@ pub fn herdr_input_line(screen: &str) -> InputLine {
     }
 }
 
+/// Whether a Claude pane's screen shows the session's OWN prompt with no turn running
+/// (aries#s8007): what `agent-monitor relay` reads, beside the transcript, before it types into a
+/// session whose record says `busy` or whose herdr says `working` for its background helpers.
+/// Measured on client 2.1.358, in private tmux and herdr servers, a running turn (a reply, a
+/// tool, a compaction; manual and bypass modes; 40 to 160 columns) shows a spinner line above the
+/// input box, opening at column 0 with one of the spinner's frames (`●` under reduced motion) and
+/// holding `…`, and `esc to interrupt` in the footer, which a narrow pane cuts off and the
+/// focused agent list replaces. A prompt that stands shows neither: the line there then is
+/// `✻ Waiting for 1 background agent to finish`. So either mark is a turn running, and so is a
+/// screen with no input box.
+///
+/// A helper's view is no prompt of the session's either: what is typed there goes to the helper.
+/// It shows the box's placeholder `Message @<helper>…`, and in the list below the box `main` is
+/// not the row shown (`◯ main`).
+pub fn claude_prompt_stands(screen: &str) -> bool {
+    const SPINNER: [char; 7] = ['·', '✢', '✳', '✶', '✻', '✽', '*'];
+    let raw: Vec<&str> = screen.lines().collect();
+    let Some((body, _)) = herdr_box_body(&raw) else {
+        return false;
+    };
+    let lines: Vec<String> = raw
+        .iter()
+        .map(|line| {
+            visible_cells(line, &mut false)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect()
+        })
+        .collect();
+    // The box's top rule and all below it.
+    let (above, from_box) = lines.split_at(body.start - 1);
+    if from_box.iter().any(|l| l.contains("esc to interrupt")) {
+        return false;
+    }
+    let helper_view = lines[body.start]
+        .strip_prefix("\u{276f}\u{a0}")
+        .is_some_and(|l| l.starts_with("Message @"))
+        || from_box
+            .iter()
+            .any(|l| l.trim_start_matches(['\u{276f}', ' ']).trim_end() == "\u{25ef} main");
+    if helper_view {
+        return false;
+    }
+    // A spinner line a narrow pane wrapped goes on indented; the tip under it is its own (`⎿`).
+    !above.iter().enumerate().any(|(at, line)| {
+        let mut opening = line.chars();
+        let (frame, space) = (opening.next(), opening.next());
+        let mut paragraph = std::iter::once(line).chain(above[at + 1..].iter().take_while(|l| {
+            l.starts_with(' ') && !l.trim().is_empty() && !l.trim_start().starts_with('⎿')
+        }));
+        space == Some(' ')
+            && match frame {
+                Some(c) if SPINNER.contains(&c) => paragraph.any(|l| l.contains('…')),
+                // Under reduced motion the spinner is `●`, which on Linux opens a reply too, so
+                // its `…` must stand where a spinner's does: at the end, or before `(`.
+                Some('●') => paragraph.any(|l| l.trim_end().ends_with('…') || l.contains("… (")),
+                _ => false,
+            }
+    })
+}
+
 /// What Codex's composer holds, read off a pane's visible screen with its SGR codes (#s338).
 /// Measured on codex-cli 0.166.0 in a tmux pane: the composer is the LAST line whose text starts
 /// with the prompt `›` and a space (the person's earlier messages above it start so too); an
@@ -1967,13 +2028,17 @@ pub enum HerdrSendError {
     Failed(anyhow::Error),
 }
 
+/// [`TypeHooks::gate`]: herdr's status and the screen.
+pub type Gate<'a> = dyn Fn(Option<&str>, &dyn Fn() -> String) -> Result<(), String> + 'a;
+
 /// What a caller other than the page asks of a pane send (#s819, `agent-monitor relay`). The
 /// page's send passes [`TypeHooks::NONE`] and behaves as it always did.
 pub struct TypeHooks<'a> {
     /// One more check at the transport's last look before typing, given herdr's agent status
-    /// (`Some("unknown")` when herdr names none) in a herdr pane and `None` in a tmux pane. An
-    /// `Err` holds the send with that reason, nothing typed.
-    pub gate: &'a dyn Fn(Option<&str>) -> Result<(), String>,
+    /// (`Some("unknown")` when herdr names none) in a herdr pane and `None` in a tmux pane, and
+    /// the pane's screen with its SGR codes, read only if asked: the last look's in a herdr pane,
+    /// one taken then in a tmux pane. An `Err` holds the send with that reason, nothing typed.
+    pub gate: &'a Gate<'a>,
     /// Runs once, after every check and right before the first byte reaches the pane (on a herdr
     /// server already connected to; with the prompt already in tmux's buffer). An `Err` holds the
     /// send, nothing typed. Whatever the send answers after it ran, something may have been typed.
@@ -1988,7 +2053,7 @@ pub struct TypeHooks<'a> {
     pub leave_copy_mode: bool,
 }
 
-fn no_gate(_: Option<&str>) -> Result<(), String> {
+fn no_gate(_: Option<&str>, _: &dyn Fn() -> String) -> Result<(), String> {
     Ok(())
 }
 
@@ -2051,7 +2116,7 @@ pub(crate) fn herdr_send_with(
     read: &dyn Fn(&[&str]) -> String,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
-    let look = || -> Result<(HerdrAgent, InputLine), HerdrSendError> {
+    let look = || -> Result<(HerdrAgent, InputLine, String), HerdrSendError> {
         let agent =
             herdr_cli(program, &socket, &["agent", "get", pane]).map_err(HerdrSendError::Failed)?;
         let screen = herdr_cli(
@@ -2062,9 +2127,10 @@ pub(crate) fn herdr_send_with(
             ],
         )
         .map_err(HerdrSendError::Failed)?;
-        Ok((parse_herdr_agent(&agent), herdr_input_line(&screen)))
+        let input = herdr_input_line(&screen);
+        Ok((parse_herdr_agent(&agent), input, screen))
     };
-    let (agent, input) = look()?;
+    let (agent, input, _) = look()?;
     herdr_send_verdict(sid, pane, &agent, input, client_wait).map_err(HerdrSendError::Held)?;
     // Once more right before typing, reading the SCREEN as well as herdr's status (#s866): a
     // dialog that opened since the first look takes the pasted text itself, since a leading
@@ -2083,15 +2149,17 @@ pub(crate) fn herdr_send_with(
     // and then the same steps follow): the gate, the caller's `before_first_byte` hook and up
     // to four image saves. What this look takes out of that window is the `agent get` round
     // trip that used to be the only thing standing where the screen is read now.
-    let (agent, input) = look()?;
+    let (agent, input, screen) = look()?;
     herdr_send_verdict(sid, pane, &agent, input, false).map_err(HerdrSendError::Held)?;
     // #s877: and the agent still holds the pane's foreground. A client suspended in the plain
     // renderer passes both reads above (its box stays drawn, herdr still says idle), and the
     // shell under it would take the text.
     agent_holds_foreground(pid, read).map_err(HerdrSendError::Held)?;
     // #s819: the caller's own check, at this last look.
-    (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")))
-        .map_err(HerdrSendError::Held)?;
+    (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")), &|| {
+        screen.clone()
+    })
+    .map_err(HerdrSendError::Held)?;
     if !images.items.is_empty() {
         (hooks.before_first_byte)().map_err(HerdrSendError::Held)?;
     }
@@ -2162,7 +2230,7 @@ pub(crate) fn herdr_send_with(
         std::thread::sleep(std::time::Duration::from_millis(150));
         seen = look()?;
     }
-    let (agent, input) = seen;
+    let (agent, input, _) = seen;
     if agent.session.as_deref() != Some(sid)
         || agent.status.as_deref() == Some("blocked")
         || input != InputLine::Draft
@@ -2696,7 +2764,8 @@ pub(crate) fn tmux_send_checked(
         stay_out_of_pane_mode(sock.as_deref(), pane, read).map_err(HerdrSendError::Held)?;
     }
     // #s819: the caller's own check, at this last look.
-    (hooks.gate)(None).map_err(HerdrSendError::Held)?;
+    (hooks.gate)(None, &|| read(&tmux_capture(sock.as_deref(), pane)))
+        .map_err(HerdrSendError::Held)?;
     // A pane scrolled back while the paste is awaited would take the Enter as leaving
     // the mode (#s339): no input counts as shown there.
     let shows = || match pane_modes(sock.as_deref(), pane, &read) {
@@ -4342,6 +4411,176 @@ mod tests {
         );
     }
 
+    /// aries#s8007: the screen beside a background helper, drawn as client 2.1.358 draws it. The
+    /// session's own prompt stands only where nothing shows a turn running and the view shown is
+    /// its own.
+    #[test]
+    fn a_claude_prompt_stands_only_with_no_turn_running_and_its_own_view_shown() {
+        let rule = "\u{2500}".repeat(60);
+        let labelled = format!("{} helper work \u{2500}", "\u{2500}".repeat(46));
+        let empty = "\u{276f}\u{a0}";
+        let idle_footer = "  \u{23f8} manual mode on \u{b7} \u{2193} to manage";
+        let busy_footer =
+            "  \u{23f8} manual mode on \u{b7} esc to interrupt \u{b7} \u{2193} to manage";
+        let panel = "\n  \u{23fa} main\n  \u{25ef} general-purpose  Some work   35s";
+        let drawn = |above: &str, top: &str, input: &str, below: &str| {
+            format!("\u{23fa} A reply.\n\n{above}\n\n{top}\n{input}\n{rule}\n{below}\n")
+        };
+        let waiting = "\u{273b} Waiting for 1 background agent to finish";
+        let spinner = "\u{273d} Pondering\u{2026} (5s \u{b7} \u{2193} 87 tokens)";
+
+        for (name, screen) in [
+            (
+                "waiting for a helper",
+                drawn(waiting, &rule, empty, &format!("{idle_footer}{panel}")),
+            ),
+            (
+                "the waiting line wrapped",
+                drawn(
+                    "\u{273b} Waiting for 2 background agents to \n  finish",
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ),
+            (
+                "a task's note and a cut message above",
+                drawn(
+                    "\u{23fa} Task \"wait\u{2026}\" still running in background",
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ),
+            (
+                "coloured, its placeholder dim",
+                drawn(
+                    &format!("\u{1b}[38;2;1;2;3m{waiting}\u{1b}[0m"),
+                    &format!("\u{1b}[2m{rule}\u{1b}[0m"),
+                    "\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m",
+                    idle_footer,
+                ),
+            ),
+        ] {
+            assert!(claude_prompt_stands(&screen), "{name}:\n{screen}");
+        }
+
+        let mut running = vec![
+            (
+                "the spinner and the footer".to_string(),
+                drawn(spinner, &rule, empty, busy_footer),
+            ),
+            (
+                "the footer alone".to_string(),
+                drawn(waiting, &rule, empty, busy_footer),
+            ),
+            (
+                "the spinner alone, the footer cut by a narrow pane".to_string(),
+                drawn(
+                    spinner,
+                    &rule,
+                    empty,
+                    "  \u{23f5}\u{23f5} bypass permissions on \u{b7} esc to i\u{2026}",
+                ),
+            ),
+            (
+                "a spinner a narrow pane wrapped, its tip under it".to_string(),
+                drawn(
+                    "\u{2736} Working through the whole of a long \n  list of things\u{2026}\n  \
+                     \u{23bf} \u{a0}Tip: a tip",
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ),
+            (
+                "compacting".to_string(),
+                drawn(
+                    "\u{273b} Compacting conversation\u{2026} (6s)",
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ),
+            (
+                "a coloured spinner".to_string(),
+                drawn(
+                    "\u{1b}[38;2;215;119;87m\u{b7}\u{1b}[39m Pondering\u{2026}",
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ),
+            (
+                "a helper's view".to_string(),
+                drawn(
+                    waiting,
+                    &labelled,
+                    "\u{276f}\u{a0}\u{1b}[2mMessage @general-purpose\u{2026}\u{1b}[0m",
+                    idle_footer,
+                ),
+            ),
+            (
+                "a helper shown, by the list alone".to_string(),
+                drawn(
+                    waiting,
+                    &labelled,
+                    empty,
+                    "  \u{2191}/\u{2193} to select\n\n  \u{25ef} main\n\u{276f} \u{23fa} \
+                     general-purpose  Some work",
+                ),
+            ),
+            (
+                "main pointed at but not shown".to_string(),
+                drawn(
+                    waiting,
+                    &rule,
+                    empty,
+                    "\n\u{276f} \u{25ef} main\n  \u{23fa} general-purpose",
+                ),
+            ),
+            (
+                "no input box".to_string(),
+                format!("{waiting}\n{idle_footer}\n"),
+            ),
+            ("nothing read".to_string(), String::new()),
+        ];
+        for frame in [
+            '\u{b7}', '\u{2722}', '\u{2733}', '\u{2736}', '\u{273b}', '\u{273d}', '*',
+        ] {
+            running.push((
+                format!("the frame {frame}"),
+                drawn(
+                    &format!("{frame} Pondering\u{2026}"),
+                    &rule,
+                    empty,
+                    idle_footer,
+                ),
+            ));
+        }
+        for spinning in [
+            "\u{25cf} Pondering\u{2026}",
+            "\u{25cf} Pondering\u{2026} (3s \u{b7} thinking)",
+        ] {
+            running.push((
+                spinning.to_string(),
+                drawn(spinning, &rule, empty, idle_footer),
+            ));
+        }
+        for (name, screen) in running {
+            assert!(!claude_prompt_stands(&screen), "{name}:\n{screen}");
+        }
+        // Linux draws a reply's bullet as the reduced-motion spinner: a reply is none for
+        // holding an ellipsis in its words.
+        let reply = drawn(
+            "\u{25cf} Read the log\u{2026} then the notes.",
+            &rule,
+            empty,
+            idle_footer,
+        );
+        assert!(claude_prompt_stands(&reply), "{reply}");
+    }
+
     /// #s819: a caller's hooks. Its gate sees herdr's status at the last look and holds with
     /// nothing typed; its last word before the first byte runs once, after every check, and can
     /// hold too; and a bracketed send is ONE paste whose markers go on after the prompt's own
@@ -4352,8 +4591,10 @@ mod tests {
         let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
         let seen = std::cell::RefCell::new(Vec::<String>::new());
         let firsts = std::cell::Cell::new(0);
-        let gate = |status: Option<&str>| {
+        let screens = std::cell::RefCell::new(Vec::<InputLine>::new());
+        let gate = |status: Option<&str>, screen: &dyn Fn() -> String| {
             seen.borrow_mut().push(status.unwrap_or("-").to_string());
+            screens.borrow_mut().push(herdr_input_line(&screen()));
             if status == Some("idle") {
                 Err("the agent is idle, and this gate says no".to_string())
             } else {
@@ -4377,6 +4618,11 @@ mod tests {
             shown(&held)
         );
         assert_eq!(*seen.borrow(), ["idle"]);
+        assert_eq!(
+            *screens.borrow(),
+            [InputLine::Empty],
+            "and the screen of that look"
+        );
         assert_eq!(firsts.get(), 0, "nothing was about to be typed");
         w.assert_nothing_connected("the gate said no before typing, so no one connected");
 

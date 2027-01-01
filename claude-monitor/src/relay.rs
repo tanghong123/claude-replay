@@ -6,7 +6,9 @@
 //! The message is one envelope, typed as ONE bracketed paste through the pane send the page uses
 //! (`control::herdr_send_with`, `control::tmux_send_checked`), behind every pane rule that send
 //! obeys, and only while the agent is idle: its own record says `idle` or `shell`, and in a herdr
-//! pane herdr says `idle` or `done`. Nothing clears a draft, answers a dialog or presses Esc.
+//! pane herdr says `idle` or `done`; or, its record reading `busy` or herdr `working` for a
+//! background helper, its transcript and screen both say its own prompt stands (aries#s8007).
+//! Nothing clears a draft, answers a dialog or presses Esc.
 //!
 //! stdout carries ONE line, its first word `delivered`, `waiting:`, `failed:` or `unknown:`,
 //! and the exit status says the same (0, 75, 1, 4; 2 for a usage error). Each delivery is kept in
@@ -314,16 +316,35 @@ pub fn envelope(a: &RelayArgs, via: &str, body: &str) -> String {
 /// ended with background shells still running, and herdr read each such pane `done` or `idle`;
 /// `busy` read `working`); in a herdr pane, herdr's status must be `idle` or `done` too. `record`
 /// is `None` where the record could not be read; `herdr` is `None` in a tmux pane.
-pub fn idle_verdict(record: Option<&str>, herdr: Option<&str>) -> Result<(), String> {
+///
+/// `at_prompt` (aries#s8007): the session's transcript and screen both say its own turn has ended
+/// and a background helper runs (`stands_at_prompt`). Then the record's `busy` and herdr's
+/// `working` are the helper's, and pass.
+pub fn idle_verdict(
+    record: Option<&str>,
+    herdr: Option<&str>,
+    at_prompt: bool,
+) -> Result<(), String> {
     match record {
         Some("idle" | "shell") => {}
+        Some("busy") if at_prompt => {}
         Some(other) => return Err(format!("the agent is {other}")),
         None => return Err("the agent is unknown (its record could not be read)".into()),
     }
     match herdr {
         None | Some("idle" | "done") => Ok(()),
+        Some("working") if at_prompt => Ok(()),
         Some(other) => Err(format!("the agent is {other} (herdr)")),
     }
+}
+
+/// [`idle_verdict`]'s `at_prompt`, for a Claude session only: the transcript says its turn ended
+/// beside a running helper with nothing started since, and the screen shows its own prompt with no
+/// turn running. The screen is read only once the transcript says so.
+fn stands_at_prompt(target: &NamedTarget, screen: &dyn Fn() -> String) -> bool {
+    target.pane.agent == claude_replay_core::Agent::CLAUDE
+        && claude_replay_core::liveness::turn_ended_beside_helpers(&target.transcript)
+        && control::claude_prompt_stands(&screen())
 }
 
 /// The grant the relay asks (`requires` is [`RELAY_REQUIRES_PANE_GRANT`]); `granted` is asked
@@ -1054,13 +1075,16 @@ fn attempt(
     let answered: RefCell<Option<Outcome>> = RefCell::new(None);
     let typed_before: RefCell<Option<Value>> = RefCell::new(None);
     let from_len = Cell::new(0u64);
-    let gate = |herdr: Option<&str>| {
+    let gate = |herdr: Option<&str>, screen: &dyn Fn() -> String| {
         let status = claude_replay_core::claude_registry::status_now(
             &target.sessions_dir,
             target.record_pid,
             &target.pane.sid,
         );
-        idle_verdict(status.as_deref(), herdr)
+        // Only a busy record or a working herdr asks the transcript and the screen (aries#s8007).
+        let at_prompt = (status.as_deref() == Some("busy") || herdr == Some("working"))
+            && stands_at_prompt(&target, screen);
+        idle_verdict(status.as_deref(), herdr, at_prompt)
     };
     // The record goes in before the first byte; a relay of the same id that got here first
     // stops this one, which then answers as a repeat, once the ledger's lock is let go.
@@ -1543,23 +1567,30 @@ mod tests {
         ];
         for record in records {
             for herdr in herdrs {
-                let ok = matches!(record, Some("idle" | "shell"))
-                    && matches!(herdr, None | Some("idle" | "done"));
-                let verdict = idle_verdict(record, herdr);
-                assert_eq!(verdict.is_ok(), ok, "{record:?} {herdr:?}: {verdict:?}");
-                if let Err(why) = verdict {
-                    assert!(why.starts_with("the agent is "), "{why}");
+                for at_prompt in [false, true] {
+                    // aries#s8007: at its prompt beside a helper, `busy` and `working` are the
+                    // helper's and pass; nothing else changes.
+                    let record_ok = matches!(record, Some("idle" | "shell"))
+                        || at_prompt && record == Some("busy");
+                    let herdr_ok = matches!(herdr, None | Some("idle" | "done"))
+                        || at_prompt && herdr == Some("working");
+                    // Every refusal's words, which other tools copy: the record's first.
+                    let want = match (record_ok, herdr_ok, record) {
+                        (false, _, Some(other)) => Err(format!("the agent is {other}")),
+                        (false, _, None) => {
+                            Err("the agent is unknown (its record could not be read)".into())
+                        }
+                        (true, false, _) => Err(format!("the agent is {} (herdr)", herdr.unwrap())),
+                        (true, true, _) => Ok(()),
+                    };
+                    assert_eq!(
+                        idle_verdict(record, herdr, at_prompt),
+                        want,
+                        "{record:?} {herdr:?} at_prompt={at_prompt}"
+                    );
                 }
             }
         }
-        assert_eq!(
-            idle_verdict(Some("busy"), Some("idle")).unwrap_err(),
-            "the agent is busy"
-        );
-        assert_eq!(
-            idle_verdict(Some("idle"), Some("working")).unwrap_err(),
-            "the agent is working (herdr)"
-        );
     }
 
     /// The switch in both positions: on, a pane with no grant waits and the grant is asked; off,
