@@ -241,7 +241,8 @@ dialogs and pane grants, and still refuses every frame's request and Codex nativ
 **Shared review comes too** (Hong on #s554, 2026-11-17: "In, as on the web app"). Review on a phone
 opens the full-screen sheet over `api/mdrev-review/`, as on the web app, and the relay passes every
 route that prefix answers to the row's machine: the threads (`review`), `review/fetch` and
-`review/push`, a note's body edit (`PATCH`) and Share (`annotations/{id}/share`), `hide`, the
+`review/push`, the reader's auto-push switch (`review/auto-push`, #s1460), a note's body edit
+(`PATCH`) and Share (`annotations/{id}/share`), `hide`, the
 reader's notes with `--viewer`, draft 8's `review/subscribers`, `review/lookup`,
 `review/subscribe`, `review/unsubscribe`, `review/confirm` and `review/read`, and `POST review/pair`.
 That last one changes the machine's own setup, pairing its mdrev with a review store; the relay passes

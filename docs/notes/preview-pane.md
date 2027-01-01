@@ -140,11 +140,22 @@ Since mdrev 1.1.109 (#s1458) a store swapped for another at the notes' address i
 with `{rightStore}` (the tip they were shown, or null for none), passed as `--right-store <tip>|none`; any
 other value is a 400 that runs nothing (`the_detached_tab_answers_draft_8`,
 `the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store`).
-Its auto-push is NOT offered: `review/auto-push` stays 404, after which the page draws no switch and sends
-no note by itself (read marks still go), though the reader turned it on in a terminal and the status says
-`autoPush.on` (`the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on`), and a `review/push` that
-says `auto` is a 404 that runs nothing. What the 404 also means: a record unticked in the push list here is
-not held on the machine, so mdrev's own page, open on the same checkout with auto-push on, may still send it.
+**The detached tab offers mdrev's auto-push** (#s1460, mdrev 1.1.109+, the contract's "Auto-push, the reader's
+own standing instruction"): a switch in the push list, off until its reader ticks it, with which their plain notes
+and replies go to the store by themselves about a minute after the last save, while the page is open. The setting
+is mdrev's own, one person's on this machine (`auto-push.json` in mdrev's state directory), so a terminal's
+`mdrev --review-auto-push` and mdrev's own page read and write the same one. `POST review/auto-push` takes `{on}`
+(`review auto-push --on|--off --viewer`) and `{unticked, page}`, what one page's open list took out, which
+mdrev-cli holds back from every page's timer; the answer is the state after it. An id in `unticked` that can't be
+read refuses the whole set, since a record missing from it is one the next automatic push sends. `review/push` with
+`auto: true` runs `review push --ids … --auto --viewer`, on which mdrev-cli splits off what still waits for a press
+(an agent's words, a mention, a resolve, code). mdrev-cli does NOT ask there whether the switch is on, so this
+host asks `review status` first and answers 409 where it is off: a page that heard "on" a minute ago sends nothing
+once it was turned off elsewhere. Such a push names its records and takes no `withCode`, or it is a 400.
+The pane answers all of it 404, and a page that may not write 401
+(`the_detached_tab_keeps_the_reader_s_auto_push_switch`,
+`the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on`,
+`the_pane_sends_nothing_by_itself_though_auto_push_is_on`).
 **The detached tab offers mdrev's draft 8** (#s54, mdrev 1.1.26+): per-reader read marks, subscriptions
 and notifications. Answering `review/subscribers` is how the viewer learns a host offers it (a 404
 there and it draws nothing new and no subscribing), so the review prefix answers it with

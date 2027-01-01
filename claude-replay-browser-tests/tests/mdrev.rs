@@ -11,8 +11,8 @@
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
 //! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
 //! 3876 is #s876, the same with the history check answering after the first poll. 4159 is #s1393: a
-//! picture the pane can't show. 4601 and 4602 are #s1458: a store swapped for another, and
-//! auto-push turned on.
+//! picture the pane can't show. 4601 is #s1458: a store swapped for another. 4602 and 4603 are
+//! #s1460: auto-push, turned on in the document's own tab, and never the pane's.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1786,26 +1786,51 @@ fn the_detached_tab_takes_the_reader_s_yes_to_a_swapped_store() {
     assert!(listed.contains("From the other store."), "{listed}");
 }
 
-/// mdrev 1.1.109 (#s1458): auto-push is not offered here. Its reader turned it on in a terminal, so
-/// the status says `autoPush.on` and lists their note as one to send. The tab asks
-/// `review/auto-push`, is told 404, and sends nothing by itself: after many of its gathering windows
-/// the note is not in the store and still waits for Push. (The store is not left untouched: the
-/// first fetch writes the reader's starting read mark there.)
-#[test]
-#[ignore = "needs a local Chrome, a built agent-monitor and node"]
-fn the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on() {
-    let _serial = serial();
-    let (base, stores, repo, state) = shared_review_world("mdrev-auto-push");
-    let store = base.join("store.git");
-    // Everything the store was ever sent, as text.
-    let stored = || git_out(&store, &["log", "--all", "-p"]);
-    // Auto-push holds a note whose commit is on no remote: the checkout's code is pushed to one.
+/// A world for auto-push (#s1460): the shared-review one, with the checkout's code on a remote (a
+/// note on a commit no remote has waits for a press). Everything the store was ever sent is
+/// `stored`'s text.
+fn auto_push_world(case: &str) -> (PathBuf, Stores, PathBuf, PathBuf) {
+    let (base, stores, repo, state) = shared_review_world(case);
     let code = base.join("code.git").display().to_string();
     git_out(&base, &["init", "-q", "--bare", &code]);
     git_out(&repo, &["remote", "add", "origin", &code]);
     git_out(&repo, &["push", "-q", "origin", "HEAD"]);
-    review_cli(&repo, &state, true, &["review", "auto-push", "--on"], "");
-    let id = file_shared_note(&repo, &state, "Waits for Push.");
+    (base, stores, repo, state)
+}
+
+fn stored(base: &Path) -> String {
+    git_out(&base.join("store.git"), &["log", "--all", "-p"])
+}
+
+/// mdrev gathers saves for a minute before it sends them: cut to 300 ms by the key mdrev reads. A
+/// case that says nothing goes waits [`TWENTY_WINDOWS`].
+const SHORT_WINDOW: &str = "localStorage.setItem('mdv-auto-push-gather-ms', '300');";
+const TWENTY_WINDOWS: Duration = Duration::from_secs(6);
+
+/// Until the store holds `words`, or a panic with the page's own pushes.
+fn until_stored(base: &Path, own: &headless_chrome::Tab, words: &str) {
+    let t0 = std::time::Instant::now();
+    while !stored(base).contains(words) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "{words:?} never went to the store; the page's pushes: {:?}, its switch: {:?}",
+            posts(own, "review/push"),
+            posts(own, "review/auto-push")
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// #s1460: mdrev's auto-push in the document's own tab. Nothing goes by itself until its reader
+/// turns it on in the push list; then their note goes without a press, and one they took out of the
+/// list stays. Turned off again, the next note waits for Push.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
+    let _serial = serial();
+    let (base, stores, repo, state) = auto_push_world("mdrev-auto-push");
+    let goes = file_shared_note(&repo, &state, "Goes by itself.");
+    let stays = file_shared_note(&repo, &state, "Taken out of the list.");
 
     let m = Monitor::spawn_with(
         Kind::V1,
@@ -1817,48 +1842,158 @@ fn the_detached_tab_sends_nothing_by_itself_though_auto_push_is_on() {
     );
     let (browser, tab) = chrome_tab();
     open_shell(&m, &tab);
-    // A save waits a minute before auto-push sends it: cut to 300 ms by the key mdrev reads.
-    let own = open_review_tab_recording(
-        &browser,
-        &tab,
-        &repo,
-        "localStorage.setItem('mdv-auto-push-gather-ms', '300');",
-    );
-    // What a host that offered it would be sending from.
+    let own = open_review_tab_recording(&browser, &tab, &repo, SHORT_WINDOW);
+    // The count, whatever the viewer says after it: what waits, in a later release.
+    let push_offered = |n: u8| {
+        until(
+            &own,
+            &format!("/ {n}( |$)/.test((document.querySelector('.ann-review-pill button.primary') || {{}}).textContent || '')"),
+            "Push offered for what waits",
+            Duration::from_secs(30),
+            "(document.querySelector('.ann-review') || {}).innerText",
+        );
+    };
+    let ticked = |on: bool| {
+        until(
+            &own,
+            &format!("(document.querySelector('.ann-push-auto input') || {{}}).checked === {on} && !document.querySelector('.ann-push-auto input').disabled"),
+            "the switch in the push list, as its reader set it",
+            Duration::from_secs(20),
+            "(document.querySelector('.ann-review') || {}).innerText",
+        );
+    };
+    let close_the_list = || {
+        harness::click_when_settled(
+            &own,
+            ".ann-push-panel .ann-composer-row button:not(.primary)",
+            "the push list's cancel",
+        );
+    };
+
+    // Off, as everyone starts: many windows pass and nothing goes.
+    push_offered(2);
     let status = ask_from_the_tab(&own, "review");
-    assert_eq!(status["autoPush"]["on"], true, "{status}");
-    assert_eq!(
-        status["autoPush"]["ids"],
-        serde_json::json!([id]),
-        "{status}"
+    assert_eq!(status["autoPush"]["on"], false, "{status}");
+    std::thread::sleep(TWENTY_WINDOWS);
+    assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
+    assert!(!stored(&base).contains("Goes by itself."));
+
+    // The reader takes one note out of the list, then turns the switch on.
+    harness::click_when_settled(&own, ".ann-review-pill button.primary", "Push");
+    ticked(false);
+    harness::click_when_settled(
+        &own,
+        ".ann-push-tick input[aria-label=\"Taken out of the list.\"]",
+        "the second note's tick",
     );
     until(
         &own,
-        "window.__sent.some(function (e) { return e.method === 'POST' && e.url.indexOf('/review/auto-push?') >= 0 && e.status > 0; })",
-        "the page asking whether auto-push is offered, and answered",
-        Duration::from_secs(30),
+        &format!("window.__sent.some(function (e) {{ return e.status === 200 && e.url.indexOf('/review/auto-push?') >= 0 && e.body.indexOf('\"unticked\":[\"{stays}\"]') >= 0; }})"),
+        "what the list took out, held",
+        Duration::from_secs(20),
         "JSON.stringify(window.__sent.filter(function (e) { return e.method === 'POST'; }))",
     );
-    // Twenty windows.
-    std::thread::sleep(Duration::from_secs(6));
-    let sent = stored();
+    harness::click_when_settled(&own, ".ann-push-auto input", "the switch");
+    ticked(true);
     assert!(
-        !sent.contains("Waits for Push."),
-        "the note went to the store; the page's pushes: {:?}\n{sent}",
-        posts(&own, "review/push")
-    );
-    assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
-    let asked = posts(&own, "review/auto-push");
-    assert!(
-        asked.iter().all(|p| p.starts_with("404 ")),
-        "told no each time: {asked:?}"
+        posts(&own, "review/auto-push").contains(&r#"200 {"on":true}"#.to_string()),
+        "{:?}",
+        posts(&own, "review/auto-push")
     );
     let status = ask_from_the_tab(&own, "review");
-    assert_eq!(status["pending"][0]["id"], id.as_str(), "{status}");
+    assert_eq!(
+        status["autoPush"],
+        serde_json::json!({ "on": true, "ids": [goes], "held": [{ "id": stays, "why": "unticked" }] }),
+        "{status}"
+    );
+    close_the_list();
+
+    // The first note goes with no press, the second stays, and the bar says that it is on.
+    until_stored(&base, &own, "Goes by itself.");
+    push_offered(1);
     until(
         &own,
-        "/ 1$/.test((document.querySelector('.ann-review-pill button.primary') || {}).textContent || '') && !document.querySelector('.ann-review-auto')",
-        "Push still offered for the one note, and no word of auto-push",
+        "!!document.querySelector('.ann-review-auto')",
+        "the bar's word that auto-push is on",
+        Duration::from_secs(20),
+        "(document.querySelector('.ann-review') || {}).innerText",
+    );
+    let sent = serde_json::json!({ "ids": [goes], "auto": true });
+    let pushes: Vec<serde_json::Value> = posts(&own, "review/push")
+        .iter()
+        .map(|p| serde_json::from_str(p.strip_prefix("200 ").unwrap_or(p)).unwrap())
+        .collect();
+    assert_eq!(pushes, [sent]);
+    std::thread::sleep(TWENTY_WINDOWS);
+    assert!(!stored(&base).contains("Taken out of the list."));
+
+    // Off again, from the bar, and the next note waits for Push.
+    harness::click_when_settled(&own, ".ann-review-auto", "the bar's way to the switch");
+    ticked(true);
+    harness::click_when_settled(&own, ".ann-push-auto input", "the switch");
+    ticked(false);
+    close_the_list();
+    file_shared_note(&repo, &state, "After it was turned off.");
+    own.reload(false, None).unwrap();
+    push_offered(2);
+    std::thread::sleep(TWENTY_WINDOWS);
+    assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
+    assert!(!stored(&base).contains("After it was turned off."));
+    assert_eq!(
+        eval(&own, "!!document.querySelector('.ann-review-auto')"),
+        false,
+        "and the bar has no word of it"
+    );
+}
+
+/// #s1460: the pane sends nothing by itself, though its reader turned auto-push on (here in a
+/// terminal) and their note waits to go. The same note then goes from the document's own tab, whose
+/// switch reads as on.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn the_pane_sends_nothing_by_itself_though_auto_push_is_on() {
+    let _serial = serial();
+    let (base, stores, repo, state) = auto_push_world("mdrev-auto-push-pane");
+    review_cli(&repo, &state, true, &["review", "auto-push", "--on"], "");
+    file_shared_note(&repo, &state, "Waits for the tab.");
+
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        4603,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    eval(&tab, &format!("{SHORT_WINDOW} 'ok'"));
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        "!!document.querySelector('#previewBody .mdrev-host h1')",
+        "the guide in the pane",
+        Duration::from_secs(30),
+        PANE,
+    );
+    std::thread::sleep(TWENTY_WINDOWS);
+    let sent = stored(&base);
+    assert!(!sent.contains("Waits for the tab."), "{sent}");
+    assert_eq!(
+        eval(
+            &tab,
+            "!!document.querySelector('#previewBody .ann-review-pill, #previewBody .ann-push-auto')"
+        ),
+        false,
+        "the pane has no Push and no switch"
+    );
+
+    let own = open_review_tab_recording(&browser, &tab, &repo, SHORT_WINDOW);
+    until_stored(&base, &own, "Waits for the tab.");
+    until(
+        &own,
+        "!!document.querySelector('.ann-review-auto')",
+        "the bar's word that auto-push is on",
         Duration::from_secs(20),
         "(document.querySelector('.ann-review') || {}).innerText",
     );

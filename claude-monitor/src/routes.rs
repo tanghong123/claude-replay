@@ -783,6 +783,10 @@ mod tests {
             "a push is a write"
         );
         assert!(
+            !review_reads.admits("POST", "api/mdrev-review/review/auto-push", ""),
+            "so is the reader's auto-push switch"
+        );
+        assert!(
             host.admits("GET", "api/mdrev/annotations", ""),
             "reading notes"
         );
