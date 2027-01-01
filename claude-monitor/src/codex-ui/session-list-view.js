@@ -278,8 +278,20 @@ function letFingerGo() {
   fingerTouches?.clear();
   if (treeWanted || heldCap || heldOver) { clearTimeout(heldApply); heldApply = setTimeout(drawWaited, 0); }
 }
+// #s1495: a press longer than the cap has the list drawn anew under it, and by the lift another row can
+// stand there: the click that comes then is not that row's. It counts only on what the finger went down
+// on, drawn again: the same session's row or the same head (`listKey`), else it opens nothing, as a
+// mouse's press that a redraw runs through does by itself. Kept to the click, to 400ms after a lift with
+// none, or to the next press.
+let fingerOn = null;
+const listKey = target => {
+  const at = target?.closest?.("[data-session], [data-toggle]");
+  return at && (tree.contains(at) || railFlyout?.contains(at)) ? at.dataset.session ?? at.dataset.toggle : null;
+};
 addEventListener("pointerdown", event => {
+  if (event.isPrimary !== false) fingerOn = null;
   if (event.pointerType !== "touch") return;
+  if (event.isPrimary) fingerOn = { target: event.target, key: listKey(event.target) };
   // A primary touch has no other down with it, so a finger whose lift went unheard is let go here.
   if (event.isPrimary) fingerTouches?.clear();
   (fingerTouches ||= new Set()).add(event.pointerId);
@@ -293,14 +305,19 @@ const liftFinger = event => {
   fingerTouches?.delete(event.pointerId);
   if (fingerTouches?.size) return;
   clearTimeout(fingerRelease);
-  fingerRelease = setTimeout(letFingerGo, 400);
+  fingerRelease = setTimeout(() => { fingerOn = null; letFingerGo(); }, 400);
 };
 addEventListener("pointerup", liftFinger, { capture: true, signal });
 addEventListener("pointercancel", liftFinger, { capture: true, signal });
 // The click ends the hold as it is dispatched, so the handlers of this click draw the list if they
 // ask; what waited is drawn after them. No apostrophe in here: the contract reads the call of each
 // listener by its quotes.
-addEventListener("click", () => { if (fingerHeld) letFingerGo(); }, { capture: true, signal });
+addEventListener("click", event => {
+  const on = fingerOn;
+  fingerOn = null;
+  if (on && on.target.isConnected === false && listKey(event.target) !== on.key) { event.preventDefault(); event.stopPropagation(); }
+  if (fingerHeld) letFingerGo();
+}, { capture: true, signal });
 // Where the focus in the tree came from (stage 4): the input just before it, a press in the tree (the
 // mouse's, which focuses a row as it goes down, or a finger's, whose focus comes as it lifts) or a key
 // anywhere (Tab, a step). A modifier alone does not count: it starts a chord (Cmd-Tab's Meta reaches

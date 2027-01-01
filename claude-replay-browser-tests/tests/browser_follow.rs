@@ -37961,6 +37961,72 @@ fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() 
         ],
         "then it goes by the new ages",
     );
+    // 5. A finger that rests on a row past the hold's 2 s: the list is drawn under it, dogwood comes
+    //    where cedar was, and the lift's click lands there. It opens neither; the next tap opens its row.
+    let map = serde_json::json!({ AGED[0].0: [now, 1], AGED[1].0: ["2m", 121], AGED[2].0: ["6m", 361], AGED[3].0: ["4m", 241] });
+    harness::eval(
+        &tab,
+        &format!(
+            "window.__ages = {map}; window.__hold = true; window.__clicked = []; addEventListener('click', function (e) {{ var r = e.target.closest('#tree [data-session]'); window.__clicked.push(r && r.dataset.session); }}, true); 'ok'"
+        ),
+    );
+    harness::until(
+        &tab,
+        "!!window.__handOver",
+        "an index answer that moves cedar away, kept back at the page",
+        Duration::from_secs(20),
+        "window.__answers",
+    );
+    let at = middle("cedar");
+    list_finger(&tab, Some(at));
+    harness::eval(&tab, "window.__handOver(); 'ok'");
+    harness::until(
+        &tab,
+        "document.querySelector('#tree .tree-row.session.flat .tree-title').textContent === 'alder'",
+        "the list drawn once its hold is capped, the finger still down",
+        Duration::from_secs(4),
+        "document.getElementById('tree').innerText",
+    );
+    assert_eq!(
+        harness::eval(
+            &tab,
+            &format!(
+                "String({}.contains(document.elementFromPoint({}, {})))",
+                row("dogwood"),
+                at.0,
+                at.1
+            )
+        ),
+        "true",
+        "dogwood has come under the finger"
+    );
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("window.__clicked[0] === '{}'", AGED[3].0),
+        "the lift's click, on the row that came there",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__clicked)",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        open(),
+        AGED[1].0,
+        "a finger's press the list was drawn under opens the row it went down on or none"
+    );
+    let at = middle("dogwood");
+    list_finger(&tab, Some(at));
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!(
+            "new URLSearchParams(location.search).get('session') === '{}'",
+            AGED[3].0
+        ),
+        "the next tap to open dogwood, the row it is on",
+        Duration::from_secs(15),
+        "location.search",
+    );
 }
 
 /// A printed age in minutes, for a case to judge the list's order by.
