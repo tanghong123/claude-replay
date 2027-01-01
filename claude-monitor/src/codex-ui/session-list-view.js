@@ -279,14 +279,16 @@ function letFingerGo() {
   if (treeWanted || heldCap || heldOver) { clearTimeout(heldApply); heldApply = setTimeout(drawWaited, 0); }
 }
 // #s1495: a press longer than the cap has the list drawn anew under it, and by the lift another row can
-// stand there: the click that comes then is not that row's. It counts only on what the finger went down
-// on, drawn again: the same session's row or the same head (`listKey`), else it opens nothing, as a
-// mouse's press that a redraw runs through does by itself. Kept to the click, to 400ms after a lift with
-// none, or to the next press.
+// stand there: the click that comes then is not that row's. A click that began or ends on an entry of
+// the list (a row, a head, a "Show more", a hide's Restore: `listKey`) while the node pressed is gone
+// counts only on the same entry, drawn again; on another it does nothing, and the focus the press gave
+// that one goes. Everywhere else a click counts as before, and a key's or a script's (`detail` 0) always
+// does. Kept to the click, to 400ms after a lift with none, or to the next press.
 let fingerOn = null;
+const listHolds = node => tree.contains(node) || !!railFlyout?.contains(node);
 const listKey = target => {
-  const at = target?.closest?.("[data-session], [data-toggle]");
-  return at && (tree.contains(at) || railFlyout?.contains(at)) ? at.dataset.session ?? at.dataset.toggle : null;
+  const at = target?.closest?.("[data-session], [data-toggle], [data-project-more], .tree-unlisted [data-ignore-key]");
+  return at && listHolds(at) ? at.dataset.session ?? at.dataset.toggle ?? at.dataset.projectMore ?? at.dataset.ignoreKey : null;
 };
 addEventListener("pointerdown", event => {
   if (event.isPrimary !== false) fingerOn = null;
@@ -300,7 +302,9 @@ addEventListener("pointerdown", event => {
   fingerRelease = setTimeout(letFingerGo, 5000);
 }, { capture: true, signal });
 const liftFinger = event => {
-  if (event.pointerType !== "touch" || !fingerHeld) return;
+  if (event.pointerType !== "touch") return;
+  // The hold gave up at 5 s with the finger still down; what it went down on was kept to this lift.
+  if (!fingerHeld) { clearTimeout(fingerRelease); fingerRelease = setTimeout(() => { fingerOn = null; }, 400); return; }
   // One finger of two lifting leaves the other's press held.
   fingerTouches?.delete(event.pointerId);
   if (fingerTouches?.size) return;
@@ -315,7 +319,11 @@ addEventListener("pointercancel", liftFinger, { capture: true, signal });
 addEventListener("click", event => {
   const on = fingerOn;
   fingerOn = null;
-  if (on && on.target.isConnected === false && listKey(event.target) !== on.key) { event.preventDefault(); event.stopPropagation(); }
+  if (on && event.detail > 0 && on.target.isConnected === false && listKey(event.target) !== on.key) {
+    event.preventDefault(); event.stopPropagation();
+    const active = page.active();
+    if (listHolds(active) && active.contains(event.target)) active.blur();
+  }
   if (fingerHeld) letFingerGo();
 }, { capture: true, signal });
 // Where the focus in the tree came from (stage 4): the input just before it, a press in the tree (the

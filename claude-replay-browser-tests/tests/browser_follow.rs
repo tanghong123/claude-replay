@@ -37961,22 +37961,37 @@ fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() 
         ],
         "then it goes by the new ages",
     );
+    // The next index answer, with new ages for birch, cedar and dogwood, kept back at the page.
+    let keep_back = |ages: [(&str, u64); 3]| {
+        let map = serde_json::json!({ AGED[0].0: [now, 1], AGED[1].0: ages[0], AGED[2].0: ages[1], AGED[3].0: ages[2] });
+        harness::eval(
+            &tab,
+            &format!("window.__ages = {map}; window.__hold = true; 'ok'"),
+        );
+        harness::until(
+            &tab,
+            "!!window.__handOver",
+            "an index answer with new ages, kept back at the page",
+            Duration::from_secs(20),
+            "window.__answers",
+        );
+    };
+    let opens = |sid: &str, why: &str| {
+        harness::until(
+            &tab,
+            &format!("new URLSearchParams(location.search).get('session') === '{sid}'"),
+            why,
+            Duration::from_secs(15),
+            "location.search",
+        );
+    };
     // 5. A finger that rests on a row past the hold's 2 s: the list is drawn under it, dogwood comes
-    //    where cedar was, and the lift's click lands there. It opens neither; the next tap opens its row.
-    let map = serde_json::json!({ AGED[0].0: [now, 1], AGED[1].0: ["2m", 121], AGED[2].0: ["6m", 361], AGED[3].0: ["4m", 241] });
+    //    where cedar was, and the lift's click lands there. It opens neither, and keeps no focus there.
     harness::eval(
         &tab,
-        &format!(
-            "window.__ages = {map}; window.__hold = true; window.__clicked = []; addEventListener('click', function (e) {{ var r = e.target.closest('#tree [data-session]'); window.__clicked.push(r && r.dataset.session); }}, true); 'ok'"
-        ),
+        "window.__clicked = []; addEventListener('click', function (e) { var r = e.target.closest('#tree [data-session]'); window.__clicked.push(r && r.dataset.session); }, true); 'ok'",
     );
-    harness::until(
-        &tab,
-        "!!window.__handOver",
-        "an index answer that moves cedar away, kept back at the page",
-        Duration::from_secs(20),
-        "window.__answers",
-    );
+    keep_back([("2m", 121), ("6m", 361), ("4m", 241)]);
     let at = middle("cedar");
     list_finger(&tab, Some(at));
     harness::eval(&tab, "window.__handOver(); 'ok'");
@@ -38014,18 +38029,64 @@ fn the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one() 
         AGED[1].0,
         "a finger's press the list was drawn under opens the row it went down on or none"
     );
+    assert_eq!(
+        harness::eval(
+            &tab,
+            "String(document.getElementById('tree').contains(document.activeElement))"
+        ),
+        "false",
+        "the row that came under the finger keeps no focus"
+    );
+    // 6. The same press where only the ages move: dogwood is a new node in its old place, and opens.
+    keep_back([("3m", 181), ("7m", 421), ("5m", 301)]);
     let at = middle("dogwood");
+    let pressed = row("dogwood");
+    harness::eval(&tab, &format!("window.__pressed = {pressed}; 'ok'"));
     list_finger(&tab, Some(at));
-    list_finger(&tab, None);
+    harness::eval(&tab, "window.__handOver(); 'ok'");
     harness::until(
         &tab,
+        "!window.__pressed.isConnected",
+        "dogwood drawn again under the finger",
+        Duration::from_secs(4),
+        "document.getElementById('tree').innerText",
+    );
+    list_finger(&tab, None);
+    opens(
+        AGED[3].0,
+        "a press on dogwood, drawn again in its place, to open it",
+    );
+    // 7. A press of over 5 s (the hold gives up by then) that ends with no click, its row drawn again
+    //    meanwhile: the key pressed next is none of its business.
+    keep_back([("4m", 241), ("8m", 481), ("6m", 361)]);
+    let pressed = row("cedar");
+    harness::eval(
+        &tab,
         &format!(
-            "new URLSearchParams(location.search).get('session') === '{}'",
-            AGED[3].0
+            "window.__press = function (kind) {{ (window.__pressed.isConnected ? window.__pressed : document.body).dispatchEvent(new PointerEvent(kind, {{ bubbles: true, pointerId: 77, pointerType: 'touch', isPrimary: true }})); }}; window.__pressed = {pressed}; window.__press('pointerdown'); window.__handOver(); 'ok'"
         ),
-        "the next tap to open dogwood, the row it is on",
-        Duration::from_secs(15),
-        "location.search",
+    );
+    let down = std::time::Instant::now();
+    harness::until(
+        &tab,
+        "!window.__pressed.isConnected",
+        "cedar drawn again under the finger",
+        Duration::from_secs(4),
+        "document.getElementById('tree').innerText",
+    );
+    std::thread::sleep(Duration::from_millis(5300).saturating_sub(down.elapsed()));
+    harness::eval(&tab, "window.__press('pointercancel'); 'ok'");
+    std::thread::sleep(Duration::from_millis(600));
+    let alder = row("alder");
+    harness::eval(
+        &tab,
+        &format!(
+            "{alder}.focus(); {alder}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true, cancelable: true }})); 'ok'"
+        ),
+    );
+    opens(
+        AGED[0].0,
+        "Enter on alder, after a long press that made no click, to open it",
     );
 }
 

@@ -89,10 +89,11 @@ timer), and a mouse or a pen is never held
 (`a_finger_on_the_page_holds_the_session_list_until_its_click`,
 `a_finger_resting_on_the_page_holds_the_session_list_no_longer_than_its_cap`). A press that outlasts
 those 2 s has the list drawn under it, and the click of its lift goes to the row that stands there by
-then: that opened another session (#s1495, 1.742.0 too). So a click whose pressed node is gone counts
-only on the same session's row or the same head (`fingerOn`), else it opens nothing, as a mouse's
-press does by itself (`the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one`,
-its part 5).
+then: that opened another session (#s1495, 1.742.0 too). So once the node pressed is gone, a click that
+began or ends on an entry of the list (a row, a head, a "Show more", a hide's Restore) counts only on
+the same entry, drawn again; on another it does nothing (`fingerOn`). A key's or a script's click
+always counts. (`the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one`, parts 5
+to 7.)
 
 **Nor are ⌘K's results** (#s1424, `holdJump` in `app-mount.js`): while a finger or a mouse button
 is down on them an answer of the index only notes that a drawing is wanted. It is made 400 ms after
