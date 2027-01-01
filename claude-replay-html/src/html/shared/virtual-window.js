@@ -3778,6 +3778,13 @@ class VirtualWindow {
     // took is remembered for a reload. A fling up that outlasts the window still saves nothing (#s667).
     if (user || glided) this.scheduleRemember();
     else if (verdict === "heal") this.convergeBottom();
+    // A follower past the furthest the page can go (#s1475). A finger's stretch there springs back by itself. What an
+    // iPhone makes of a turn right after a push at the end doesn't: some 120 to 250ms after the tail was placed on the
+    // shorter page, iOS puts the offset of before the turn back, tens of thousands of pixels past the end, and says so
+    // in one event. Read as the stretch, it left the page blank for as long as nobody touched it (5 turns of 16). No
+    // event tells the two apart and rest does: the tail is placed once the view is still, where a stretch that came
+    // back leaves nothing to write.
+    if (this.following && (this.frame.maxTop ? top - this.frame.maxTop() : -gap) > 1) this.defer("tail");
     // This scroll moved the reader, and that is all it does to `P` (framework I1): the position
     // keeps the offset it was read at, so what they scrolled since is known to the pixel without a
     // read, and the window update below re-reads it: deferred, once per batch of scroll events

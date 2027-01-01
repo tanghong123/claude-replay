@@ -4590,6 +4590,33 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(955, 45);
       assert.equal(vw.following, false, "…and a nudge up from it afterwards lets go (#s524)");
     }
+    // #s1475: an iPhone turned right after a push at the end. The tail was placed on the shorter page, and iOS puts the
+    // offset of before the turn back, far past the end, in one event with no finger on the glass. It was read as the
+    // rubber band for good, and the page stayed blank. Once the view is still the tail is placed again, and once only;
+    // a band that has sprung back by then is a write of nothing (`place`), and one a finger still holds waits for it.
+    for (const maxTop of [undefined, () => 1000]) {
+      const top = { at: 1000 }, gap = { at: 0 };
+      let placed = 0;
+      const vw = following(top, gap, { wrote: 1000, recentWrites: [{ top: 1000, at: now - 3000 }], topSeen: 1000, userIntentMs: 600, lastUserInput: -Infinity, lastInputStamp: -Infinity, convergeBottom: () => { placed++; } });
+      if (maxTop) vw.frame.maxTop = maxTop;
+      const armed = [];
+      vw.armRest = () => armed.push(1);
+      top.at = 38000; gap.at = -37000;
+      vw.onScroll({ timeStamp: performance.now() });
+      assert.equal(vw.following, true, "the offset iOS put back is no move of the reader's (#s1475)");
+      assert.equal(armed.length, 1, "…and it arms the rest");
+      assert.equal(placed, 0, "…nothing is written in the event itself, which may be the rubber band's");
+      vw.dragging = true; vw.rest();
+      assert.equal(placed, 0, "a finger or a thumb that holds the view past the end keeps it there");
+      vw.dragging = false; vw.rest(); vw.rest();
+      assert.equal(placed, 1, "at rest, past the end, the tail is placed once (#s1475)");
+      vw.following = false; top.at = 39000; gap.at = -38000;
+      vw.onScroll({ timeStamp: performance.now() }); vw.rest();
+      assert.equal(placed, 1, "a reader who doesn't follow is not taken to the end");
+      vw.following = true; vw.springEnd = vw.springPeak = null; top.at = 1000.6; gap.at = -0.6;
+      vw.onScroll({ timeStamp: performance.now() }); vw.rest();
+      assert.equal(placed, 1, "a fraction of a pixel past the end is the browser's rounding");
+    }
     // The old end lasts for its gesture and no longer (the reviews of b5328437 and e34ab1ab): once the
     // reader has come to rest (`rest`, which the app shell runs when a touch glide is still), a move up
     // is theirs again. A turn of 200 lands under the finger, the band springs back past the hold (and

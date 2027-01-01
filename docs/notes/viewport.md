@@ -258,6 +258,14 @@ has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the 
 sends a step on, smooth, to a new place has the same frame added to its new end (6px, once in some hundred steps), and no
 event says when that animation is over.
 
+**A follower left past the end is brought back once the view is still (#s1475).** An iPhone turned right after a push at
+the end: the tail was placed on the shorter page, and 120 to 250ms later iOS put the offset of before the turn back, tens
+of thousands of pixels past the end, and told of it in one event. That event reads like the rubber band (`springsBack`),
+so nothing was written, and an exported page stayed blank, `following live`, in 5 turns of 16 on 1.739.0 (the app's own
+page, which scrolls a box, in none of 12). An event past the furthest offset the page can reach now arms the rest, and the
+tail is placed there: a band that has sprung back leaves nothing to write, and a held finger keeps the rest waiting.
+Headless Chrome never goes past the end, so only the contract holds this, and the walk's leg `U` shows it.
+
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
 176px under its estimate, the engine wrote the offset up by that, and two updates later the browser
