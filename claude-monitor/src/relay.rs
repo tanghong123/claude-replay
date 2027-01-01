@@ -1979,10 +1979,11 @@ mod tests {
         });
         here.read_exact(&mut [0u8; 1]).unwrap();
         drop(lock);
-        let at_once = std::fs::File::open(dir.join("relayed.jsonl.lock"))
-            .unwrap()
-            .try_lock();
-        go.write_all(&[1]).unwrap(); // before any assert, so that no child is left waiting
+        let at_once = std::fs::File::open(dir.join("relayed.jsonl.lock")).map(|f| f.try_lock());
+        // Before anything here that can panic, an assert or an `unwrap`, so that no child is left
+        // waiting (#s1472): its own copy of the pipe's writing end gives it no end of file.
+        go.write_all(&[1]).unwrap();
+        let at_once = at_once.unwrap();
         assert!(
             matches!(at_once, Err(std::fs::TryLockError::WouldBlock)),
             "{at_once:?}"

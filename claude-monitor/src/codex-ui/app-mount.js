@@ -516,7 +516,10 @@ function saidRows(jq) {
   const held = new Map(answer.sessions.map(found => [found.id, found]));
   for (const agent of listHandle.grouped()) for (const project of agent.projects) for (const session of project.sessions) {
     const found = held.get(session.id);
-    if (!found || !agentAsked(agent) || !projectAsked(project)) continue;
+    // The server narrowed by `agent:` and `project:` already, by the names a group carries, which are not
+    // always the row's: a desktop agent's project reads "Desktop sessions" here (#s1471). So an answer to
+    // what is typed is drawn as it came, and rows that answer other words are narrowed here.
+    if (!found || (conversations.waiting && !(agentAsked(agent) && projectAsked(project)))) continue;
     rows.push({ key: `said ${session.id}`, kind: "said", label: session.name || session.id, meta: `${agent.name} · ${project.name}${on(session)}`, sid: session.id, ts: found.ts ?? ts(session), why: concealed(session, project), trouble: trouble(session), found, words: answer.words, stale: conversations.waiting });
   }
   return rows.sort((a, b) => b.ts - a.ts || a.label.localeCompare(b.label));

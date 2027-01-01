@@ -837,6 +837,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             pending_ts: e.pending_ts,
             pre: e.pre.clone(),
             metrics_state: e.metrics_state.clone(),
+            window: None,
         });
         self.emitted = e;
     }

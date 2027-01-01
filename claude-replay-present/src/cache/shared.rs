@@ -39,6 +39,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use super::stream::window_at;
 use crate::engine::session::{BlockRead, BlockStore, InMemoryStore};
 use crate::engine::SessionMeta;
 use crate::follow::FollowParser;
@@ -347,7 +348,12 @@ impl<S: BlockStore> Inner<S> {
             }
             w.reset_pending = false;
         }
-        for r in &self.follower.drain_meta() {
+        let mut records = self.follower.drain_meta();
+        // What a resume compares the file with (#s1461): one read for each write, not one a record.
+        if let Some(resume) = records.iter_mut().rev().find_map(|r| r.resume.as_mut()) {
+            resume.window = window_at(self.follower.path(), resume.replay_from).ok();
+        }
+        for r in &records {
             let _ = w.meta.append(r);
         }
         let _ = w.meta.flush();
@@ -1058,6 +1064,7 @@ mod tests {
             pending_ts: None,
             pre: serde_json::Value::Null,
             metrics_state: serde_json::Value::Null,
+            window: None,
         };
         let ss = SharedSession::resume(Agent::CODEX, &path, InMemoryStore, Vec::new(), mm, &resume);
         assert_ne!(expected, 0);

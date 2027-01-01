@@ -508,6 +508,52 @@ fn an_agent_and_a_project_narrow_the_conversations_too() {
     assert_eq!(found, ["Depth lines", "elsewhere"]);
 }
 
+/// #s1471: a session the server found under `project:` is drawn though the list calls its project
+/// otherwise: a desktop agent's reads "Desktop sessions" there, and the server narrows it by the
+/// agent's name (`/api/find`'s group label). Rows that still answer other words are narrowed by the
+/// box itself.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_conversation_found_under_a_project_filter_has_its_row() {
+    let _serial = serial();
+    let dir = base("conversations-filtered");
+    let stores = Stores::new(&dir);
+    three(&stores);
+    let ts = rfc3339_secs_ago(5 * MIN);
+    let mut desktop = filler(8, 10 * MIN);
+    desktop.push(user_at("Where is the tide table kept?", &ts));
+    desktop.push(assistant_at("The tide table is laminated.", &ts));
+    stores.qwenwork_session("5e5510a1-0000-4000-8000-000014710001", &desktop.concat());
+    let m = Monitor::spawn(Kind::V1, 3421, &dir, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    opened(&m, &tab, &sid(1));
+
+    type_in(&tab, "tide table");
+    listed(&tab, 4);
+    type_in(&tab, "project:qwenwork tide table");
+    let shown = listed(&tab, 1);
+    let found = shown["rows"].as_array().unwrap().iter();
+    let found: Vec<_> = found.filter(|r| r["kind"] == "said").collect();
+    assert!(
+        found[0]["meta"]
+            .as_str()
+            .unwrap()
+            .ends_with("Desktop sessions")
+            && found[0]["mark"] == "tide table",
+        "{shown}"
+    );
+
+    // Before the server has answered new words, the rows held are those the box's filter asks for.
+    type_in(&tab, "tide table");
+    listed(&tab, 4);
+    let held = read(
+        &tab,
+        &format!("(function(){{ var el = document.getElementById('searchInput'); el.value = 'project:elsewhere tide table'; el.dispatchEvent(new Event('input', {{ bubbles: true }})); return {BOX}; }})()"),
+    );
+    assert_eq!(names(&held, "said"), ["Depth lines"], "{held}");
+}
+
 /// Answer `/api/find` in the page as `answer` says, given its URL, before the page's own scripts run.
 fn answer_find(tab: &Tab, answer: &str) {
     use headless_chrome::protocol::cdp::Page;

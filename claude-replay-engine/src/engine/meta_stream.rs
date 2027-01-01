@@ -928,6 +928,12 @@ pub struct Resume {
     /// materialized totals: cumulative formats need private baselines/model attribution too.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub metrics_state: Value,
+    /// [`window_at`] of `replay_from` as the transcript stood when this was written (#s1461), which a
+    /// resume compares: a file can be written anew under the same first line. The persistence layer
+    /// fills it, on the last resume point of each write. A record without one, as every record of a
+    /// version before it, is resumed by the first line and the length alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
 }
 
 /// Sub-agent lifecycle. **One ordered list**, because order is load-bearing: for
@@ -1513,6 +1519,7 @@ mod tests {
                 pending_ts: None,
                 pre: Value::Null,
                 metrics_state: Value::Null,
+                window: None,
             }),
             ..Default::default()
         }

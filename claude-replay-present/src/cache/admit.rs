@@ -10,7 +10,8 @@
 
 use super::lock::{self, Holder, Taken};
 use super::stream::{anchor_of, meta_path, window_at, MetaReader, MetaWriter};
-use crate::engine::meta_stream::{align, AlignError, Aligned, Versions};
+use crate::engine::meta_stream::{align, AlignError, Aligned, MetaRecord, Resume, Versions};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Which frontend a durable entry belongs to. Namespaces the directory **and** the lock, so a
@@ -231,28 +232,64 @@ pub(crate) fn recover(
     };
     // The source must still reach the partition, and the bytes BELOW it must be unchanged —
     // everything the resume restores derives from there. Bytes at or after it are re-read and
-    // folded fresh, so a rewrite there is self-correcting and needs no coverage.
+    // folded fresh, so a rewrite there is self-correcting and needs no coverage. A file written
+    // anew under the same first line can be long enough too (#s1461), so the window below the
+    // partition is compared where the stream kept it.
     // The JSONL's length, a compressed rollout's decoded one (#s383): the partition is its.
     let len = claude_replay_core::source::len(src).map_err(|_| ColdReason::SourceRewritten)?;
-    if len < a.resume.replay_from {
+    if len < a.resume.replay_from || !same_window(src, &a.resume) {
         return Err(ColdReason::SourceRewritten);
     }
     Ok(Some(a))
 }
 
+/// Whether the bytes below `resume` are the ones its window was made of. A point that has none says
+/// nothing.
+fn same_window(src: &Path, resume: &Resume) -> bool {
+    resume
+        .window
+        .is_none_or(|kept| window_at(src, resume.replay_from).is_ok_and(|now| now == kept))
+}
+
+/// The last resume point a stream holds, read from its end: a session let go is taken up without
+/// reading its history. More of it is read only where the records after that point fill what was.
+fn last_resume(dir: &Path) -> Option<Resume> {
+    let mut stream = std::fs::File::open(meta_path(dir)).ok()?;
+    let len = stream.metadata().ok()?.len();
+    let mut tail = 64 * 1024;
+    loop {
+        let from = len.saturating_sub(tail);
+        stream.seek(SeekFrom::Start(from)).ok()?;
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).ok()?;
+        // A first line cut by `from` is no record, and is passed over like any other such line.
+        let found = bytes
+            .split(|b| *b == b'\n')
+            .rev()
+            .find_map(|line| serde_json::from_slice::<MetaRecord>(line).ok()?.resume);
+        if found.is_some() || from == 0 {
+            return found;
+        }
+        tail *= 4;
+    }
+}
+
 /// Whether a durable entry is still the one this process left behind — the half of the #109
 /// witness that does not depend on the frontend's store: the stream's fold version and the
-/// source's identity, checked without reading a single record.
+/// source's identity, with the window below the stream's last resume point (#s1461), since a
+/// session let go reads on from where it was and a file written anew meanwhile would be read so.
 ///
-/// Cheap on purpose (one line of the meta stream, one line of the transcript), because it runs on
-/// every re-admission and the whole point of a retained entry is to touch nothing. The other half
-/// is the backing LENGTH, which only the caller can compare — it is the one holding the resident
-/// store.
+/// Cheap on purpose (the stream's first line and its last records, unparsed but for those, the
+/// transcript's first line and one window), because it runs on every re-admission and the whole
+/// point of a retained entry is to fold nothing. The other half is the backing LENGTH, which only
+/// the caller can compare — it is the one holding the resident store.
 pub fn stream_unchanged(dir: &Path, src: &Path, versions: &Versions) -> bool {
     let Ok(Some((header, _))) = MetaReader::open(dir) else {
         return false;
     };
-    header.versions == *versions && anchor_of(src).is_ok_and(|a| a == header.anchor)
+    header.versions == *versions
+        && anchor_of(src).is_ok_and(|a| a == header.anchor)
+        && last_resume(dir).is_none_or(|resume| same_window(src, &resume))
 }
 
 /// An epoch no session was served under before: the microseconds since 1970, which JavaScript holds
@@ -431,6 +468,7 @@ mod tests {
                     pending_ts: None,
                     pre: serde_json::Value::Null,
                     metrics_state: serde_json::Value::Null,
+                    window: None,
                 }),
                 ..Default::default()
             })
@@ -505,6 +543,72 @@ mod tests {
             ),
             _ => panic!("expected Owned"),
         }
+    }
+
+    /// #s1461: a stream that kept a window is rejected where the bytes below the resume point are
+    /// others, under the same first line. One from before it was kept resumes as it did, and so does
+    /// a record with a field this build does not know, which is how a version before this one reads
+    /// the window.
+    #[test]
+    fn a_resume_compares_the_window_where_the_stream_kept_one() {
+        // `after`: how many records without a resume point follow the one that has it.
+        let origin = |name: &str, kept: bool, rewritten: bool, more: &str, after: usize| {
+            let root = tmp(name);
+            let src = seeded(&root, 3);
+            std::fs::write(&src, format!("first\n{}", "abcdefghij".repeat(10))).unwrap();
+            let dir = root.join(Presentation::Tui.dir_name()).join("s1");
+            let mut w = MetaWriter::create(&dir, &src, versions()).unwrap();
+            w.append(&MetaRecord {
+                resume: Some(Resume {
+                    id: 3,
+                    replay_from: 30,
+                    prev_ts: None,
+                    pending_ts: None,
+                    pre: serde_json::Value::Null,
+                    metrics_state: serde_json::Value::Null,
+                    window: kept.then(|| window_at(&src, 30).unwrap()),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+            w.flush().unwrap();
+            drop(w);
+            let stream = std::fs::read_to_string(meta_path(&dir)).unwrap();
+            let stream = stream.replace("\"replay_from\":30", &format!("\"replay_from\":30{more}"));
+            let stream = stream + &"{\"turns\":0}\n".repeat(after);
+            std::fs::write(meta_path(&dir), stream).unwrap();
+            if rewritten {
+                std::fs::write(&src, format!("first\n{}", "klmnopqrst".repeat(10))).unwrap();
+            }
+            let unchanged = stream_unchanged(&dir, &src, &versions());
+            match admit_at(&root, &src, 3) {
+                Claim::Ours { origin, .. } => (origin, unchanged),
+                _ => panic!("a free entry must be Owned"),
+            }
+        };
+        let resumed = (
+            Origin::Resumed {
+                committed: 3,
+                replay_from: 30,
+            },
+            true,
+        );
+        assert_eq!(origin("window-same", true, false, "", 0), resumed);
+        assert_eq!(
+            origin("window-other", true, true, "", 0),
+            (Origin::Cold(ColdReason::SourceRewritten), false)
+        );
+        assert_eq!(origin("window-none", false, true, "", 0), resumed);
+        assert_eq!(
+            origin("window-unknown", true, false, ",\"later\":[1]", 0),
+            resumed
+        );
+        // The point lies further from the stream's end than one read reaches.
+        assert_eq!(origin("window-far-same", true, false, "", 9_000), resumed);
+        assert_eq!(
+            origin("window-far-other", true, true, "", 9_000),
+            (Origin::Cold(ColdReason::SourceRewritten), false)
+        );
     }
 
     /// A rewritten source must be REJECTED, not silently resumed against — the false-accept
@@ -598,6 +702,7 @@ mod tests {
                         pending_ts: None,
                         pre: serde_json::Value::Null,
                         metrics_state: serde_json::Value::Null,
+                        window: None,
                     }),
                     ..Default::default()
                 })

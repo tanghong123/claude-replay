@@ -78,6 +78,12 @@ characters, and again a second later while `read` is under `of`. A closed box as
   composition is Chrome's `Input.imeSetComposition`: `while_words_are_composed_the_group_waits_for_them`.
 - With nothing found one line says how the search stands and what it covered (`nothingLine`), "there"
   when `agent:` or `project:` narrowed it: a session outside may well say the words.
+- The server narrows by `agent:` and `project:`, a project by its group's `label` or `secondary`
+  (`/api/find`), so a session of an answer to what is typed is drawn however its row reads: a desktop
+  agent's project reads "Desktop sessions" in the list and goes by the agent's name there, and the box
+  hid the row the server had found (#s1471, `a_conversation_found_under_a_project_filter_has_its_row`).
+  Rows that answer other words are narrowed by the box's own reading. `project:sessions` still finds the
+  "Desktop sessions" names and no conversation: the route doesn't know the list's word.
 - A session found that the list holds no row for (just begun, or of a machine whose list failed) is not
   drawn but counted, in that line or at the head's right: the box never says nobody said it (#s1450).
 - `agent:` is asked by the ids the list knows, so words typed before the list has come are asked again

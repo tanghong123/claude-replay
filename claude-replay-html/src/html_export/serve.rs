@@ -9250,6 +9250,104 @@ mod tests {
         });
     }
 
+    /// #s1461: a file written anew under its first line, and no shorter than what was folded of
+    /// it, was taken for the one that had only grown, and the old turns stood above the new ones. A
+    /// page opened now shows the new turns alone, whether the session was let go or the server
+    /// started again.
+    #[test]
+    fn a_file_rewritten_under_its_first_line_is_drawn_from_its_start() {
+        let turns = |name: &str, n: std::ops::Range<u32>| -> Vec<String> {
+            n.flat_map(|n| [asked(n), answered(n)].map(|l| l.replace("the ", name)))
+                .collect()
+        };
+        let mut wrong = Vec::new();
+        for keeps in ["an entry each", "one writer"] {
+            for again in ["let go", "a new server"] {
+                let_go(
+                    &format!("same-{}-{}", keeps.len(), again.len()),
+                    |_, sess| {
+                        grow(sess, &[&asked(1), &answered(1), &asked(2), &answered(2)]);
+                        let base = sess.with_file_name("own");
+                        let mut live = Some(served_from(sess, &base, keeps));
+                        SimClient::default().poll(live.as_ref().unwrap(), "sid");
+                        match again {
+                            "let go" => drop(live.as_ref().unwrap().cache.reap(0)),
+                            _ => drop(live.take()),
+                        }
+                        let mut lines = vec![asked(0)];
+                        lines.extend(turns("heron ", 0..6).split_off(1));
+                        std::fs::write(sess, lines.join("\n") + "\n").unwrap();
+                        let live = live.unwrap_or_else(|| served_from(sess, &base, keeps));
+                        let mut page = SimClient::default();
+                        page.poll(&live, "sid");
+                        let other = sess.with_file_name("other");
+                        let mut fresh = SimClient::default();
+                        fresh.poll(&served_from(sess, &other, "nothing"), "sid");
+                        if drawn(&page) != drawn(&fresh) {
+                            wrong.push(format!(
+                                "{keeps}, {again}: {} blocks for {}, old turns: {}",
+                                page.dom.len(),
+                                fresh.dom.len(),
+                                json!(page.dom).to_string().contains("the answer 1"),
+                            ));
+                        }
+                    },
+                );
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #s1461: a session that was only appended to is resumed every time it is taken up again, by
+    /// what a resume compares: its first line and the bytes below the point it starts at.
+    #[test]
+    fn a_session_only_appended_to_is_resumed_every_time() {
+        use crate::cache::{admit::Origin, Admission};
+        let_go("resumed-always", |_, sess| {
+            let base = sess.with_file_name("own");
+            let flavor = render_flavor(&FoldPolicy::default());
+            let open = || {
+                let cache: SessionCache<RecordStore, ()> = SessionCache::new(PerSession::new(
+                    base.join("cache"),
+                    Presentation::Html,
+                    Versions::current(Some(flavor)),
+                ));
+                cache.register("sid", Transcript::open(Agent::CLAUDE, sess.to_path_buf()));
+                let origin = match cache.admit("sid", |dir| {
+                    RecordStore::open_append(
+                        &dir.join("records.jsonl"),
+                        FoldPolicy::default(),
+                        "/r".into(),
+                        Transcript::open(Agent::CLAUDE, sess.to_path_buf()),
+                    )
+                }) {
+                    Admission::Owned { session, origin } => {
+                        let _ = session.advance();
+                        origin
+                    }
+                    Admission::Denied(_) => panic!("the isolated cache must be available"),
+                };
+                cache.release_all();
+                origin
+            };
+            grow(sess, &[&asked(1), &answered(1)]);
+            open();
+            let lines = (2..=6).flat_map(|n| [asked(n), answered(n)]);
+            let mut resumed = Vec::new();
+            for line in lines {
+                // Half a line first, as a writer leaves it for a moment, then the rest.
+                use std::io::Write;
+                let (head, tail) = line.split_at(line.len() / 2);
+                let mut file = std::fs::OpenOptions::new().append(true).open(sess).unwrap();
+                file.write_all(head.as_bytes()).unwrap();
+                resumed.push(matches!(open(), Origin::Resumed { .. }));
+                file.write_all(format!("{tail}\n").as_bytes()).unwrap();
+                resumed.push(matches!(open(), Origin::Resumed { .. }));
+            }
+            assert_eq!(resumed, vec![true; 20]);
+        });
+    }
+
     /// How often a page is sent everything again though its session was only appended to: never,
     /// whoever takes the session up, and also where nothing is left of what was drawn for it (a
     /// server started again with `--no-cache`, a cache that is gone).

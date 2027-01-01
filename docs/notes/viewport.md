@@ -400,11 +400,14 @@ engine's write is an instant one: a smooth write the engine starts inside the wi
 the writes before it. Chrome does not sit past the end,
 so `…_a_late_event_at_the_offset_before_a_clamp_is_no_follow` reports that event as iOS did: on the
 clamp's own scroll event a listener makes the scroller's `scrollTop` read the old offset for one
-event, then the real one again, and the case asserts from the trace that the event came inside the
-click's input window. The late event goes out in a microtask, not 16ms on as on the device, and the
-case checks on the trace's clock that it came well inside the 120ms window: a timer a slow runner
-delayed failed it as if the fix were missing (#s1020). It stands in for the device; the walk is the
-check.
+event, then the real one again, and the case asserts from the trace that the engine heard it as an
+echo (`scroll:echo`). Following staying off no longer says so by itself: since #s1387 the event is
+refused as a follow without `clampEcho` too. The late event goes out in a microtask, not 16ms on as on
+the device, and the case checks on the trace's clock that it came well inside the 120ms window: a timer
+a slow runner delayed failed it as if the fix were missing (#s1020). A runner that holds the page
+longer than that all the same proves nothing by the try, so the step is done again, five times at most,
+and the case fails for lateness only when no try was in time (#s1468). It stands in for the device; the
+walk is the check.
 **A pull that leaves the view on the end is the browser's, whatever the reader did just before (#s1387).** A column that
 widens near the end (a pane hidden, the list folded) makes the page shorter by more than lies below
 the view, and the browser pulls the offset onto the new end. #s1004 took that as the engine's own for

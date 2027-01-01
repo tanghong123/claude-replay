@@ -23136,7 +23136,18 @@ fn phone_tab(
 
 /// A real tap (CDP mouse events at the element's centre) on `sel`, found afresh until it lands: the
 /// session tree re-renders its rows as the index refreshes, which detaches a row found a moment ago.
+/// First it waits until the target holds still and is what a tap would meet (#s1466, as
+/// `jump_no_match.rs`'s does): a drawer counts as open once it has slid in, while its rows may still
+/// be folding open. A target the tap would not meet is brought into view, as the click does.
 fn phone_tap(tab: &headless_chrome::Tab, sel: &str) {
+    let named = serde_json::to_string(sel).unwrap();
+    harness::until(
+        tab,
+        &format!("(function(){{ var b = document.querySelector({named}); if (!b) return false; if (document.getAnimations().some(function (a) {{ var t = a.effect && a.effect.target; return a.playState === 'running' && !!t && t.contains(b); }})) return false; var r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (hit && b.contains(hit)) return true; b.scrollIntoViewIfNeeded(); return false; }})()"),
+        "a place to tap, holding still",
+        Duration::from_secs(10),
+        &format!("(function(){{ var b = document.querySelector({named}); if (!b) return 'no ' + {named}; var r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({{ sel: {named}, box: [r.left, r.top, r.width, r.height].map(Math.round), hit: hit && (hit.id || hit.className), running: document.getAnimations().filter(function (a) {{ return a.playState === 'running'; }}).length }}); }})()"),
+    );
     let mut last = String::new();
     for _ in 0..10 {
         match tab.find_element(sel).and_then(|e| e.click().map(|_| ())) {
