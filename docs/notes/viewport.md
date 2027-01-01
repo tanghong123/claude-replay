@@ -264,7 +264,8 @@ of thousands of pixels past the end, and told of it in one event. That event rea
 so nothing was written, and an exported page stayed blank, `following live`, in 5 turns of 16 on 1.739.0 (the app's own
 page, which scrolls a box, in none of 12). An event past the furthest offset the page can reach now arms the rest, and the
 tail is placed there: a band that has sprung back leaves nothing to write, and a held finger keeps the rest waiting.
-Headless Chrome never goes past the end, so only the contract holds this, and the walk's leg `U` shows it.
+Chrome clamps the offset, so `…_a_follower_left_past_the_end_is_brought_back` puts a filler below the page that
+`scrollHeight` doesn't tell of. It stands in for the device; the walk's leg `U` is the check.
 
 **In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
 sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to

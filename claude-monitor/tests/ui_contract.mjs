@@ -4607,8 +4607,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.equal(armed.length, 1, "…and it arms the rest");
       assert.equal(placed, 0, "…nothing is written in the event itself, which may be the rubber band's");
       vw.dragging = true; vw.rest();
-      assert.equal(placed, 0, "a finger or a thumb that holds the view past the end keeps it there");
-      vw.dragging = false; vw.rest(); vw.rest();
+      assert.equal(placed, 0, "a thumb that holds the view past the end keeps it there");
+      vw.dragging = false;
+      // A finger that moved is a glide until it is up and the view still (`touchGlide`): it has the rest arm nothing.
+      delete vw.armRest;
+      vw.glides = true; vw.touchGlide = true; vw.touching = 1; vw.restTimer = null;
+      vw.rest();
+      assert.ok(placed === 0 && vw.restTimer === null, "…and so does a finger, however long it keeps still: no timer waits for it, its glide's end does");
+      vw.touching = 0; vw.touchGlide = false; vw.rest(); vw.rest();
+      vw.armRest = () => armed.push(1);
       assert.equal(placed, 1, "at rest, past the end, the tail is placed once (#s1475)");
       vw.following = false; top.at = 39000; gap.at = -38000;
       vw.onScroll({ timeStamp: performance.now() }); vw.rest();

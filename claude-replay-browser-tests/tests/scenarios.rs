@@ -11102,6 +11102,107 @@ fn app_shell_a_late_event_at_the_offset_before_a_clamp_is_no_follow() {
     );
 }
 
+// ── scenario: a follower left past the end is brought back to it (#s1475) ───────────────────────
+
+/// An iPhone turned right after a push at the end: the tail was placed on the shorter page, then iOS
+/// put the offset of before the turn back, tens of thousands of pixels past the end, and told of it
+/// in one event. The engine read the rubber band, wrote nothing, and the page stayed blank. Chrome
+/// clamps the offset to the page, so a filler below the transcript gives it somewhere to go, and the
+/// scroller's `scrollHeight` reads as if the filler weren't there: the view is past the end for real,
+/// its rows out of sight. First with no finger on the glass: the end comes back, and the rows. Then
+/// with a finger that moved, holds the view 60px past the end and keeps still for longer than the
+/// input window and the glide's still test: nothing is written until it lifts.
+fn scenario_a_follower_left_past_the_end_is_brought_back(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let ok = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var classic = {classic}, s = {s}, ev = classic ? window : s, FILL = 40000;
+        var high = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+        var fill = document.createElement('div'); fill.style.cssText = 'flex:none;height:' + FILL + 'px';
+        (classic ? document.body : s).appendChild(fill);
+        Object.defineProperty(s, 'scrollHeight', {{ configurable: true, get: function () {{ return high.get.call(this) - FILL; }} }});
+        var on = classic ? document.getElementById('stream') : s, box = classic ? {{ left: 0, top: 0, width: innerWidth, height: innerHeight }} : s.getBoundingClientRect();
+        var x = box.left + box.width / 2, y = box.top + box.height / 2, target = null;
+        var touch = function (cy) {{ return new Touch({{ identifier: 7, target: target, clientX: x, clientY: cy }}); }};
+        var g = window.__s1475 = {{}};
+        g.past = function (by) {{ s.scrollTop = s.scrollHeight - s.clientHeight + by; ev.dispatchEvent(new Event('scroll')); return g.by(); }};
+        g.by = function () {{ return Math.round(s.scrollTop - (s.scrollHeight - s.clientHeight)); }};
+        g.rows = function () {{ return [...document.querySelectorAll('[data-unit-key]')].filter(function (e) {{ var r = e.getBoundingClientRect(); return r.height > 0 && r.bottom > box.top + 1 && r.top < box.top + box.height - 1; }}).length; }};
+        g.send = function (type, cy) {{ if (type === 'touchstart') target = document.elementFromPoint(x, y); if (!target || !on.contains(target)) return 'the finger is not on the transcript';
+            var t = touch(cy), down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); return 'ok'; }};
+        g.hold = function () {{ var r = g.send('touchstart', y); if (r !== 'ok') return r; g.send('touchmove', y - 40); g.past(60); return 'ok'; }};
+        g.lift = function () {{ return g.send('touchend', y - 40); }};
+        return 'ok';
+    }})()"#,
+            classic = surface == Surface::Classic,
+            s = surface.scroller(),
+        ),
+    );
+    assert_eq!(ok.as_str(), Some("ok"), "{surface:?}: the stand-in");
+    std::thread::sleep(Duration::from_millis(600)); // no input left in its window
+    let n = |js: &str| eval(tab, js).as_i64().unwrap_or(-1);
+    assert!(
+        is_following(tab, surface) && n("window.__s1475.by()").abs() <= 1,
+        "{surface:?}: the page follows, at its end"
+    );
+    let (by, rows) = (n("window.__s1475.past(30000)"), n("window.__s1475.rows()"));
+    assert!(
+        by > 29_000 && rows == 0,
+        "{surface:?}: the view is past the end, no row in sight ({by}px, {rows} rows)"
+    );
+    until(
+        tab,
+        "Math.abs(window.__s1475.by()) <= 1 && window.__s1475.rows() > 0",
+        "the end to come back, with its rows",
+        Duration::from_secs(5),
+        "JSON.stringify([window.__s1475.by(), window.__s1475.rows()])",
+    );
+    assert!(is_following(tab, surface), "{surface:?}: still following");
+    settle();
+    let held = eval(tab, "window.__s1475.hold()");
+    assert_eq!(held.as_str(), Some("ok"), "{surface:?}: the finger");
+    std::thread::sleep(Duration::from_millis(1200));
+    let by = n("window.__s1475.by()");
+    assert!(
+        (55..=65).contains(&by),
+        "{surface:?}: a finger holding the view 60px past the end keeps it there ({by}px): {}",
+        scroll_trace(tab, 12)
+    );
+    eval(tab, "window.__s1475.lift()");
+    until(
+        tab,
+        "Math.abs(window.__s1475.by()) <= 1",
+        "the end to come back once the finger is up",
+        Duration::from_secs(5),
+        "window.__s1475.by()",
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_follower_left_past_the_end_is_brought_back() {
+    let _serial = serial();
+    let fx = fixture("scenario-past-the-end-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_follower_left_past_the_end_is_brought_back(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_follower_left_past_the_end_is_brought_back() {
+    let _serial = serial();
+    let fx = fixture("scenario-past-the-end-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9633, "trace=viewport");
+    scenario_a_follower_left_past_the_end_is_brought_back(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
