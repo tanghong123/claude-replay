@@ -691,14 +691,16 @@ function letJumpGo() { jumpHeld = false; if (jumpWanted) redrawJump(); }
 page.byId("searchResults").addEventListener("pointerdown", () => { jumpBack = null; holdJump(); });
 page.byId("searchResults").addEventListener("wheel", () => { jumpBack = null; }, { passive: true });
 // A finger that drags the results puts the keyboard away (#s1483), as a list does in an iPhone's own apps:
-// the app's keyboard has no key for it. Read from the finger, since the page moves the list itself as well.
-let dragFrom = null;
-page.byId("searchResults").addEventListener("touchstart", event => { dragFrom = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
+// the app's keyboard has no key for it. Read from the finger, since the page moves the list itself as well. Its
+// release presses nothing: iOS, where a drag of some 16px did not scroll the list, opened the row under it.
+let dragFrom = null, dragged = false;
+page.byId("searchResults").addEventListener("touchstart", event => { dragged = false; dragFrom = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
 page.byId("searchResults").addEventListener("touchmove", event => {
   const field = page.byId("searchInput");
   if (dragFrom === null || page.active() !== field || Math.abs(event.touches[0].clientY - dragFrom) < 10) return;
-  dragFrom = null; field.blur();
+  dragFrom = null; dragged = true; field.blur();
 }, { passive: true });
+page.byId("searchResults").addEventListener("touchend", event => { if (dragged && event.cancelable) event.preventDefault(); }, { passive: false });
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => { if (event.pointerType !== "touch") liftJump(); }, { capture: true });
 for (const type of ["touchend", "touchcancel"]) page.byId("searchResults").addEventListener(type, event => { if (![...event.touches].some(touch => event.currentTarget.contains(touch.target))) liftJump(); }, { passive: true });
 // The box says what it searches once the server has said that it searches conversations.

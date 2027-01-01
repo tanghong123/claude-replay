@@ -189,6 +189,13 @@ fn a_drag_of_the_results_or_the_search_key_puts_the_keyboard_down() {
     // A finger that hardly moves is a tap's. Chrome holds such a move back itself, so the page is told of it here.
     eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}; row.dispatchEvent(new TouchEvent('touchstart', {{ bubbles: true, touches: at({y}) }})); row.dispatchEvent(new TouchEvent('touchmove', {{ bubbles: true, touches: at({y} - 6) }})); return true; }})()"));
     assert_eq!(read(&tab)["typing"], true, "a tap leaves the keyboard up");
+    // One that drags it just far enough: iOS takes its release for a tap on the row under it, unless it is told not to.
+    let release = eval(&tab, &format!("(function(){{ var row = document.querySelectorAll('#searchResults .search-result')[2], at = function (y) {{ return [new Touch({{ identifier: 9, target: row, clientX: {x}, clientY: y }})]; }}, send = function (type, touches) {{ var e = new TouchEvent(type, {{ bubbles: true, cancelable: true, touches: touches }}); row.dispatchEvent(e); return e.defaultPrevented; }}; send('touchstart', at({y})); var tapped = send('touchend', []); send('touchstart', at({y})); send('touchmove', at({y} - 16)); return JSON.stringify([tapped, send('touchend', []), document.activeElement.id]); }})()"));
+    assert_eq!(
+        release, "[false,true,\"\"]",
+        "a tap's release is a press, a drag's is not"
+    );
+    focus(&tab);
     finger(&tab, "down", x, y);
     for step in 1..=6 {
         finger(&tab, "move", x, y - 12.0 * f64::from(step));

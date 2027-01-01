@@ -147,7 +147,8 @@ the groups' heads and notes go, so the one row in sight is a row.
 search is done"). The iPhone app takes away iOS's bar over the keyboard, and with it the only key that hides
 one, so the page does it, in two ways:
 - A finger that drags the results 10px ends the typing. It is read from the finger and not from the list's
-  scroll, which the page moves as well.
+  scroll, which the page moves as well. Its release presses nothing (`touchend` prevented): on the iPhone 17 Pro
+  Simulator, upright, iOS took a drag of 16px for a tap once the keyboard had gone, and opened the row under it.
 - The keyboard's own key reads Search (`enterkeyhint`), ends the typing and opens no row: the first row is
   one the reader never chose. Once an arrow is pressed the keys are a real keyboard's, and Return opens the
   row it stands on.
