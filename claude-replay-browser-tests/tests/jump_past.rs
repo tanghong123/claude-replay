@@ -2,7 +2,7 @@
 //! have to be typed twice"): over the names of an empty box, to be made again, and to be forgotten.
 //! The app shell alone: the offline page has no such box.
 //!
-//! Ports 3426 and 3427.
+//! Ports 3426, 3427 and 3434 to 3436.
 
 mod harness;
 
@@ -232,7 +232,7 @@ fn a_field_emptied_by_hand_keeps_its_words_and_no_half_typed_ones() {
     let dir = base("jump-past-emptied");
     let stores = Stores::new(&dir);
     watches(&stores);
-    let m = Monitor::spawn(Kind::V1, 3426, &dir, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 3434, &dir, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     m.pair(&tab);
     m.open(&tab, "?ui=app");
@@ -281,7 +281,7 @@ fn the_focus_stays_on_a_past_search_s_buttons_as_the_list_changes() {
     let dir = base("jump-past-focus");
     let stores = Stores::new(&dir);
     watches(&stores);
-    let m = Monitor::spawn(Kind::V1, 3427, &dir, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 3435, &dir, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     m.pair(&tab);
     m.open(&tab, "?ui=app");
@@ -332,7 +332,7 @@ fn enter_in_an_empty_box_goes_to_a_name_in_sight_or_nowhere() {
     let dir = base("jump-past-enter");
     let stores = Stores::new(&dir);
     watches(&stores);
-    let m = Monitor::spawn(Kind::V1, 3426, &dir, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 3436, &dir, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     m.pair(&tab);
     m.open(&tab, "?ui=app");
