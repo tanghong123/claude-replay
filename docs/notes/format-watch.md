@@ -249,6 +249,61 @@ draws nothing, since the call's own result says the same in `permissionDecision`
 11 records on denali, all in one scripted project, none on maunakea or hong-devserver. The case:
 `a_hooks_answer_to_a_permission_prompt_is_known_only_as_measured`.
 
+**What a compaction kept beside its summary is counted** (#s1469, Claude Code 2.1.358). The record
+a compaction's summary fills (`isCompactSummary`) lists, in `earlierMessages`, what the agent was
+also given: items with a `kind` and a `text`. The opened divider ends with a count of the messages
+("user"), replies and tool calls ("call") (`KeptMessages::line`, a `note` part on the pages;
+FOLD_VERSION 164, RECORD_SCHEMA 50); none of the texts is kept. A "note" is
+the client's own word about the list (two texts in all), and a "user" item that is one of its two
+interrupt lines is a mark: neither is counted. Not every "user" text is the person's own words (some
+were pasted or relayed to the agent), and the client says that of a long reply only the start and
+the end are kept. Both keys are in the `user` census and judged by value (`record_value_known`): the
+list where every item is of the four kinds with a text and holds its kind's other keys and no more,
+the flag beside it (`earlierMessagesSawNoMemory`) only as `true`, both only on a compaction's
+summary. A "user" may have `answers` (an id of 32 letters and digits; by its name, what the message
+answers, but the id was found in no other record) and `brief`; a "note" has none; a "reply" has `at`
+and may have `isCut`; a "call" has `id`, `name`, `input` (an object) and `at`. Anything else reports
+under the key's row, and such an item is not counted. `brief` is "other" or "asked", on one item of
+each sub-agent's list and on none of a main session's: the value that the sub-agent's own prompt
+record has under the same key (#s923) in all 53 compared. `isCut` was true on all
+6 replies that had it, 2,184 to 2,467 characters long, where the 135 without were 1,764 at most: by
+that it marks a reply that was cut. Nothing is drawn of either, and a cut reply counts as a reply.
+REVISIT a kind that is none of the four, or a key or type not named here. Measured on 2026-12-31 on
+one box: 1,526 records in 238 sessions, the flag `true` in every record looked at; the calls in 14
+of those sessions. The cases:
+`a_compaction_counts_what_it_kept_beside_the_summary`, `the_kept_list_is_known_only_as_measured`,
+`a_compaction_divider_ends_with_what_it_kept` (the TUI) and the browser cases
+`classic_page_says_what_a_compaction_kept` and `app_shell_says_what_a_compaction_kept`.
+
+**A compaction's summary joins its divider past the files put back** (#s1469). The client writes
+`compact_file_reference` records between the `compact_boundary` record and the summary, so the
+summary reaches back to the empty divider over attachments and task rows, and over nothing else;
+with no such divider it stands alone as a result block that ends with the line. Measured on
+2026-12-31 on one box, client 2.1.358: none of 1,071 summaries was the record right after its
+boundary, 804 had up to 10 of those files' records before them, and no other block stood between.
+Before, those 804 were loose cards and their dividers opened to nothing. One compaction is one
+divider that holds its summary (#108; `docs/architecture.md`), so the `compaction` record of
+`--dump - --json` now holds their `summary` and no `tool` record does. An empty divider holds nothing back
+from being made durable: the walk stops at any block that opens a turn, so it reaches only the open
+one. The cases: `a_compaction_summary_joins_its_divider_past_the_files_put_back`,
+`a_late_summary_reports_the_divider_it_fills` (a running session, whose divider was handed out
+first), `a_divider_waiting_for_its_summary_is_made_durable_as_before`,
+`a_compaction_divider_filled_past_its_files_counts_what_it_folds` (the TUI) and the two browser
+cases above.
+
+**A background hook's answer is known only as a failure** (#s1467, Claude Code 2.1.358). A hook
+set to run in the background (`"async": true`) writes an `async_hook_response` attachment. It is not
+in `ATTACHMENT_TYPES_KNOWN`: `hook_note` claims a record whose `response` is an empty object,
+`stdout` is empty, `stderr` is text, `showsHookName` is true and `exitCode` is a number other than 0
+(`background_hook_failed`), and draws `<hook> failed (exit N) in the background: <first line of
+stderr>`, a note in record order, since the record names no call (FOLD_VERSION 164). Anything else
+reports, and draws nothing: the hooks documentation says such a hook can return `additionalContext`
+and `systemMessage`, which would be a record to judge on its own. Measured on 2026-12-31: 21 records
+in a day, 15 read, all of this shape; a clean background run seemed to write none. The cases:
+`a_background_hook_that_failed_is_a_note`,
+`a_background_hooks_answer_is_known_only_as_a_failure_that_sent_nothing_back` and the browser case
+`scenario_a_hook_that_failed_in_the_background_is_noted_after_its_call`.
+
 **A call a hook allowed says so** (#s1398, Hong's choice on #s1400: "Say "allowed by a hook" on that
 card"). A hook can answer a permission prompt in the person's place, and nothing told its yes from
 theirs. The call's result says it: `permissionDecision` with `decision` "accept" and `source` "hook"

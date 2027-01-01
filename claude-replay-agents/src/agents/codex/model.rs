@@ -224,6 +224,7 @@ impl LinePreprocessor for CodexLinePreprocessor {
             {
                 messages.push(Message::CompactSummary {
                     text: text.to_string(),
+                    kept: None,
                 });
             }
             return PreprocessedLine::Messages(messages);
@@ -1787,6 +1788,7 @@ fn decode_value(value: Value, cwd: &mut String, msgs: &mut Vec<Message>) {
             {
                 msgs.push(Message::CompactSummary {
                     text: text.to_string(),
+                    kept: None,
                 });
             }
         }
@@ -3723,6 +3725,7 @@ mod tests {
                 post_tokens: 17_186,
                 summary,
                 cause: None,
+                kept: None,
             }] if summary == "synthetic continuation"
         ));
 
@@ -3787,6 +3790,7 @@ mod tests {
                 post_tokens: 0,
                 summary,
                 cause: None,
+                kept: None,
             } if summary == "synthetic continuation"
         )));
         assert!(blocks

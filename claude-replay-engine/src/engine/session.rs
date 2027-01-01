@@ -850,6 +850,7 @@ mod tests {
                 post_tokens: 10,
                 summary: "continued…".into(),
                 cause: None,
+                kept: None,
             }, // #108: a seam, not a third turn
         ];
         let m = SessionMeta::build(&blocks);

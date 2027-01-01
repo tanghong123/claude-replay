@@ -278,6 +278,7 @@ mod tests {
                 post_tokens: 10,
                 summary: "continued…".into(),
                 cause: None,
+                kept: None,
             },
             Block::UserText("again".into()),
         ];

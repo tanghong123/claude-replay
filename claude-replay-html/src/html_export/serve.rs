@@ -201,7 +201,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // one is rendered again.
     // v49: #s1412 — an `Agent` call whose result is an error says "failed" on its head, where it
     // said "launched", so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 49;
+    // v50: #s1469 — a compaction divider ends with a count of what the agent was also given beside
+    // the summary, and holds that summary past the files put back after its boundary, so every
+    // record holding one is rendered again.
+    const RECORD_SCHEMA: u16 = 50;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

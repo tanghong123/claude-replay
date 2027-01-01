@@ -694,8 +694,8 @@ reply_from(acc.stream_read(client_from));     <span class="c">// …or poll_view
         the structured <code>ToolExecution { status, exit_code, duration }</code> — populated
         wherever the source records the facts, never invented where it doesn't.
         <code>Compaction</code> is the one variant built from <b>two</b> transcript events — the
-        agent writes a metadata boundary and, on the next line, the continuation summary — so the
-        fold pairs them into one epoch divider. It is deliberately not a turn: it authors no
+        agent writes a metadata boundary and then the continuation summary, with the files it puts
+        back between them — so the fold pairs them into one epoch divider. It is deliberately not a turn: it authors no
         <code>user_times</code> entry and no sidebar turn, only a chapter break.</li>
       <li><b><code>Session&lt;BV = Block&gt;</code></b> — the whole parse: <code>{ agent, cwd,
         blocks, user_times, metrics, index, tasks }</code>. Generic over the block

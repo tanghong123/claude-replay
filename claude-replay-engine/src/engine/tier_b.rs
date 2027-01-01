@@ -352,6 +352,11 @@ mod tests {
                 post_tokens: 8_617,
                 summary: "This session is being continued…".into(),
                 cause: None,
+                kept: Some(crate::model::KeptMessages {
+                    messages: 5,
+                    replies: 2,
+                    calls: 8,
+                }),
             },
         ]
     }

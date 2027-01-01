@@ -417,6 +417,7 @@ mod tests {
             },
             Message::CompactSummary {
                 text: "the mast".into(),
+                kept: None,
             },
             Message::UserText {
                 text: " \n ".into(),

@@ -44,7 +44,7 @@ enum Injected {
     /// `isMeta`: an instruction / skill / caveat body. Folds to a system-note block.
     Meta,
     /// `isCompactSummary`: the continuation summary written back after a compaction. Folds
-    /// into the [`Block::Compaction`] divider the boundary record just opened (#108) — it
+    /// into the [`Block::Compaction`] divider the boundary record opened (#108) — it
     /// used to be lumped in with `Meta` as a loose system note, which discarded the pairing.
     CompactSummary,
 }
@@ -478,7 +478,101 @@ fn compact_summary(s: &str) -> Option<Message> {
     let cleaned = cleaned.trim();
     (!cleaned.is_empty()).then(|| Message::CompactSummary {
         text: cleaned.to_string(),
+        kept: None,
     })
+}
+
+/// What a compaction's summary record says the agent was also given beside the summary (#s1469,
+/// Claude Code 2.1.358): a list of items, each a `kind` and a `text`, and held to the other keys
+/// its kind was met with: a "user" may have `answers` (an id of 32 letters and digits; by its name,
+/// what the message answers, but no other record here holds that id) and `brief`; a "note" none; a
+/// "reply" has `at` and may have `isCut`; a
+/// "call" has `id`, `name`, `input` and `at`. Measured on maunakea, 2026-12-31: on records with
+/// `isCompactSummary` true. `brief` is "other" or "asked", on one item of each sub-agent's list and
+/// on none of a main session's: the same value as the `brief` of the sub-agent's own prompt record
+/// (#s923, in `RECORD_KEYS_BY_TYPE`) in all 53 compared. `isCut` was true on each of the 6 replies
+/// that had it, each longer than any of the 135 without: by that it marks a reply that was cut.
+/// Neither is drawn, and neither changes the count. The notes are the client's own words about the
+/// list, and some "user" items are its marks for a stopped turn: neither is a message. The client
+/// says that of a long reply only the start and the end are kept, so the texts are not all whole.
+/// REVISIT: a kind that is none of the four, a key or a type not named here, or the list on another
+/// record.
+const EARLIER_MESSAGES: &str = "earlierMessages";
+
+/// Beside the list (#s1469): `true` on every record measured. What it says is not known. REVISIT
+/// when it arrives `false`, and look at that record before knowing it.
+const EARLIER_MESSAGES_SAW_NO_MEMORY: &str = "earlierMessagesSawNoMemory";
+
+/// What the divider's line counts one `earlierMessages` item as (#s1469).
+#[derive(Debug, Clone, Copy)]
+enum EarlierItem {
+    Message,
+    Reply,
+    Call,
+    /// Known, and no message: a note of the client's, or its mark for a stopped turn.
+    Uncounted,
+}
+
+/// One `earlierMessages` item in a measured shape: an object whose `kind` is one of the four,
+/// whose `text` is text, and which has the other keys of its kind and no more. `None` for any
+/// other item, which is not counted and reports.
+fn earlier_item(item: &Value) -> Option<EarlierItem> {
+    let object = item.as_object()?;
+    let text = object.get("text")?.as_str()?;
+    let kind = object.get("kind")?.as_str()?;
+    // What it counts as, and the keys its kind always has beside `kind` and `text`.
+    let (counted, always): (EarlierItem, &[&str]) = match kind {
+        "user" if is_interrupt_line(text) => (EarlierItem::Uncounted, &[]),
+        "user" => (EarlierItem::Message, &[]),
+        "note" => (EarlierItem::Uncounted, &[]),
+        "reply" => (EarlierItem::Reply, &["at"]),
+        "call" => (EarlierItem::Call, &["id", "name", "input", "at"]),
+        _ => return None,
+    };
+    let measured = always.iter().all(|key| object.contains_key(*key))
+        && object.iter().all(|(key, x)| {
+            matches!(key.as_str(), "kind" | "text") || earlier_key_as_measured(kind, key, x)
+        });
+    measured.then_some(counted)
+}
+
+/// Whether an item of this `kind` was met with `key` holding such a value (#s1469).
+fn earlier_key_as_measured(kind: &str, key: &str, x: &Value) -> bool {
+    match (kind, key) {
+        ("user", "answers") => x
+            .as_str()
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
+        ("user", "brief") => matches!(x.as_str(), Some("other" | "asked")),
+        ("call", "id" | "name") => x.is_string(),
+        ("reply", "isCut") => x.is_boolean(),
+        ("reply" | "call", "at") => x.is_u64(),
+        ("call", "input") => x.is_object(),
+        _ => false,
+    }
+}
+
+/// How many messages, replies and tool calls the record lists as kept (#s1469); `None` for none.
+fn kept_messages(record: &Value) -> Option<KeptMessages> {
+    let mut kept = KeptMessages::default();
+    let items = record.get(EARLIER_MESSAGES)?.as_array()?;
+    for item in items.iter().filter_map(earlier_item) {
+        match item {
+            EarlierItem::Message => kept.messages += 1,
+            EarlierItem::Reply => kept.replies += 1,
+            EarlierItem::Call => kept.calls += 1,
+            EarlierItem::Uncounted => {}
+        }
+    }
+    (kept != KeptMessages::default()).then_some(kept)
+}
+
+/// A compaction summary's message with what its record says was kept (#s1469); any other
+/// message as it is.
+fn with_kept(mut message: Message, record: &Value) -> Message {
+    if let Message::CompactSummary { kept, .. } = &mut message {
+        *kept = kept_messages(record);
+    }
+    message
 }
 
 /// The reminder Claude Code puts on a compaction summary's second paragraph (#s831): the line
@@ -557,16 +651,31 @@ fn compact_cause(v: &Value) -> Option<CompactCause> {
 /// folds as a system result block; caveat-only noise is dropped. Used by the frozen
 /// reference parser [`parse_main`]; the streaming path uses [`classify_user_string`].
 /// The compaction summary's placement in the frozen reference parser — the mirror of the
-/// fold's `CompactSummary` arm: fill the divider it directly follows, else stand alone as a
-/// system-note block.
+/// fold's `CompactSummary` arm: fill the empty divider it follows, back over attachments and task
+/// rows, else stand alone as a system-note block that ends with what was kept.
 #[cfg(test)]
-fn push_compact_summary(s: &str, out: &mut Vec<Block>) {
-    let Some(Message::CompactSummary { text }) = compact_summary(s) else {
+fn push_compact_summary(s: &str, record: &Value, out: &mut Vec<Block>) {
+    let Some(Message::CompactSummary { text, .. }) = compact_summary(s) else {
         return;
     };
-    match out.last_mut() {
-        Some(Block::Compaction { summary, .. }) if summary.is_empty() => *summary = text,
-        _ => out.push(Block::ToolResult(text)),
+    let kept = kept_messages(record);
+    match out
+        .iter_mut()
+        .rev()
+        .find(|b| !b.is_task_row() && !matches!(b, Block::Attachment(_)))
+    {
+        Some(Block::Compaction {
+            summary,
+            kept: listed,
+            ..
+        }) if summary.is_empty() => {
+            *summary = text;
+            *listed = kept;
+        }
+        _ => out.push(Block::ToolResult(match kept.and_then(KeptMessages::line) {
+            Some(line) => format!("{text}\n\n{line}"),
+            None => text,
+        })),
     }
 }
 
@@ -2394,6 +2503,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             "turnPosition",
             "isVisibleInTranscriptOnly",
             "isCompactSummary",
+            // #s1469: what a compaction gave the agent beside its summary, and a flag beside that;
+            // each known only as measured (`record_value_known`, whose constants have the shape).
+            EARLIER_MESSAGES,
+            EARLIER_MESSAGES_SAW_NO_MEMORY,
             // #s88 (client 2.1.296): an array of prompt uuids on a compact summary (the
             // continuation a compaction writes, `isCompactSummary` and `isVisibleInTranscriptOnly`
             // beside it). Measured 2026-10-12: on 1 of the 12 compact summaries 2.1.296 wrote on
@@ -2937,7 +3050,7 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // summary and four more prompts, copied with the rest.
             "forkedFrom",
             // #s923 (client 2.1.339): a string on the prompt that hands a sub-agent its brief,
-            // always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
+            // then always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
             // hong-devserver, 62 in 58 on denali; none in a main session. Each is a user record
             // whose content is a plain string, with no `origin`, `turnOrigin` or `promptSource`:
             // on line 1, the opening prompt, and in 5 files (4 on denali) on a later prompt too,
@@ -2946,10 +3059,11 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // as `madeBy` does on a reply; only "other" was seen, and that reading is not
             // measured. Unread: the Agents pane already names each sub-agent, its type and its
             // prompt. A later `brief` marks where a resumed sub-agent gets its new prompt, the
-            // start of its next round, a structural signal #s917 may use. REVISIT: (1) a value
-            // other than "other" (a brief the model or a caller wrote, which may bear on how a
-            // sub-agent's prompt is drawn); (2) the key on a main-session record or on another
-            // record type.
+            // start of its next round, a structural signal #s917 may use. Since 2.1.353 a second
+            // value is written, "asked" (173 prompt records on maunakea, 2026-12-31, #s1469); what
+            // it tells has not been looked at. REVISIT: (1) what "asked" says (it may bear on how a
+            // sub-agent's prompt is drawn), or a third value, which nothing reports; (2) the key on
+            // a main-session record or on another record type.
             "brief",
         ],
     ),
@@ -3600,6 +3714,15 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|text| delivery_reads(record, true, text)),
         YIELD_CALL_ID => yield_named(record),
+        // #s1469: on the record a compaction's summary fills, every item as measured.
+        EARLIER_MESSAGES => {
+            injection_of(record) == Injected::CompactSummary
+                && x.as_array()
+                    .is_some_and(|items| items.iter().all(|item| earlier_item(item).is_some()))
+        }
+        EARLIER_MESSAGES_SAW_NO_MEMORY => {
+            injection_of(record) == Injected::CompactSummary && x == &Value::Bool(true)
+        }
         _ => true,
     }
 }
@@ -3728,9 +3851,14 @@ fn is_interrupt(record: &Value) -> bool {
         Some([only]) => only.get("text").and_then(Value::as_str),
         _ => None,
     };
+    text.is_some_and(is_interrupt_line)
+}
+
+/// Whether a text is one of the client's two interrupt lines, whole.
+fn is_interrupt_line(text: &str) -> bool {
     matches!(
         text,
-        Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+        "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
     )
 }
 
@@ -8123,6 +8251,7 @@ fn decode_record(
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
+                    let m = with_kept(m, v);
                     let m = retry_note(v, injected, s, refused_note(v, injected, m));
                     // #s997: recognised from `content`, drawn as the agent was sent it.
                     match (drawn_as_sent(v, injected, m), told) {
@@ -8175,7 +8304,7 @@ fn decode_record(
                             if let Some(t) = blk.get("text").and_then(|t| t.as_str()) {
                                 if !t.trim().is_empty() {
                                     if let Some(m) = classify_user_array_text(t, injected) {
-                                        msgs.push(m);
+                                        msgs.push(with_kept(m, v));
                                     }
                                 }
                             }
@@ -10257,6 +10386,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         post_tokens,
                         summary: String::new(),
                         cause: None,
+                        kept: None,
                     });
                 }
             }
@@ -10372,7 +10502,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 if let Some(s) = content.as_str() {
                     let at = out.len();
                     if injection == Injected::CompactSummary {
-                        push_compact_summary(s, &mut out);
+                        push_compact_summary(s, &v, &mut out);
                     } else if is_skill_body(s) && attach_skill_body(&mut out, last_skill, s) {
                         // Nested into its `Skill` block above — no loose result block.
                     } else if injected {
@@ -10478,7 +10608,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 if let Some(t) = blk.get("text").and_then(|t| t.as_str()) {
                                     if !t.trim().is_empty() {
                                         if injection == Injected::CompactSummary {
-                                            push_compact_summary(t, &mut out);
+                                            push_compact_summary(t, &v, &mut out);
                                         } else if is_skill_body(t)
                                             && attach_skill_body(&mut out, last_skill, t)
                                         {
@@ -11086,6 +11216,43 @@ fn added_context_note(hook: &str, text: &str) -> Option<String> {
     Some(out)
 }
 
+/// The words for a hook that failed (#236, #s1467): `<hook> failed (exit N): <first line>`, the
+/// line from its stderr, else from its stdout. `ran` follows the exit code where how the hook ran
+/// is worth saying, so that the opened card on a narrow page still shows the code.
+fn failed_hook_note(a: &Value, hook: &str, ran: &str) -> String {
+    let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    let mut out = format!("{hook} failed");
+    if let Some(code) = a.get("exitCode").and_then(Value::as_i64) {
+        out.push_str(&format!(" (exit {code})"));
+    }
+    out.push_str(ran);
+    let detail = if s("stderr").is_empty() {
+        s("stdout")
+    } else {
+        s("stderr")
+    };
+    if !detail.is_empty() {
+        out.push_str(": ");
+        out.push_str(detail.lines().next().unwrap_or(detail));
+    }
+    out
+}
+
+/// #s1467 (client 2.1.358): whether an `async_hook_response` is a failed background hook as
+/// measured: an empty `response`, nothing on stdout, a `stderr` that is text, the hook's name
+/// shown, and an exit code other than 0.
+fn background_hook_failed(a: &Value) -> bool {
+    a.get("response")
+        .and_then(Value::as_object)
+        .is_some_and(|o| o.is_empty())
+        && a.get("stdout").and_then(Value::as_str) == Some("")
+        && a.get("stderr").is_some_and(Value::is_string)
+        && a.get("showsHookName").and_then(Value::as_bool) == Some(true)
+        && a.get("exitCode")
+            .and_then(Value::as_i64)
+            .is_some_and(|code| code != 0)
+}
+
 fn hook_note(a: &Value) -> Option<String> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim();
     let name = |n: &str| {
@@ -11096,22 +11263,25 @@ fn hook_note(a: &Value) -> Option<String> {
         }
     };
     match a.get("type").and_then(Value::as_str)? {
-        "hook_non_blocking_error" => {
-            let mut out = format!("{} failed", name(s("hookName")));
-            if let Some(code) = a.get("exitCode").and_then(Value::as_i64) {
-                out.push_str(&format!(" (exit {code})"));
-            }
-            let detail = if s("stderr").is_empty() {
-                s("stdout")
-            } else {
-                s("stderr")
-            };
-            if !detail.is_empty() {
-                out.push_str(": ");
-                out.push_str(detail.lines().next().unwrap_or(detail));
-            }
-            Some(out)
-        }
+        "hook_non_blocking_error" => Some(failed_hook_note(a, &name(s("hookName")), "")),
+        // #s1467 (client 2.1.358, met by the daily review on 2026-12-31): a hook set to run in
+        // the background (`"async": true`) that failed, `{type, processId, hookName, hookEvent,
+        // toolName, hookKinds, response: {}, showsHookName: true, stdout: "", stderr, exitCode}`,
+        // on `PostToolUse` and `PostToolUseFailure` of Bash. Two forms met: exit 1 with an empty
+        // `stderr`, and exit 128 with one line there. Drawn as the failure above (#236), saying it
+        // ran in the background, so a reader knows the call did not wait for it. It carries no
+        // `toolUseID`, so it is a note in record order. The type is NOT in
+        // `ATTACHMENT_TYPES_KNOWN`: any other shape still reaches the sweep. REVISIT (a RENDER
+        // question for the owner): a `response` with something in it, anything on stdout, an
+        // exit of 0 or `showsHookName` false. The hooks documentation
+        // (code.claude.com/docs/en/hooks) says a background hook can return `additionalContext`
+        // and `systemMessage`, which reach the model on the next turn: such a record would be
+        // #371's and #s92's "added context", to be judged on a real one.
+        "async_hook_response" if background_hook_failed(a) => Some(failed_hook_note(
+            a,
+            &name(s("hookName")),
+            " in the background",
+        )),
         // #371 (client 2.1.288): a hook that SUCCEEDED and printed something, which the client put
         // in the model's context. Nothing else on the page shows it, and the reply may repeat it
         // verbatim with nothing to say where it came from — unlike `instructions` or a memory
@@ -14091,7 +14261,376 @@ mod tests {
         }
     }
 
-    /// #108: Claude records a compaction as TWO adjacent events — a `system` /
+    /// #s1469 (client 2.1.358): the summary's record lists what the agent was also given beside it
+    /// (`earlierMessages`). The divider keeps how many messages, replies and tool calls, and none
+    /// of the texts. The client's notes about the list and its marks for a stopped turn are not
+    /// counted, nor is an item outside the measured shapes; a list with nothing to count, and no
+    /// list, leave the block as it was. Both parse paths agree.
+    #[test]
+    fn a_compaction_counts_what_it_kept_beside_the_summary() {
+        let summarized = |content: Value, kept: Option<Value>| {
+            let mut summary = serde_json::json!({"type": "user", "isCompactSummary": true,
+                "isVisibleInTranscriptOnly": true, "timestamp": "2026-12-31T01:00:02.000Z",
+                "message": {"role": "user", "content": content}});
+            if let Some(kept) = kept {
+                summary["earlierMessages"] = kept;
+                summary["earlierMessagesSawNoMemory"] = true.into();
+            }
+            let boundary = serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "timestamp": "2026-12-31T01:00:01.000Z",
+                "compactMetadata": {"trigger": "auto", "preTokens": 9000, "postTokens": 100}});
+            let blocks = both_paths(&format!("{boundary}\n{summary}\n"));
+            serde_json::to_value(&blocks[0]).unwrap()
+        };
+        let said = "This session is being continued.";
+        let block = |kept: Option<Value>| summarized(said.into(), kept);
+        let item = |kind: &str| serde_json::json!({"kind": kind, "text": "SKUA kept"});
+        let mark = |text: &str| serde_json::json!({"kind": "user", "text": text});
+        let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "SKUA",
+            "input": {"command": "SKUA"}, "text": "SKUA kept", "at": 4});
+        let mut answered = item("user");
+        answered["answers"] = "a1".repeat(16).into();
+        answered["brief"] = "asked".into();
+        let mut reply = item("reply");
+        reply["at"] = 4.into();
+        reply["isCut"] = true.into();
+        let mut other_call = call.clone();
+        other_call["at"] = "4".into();
+        let marks = [
+            mark("[Request interrupted by user]"),
+            mark("[Request interrupted by user for tool use]"),
+        ];
+        let counted = block(Some(serde_json::json!([
+            item("note"),
+            item("user"),
+            answered,
+            marks[0],
+            marks[1],
+            item("note"),
+            reply,
+            call,
+            call,
+            call,
+            other_call,
+            item("hunch"),
+        ])));
+        assert_eq!(
+            counted["Compaction"]["kept"],
+            serde_json::json!({"messages": 2, "replies": 1, "calls": 3})
+        );
+        assert!(
+            !counted.to_string().contains("SKUA"),
+            "nothing of the texts is kept: {counted}"
+        );
+        let parts = serde_json::json!([{"type": "text", "text": said}]);
+        assert_eq!(
+            summarized(parts, Some(serde_json::json!([item("user")])))["Compaction"]["kept"],
+            serde_json::json!({"messages": 1, "replies": 0, "calls": 0}),
+            "a summary given as a list of text parts"
+        );
+        let plain = block(None);
+        assert!(plain["Compaction"].get("kept").is_none(), "{plain}");
+        for (what, list) in [
+            ("an empty list", serde_json::json!([])),
+            (
+                "only a kind not measured",
+                serde_json::json!([item("hunch")]),
+            ),
+            (
+                "only notes and marks",
+                serde_json::json!([item("note"), marks[0], marks[1]]),
+            ),
+        ] {
+            assert_eq!(block(Some(list)), plain, "{what}: as with no list");
+        }
+    }
+
+    /// #s1469: `earlierMessages` and `earlierMessagesSawNoMemory` are known only as measured, on
+    /// the record a compaction's summary fills: a list of objects, each a "user", "note" or
+    /// "reply" with a `text`, or a "call" in its whole shape, and `true`. Anything else reports
+    /// under the key's own row.
+    #[test]
+    fn the_kept_list_is_known_only_as_measured() {
+        let reported = |summary: bool, list: Value, saw: Value| -> Vec<String> {
+            let mut record = serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "continued"},
+                "earlierMessages": list, "earlierMessagesSawNoMemory": saw});
+            if summary {
+                record["isCompactSummary"] = true.into();
+            }
+            let mut keys: Vec<String> = unknown_record_keys(&record, "user", &[])
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            keys.sort();
+            keys
+        };
+        let call = serde_json::json!({"kind": "call", "id": "toolu_k", "name": "Bash",
+            "input": {"command": "ls"}, "text": "f", "at": 4});
+        let id = "a1".repeat(16);
+        let measured = serde_json::json!([
+            {"kind": "user", "text": "a"},
+            {"kind": "user", "text": "b", "answers": id},
+            {"kind": "user", "text": "b", "brief": "other"},
+            {"kind": "user", "text": "b", "brief": "asked"},
+            {"kind": "reply", "text": "e", "at": 4, "isCut": true},
+            {"kind": "user", "text": "[Request interrupted by user]"},
+            {"kind": "note", "text": "d"},
+            {"kind": "reply", "text": "e", "at": 4},
+            call,
+        ]);
+        let none = Vec::<String>::new();
+        assert_eq!(reported(true, measured.clone(), true.into()), none);
+        assert_eq!(reported(true, serde_json::json!([]), true.into()), none);
+        let changed = |key: &str, value: Value| {
+            let mut c = call.clone();
+            c[key] = value;
+            serde_json::json!([c])
+        };
+        let without = |key: &str| {
+            let mut c = call.clone();
+            c.as_object_mut().unwrap().remove(key);
+            serde_json::json!([c])
+        };
+        for (what, list) in [
+            (
+                "a kind not measured",
+                serde_json::json!([{"kind": "note", "text": "d"}, {"kind": "hunch", "text": "f"}]),
+            ),
+            ("no list", serde_json::json!({"kind": "note", "text": "d"})),
+            ("an item that is no object", serde_json::json!(["d"])),
+            (
+                "a kind that is no text",
+                serde_json::json!([{"kind": 1, "text": "d"}]),
+            ),
+            (
+                "an item with no text",
+                serde_json::json!([{"kind": "note"}]),
+            ),
+            (
+                "a user's item with a key more",
+                serde_json::json!([{"kind": "user", "text": "a", "seen": true}]),
+            ),
+            (
+                "a note with a key more",
+                serde_json::json!([{"kind": "note", "text": "d", "brief": "c"}]),
+            ),
+            (
+                "a reply with a key more",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": 4, "answers": id}]),
+            ),
+            (
+                "a reply with no time",
+                serde_json::json!([{"kind": "reply", "text": "e"}]),
+            ),
+            (
+                "a reply's time that is no whole number",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": "4"}]),
+            ),
+            (
+                "an isCut that is no true or false",
+                serde_json::json!([{"kind": "reply", "text": "e", "at": 4, "isCut": "yes"}]),
+            ),
+            (
+                "a brief that is no text",
+                serde_json::json!([{"kind": "user", "text": "a", "brief": 1}]),
+            ),
+            (
+                "a brief of a third word",
+                serde_json::json!([{"kind": "user", "text": "a", "brief": "third"}]),
+            ),
+            (
+                "an answers that is no id",
+                serde_json::json!([{"kind": "user", "text": "a", "answers": "c"}]),
+            ),
+            (
+                "an answers of 32 that are not letters and digits",
+                serde_json::json!([{"kind": "user", "text": "a", "answers": "-".repeat(32)}]),
+            ),
+            ("a call's id that is no text", changed("id", 4.into())),
+            (
+                "a call's name that is no text",
+                changed("name", Value::Null),
+            ),
+            (
+                "a call's input that is no object",
+                changed("input", "ls".into()),
+            ),
+            ("a call's text that is no text", changed("text", 4.into())),
+            (
+                "a call's time that is no whole number",
+                changed("at", 4.5.into()),
+            ),
+            ("a call with a key more", changed("answers", "c".into())),
+            ("a call with no time", without("at")),
+            ("a call with no input", without("input")),
+        ] {
+            assert_eq!(
+                reported(true, list, true.into()),
+                ["earlierMessages"],
+                "{what}"
+            );
+        }
+        for saw in [Value::Bool(false), "true".into()] {
+            assert_eq!(
+                reported(true, measured.clone(), saw.clone()),
+                ["earlierMessagesSawNoMemory"],
+                "{saw}"
+            );
+        }
+        assert_eq!(
+            reported(false, measured, true.into()),
+            ["earlierMessages", "earlierMessagesSawNoMemory"],
+            "on a record no compaction's summary fills"
+        );
+    }
+
+    /// #s1469: the files a compaction puts back (`compact_file_reference`) stand between the
+    /// boundary and its summary, and the summary still joins that divider, with what was kept, on
+    /// both parse paths; a task's row does not stop it either. Any other block in between, a
+    /// divider that has its summary, or a later boundary does: an older divider is left as it was,
+    /// and a summary with none stands alone, ending with the line.
+    #[test]
+    fn a_compaction_summary_joins_its_divider_past_the_files_put_back() {
+        let at = "2026-12-31T01:00:00.000Z";
+        let record = |mut v: Value| {
+            v["timestamp"] = at.into();
+            format!("{v}\n")
+        };
+        let boundary = |pre: u64| {
+            record(
+                serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "auto", "preTokens": pre, "postTokens": 100}}),
+            )
+        };
+        let file = |name: &str| {
+            record(serde_json::json!({"type": "attachment", "attachment": {
+                "type": "compact_file_reference", "filename": format!("/w/{name}"),
+                "displayPath": name}}))
+        };
+        let summary = |text: &str| {
+            record(serde_json::json!({"type": "user", "isCompactSummary": true,
+                "earlierMessages": [{"kind": "user", "text": "SKUA"}],
+                "message": {"role": "user", "content": text}}))
+        };
+        let user = |text: &str| {
+            record(serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": text}}))
+        };
+        let warning = record(
+            serde_json::json!({"type": "system", "subtype": "informational",
+            "level": "warning", "content": "a loose note"}),
+        );
+        let notice = record(serde_json::json!({"type": "attachment", "attachment": {
+            "type": "queued_command", "commandMode": "task-notification",
+            "prompt": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+                <summary>Background command \"recount\" completed (exit code 0)</summary>\n\
+                </task-notification>"}}));
+        let call = record(
+            serde_json::json!({"type": "assistant", "message": {"id": "m1",
+            "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash",
+            "input": {"command": "ls"}}]}}),
+        );
+        let reply = record(
+            serde_json::json!({"type": "assistant", "message": {"id": "m2",
+            "role": "assistant", "content": [{"type": "text", "text": "Forty."}]}}),
+        );
+        // Each divider as (tokens before, summary, whether it holds counts), and each loose note.
+        let fold = |lines: &[&str]| {
+            let blocks = both_paths(&lines.concat());
+            let dividers: Vec<(u64, String, bool)> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::Compaction {
+                        pre_tokens,
+                        summary,
+                        kept,
+                        ..
+                    } => Some((*pre_tokens, summary.clone(), kept.is_some())),
+                    _ => None,
+                })
+                .collect();
+            let loose: Vec<String> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::ToolResult(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect();
+            (dividers, loose, blocks)
+        };
+        let joined = |pre: u64, text: &str| (pre, text.to_string(), true);
+        let empty = |pre: u64| (pre, String::new(), false);
+        let none = Vec::<String>::new();
+        let alone = "the summary\n\nKept beside the summary: 1 message".to_string();
+
+        let (b, a, c, d) = (boundary(900), file("a.md"), file("b.md"), file("c.md"));
+        let s = summary("the summary");
+        for (what, files) in [
+            ("one file", vec![a.as_str()]),
+            ("three files", vec![a.as_str(), c.as_str(), d.as_str()]),
+        ] {
+            let mut lines = vec![b.as_str()];
+            lines.extend(&files);
+            lines.push(&s);
+            let (dividers, loose, blocks) = fold(&lines);
+            assert_eq!(dividers, [joined(900, "the summary")], "{what}: {blocks:?}");
+            assert_eq!(loose, none, "{what}");
+            let chips = blocks.iter().filter(|b| matches!(b, Block::Attachment(_)));
+            assert_eq!(
+                chips.count(),
+                files.len(),
+                "{what}: the files keep their chips"
+            );
+        }
+        // A task's row is a sub-agent's (#s920), so these records are one's.
+        let side: Vec<String> = [&b, &a, &notice, &c, &s]
+            .iter()
+            .map(|line| line.replacen('{', r#"{"isSidechain":true,"#, 1))
+            .collect();
+        let (dividers, loose, blocks) = fold(&side.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(blocks.iter().any(Block::is_task_row), "{blocks:?}");
+        assert_eq!(
+            (dividers, loose),
+            (vec![joined(900, "the summary")], none.clone()),
+            "past a task's row"
+        );
+
+        for (what, between, mut before) in [
+            ("a note", &warning, vec!["a loose note".to_string()]),
+            ("a prompt", &user("a real turn"), Vec::new()),
+            ("a call", &call, Vec::new()),
+            ("a reply", &reply, Vec::new()),
+        ] {
+            let (dividers, loose, _) = fold(&[&b, between, &a, &s]);
+            before.push(alone.clone());
+            assert_eq!((dividers, loose), (vec![empty(900)], before), "{what}");
+        }
+        let (dividers, loose, _) = fold(&[&b, &summary("first"), &a, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![joined(900, "first")], vec![alone.clone()]),
+            "a divider that has its summary"
+        );
+        let (dividers, loose, _) = fold(&[&b, &a, &boundary(800), &c, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![empty(900), joined(800, "the summary")], none),
+            "the later boundary's divider takes it"
+        );
+        let (dividers, loose, _) = fold(&[&b, &boundary(800), &summary("first"), &a, &s]);
+        assert_eq!(
+            (dividers, loose),
+            (vec![empty(900), joined(800, "first")], vec![alone.clone()]),
+            "it passes no divider to reach an older one"
+        );
+        let no_list = record(serde_json::json!({"type": "user", "isCompactSummary": true,
+            "message": {"role": "user", "content": "the summary"}}));
+        let (_, loose, _) = fold(&[&b, &user("a real turn"), &no_list]);
+        assert_eq!(loose, ["the summary"], "with no list the text is as it was");
+    }
+
+    /// #108: Claude records a compaction as TWO events — a `system` /
     /// `compact_boundary` carrying the metadata, then a `user` event flagged
     /// `isCompactSummary` carrying the prose. Before this, the boundary was dropped
     /// entirely (no `system` arm existed) and the summary folded into a generic system
@@ -14121,6 +14660,7 @@ mod tests {
             post_tokens,
             summary,
             cause,
+            kept: None,
         }) = blocks
             .iter()
             .find(|b| matches!(b, Block::Compaction { .. }))
@@ -14495,6 +15035,105 @@ mod tests {
             notes[2], "API error: overloaded (HTTP 529) — retry 2 of 10",
             "{notes:?}"
         );
+    }
+
+    /// #s1467 (client 2.1.358): a hook set to run in the background that failed is a note too, in
+    /// the words of `hook_non_blocking_error` with "in the background" added. The two forms
+    /// measured: exit 1 with nothing on stderr, and another exit with one line there.
+    #[test]
+    fn a_background_hook_that_failed_is_a_note() {
+        let jsonl = r##"
+{"type":"user","timestamp":"2026-12-31T01:00:00.000Z","message":{"role":"user","content":"go"}}
+{"type":"attachment","timestamp":"2026-12-31T01:00:01.000Z","attachment":{"type":"async_hook_response","processId":"async_hook_undefined","hookName":"PostToolUse:Bash","hookEvent":"PostToolUse","toolName":"Bash","hookKinds":["SettingsHookText"],"response":{},"showsHookName":true,"stdout":"","stderr":"","exitCode":1}}
+{"type":"attachment","timestamp":"2026-12-31T01:00:02.000Z","attachment":{"type":"async_hook_response","processId":"async_hook_4127","hookName":"PostToolUseFailure:Bash","hookEvent":"PostToolUseFailure","toolName":"Bash","hookKinds":["SettingsHookText"],"response":{},"showsHookName":true,"stdout":"","stderr":"/repo/hooks/tern.sh: fork: Resource temporarily unavailable\n","exitCode":128}}
+"##;
+        let notes: Vec<String> = parse(jsonl)
+            .iter()
+            .filter_map(|b| match b {
+                Block::ToolResult(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                "PostToolUse:Bash failed (exit 1) in the background",
+                "PostToolUseFailure:Bash failed (exit 128) in the background: /repo/hooks/tern.sh: fork: Resource temporarily unavailable",
+            ]
+        );
+    }
+
+    /// #s1467: `async_hook_response` is known only as measured, a failed hook that sent nothing
+    /// back. A clean exit, a response with something in it, anything on stdout or a hidden hook's
+    /// name may be a hook talking to the model, so each still reports and draws nothing until one
+    /// is judged on a real record. Removing the arm turns the measured rows red; listing the type
+    /// in `ATTACHMENT_TYPES_KNOWN`, or leaving a test out of `background_hook_failed`, the others.
+    ///
+    /// Only this case reports the name, so its count tells whether a record was.
+    #[test]
+    fn a_background_hooks_answer_is_known_only_as_a_failure_that_sent_nothing_back() {
+        let session = |a: Option<&Value>| {
+            let mut lines = vec![
+                r#"{"type":"user","version":"2.1.358","sessionId":"s-s1467","uuid":"u1","timestamp":"2026-12-31T01:00:00.000Z","message":{"role":"user","content":"tidy the tern notes"}}"#.to_string(),
+            ];
+            if let Some(a) = a {
+                lines.push(serde_json::json!({"type": "attachment", "version": "2.1.358", "sessionId": "s-s1467", "uuid": "m1", "parentUuid": "u1", "timestamp": "2026-12-31T01:00:01.000Z", "attachment": a}).to_string());
+            }
+            format!("{:?}", parse(&lines.join("\n")))
+        };
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "async_hook_response")
+                .map_or(0, |s| s.count)
+        };
+        let measured = serde_json::json!({
+            "type": "async_hook_response",
+            "processId": "async_hook_undefined",
+            "hookName": "PostToolUse:Bash",
+            "hookEvent": "PostToolUse",
+            "toolName": "Bash",
+            "hookKinds": ["SettingsHookText"],
+            "response": {},
+            "showsHookName": true,
+            "stdout": "",
+            "stderr": "",
+            "exitCode": 1,
+        });
+        let with = |key: &str, value: Value| {
+            let mut a = measured.clone();
+            a[key] = value;
+            a
+        };
+        let before = count();
+        assert_ne!(
+            session(Some(&measured)),
+            session(None),
+            "as measured: drawn"
+        );
+        assert_eq!(count(), before, "as measured: not reported");
+        for (what, a) in [
+            (
+                "a response with something in it",
+                with("response", serde_json::json!({"systemMessage": "skua"})),
+            ),
+            (
+                "a response that is no object",
+                with("response", Value::Null),
+            ),
+            ("some stdout", with("stdout", "petrel\n".into())),
+            ("a clean exit", with("exitCode", 0.into())),
+            ("a hidden hook name", with("showsHookName", false.into())),
+            (
+                "an exit code that is no number",
+                with("exitCode", "1".into()),
+            ),
+            ("a stderr that is no text", with("stderr", Value::Null)),
+        ] {
+            let before = count();
+            assert_eq!(session(Some(&a)), session(None), "{what}: draws nothing");
+            assert_eq!(count() - before, 1, "{what}: reported");
+        }
     }
 
     /// #s272: a relayed message from the person, verified, is THEIR turn wherever a prompt
@@ -26511,7 +27150,8 @@ mod tests {
         // `a_desktop_prompts_two_keys_are_known_only_as_measured` (#s1265, a prompt's), and
         // `a_refused_call_carries_the_warning_its_prompt_showed` and
         // `a_denial_by_the_person_is_known_only_as_measured` (#s1397, #s1399, a refused call's one
-        // failed result).
+        // failed result), and `the_kept_list_is_known_only_as_measured` (#s1469, a compaction
+        // summary's).
         let own_cases = [
             HOOK_FEEDBACK,
             TOOL_RESULT_PARTS,
@@ -26526,6 +27166,8 @@ mod tests {
             YIELD_CALL_ID,
             TOOL_DENIAL_NOTE,
             TOOL_DENIAL_BY_PERSON,
+            EARLIER_MESSAGES,
+            EARLIER_MESSAGES_SAW_NO_MEMORY,
         ];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();

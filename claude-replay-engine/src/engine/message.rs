@@ -410,10 +410,14 @@ pub enum Message {
     /// back-patches that divider when this arrives; without a preceding divider it is ignored.
     CompactUsage { pre_tokens: u64, post_tokens: u64 },
     /// The **continuation summary** written back after a compaction — the prose half.
-    /// The fold fills it into the `Compaction` block it directly follows; with no such
-    /// block it degrades to a `SystemNote`-style result block, which is what this content
-    /// rendered as before compactions were paired.
-    CompactSummary { text: String },
+    /// The fold fills it into the `Compaction` block it follows, with at most attachments and
+    /// task rows between (#s1469); with no such block it degrades to a `SystemNote`-style result
+    /// block, which is what this content rendered as before compactions were paired.
+    CompactSummary {
+        text: String,
+        /// What the agent was also given beside the summary (#s1469), where the record says.
+        kept: Option<crate::model::KeptMessages>,
+    },
     /// Why the client compacted (#s828), from the notice it writes a few records after the
     /// boundary. The fold sets it on the divider that notice follows, reaching back over the
     /// files the compaction put back and nothing else; with no such divider it is ignored.

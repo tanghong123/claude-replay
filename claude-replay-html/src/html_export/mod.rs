@@ -1827,6 +1827,7 @@ impl Emitter<'_> {
                 post_tokens,
                 summary,
                 cause,
+                kept,
             } => {
                 let id = self.block_id();
                 let text = compaction_summary(*trigger, *cause, *pre_tokens, *post_tokens);
@@ -1850,6 +1851,10 @@ impl Emitter<'_> {
                 self.turns.push(SideEntry::epoch(id, text));
                 if !summary.is_empty() {
                     body.push(json!({ "p": "md", "h": md_html(summary) }));
+                }
+                // #s1469: what the agent was also given beside the summary, counted.
+                if let Some(line) = kept.and_then(crate::model::KeptMessages::line) {
+                    body.push(json!({ "p": "note", "x": line }));
                 }
             }
             Block::Thinking {
@@ -7859,6 +7864,7 @@ mod tests {
                 post_tokens: 18_000,
                 summary: "continued…".into(),
                 cause: None,
+                kept: None,
             },
             Block::UserText("after".into()),
         ];
@@ -7931,6 +7937,7 @@ mod tests {
                     post_tokens: 18_000,
                     summary: "continued…".into(),
                     cause: Some(cause),
+                    kept: None,
                 },
             ];
             let (jsonl, _) = build_jsonl(
