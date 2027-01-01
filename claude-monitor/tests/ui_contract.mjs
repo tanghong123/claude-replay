@@ -4624,6 +4624,18 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       vw.onScroll({ timeStamp: performance.now() }); vw.rest();
       assert.equal(placed, 1, "a fraction of a pixel past the end is the browser's rounding");
     }
+    // With a phone's keyboard up the document goes further than the follower's end (`endTop`): 1250 here against 1000. A
+    // reader at its foot is not past it, and one who pulled past it and is back there by the rest stays there too: the
+    // tail's end is under the keyboard. One still past it at rest is taken to the end.
+    for (const [say, tops, writes] of [["at the foot", [1250], 0], ["pulled past it and back", [1310, 1280, 1250], 0], ["left past it", [39000], 1]]) {
+      const top = { at: 1000 }, gap = { at: 0 };
+      let placed = 0;
+      const vw = following(top, gap, { wrote: 1000, recentWrites: [{ top: 1000, at: now - 3000 }], topSeen: 1000, lastUserInput: -Infinity, lastInputStamp: -Infinity, armRest: () => {}, convergeBottom: () => { placed++; } });
+      vw.frame.maxTop = () => 1250;
+      for (const at of tops) { top.at = at; gap.at = 1000 - at; vw.onScroll({ timeStamp: performance.now() }); }
+      vw.rest();
+      assert.equal(placed, writes, `the keyboard up, ${say}: the tail is placed ${writes} times at rest (#s1475)`);
+    }
     // The old end lasts for its gesture and no longer (the reviews of b5328437 and e34ab1ab): once the
     // reader has come to rest (`rest`, which the app shell runs when a touch glide is still), a move up
     // is theirs again. A turn of 200 lands under the finger, the band springs back past the hold (and

@@ -259,11 +259,13 @@ sends a step on, smooth, to a new place has the same frame added to its new end 
 event says when that animation is over.
 
 **A follower left past the end is brought back once the view is still (#s1475).** An iPhone turned right after a push at
-the end: the tail was placed on the shorter page, and 120 to 250ms later iOS put the offset of before the turn back, tens
+the end: the tail was placed on the shorter page, and 20 to 470ms later iOS put the offset of before the turn back, tens
 of thousands of pixels past the end, and told of it in one event. That event reads like the rubber band (`springsBack`),
 so nothing was written, and an exported page stayed blank, `following live`, in 5 turns of 16 on 1.739.0 (the app's own
 page, which scrolls a box, in none of 12). An event past the furthest offset the page can reach now arms the rest, and the
-tail is placed there: a band that has sprung back leaves nothing to write, and a held finger keeps the rest waiting.
+tail is placed there if the view is past it even then. A band that has sprung back is left where it stands: with a
+phone's keyboard up the page goes further than the follower's end (`endTop`), which the keyboard hides. A finger on
+the glass keeps the rest waiting; fingers resting on a trackpad, in Safari, don't.
 Chrome clamps the offset, so `…_a_follower_left_past_the_end_is_brought_back` puts a filler below the page that
 `scrollHeight` doesn't tell of. It stands in for the device; the walk's leg `U` is the check.
 

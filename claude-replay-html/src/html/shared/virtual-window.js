@@ -593,6 +593,8 @@ class VirtualWindow {
     this.restTimer = 0;
     this.pendingTail = false;
     this.estimatesPending = false;
+    // A scroll event found a follower past the furthest offset (#s1475): `rest` asks whether they still are.
+    this.pastEnd = false;
     // One transaction at a time (framework §4.3): a page callback that reaches the engine while
     // one is running — `afterRender`, `followChanged` — queues its own and runs it after.
     this.transacting = false;
@@ -2125,6 +2127,8 @@ class VirtualWindow {
     // finds nothing to write leaves no old end behind (#s524). After the unheard wait, whose event
     // may be the spring-back's last.
     this.springEnd = this.springPeak = null;
+    if (this.pastEnd && this.overEnd()) this.pendingTail = true;
+    this.pastEnd = false;
     if (!this.pendingTail && !this.estimatesPending) return;
     this.trace("rest", { tail: this.pendingTail, estimates: this.estimatesPending });
     if (this.estimatesPending) {
@@ -2141,6 +2145,12 @@ class VirtualWindow {
       this.pendingTail = false;
       this.convergeBottom();
     }
+  }
+
+  /** Is the view past the furthest offset the page can go (#s1475)? Not past the follower's end: with a phone's
+   *  keyboard up that comes before it (`endTop`), and a view between the two stays where the reader put it. */
+  overEnd() {
+    return (this.frame.maxTop ? this.frame.scrollTop() - this.frame.maxTop() : -this.gapToBottom()) > 1;
   }
 
   applyLate() {
@@ -2218,7 +2228,7 @@ class VirtualWindow {
     // position from before the drag, which is a place the reader deliberately left.
     this.updateWindow();
     this.scheduleRemember();
-    if (this.pendingTail || this.estimatesPending) this.armRest();
+    if (this.pendingTail || this.estimatesPending || this.pastEnd) this.armRest();
     // The history: one entry for the whole drag, dated from where it began.
     const released = Math.round(performance.now());
     this.record("actions", { kind: "drag", t: this.dragStarted, until: released, ms: released - this.dragStarted });
@@ -3779,12 +3789,12 @@ class VirtualWindow {
     if (user || glided) this.scheduleRemember();
     else if (verdict === "heal") this.convergeBottom();
     // A follower past the furthest the page can go (#s1475). A finger's stretch there springs back by itself. What an
-    // iPhone makes of a turn right after a push at the end doesn't: some 120 to 250ms after the tail was placed on the
+    // iPhone makes of a turn right after a push at the end doesn't: some 20 to 470ms after the tail was placed on the
     // shorter page, iOS puts the offset of before the turn back, tens of thousands of pixels past the end, and says so
     // in one event. Read as the stretch, it left the page blank for as long as nobody touched it (5 turns of 16). No
-    // event tells the two apart and rest does: the tail is placed once the view is still, where a stretch that came
-    // back leaves nothing to write.
-    if (this.following && (this.frame.maxTop ? top - this.frame.maxTop() : -gap) > 1) this.defer("tail");
+    // event tells the two apart and rest does: the tail is placed once the reader rests, where the view is past the
+    // end even then (`rest`). A stretch that came back is left where it stands.
+    if (this.following && this.overEnd()) { this.pastEnd = true; this.armRest(); }
     // This scroll moved the reader, and that is all it does to `P` (framework I1): the position
     // keeps the offset it was read at, so what they scrolled since is known to the pixel without a
     // read, and the window update below re-reads it: deferred, once per batch of scroll events
