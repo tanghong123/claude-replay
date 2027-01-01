@@ -11205,6 +11205,66 @@ fn app_shell_a_follower_left_past_the_end_is_brought_back() {
     scenario_a_follower_left_past_the_end_is_brought_back(&page.tab, Surface::AppShell);
 }
 
+/// #s1475's other half: with a phone's keyboard up the page scrolls further than the follower's end (`innerHeight` is
+/// shorter than the box), and a reader at its foot who pulls past it stays at the foot when the band is back. Placing
+/// the tail for that stretch took the last lines under the keyboard.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_with_the_keyboard_up_a_pull_that_sprang_back_moves_nothing() {
+    let _serial = serial();
+    let surface = Surface::Classic;
+    let fx = fixture("scenario-past-the-end-keyboard", 20);
+    let page = open_phone(surface, &fx, 0, "trace=viewport");
+    let tab = &page.tab;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let ok = eval(
+        tab,
+        r#"(function(){
+        var s = document.scrollingElement, KEYS = 290, FILL = 40000;
+        var high = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+        var fill = document.createElement('div'); fill.style.cssText = 'flex:none;height:' + FILL + 'px';
+        document.body.appendChild(fill);
+        Object.defineProperty(s, 'scrollHeight', { configurable: true, get: function () { return high.get.call(this) - FILL; } });
+        var tall = s.clientHeight, x = innerWidth / 2, target = null, g = window.__pull = {};
+        Object.defineProperty(window, 'innerHeight', { configurable: true, get: function () { return tall - KEYS; } });
+        g.by = function () { return Math.round(s.scrollTop - (s.scrollHeight - s.clientHeight)); };
+        g.to = function (by) { s.scrollTop = s.scrollHeight - s.clientHeight + by; window.dispatchEvent(new Event('scroll')); return g.by(); };
+        g.send = function (type, cy) { if (type === 'touchstart') target = document.elementFromPoint(x, 200);
+            var t = new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }), down = type === 'touchend' ? [] : [t];
+            target.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [t], bubbles: true })); return 'ok'; };
+        return 'ok';
+    })()"#,
+    );
+    assert_eq!(ok.as_str(), Some("ok"));
+    std::thread::sleep(Duration::from_millis(600));
+    let by = |js: &str| eval(tab, js).as_i64().unwrap_or(-9999);
+    eval(tab, "window.__pull.send('touchstart', 200); window.__pull.send('touchmove', 160); window.__pull.to(290); window.__pull.send('touchend', 160)");
+    std::thread::sleep(Duration::from_millis(1200));
+    let foot = by("window.__pull.by()");
+    assert_eq!(
+        foot, 290,
+        "the premise: the reader rests at the page's foot, past the follower's end"
+    );
+    assert!(is_following(tab, surface), "and follows there");
+    eval(tab, "window.__pull.send('touchstart', 200); window.__pull.send('touchmove', 160); window.__pull.to(350)");
+    std::thread::sleep(Duration::from_millis(50));
+    eval(
+        tab,
+        "window.__pull.send('touchend', 160); window.__pull.to(320)",
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    eval(tab, "window.__pull.to(290)");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        by("window.__pull.by()"),
+        foot,
+        "the pull moved the view (#s1475): {}",
+        scroll_trace(tab, 14)
+    );
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
