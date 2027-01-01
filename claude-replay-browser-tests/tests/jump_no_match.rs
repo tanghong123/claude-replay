@@ -695,7 +695,17 @@ fn the_chosen_row_and_the_scroll_stay_as_the_list_changes() {
         (3, "job-02"),
         "the same row: {d}"
     );
-    assert_eq!(d["top"], 150, "the scroll stays: {d}");
+    // The row came above the ones in sight: they stay where they were, and so does the reader (#s1483).
+    let row = eval(
+        &tab,
+        "(function(){ var r = document.querySelectorAll('#searchResults .search-result'); return r[1].getBoundingClientRect().top - r[0].getBoundingClientRect().top; })()",
+    )
+    .as_f64()
+    .unwrap();
+    assert!(
+        (d["top"].as_f64().unwrap() - 150.0 - row).abs() <= 1.0,
+        "the rows in sight stay, one of {row}px more above them: {d}"
+    );
 
     // The chosen row gone: the choice falls to the same number.
     std::fs::remove_file(&job[1]).unwrap();
@@ -712,14 +722,23 @@ fn the_chosen_row_and_the_scroll_stay_as_the_list_changes() {
     tab.press_key("Enter").unwrap();
     until_opened(&tab, &sid_of(3), "Enter opens the chosen row");
 
-    // A project's row is chosen as the project, not as the session it now leads to.
+    // Opened again it is on the row gone to, and where it was (#s1483); emptied, on its first row, at its top.
     open_dialog(&tab);
+    let again = dialog(&tab);
+    assert_eq!(
+        (chosen(&again).1.as_str(), &again["top"]),
+        ("job-03", &d["top"]),
+        "opened again, it is as it was left: {again}"
+    );
+    type_in(&tab, "");
     let d = dialog(&tab);
     assert_eq!(
         (chosen(&d).0, d["top"].as_i64()),
         (0, Some(0)),
-        "opened again, it is on its first row, at its top: {d}"
+        "emptied, it is on its first row, at its top: {d}"
     );
+
+    // A project's row is chosen as the project, not as the session it now leads to.
     tab.press_key("ArrowDown").unwrap();
     tab.press_key("ArrowDown").unwrap();
     let d = dialog(&tab);
