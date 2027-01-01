@@ -580,7 +580,7 @@ function renderGlobalSearch() {
   const group = (head, note, body) => `<div class="result-group"><b>${head}</b><small>${escapeText(note)}</small></div>${body}`;
   const there = jq.agents.length + jq.projects.length > 0;
   const labels = (conversations.answer?.machines || []).map(entry => entry.label), apart = machinesLine(conversations, label => machineShortLabel(label, labels));
-  const unlisted = unlistedSaid(), scope = scopeLine(conversations, !!merged);
+  const unlisted = unlistedSaid(), scope = listCame ? scopeLine(conversations, !!merged) : "";
   const html0 = rows.map(drawn), from = rows.length - said.length, none = conversations.shown && !said.length ? emptyLine(conversations, there, unlisted) : "";
   // Words typed before anyone has said whether conversations are searched: no name, but that isn't all yet.
   const asking = listCame && conversations.served === null && conversations.path !== null;

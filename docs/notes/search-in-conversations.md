@@ -71,7 +71,8 @@ and after a 404, the box is the name finder it was. Then it asks 250 ms after th
 characters, and again a second later while `read` is under `of`. A closed box asks nothing.
 - With fewer than two characters in it, a box whose server searches says over the names that it searches
   conversations too, and how far back (`scopeLine`, #s1476): a reader of the empty box had taken it for a finder
-  of names. It stands over them because the names may be eighty rows.
+  of names. It stands over them because the names may be eighty rows. Until the session list has come it isn't
+  drawn: over "No machine has answered yet" it read as a promise nobody keeps.
 - With words typed, a box without the group says why: nobody has answered yet, or only names are searched here.
   The Mac app's relay once refused `/api/find` with a 404, and the box fell back to names without a word
   (agent-monitor-app#s482). The app's own test now holds its relay to the route table in `conform.mjs`.
