@@ -23227,7 +23227,7 @@ fn scenario_j_and_k_reach_every_head(tab: &headless_chrome::Tab, surface: Surfac
 
 /// #s1456, presses that come close together, and the reader's own move after one. Two `j`s in one task go two heads on, and
 /// so does a `j` pressed while the one before is still gliding, though the head it asks for isn't mounted. `j` and then `k`
-/// go back to the head they left, in view, not off with the glide. A wheel right after a step is the reader's.
+/// go back to the head they left, on its line, not off with the glide (#s1465). A wheel right after a step is the reader's.
 fn scenario_steps_pressed_close_together(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -23247,14 +23247,7 @@ fn scenario_steps_pressed_close_together(
             let during = num("met") > 100;
             met += i32::from(during && to != n && seen["mounted"] == false);
             back += i32::from(during && to == n);
-            // A glide turned round on its way may come to rest a frame's worth off, 6 or 11px seen: the browser's own,
-            // and there before this. One that ends in a write at once is exact.
-            let slack = if during && seen["mounted"] == true {
-                12
-            } else {
-                1
-            };
-            let rests = (num("head") - 160).abs() <= slack
+            let rests = (num("head") - 160).abs() <= 1
                 || (!during && seen["view"] == true)
                 || (num("left") <= 1 && num("head") > 160);
             if seen["focus"] != all[to].as_str() || !rests {
@@ -23323,7 +23316,7 @@ fn walk_ready(tab: &headless_chrome::Tab, surface: Surface) {
             next(0);
         }};
         z.places = function () {{ return trace.filter(function (e) {{ return e.seq > z.seq && (e.event === 'place' || e.event === 'arrived'); }}); }};
-        z.over = function () {{ var last = z.places().slice(-1)[0], still = z.was === s.scrollTop; z.was = s.scrollTop; return z.done && still && !(last && last.smooth && Math.abs(last.to - s.scrollTop) > 12); }};
+        z.over = function () {{ var last = z.places().slice(-1)[0], still = z.was === s.scrollTop; z.was = s.scrollTop; return z.done && still && !(last && last.smooth && Math.abs(last.to - s.scrollTop) > 1); }};
         z.seen = function () {{
             var h = z.find(z.target), r = h && h.getBoundingClientRect(), at = z.line, foot = {edge} + s.clientHeight;
             return {{ asked: z.target, focus: z.id(document.activeElement), head: h ? at(h) : null, view: !!h && at(h) >= 99 && r.bottom <= foot - 59, moved: Math.round(s.scrollTop) - z.from, from: z.from, left: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), mounted: z.mounted, met: z.met, over: trace.filter(function (e) {{ return e.seq > z.seq && e.event === 'flight:over'; }}).length }};

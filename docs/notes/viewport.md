@@ -254,9 +254,21 @@ written again, once (`flight:over` in the trace). A second write before that eve
 frame, keeps what the first knew of the step. In WebKit nothing is: a flick that coasts sends such events of its own,
 and a write on one stops it. `…_a_step_cut_short_by_a_row_that_grows_rests_on_its_line` holds it on both pages; the
 contract holds the rest, WebKit's silence by two user agents. A step that ends where no row is mounted, in a measure,
-has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end. One case is left: a change that
-sends a step on, smooth, to a new place has the same frame added to its new end (6px, once in some hundred steps), and no
-event says when that animation is over.
+has them mounted there: seen on the made-up page alone, 9 of 1,650 steps to the end.
+**A step sent on to a new place draws one more frame of its first way (#s1465).** Measured in Chrome on a bare page, sent
+on from a timer: to any place but where the view stands, the glide starts anew from that frame and ends where it should,
+945 times of 945. To the very offset the view stands at, Chrome starts no glide and fires no `scrollend`: that frame is
+where the view stays, 2 to 70px past the place, 135 times of 135. On the app's page the estimates taken at rest do it:
+`k` was sent on to 29344 with the view at 29344, the next event said 29338, that was taken for the reader's, and the head
+stayed at 166. So such a write is made an instant one, and `runsOver` puts it right. A write to any other place keeps what
+the first way still had to go (`over`), and its first event may be that way's frame (`walks`): it stood past a nearer place
+or on the far side of one behind, was taken for the reader's too, and let go of the landing, so a row that grew after it
+moved the head off. Two writes before any event keep what the first knew. And `k` pressed before `j`'s glide had moved the
+view found its head on its line already, so nothing was written and the glide took the head away, by 599 to 1,500px: 2 of 40
+plays of the case on the classic page, 8 of 40 on the app's. A landing asked for with a step still being drawn is written now,
+which ends that step before its first px too. In WebKit all of it stays as it was: nothing is written on an event a flick may
+have sent, nor where the view is at its place. The contract holds all of it (`sentOn`), and
+`…_steps_pressed_close_together` asks for the line to a pixel.
 **A step to a row the window doesn't reach is there at once (#s1456).** `k` with no head in focus goes to the last
 head mounted, up to 5,600px below. A step is placed with the window round its row, so the view had none; the window
 was then mounted round the view, and the row went out of it. The page moved by nothing, and the head that was in focus
@@ -277,7 +289,7 @@ wheel could meet. A row the filter hides is passed over. A turn that isn't loade
 would be missed: `k` stays where it is there, as it did, and `[` is the key that has such a turn read. At the first
 and the last head a press still moves nothing. A head in view stays where it is, but for one asked for while a step
 before still moves the view (`travels`): `j` and then `k` left the focus on a head the glide took out of view. That
-one is brought back by a second glide, which may rest a frame's worth off its line, as above.
+one is brought back by a second glide, to its line (#s1465).
 `…_j_and_k_reach_every_head` and `…_steps_pressed_close_together` hold it on both pages, and
 `…_j_and_k_know_a_row_with_a_head_unseen` what each says of every kind of row; the contract holds the hidden rows, the
 turns not loaded and the ends.

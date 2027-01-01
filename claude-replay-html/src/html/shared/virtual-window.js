@@ -1362,7 +1362,10 @@ class VirtualWindow {
     // written again at every transaction while a hold stands, it is only settled back. The top, 0,
     // is exact.
     const delta = to < want && Math.abs(current - to) <= 1 ? 0 : correction(current, to, PLACE_EPSILON);
-    if (!delta) {
+    // A landing asked for where the view stands, by a key that made the engine forget the step on its way (`markIntent`): the
+    // browser goes on with that step, before its first px too, so the write is made to end it (#s1465).
+    const ends = position.commanded && !!this.sent && !this.inFlight() && this.drawsAhead();
+    if (!delta && !ends) {
       // Held short of `want` with nothing to write: I7 asks only of a write the browser kept, so
       // the record says what was asked and where the page let the offset stay (§4.12), however
       // little short, or an earlier record kept whole would be measured against an offset the
@@ -1370,11 +1373,15 @@ class VirtualWindow {
       if (to !== want) this.lastWrite = { want, got: current };
       return true;
     }
+    // What the smooth write before this one still had to go: its next frame is still to come (`runsOver`).
+    const left = this.unspent(), from = smooth ? this.frame.scrollTop() : null;
+    // A step sent on to the very offset the view is at: Chrome starts no animation for it and tells of no end, so the view
+    // stays where that frame leaves it (#s1465). An instant write is the same to the browser, and `runsOver` puts it right.
+    if (smooth && left && this.drawsAhead() && Math.abs(to - from) < 1) smooth = false;
     if (smooth) {
       // The animation is the browser's, and `ownScroll` walks its events (§4.10).
-      const from = this.frame.scrollTop();
       this.frame.scrollTo(to, true);
-      this.wrote = { from, to, last: from };
+      this.wrote = { from, to, last: from, over: left };
       this.recentWrites = [];
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
@@ -1387,7 +1394,6 @@ class VirtualWindow {
       this.frame.scrollTo(to);
       // A key such as `k` makes the engine forget the step that is on its way, and the browser goes on with it (#s1456). A second
       // write before any event has told of the first still has that frame to come (`runsOver`): a head brought in, then put on its line.
-      const left = this.sent ? this.sent.to - this.sent.last : this.cut ? this.cut.left : 0;
       this.sent = null;
       this.wrote = this.frame.scrollTop();
       this.cut = left ? { top: this.wrote, left } : null;
@@ -2059,6 +2065,11 @@ class VirtualWindow {
   /** Is `top` on the way of the smooth `write`, no further back than it was last seen? Notes that it was seen there. The
    *  browser is done with one that has arrived, or that left its way. */
   walks(write, top) {
+    // Sent on from another step, its way begins where that one's last frame leaves the view: the first event tells of it, and
+    // may stand past the new place, or on the other side of where the write was made (#s1465).
+    const by = (top - write.from) * Math.sign(write.over);
+    if (by > 0 && by <= Math.abs(write.over) + 1 && this.drawsAhead()) write.from = write.last = top;
+    write.over = 0;
     const on = write.to >= write.from ? top >= write.last - 1 && top <= write.to + 1 : top <= write.last + 1 && top >= write.to - 1;
     if (on) write.last = top;
     if (this.sent === write && (!on || Math.abs(top - write.to) <= 1)) this.sent = null;
@@ -2074,9 +2085,18 @@ class VirtualWindow {
    *  nothing is done (`dragMeets` has the test). */
   runsOver(top) {
     const cut = this.cut;
-    if (!cut || this.wrote !== cut.top || this.dragging || !this.glides || this.wheelGlides) return false;
+    if (!cut || this.wrote !== cut.top || !this.drawsAhead()) return false;
     const by = (top - cut.top) * Math.sign(cut.left);
     return by > 0 && by <= Math.abs(cut.left) + 1;
+  }
+
+  /** May a frame of a step that a write has just ended or sent on still come, with nobody else moving the view (`runsOver`)? */
+  drawsAhead() { return this.glides && !this.wheelGlides && !this.dragging; }
+
+  /** How far the smooth step had to go whose next frame no event has told of yet, 0 with none. */
+  unspent() {
+    if (this.sent) return this.sent.over || this.sent.to - this.sent.last;
+    return this.cut ? this.cut.left : 0;
   }
 
   /** Something around the mounted window changed size. Only a change in where the content BEGINS

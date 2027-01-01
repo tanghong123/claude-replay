@@ -4695,7 +4695,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.equal(vw.following, false, "…and one that meets a move above the old end lets go");
     }
   }
-  assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
+  assert.match(engine, /this\.wrote = \{ from, to, last: from, over: left \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), clamp: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and so is the offset from before a clamp the engine took as its own (#s1013); any other event ends it (#s524)");
   assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const ceiling = furthest != null && before != null \? Math\.max\(furthest, before\) : before;\n\s*const glided = !user && !this\.following && !this\.pinching && this\.gliding\(\) && before != null && seen != null && top > seen \+ 0\.5 && top >= ceiling - 0\.5;\n(?:\s*\/\/.*\n)*\s*const stays = this\.leftOnEnd && !this\.dragging && before != null && Math\.max\(reach, reach \+ top - before\) <= this\.slacks\.acquire;\n\s*const relaid = !this\.following && \(stays \|\| \(!!this\.position && this\.relaidSince\(this\.position\)\) \|\| \(!this\.dragging && Math\.max\(this\.lastMoveInput, this\.lastMovedInput\) <= this\.pulledAt\)\);\n\s*const verdict = this\.following && spring \? "none" : !this\.following && \(this\.pinching \|\| relaid\) \? "none" : classifyScroll\(this\.following, user \|\| glided, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), a reader not following acquires only the furthest end, never by a pinch (#s989) nor on a page laid out again since `P` was read, nor after its pull onto the end before an input of theirs, nor by the last pixel there (#s1387), and by their own glide's move down there (#s1089)");
@@ -5251,7 +5251,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // item that far late.
   assert.match(src, /rangeForScroll\(this\.prefix, this\.count, this\.readTop\(\) - this\.contentTop\(\), this\.frame\.clientHeight\(\), this\.overscan\)/, "…and so is the range a scroll offset asks for (read at the latest write while an echo shows, #s568)");
   assert.match(src, /return itemTop \+ within - sat;\s*\n\s*\}\s*\n/, "the offset `P` names is derived from the anchor's own rect (offsetOf)…");
-  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,90}?      this\.frame\.scrollTo\(to\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
+  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,100}?      this\.frame\.scrollTo\(to\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
   assert.equal((src.match(/this\.frame\.scrollTo\(/g) || []).length, 2, "#196 (framework I2): the engine writes the offset in exactly ONE place, place() — its instant form and its smooth form (#196 stage 4)");
   assert.match(src, /if \(base == null\) \{ this\.trace\("place:unmounted", \{ anchor: position\.key \}\); return false; \}/, "…and an anchor the window has left behind stays put — the sums there are estimates");
   assert.match(src, /`null` for an anchor whose record is not\n\s*\*\s*mounted: nothing to hold it by\./, "…which offsetOf says in its own words");
@@ -6159,7 +6159,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /scrollTo: \(y, smooth\) => \{ if \(smooth\) scroller\.scrollTo\(\{ top: y, behavior: "smooth" \}\); else scroller\.scrollTop = y; \}/, "…instant or the browser's animation, on the element frame");
   assert.match(engine, /scrollTo: \(y, smooth\) => \{ if \(smooth\) window\.scrollTo\(\{ top: y, behavior: "smooth" \}\); else el\(\)\.scrollTop = y; \}/, "…and on the document frame");
   // The range form of `wrote`, and its arrival.
-  assert.match(engine, /this\.wrote = \{ from, to, last: from \};/, "a smooth write is a range until it arrives");
+  assert.match(engine, /this\.wrote = \{ from, to, last: from, over: left \};/, "a smooth write is a range until it arrives");
   assert.match(engine, /if \(Math\.abs\(top - wrote\.to\) <= 1\) \{\n\s*this\.wrote = wrote\.to;\n\s*this\.trace\("arrived"/, "…collapsing to the offset on arrival");
   assert.match(engine, /if \(!onPath\) \{ this\.forgetWrites\(\); return false; \}/, "…and an event off the animation's path is the reader's");
   // #s568: an EARLIER own write the browser reports after a later one (iOS WebKit's scrolling thread)
@@ -9223,7 +9223,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
 /** A page made up for the engine: rows of text (`chars` letters each) that wrap at the column's width, a clock and
  *  frames of its own, and a browser as far as the engine asks one: scroll events, observers, a smooth scroll of 400ms
- *  that an instant write ends (`runsOver`: with the animation's next frame added to it, as in Chrome, #s1455), and an
+ *  that an instant write ends (`runsOver`: with the animation's next frame added to it, as in Chrome, #s1455; so has a smooth
+ *  one, which starts from there, or not at all where the view is at its place already, #s1465), and an
  *  offset cut to the page's end whenever the layout is read. `heads(i)` says how far down row `i` its heads are, one below
  *  zero not shown, and `unloaded(i)` whether its turn isn't loaded (#s1456). The engine is the real
  *  one, its constructor and `transact` included (#s1432, #s1408). `close()` gives the globals back. */
@@ -9242,7 +9243,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
   const pad = () => ({ style: { height: "0px" }, get px() { return parseFloat(this.style.height) || 0; }, getBoundingClientRect() { layOut(); return { top: HEAD - at }; } });
   const top = pad(), bottom = pad();
   const high = () => rows.reduce((sum, row) => sum + tall(row.i), 0), end = () => Math.max(0, HEAD + top.px + high() + bottom.px - view);
-  const glide = now => { const t = Math.min(1, (now - flight.since) / 400); return flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t); };
+  const glide = (now, of = flight) => { const t = Math.min(1, (now - of.since) / 400); return of.from + (of.to - of.from) * t * t * (3 - 2 * t); };
   const layOut = () => { at = Math.max(0, Math.min(at, end())); };
   const hear = (type, event = {}) => (listeners[type] || []).forEach(fn => fn({ type, timeStamp: clock, target: {}, ...event }));
   class Row {
@@ -9264,7 +9265,7 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
   };
   const frame = {
     scrollTop: () => { layOut(); return at; }, scrollHeight: () => end() + view, clientHeight: () => view, viewportTop: () => 0, maxTop: end, isScrollbarTarget: event => !!event.thumb,
-    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth) flight = { from: at, to, since: clock }; else { if (runsOver && flight) over = glide(clock + 16) - at; flight = null; at = to; } },
+    scrollTo: (y, smooth) => { layOut(); const to = Math.max(0, Math.min(y, end())); if (smooth && !(runsOver && flight && Math.abs(to - at) < 1)) flight = { from: at, to, since: clock, before: runsOver && flight && (flight.before || flight) }; else { if (runsOver && flight) over = glide(clock + 16, flight.before || flight) - at; flight = null; at = to; } },
     stopScroll: () => { flight = null; return at; }, on: (type, fn) => (listeners[type] ||= []).push(fn),
   };
   class Page extends VirtualWindow {
@@ -9293,7 +9294,8 @@ function madeUpPage({ chars, width = 900, view = 600, options = {}, runsOver = f
      *  view had no row in it as the frame was drawn. */
     frame() {
       clock += 16;
-      if (flight) { at = glide(clock); if (clock - flight.since >= 400) flight = null; }
+      if (flight && flight.before) { at = glide(clock, flight.before); flight = { from: at, to: flight.to, since: clock }; }
+      else if (flight) { at = glide(clock); if (clock - flight.since >= 400) flight = null; }
       at += over; over = 0;
       layOut();
       if (at !== heardAt) { heardAt = at; hear("scroll"); }
@@ -9625,7 +9627,7 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
   }
   assert.deepEqual([play({ runsOver: false }).back, play({ runsOver: false }).row], [0, 20], "a step the browser ends where it was told to is written once (#s1455)");
   // The reader's own move, the other way or further than the step had to go, or after an input of theirs, is theirs.
-  for (const [what, by] of [["the other way", -40], ["further than the step went", 1500]]) {
+  for (const [what, by] of [["the other way", 40], ["further than the step went", -1500]]) {
     const out = play({ runsOver: false, then: page => page.move(by) });
     assert.deepEqual([out.held, out.soon], [false, 20 - by], `a move ${what} is the reader's (#s1455)`);
   }
@@ -9656,6 +9658,76 @@ const unevenRows = () => Array.from({ length: 120 }, (_, i) => 900 + (i * 377) %
     assert.deepEqual([bare[bare.length - 1], page.vw.following], [0, true], "a step that ends where no row is has them mounted there (#s1455)");
   } finally { page.close(); }
   console.log("#s1455 step that runs over cases passed");
+
+  // #s1465: a step sent on to a new place while it glides. The browser draws one more frame of the first way, then goes the
+  // new one from there; where the view is at the new place already it goes nowhere, and that frame is what stays.
+  /** A step to row 115, `ms` on its way, sent on to a place `by` px further than where the view is (below zero: back). */
+  const sentOn = ({ agent = "Chrome", ms = 160, by = 0, runsOver = true, then = () => {} } = {}) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: agents[agent] }, configurable: true });
+    const page = madeUpPage({ chars: unevenRows(), runsOver, options: { touchGlide: true } });
+    try {
+      page.rest(1300);
+      page.vw.jumpTo({ index: 115, top: 20 }, { smooth: true, intent: true });
+      page.frames(ms);
+      assert.ok(page.flying, "the premise: the step is on its way");
+      const line = page.place(115) - by, asked = [], { frame } = page.vw, { scrollTo } = frame;
+      frame.scrollTo = (y, smooth) => { asked.push(!!smooth); scrollTo(y, smooth); };
+      page.vw.jumpTo({ index: 115, top: line }, { smooth: true, intent: true });
+      then(page, line);
+      page.frames(32);
+      const soon = page.place(115) - line, held = !!(page.vw.position && page.vw.position.commanded);
+      page.frames(1500);
+      return { off: page.place(115) - line, soon, held, asked, broken: page.vw.violations.map(one => `${one.rule}:${one.cause}`) };
+    } finally {
+      page.close();
+      if (was) Object.defineProperty(globalThis, "navigator", was); else delete globalThis.navigator;
+    }
+  };
+  for (const ms of [80, 160, 240, 320, 368]) {
+    const out = sentOn({ ms });
+    assert.deepEqual([out.off, out.held, out.asked, out.broken], [0, true, [false, false], []], `a step sent on ${ms}ms on its way to where the view is rests there (#s1465)`);
+    for (const by of [-200, -40, -5, 5, 40]) {
+      const sent = sentOn({ ms, by });
+      assert.deepEqual([sent.off, sent.held, sent.asked, sent.broken], [0, true, [true], []], `a step sent on ${ms}ms on its way to ${by}px from where the view is keeps its landing, and is written once (#s1465)`);
+      // Its place moves once more on the new way: the landing is the engine's still, so it follows.
+      const moved = sentOn({ ms, by, then: page => { page.frames(48); page.chars[113] += 300; } });
+      assert.deepEqual([Math.abs(moved.off) <= 1, moved.held, moved.broken], [true, true, []], `…and rests on its line when a row above grows after that (#s1465): ${moved.off}`);
+    }
+    // Sent on twice before any event: the frame to come is still the first way's.
+    for (const [first, last] of [[-40, 0], [5, 0], [-40, -45]]) {
+      const twice = sentOn({ ms, by: first, then: (page, line) => page.vw.jumpTo({ index: 115, top: line + first - last }, { smooth: true, intent: true }) });
+      assert.deepEqual([twice.off, twice.held, twice.broken], [first - last, true, []], `a step sent on twice in one frame rests on the last line (#s1465): ${first}, ${last}`);
+    }
+  }
+  // What the first way can't have drawn is the reader's: a move the other way, one further than it had to go, and one after it.
+  for (const [what, by, then] of [
+    ["the other way", 5, page => { page.vw.frame.stopScroll(); page.move(-60); }],
+    ["further than the step went", -40, page => { page.vw.frame.stopScroll(); page.move(1500); }],
+    ["after that frame", -200, page => { page.frame(); page.vw.frame.stopScroll(); page.move(60); }],
+  ]) assert.equal(sentOn({ by, runsOver: false, then }).held, false, `a move ${what} is the reader's (#s1465)`);
+  const turned = sentOn({ then: page => { page.hear("wheel", { deltaY: 40 }); page.move(40); } });
+  assert.equal(turned.held, false, "a wheel right after it is the reader's (#s1465)");
+  // `j`, and `k` before the view has moved: the head asked for stands on its line, and the glide to the other is ended.
+  for (const ms of [0, 16, 64]) {
+    const page = madeUpPage({ chars: unevenRows(), runsOver: true, options: { touchGlide: true } });
+    try {
+      page.rest(1300);
+      page.vw.jumpTo({ index: 112, top: 160 }, { intent: true });
+      page.frames(600);
+      page.vw.jumpTo({ index: 115, top: 160 }, { smooth: true, intent: true });
+      page.frames(ms);
+      page.hear("keydown", { key: "k" });
+      page.vw.jumpTo({ index: 112, top: 160 }, { smooth: true, intent: true });
+      page.frames(1500);
+      assert.deepEqual([page.place(112), page.vw.violations.length], [160, 0], `a step turned round ${ms}ms on its way is back on its line (#s1465)`);
+    } finally { page.close(); }
+  }
+  for (const agent of ["Safari on an iPhone", "Safari on a Mac"]) for (const by of [0, -40]) {
+    const out = sentOn({ agent, by });
+    assert.deepEqual([out.asked, out.held], [by ? [true] : [], false], `${agent}: nothing is written but the step that is sent on, and not that where the view is at its place (#s1465)`);
+  }
+  console.log("#s1465 step sent on cases passed");
 }
 
 // #s1456: a smooth step to a row the window round the view doesn't reach. The window was mounted round the row, the view
