@@ -84,7 +84,8 @@ characters, and again a second later while `read` is under `of`. A closed box as
     which ends with the tab or the app. An emptied field is forgotten there.
 - **An empty box lists the past searches** (#s1493, agent-monitor-app#s491: "remember the query history, so
   common queries don't have to be typed twice"), the newest first, over the names: five, or two in a window
-  under 720px tall, and a row that brings the rest. One pressed is made again at once; on a phone the keyboard goes down for its rows.
+  under 720px tall with no touch screen, and a row that brings the rest. One pressed is made again at once;
+  on a phone the keyboard goes down for its rows.
   - Words are kept once the reader is done with them: the box closed or gone out of sight, its field emptied
     (at once, or a letter at a time: the words it began with) or typed over whole. Kept at a key, each
     beginning of them would be a search. Letters an input method still holds are none. They must have found

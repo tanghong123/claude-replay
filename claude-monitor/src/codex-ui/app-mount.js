@@ -635,7 +635,7 @@ function askConversations() {
 }
 /** The past searches' rows, while the field is empty: the first few, and a row that brings the rest. */
 function pastRows() {
-  // In a low window two of them, or the name Enter goes to would be under the list's fold.
+  // In a low window with no touch screen two of them, or the name Enter goes to would be under the list's fold.
   const all = pastSearches(), few = !coarseScreen.matches && window.innerHeight < 720 ? 2 : PAST_SHOWN;
   const cut = !pastOpen && all.length > few + 1;
   return [
