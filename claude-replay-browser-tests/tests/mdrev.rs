@@ -12,7 +12,8 @@
 //! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
 //! 3876 is #s876, the same with the history check answering after the first poll. 4159 is #s1393: a
 //! picture the pane can't show. 4601 is #s1458: a store swapped for another. 4602 and 4603 are
-//! #s1460: auto-push, turned on in the document's own tab, and never the pane's.
+//! #s1460: auto-push, turned on in the document's own tab, and never the pane's. 4604 is #s1492: the
+//! same in the phone's review sheet, while it is open.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1624,16 +1625,29 @@ fn file_shared_note(repo: &Path, state: &Path, body: &str) -> String {
     filed["id"].as_str().expect("the note's id").to_string()
 }
 
-/// The guide in a tab of its own, then that tab loaded again with `first` run ahead of the page's
-/// own code and every request it makes kept in `window.__sent`: method, address, body and, once
-/// answered, status.
+/// From its next load on, `tab` runs `first` ahead of the page's own code and keeps every request it
+/// makes in `window.__sent`: method, address, body and, once answered, status.
+fn keep_requests(tab: &headless_chrome::Tab, first: &str) {
+    use headless_chrome::protocol::cdp::Page;
+    let source = format!(
+        "{first}\nwindow.__sent = []; (function () {{ var f = window.fetch; window.fetch = function (u, o) {{ var e = {{ method: (o && o.method) || 'GET', url: String((u && u.url) || u), body: String((o && o.body) || ''), status: 0 }}; window.__sent.push(e); return f.apply(this, arguments).then(function (r) {{ e.status = r.status; return r; }}); }}; }})();"
+    );
+    tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+        source,
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .expect("the recorder is installed");
+}
+
+/// The guide in a tab of its own, then that tab loaded again with [`keep_requests`].
 fn open_review_tab_recording(
     browser: &headless_chrome::Browser,
     tab: &headless_chrome::Tab,
     repo: &Path,
     first: &str,
 ) -> std::sync::Arc<headless_chrome::Tab> {
-    use headless_chrome::protocol::cdp::Page;
     open_guide(tab, repo);
     until(
         tab,
@@ -1651,16 +1665,7 @@ fn open_review_tab_recording(
         Duration::from_secs(30),
         OWN,
     );
-    let source = format!(
-        "{first}\nwindow.__sent = []; (function () {{ var f = window.fetch; window.fetch = function (u, o) {{ var e = {{ method: (o && o.method) || 'GET', url: String((u && u.url) || u), body: String((o && o.body) || ''), status: 0 }}; window.__sent.push(e); return f.apply(this, arguments).then(function (r) {{ e.status = r.status; return r; }}); }}; }})();"
-    );
-    own.call_method(Page::AddScriptToEvaluateOnNewDocument {
-        source,
-        world_name: None,
-        include_command_line_api: None,
-        run_immediately: None,
-    })
-    .expect("the recorder is installed");
+    keep_requests(&own, first);
     own.reload(false, None).unwrap();
     until(
         &own,
@@ -1821,6 +1826,37 @@ fn until_stored(base: &Path, own: &headless_chrome::Tab, words: &str) {
     }
 }
 
+/// Until the bar offers Push for `n` records: the count, whatever the viewer says after it (what
+/// waits, in a later release).
+fn push_offered(tab: &headless_chrome::Tab, n: u8) {
+    until(
+        tab,
+        &format!("/ {n}( |$)/.test((document.querySelector('.ann-review-pill button.primary') || {{}}).textContent || '')"),
+        "Push offered for what waits",
+        Duration::from_secs(30),
+        "(document.querySelector('.ann-review') || {}).innerText",
+    );
+}
+
+/// Until the open push list's switch reads as its reader set it.
+fn auto_push_ticked(tab: &headless_chrome::Tab, on: bool) {
+    until(
+        tab,
+        &format!("(document.querySelector('.ann-push-auto input') || {{}}).checked === {on} && !document.querySelector('.ann-push-auto input').disabled"),
+        "the switch in the push list, as its reader set it",
+        Duration::from_secs(20),
+        "(document.querySelector('.ann-review') || {}).innerText",
+    );
+}
+
+fn close_the_push_list(tab: &headless_chrome::Tab) {
+    harness::click_when_settled(
+        tab,
+        ".ann-push-panel .ann-composer-row button:not(.primary)",
+        "the push list's cancel",
+    );
+}
+
 /// #s1460: mdrev's auto-push in the document's own tab. Nothing goes by itself until its reader
 /// turns it on in the push list; then their note goes without a press, and one they took out of the
 /// list stays. Turned off again, the next note waits for Push.
@@ -1843,35 +1879,9 @@ fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
     let (browser, tab) = chrome_tab();
     open_shell(&m, &tab);
     let own = open_review_tab_recording(&browser, &tab, &repo, SHORT_WINDOW);
-    // The count, whatever the viewer says after it: what waits, in a later release.
-    let push_offered = |n: u8| {
-        until(
-            &own,
-            &format!("/ {n}( |$)/.test((document.querySelector('.ann-review-pill button.primary') || {{}}).textContent || '')"),
-            "Push offered for what waits",
-            Duration::from_secs(30),
-            "(document.querySelector('.ann-review') || {}).innerText",
-        );
-    };
-    let ticked = |on: bool| {
-        until(
-            &own,
-            &format!("(document.querySelector('.ann-push-auto input') || {{}}).checked === {on} && !document.querySelector('.ann-push-auto input').disabled"),
-            "the switch in the push list, as its reader set it",
-            Duration::from_secs(20),
-            "(document.querySelector('.ann-review') || {}).innerText",
-        );
-    };
-    let close_the_list = || {
-        harness::click_when_settled(
-            &own,
-            ".ann-push-panel .ann-composer-row button:not(.primary)",
-            "the push list's cancel",
-        );
-    };
 
     // Off, as everyone starts: many windows pass and nothing goes.
-    push_offered(2);
+    push_offered(&own, 2);
     let status = ask_from_the_tab(&own, "review");
     assert_eq!(status["autoPush"]["on"], false, "{status}");
     std::thread::sleep(TWENTY_WINDOWS);
@@ -1880,7 +1890,7 @@ fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
 
     // The reader takes one note out of the list, then turns the switch on.
     harness::click_when_settled(&own, ".ann-review-pill button.primary", "Push");
-    ticked(false);
+    auto_push_ticked(&own, false);
     harness::click_when_settled(
         &own,
         ".ann-push-tick input[aria-label=\"Taken out of the list.\"]",
@@ -1894,7 +1904,7 @@ fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
         "JSON.stringify(window.__sent.filter(function (e) { return e.method === 'POST'; }))",
     );
     harness::click_when_settled(&own, ".ann-push-auto input", "the switch");
-    ticked(true);
+    auto_push_ticked(&own, true);
     assert!(
         posts(&own, "review/auto-push").contains(&r#"200 {"on":true}"#.to_string()),
         "{:?}",
@@ -1906,11 +1916,11 @@ fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
         serde_json::json!({ "on": true, "ids": [goes], "held": [{ "id": stays, "why": "unticked" }] }),
         "{status}"
     );
-    close_the_list();
+    close_the_push_list(&own);
 
     // The first note goes with no press, the second stays, and the bar says that it is on.
     until_stored(&base, &own, "Goes by itself.");
-    push_offered(1);
+    push_offered(&own, 1);
     until(
         &own,
         "!!document.querySelector('.ann-review-auto')",
@@ -1929,13 +1939,13 @@ fn the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on() {
 
     // Off again, from the bar, and the next note waits for Push.
     harness::click_when_settled(&own, ".ann-review-auto", "the bar's way to the switch");
-    ticked(true);
+    auto_push_ticked(&own, true);
     harness::click_when_settled(&own, ".ann-push-auto input", "the switch");
-    ticked(false);
-    close_the_list();
+    auto_push_ticked(&own, false);
+    close_the_push_list(&own);
     file_shared_note(&repo, &state, "After it was turned off.");
     own.reload(false, None).unwrap();
-    push_offered(2);
+    push_offered(&own, 2);
     std::thread::sleep(TWENTY_WINDOWS);
     assert_eq!(posts(&own, "review/push"), Vec::<String>::new());
     assert!(!stored(&base).contains("After it was turned off."));
@@ -1997,6 +2007,120 @@ fn the_pane_sends_nothing_by_itself_though_auto_push_is_on() {
         Duration::from_secs(20),
         "(document.querySelector('.ann-review') || {}).innerText",
     );
+}
+
+/// #s1492: auto-push in the phone's review sheet, which mounts the document on the tab's prefix. The
+/// switch is off at first; turned on, the reader's note goes without a press. The timer is the open
+/// sheet's: a note filed after it closed stays, also when the sheet is opened and closed again before
+/// the note was due, and goes once the sheet is left open. The second opening is what tells: mdrev
+/// left running in a closed sheet reads no new notes, but sends the one it was about to.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_phone_review_sheet_sends_by_itself_only_while_it_is_open() {
+    let _serial = serial();
+    let (base, stores, repo, state) = auto_push_world("mdrev-auto-push-sheet");
+    let first = file_shared_note(&repo, &state, "Goes from the open sheet.");
+
+    let m = Monitor::spawn_with(
+        Kind::V1,
+        4604,
+        &base,
+        Some(&stores),
+        true,
+        &[("MDREV_STATE_DIR", &state.display().to_string())],
+    );
+    let (_browser, tab) = chrome_tab();
+    harness::phone(&tab, 390, 844);
+    keep_requests(&tab, SHORT_WINDOW);
+    open_shell(&m, &tab);
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        &format!("!!document.querySelector('#previewBody .mdrev-host h1') && {REVIEW_OFFERED}"),
+        "the guide in the pane, with its Review control",
+        Duration::from_secs(30),
+        PANE,
+    );
+    let open_the_sheet = || {
+        assert_eq!(eval(&tab, PRESS_REVIEW).as_str(), Some("more"));
+        until(
+            &tab,
+            "!!document.querySelector('.review-sheet .mdrev-host h1')",
+            "the review sheet, its document drawn",
+            Duration::from_secs(30),
+            "(document.querySelector('.review-sheet') || {innerText: 'no sheet'}).innerText.slice(0, 200)",
+        );
+    };
+    // Until the sheet has sent each of `notes` by itself, one at a time, and nothing else.
+    let sent_by_itself = |notes: &[&str]| {
+        let want: Vec<_> = notes.iter().map(|id| (200, [id], true)).collect();
+        let want = serde_json::to_string(&want).unwrap();
+        until(
+            &tab,
+            &format!("JSON.stringify(window.__sent.filter(function (e) {{ return e.method === 'POST' && e.url.indexOf('api/mdrev-review/review/push?') >= 0; }}).map(function (e) {{ var b = JSON.parse(e.body); return [e.status, b.ids, b.auto]; }})) === {want:?}"),
+            "the sheet's own pushes, answered",
+            Duration::from_secs(10),
+            "JSON.stringify(window.__sent.filter(function (e) { return e.method === 'POST'; }))",
+        );
+    };
+
+    open_the_sheet();
+    push_offered(&tab, 1);
+    harness::click_when_settled(&tab, ".ann-review-pill button.primary", "Push");
+    auto_push_ticked(&tab, false);
+    assert!(!stored(&base).contains("Goes from the open sheet."));
+    harness::click_when_settled(&tab, ".ann-push-auto input", "the switch");
+    auto_push_ticked(&tab, true);
+    close_the_push_list(&tab);
+    until_stored(&base, &tab, "Goes from the open sheet.");
+    sent_by_itself(&[&first]);
+
+    harness::click_when_settled(
+        &tab,
+        ".review-sheet [data-review-close]",
+        "the sheet's close",
+    );
+    until(
+        &tab,
+        "!document.querySelector('.review-sheet') && !!document.querySelector('#previewBody .mdrev-host h1')",
+        "the sheet gone and the document in the pane",
+        Duration::from_secs(10),
+        PANE,
+    );
+
+    // The note is due `gather` after the sheet has read it, so the sheet is closed by the same script
+    // that sees Push count it.
+    let second = file_shared_note(&repo, &state, "Waits for the sheet.");
+    let gather = Duration::from_secs(3);
+    eval(
+        &tab,
+        &format!(
+            "localStorage.setItem('mdv-auto-push-gather-ms', '{}'); 1",
+            gather.as_millis()
+        ),
+    );
+    open_the_sheet();
+    until(
+        &tab,
+        "(function(){ if (!/ 1( |$)/.test((document.querySelector('.ann-review-pill button.primary') || {}).textContent || '')) return false; document.querySelector('.review-sheet [data-review-close]').click(); return !document.querySelector('.review-sheet'); })()",
+        "Push offered for the second note, and the sheet closed",
+        Duration::from_secs(30),
+        "(document.querySelector('.ann-review') || {}).innerText",
+    );
+    // Left running in a closed sheet, mdrev has the note in the store 5 s after the close.
+    std::thread::sleep(3 * gather);
+    let pushes = posts(&tab, "review/push");
+    assert_eq!(
+        pushes.len(),
+        1,
+        "nothing goes from a closed sheet: {pushes:?}"
+    );
+    assert!(!stored(&base).contains("Waits for the sheet."));
+
+    // The sheet left open, the same note goes.
+    open_the_sheet();
+    until_stored(&base, &tab, "Waits for the sheet.");
+    sent_by_itself(&[&first, &second]);
 }
 
 /// #s185 (mdrev 1.1.57): mdrev-cli run with no terminal is taken for an AGENT, and an agent's close

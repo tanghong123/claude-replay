@@ -475,9 +475,9 @@ fn type_in(tab: &headless_chrome::Tab, query: &str) {
     );
 }
 
-/// What the dialog draws: whether it is open, its empty line, the rows' names and kinds, the chosen
-/// row's number, the results' scroll and how far they can scroll.
-const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result:not(.result-said, .result-more)')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
+/// What the dialog draws: whether it is open, its empty line, the names' rows and kinds (past searches are not
+/// names, `jump_past.rs`), the chosen row's number, the results' scroll and how far they can scroll.
+const DIALOG: &str = "(function(){ var l = document.getElementById('searchResults'), rows = [...l.querySelectorAll('.search-result:not(.result-said, .result-more, .result-past *)')], empty = l.querySelector('.no-results'); return JSON.stringify({ open: document.getElementById('searchLayer').classList.contains('production-open'), empty: empty ? empty.textContent.trim() : null, rows: rows.map(function (r) { return r.querySelector('b').textContent; }), kinds: rows.map(function (r) { return r.querySelector('.result-kind').textContent; }), at: rows.findIndex(function (r) { return r.classList.contains('active'); }), top: l.scrollTop, room: l.scrollHeight - l.clientHeight }); })()";
 
 fn dialog(tab: &headless_chrome::Tab) -> serde_json::Value {
     serde_json::from_str(eval(tab, DIALOG).as_str().unwrap_or("{}")).unwrap_or_default()

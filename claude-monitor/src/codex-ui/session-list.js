@@ -326,32 +326,79 @@ function mergeRows(lists, now) {
   }
 }
 
-/** How long a session counts as active for the list's ORDER — the server's `ACTIVE_WINDOW`
- *  (claude-monitor/src/index.rs, which a test holds to this), not the filter's hour. */
+/** How long a session counts as active for the order of the tree by project: the server's
+ *  `ACTIVE_WINDOW` (claude-monitor/src/index.rs, which a test holds to this), not the filter's hour.
+ *  The one list by activity has no such window (`flatFamilies`). */
 export const CALM_SECS = 10 * 60;
+
+/** The age a family's row prints: its newest member's, as the server wrote it (`activity`). One
+ *  place for the row and for the order of the one list, so the list goes by what it shows. */
+export function shownAge(fam) {
+  const ts = row => Number(row.activityTs) || 0;
+  const newest = fam.members.reduce((a, b) => (ts(b) > ts(a) ? b : a), fam.rep);
+  return String(newest.activity || fam.rep.activity || "");
+}
+
+const DAY_MINUTES = 24 * 60;
+/** A printed age (`human_age` in claude-monitor/src/index.rs, whose table of ages a test holds to
+ *  this) as minutes, the same number for the same words: a greater one is older, `Infinity` a row
+ *  with no time, and `null` words this does not know. */
+export function ageMinutes(text) {
+  const age = String(text || "").trim();
+  if (age === "just now") return 0;
+  if (age === "yesterday") return DAY_MINUTES;
+  if (age === "—") return Infinity;
+  const [, days, hours, minutes] = /^(?:(\d+)d|(?:(\d+)h)? ?(?:(\d+)m)?)$/.exec(age) || [];
+  if (days) return Number(days) * DAY_MINUTES;
+  return hours || minutes ? Number(hours || 0) * 60 + Number(minutes || 0) : null;
+}
+
+/** A printed age as it reads `minutes` later, in the same words: for the rows of a machine that has
+ *  stopped answering, which would otherwise say "just now" for as long as it is gone (#s1497). Words
+ *  this does not know, and a row with no time, stay as they are. */
+export function olderAge(text, minutes) {
+  const from = ageMinutes(text);
+  if (from === null || from === Infinity || !(minutes >= 1)) return text;
+  const age = from + Math.floor(minutes), days = Math.floor(age / DAY_MINUTES);
+  if (days) return days === 1 ? "yesterday" : `${days}d`;
+  const hours = Math.floor(age / 60);
+  return hours ? `${hours}h${age % 60 ? ` ${age % 60}m` : ""}` : `${age}m`;
+}
+
+/** The same steps from a time, for a host whose rows print no age, or print it in other words. */
+function minutesSince(ts, now) {
+  if (!ts) return Infinity;
+  const minutes = Math.max(0, Math.floor((now - ts) / 60));
+  return minutes < DAY_MINUTES ? minutes : Math.floor(minutes / DAY_MINUTES) * DAY_MINUTES;
+}
 
 /**
  * The tree flattened into one list (the owner: "organize the sessions simply by active time (not
  * by projects or agents)"): every family the tree would show, each carrying its `agent` and
- * `project`, in the server's CALM order (owner, 2026-08-08: rows must not hop with an agent's
- * bursty writes). The families active in the last ten minutes come first, tied and in name order;
- * the rest follow by their newest activity; a stable key settles every tie, so two polls of the
- * same data give the same list. Families are formed within a project, as the tree forms them, so
- * a family is the same one in both views. `tree` is `visibleTree`'s output.
+ * `project`, BY RECENCY (the owner, 2027-01-01, agent-monitor-app#s495: "build by recency first. Only
+ * use name to break a tie (e.g. both are “just now” or one minute old, etc)"). It replaces, for this
+ * list alone, his ruling of 2026-08-08, by which every session active in the last ten minutes was
+ * tied and stood by name: a whole screen of busy sessions then read as sorted by name. The tree by
+ * project keeps that calm order.
+ *
+ * The list goes by the age each row PRINTS (`shownAge`), newest first, and the name settles only
+ * rows that print the same age, whatever it is. Not by `activityTs` against this page's clock: the
+ * server writes the age as it scans, each machine of a merged list by its own clock, so an order of
+ * our own would now and then put a row that says 2m above one that says 1m, and would part two that
+ * read the same. So the list moves only when an age it shows does. A stable key settles the rest,
+ * so two polls of the same data give the same list. Families are formed within a project, as the
+ * tree forms them, so a family is the same one in both views. `tree` is `visibleTree`'s output.
  */
 export function flatFamilies(tree = [], now = Date.now() / 1000) {
   const out = [];
   for (const agent of tree) for (const project of agent.projects) {
     for (const family of machineFamilies(project.rows || [])) out.push({ ...family, agent, project });
   }
-  const active = family => now - (family.latest || 0) < CALM_SECS;
+  const age = new Map(out.map(family => [family, ageMinutes(shownAge(family)) ?? minutesSince(family.latest, now)]));
   const name = family => String(family.rep.name || family.rep.id || "").toLowerCase();
   const key = family => `${family.agent.id}\u0000${family.project.id}\u0000${family.key}`;
   return out.sort((a, b) => {
-    const tier = Number(active(b)) - Number(active(a));
-    if (tier) return tier;
-    const when = active(a) ? 0 : (b.latest || 0) - (a.latest || 0);
-    if (when) return when;
+    if (age.get(a) !== age.get(b)) return age.get(a) < age.get(b) ? -1 : 1;
     return name(a).localeCompare(name(b)) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
   });
 }

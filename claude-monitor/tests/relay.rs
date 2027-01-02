@@ -33,6 +33,18 @@ fn screen(input: &str) -> String {
     format!("Some reply\n{RULE}\n{input}\n{RULE}\n  \u{23f8} manual mode on\n")
 }
 
+/// The line above the box of a session standing at its prompt while a background helper runs, as
+/// client 2.1.358 draws it (aries#s8007).
+const WAITING: &str = "\u{273b} Waiting for 1 background agent to finish";
+
+/// That session's screen, with `above` over the box and `input` in it.
+fn beside(above: &str, input: &str) -> String {
+    format!(
+        "Some reply\n\n{above}\n\n{RULE}\n{input}\n{RULE}\n  \u{23f8} manual mode on \u{b7} \
+         \u{2193} to manage\n\n  \u{23fa} main\n  \u{25ef} general-purpose  Some work   35s\n"
+    )
+}
+
 fn empty_input() -> String {
     screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m")
 }
@@ -152,7 +164,8 @@ impl World {
         // A relay is killed where a file says so (#s1215): `die.enter` as its Enter arrives,
         // `die.proof` once the Enter landed and the transcript has `append.jsonl`. `race.jsonl`
         // is another relay's record, and its message, put there as this one takes its look.
-        // `@NOW@` in a line to append is the time it is appended.
+        // `@NOW@` in a line to append is the time it is appended. `agent.after.json` is what
+        // herdr says of the agent once the pane has taken a paste.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
@@ -169,7 +182,8 @@ case "$1 $2" in
       stamp '{d}/append.jsonl' >> '{t}'
       rm -f '{d}/race.jsonl'
     fi
-    cat '{d}/agent.json' ;;
+    if [ -f '{d}/sent.jsonl' ] && [ -f '{d}/agent.after.json' ]; then cat '{d}/agent.after.json'
+    else cat '{d}/agent.json'; fi ;;
   'pane read')
     if [ -f '{d}/stop.pid' ]; then
       p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP "$p"; i=0
@@ -392,6 +406,30 @@ esac
         // A session id of its own, unique to this world as the pane's is.
         let sid = format!("5e1a7937{}", &self.sid[8..]);
         self.record_of(pid, &sid, "idle");
+    }
+
+    /// The session as it stands at its prompt while a background helper runs (aries#s8007): its
+    /// turn's end counting the helper, its record `busy`, herdr `working`, the prompt empty.
+    fn stands_beside_a_helper(&self) {
+        self.appends(
+            &self.line(json!({"type": "system", "subtype": "turn_duration",
+            "uuid": "t1", "pendingBackgroundAgentCount": 1})),
+        );
+        self.appends(&self.line(json!({"type": "last-prompt", "lastPrompt": "hello"})));
+        self.record("busy");
+        self.herdr_says("working");
+        self.shows(&beside(
+            WAITING,
+            "\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m",
+        ));
+    }
+
+    fn herdr_says(&self, status: &str) {
+        std::fs::write(self.dir.join("agent.json"), agent(&self.sid, status)).unwrap();
+    }
+
+    fn shows(&self, screen: &str) {
+        std::fs::write(self.dir.join("screen.txt"), screen).unwrap();
     }
 
     /// The agent's transcript shows `id` once the Enter lands, as a turn that started would.
@@ -746,6 +784,259 @@ fn a_relay_waits_for_a_busy_agent_and_a_draft() {
     assert!(w.sent().is_empty(), "nothing typed");
     assert!(w.ledger().is_empty(), "nothing kept");
     w.cache_untouched();
+}
+
+/// aries#s8007: at its prompt beside a running helper the session reads `busy` and herdr `working`
+/// or `done`, and it is typed to.
+#[test]
+fn a_relay_is_typed_at_the_prompt_beside_a_background_helper() {
+    for herdr in ["working", "done"] {
+        let w = World::new("h");
+        w.stands_beside_a_helper();
+        w.herdr_says(herdr);
+        w.starts_on_enter("h1");
+        let (line, stderr, code) = w.relay("h1", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{herdr}: {stderr}");
+        assert_eq!(w.sent().len(), 1, "one paste");
+        assert_eq!(w.statuses(), ["typing", "delivered"]);
+    }
+}
+
+/// aries#s8007: the screen must show the session's own view, `main` filled in the list below the
+/// box. A pane too short to draw the list waits; one that cuts only the helpers' rows, or whose
+/// list has the focus, is typed to.
+#[test]
+fn a_relay_beside_a_background_helper_needs_the_list_s_main_row() {
+    let list = "\n\n  \u{23fa} main\n  \u{25ef} general-purpose  Some work   35s\n";
+    let under = format!("  \u{23f8} manual mode on \u{b7} \u{2193} to manage{list}");
+    for (row, cut) in [
+        ("the list cut off", list),
+        ("nothing below the box", under.as_str()),
+    ] {
+        let w = World::new("l");
+        w.stands_beside_a_helper();
+        let screen = beside(WAITING, "\u{276f}\u{a0}");
+        assert!(screen.contains(cut), "{row}: {screen}");
+        w.shows(&screen.replace(cut, ""));
+        let (line, stderr, code) = w.relay("l1", "hello", true);
+        assert_eq!(
+            (line.as_str(), code),
+            ("waiting: the agent is busy", 75),
+            "{row}: {stderr}"
+        );
+        assert!(w.sent().is_empty(), "{row}: nothing typed");
+    }
+    let whole = beside(WAITING, "\u{276f}\u{a0}");
+    for (row, screen) in [
+        (
+            "main alone",
+            whole.replace("  \u{25ef} general-purpose  Some work   35s\n", ""),
+        ),
+        (
+            "the list focused",
+            whole.replace("  \u{23fa} main", "\u{276f} \u{23fa} main"),
+        ),
+    ] {
+        assert_ne!(screen, whole, "{row}");
+        let w = World::new("f");
+        w.stands_beside_a_helper();
+        w.shows(&screen);
+        w.starts_on_enter("f1");
+        let (line, stderr, code) = w.relay("f1", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{row}: {stderr}");
+    }
+}
+
+/// aries#s8007: a helper that finishes between the last look and the Enter starts a turn, so the
+/// message is queued instead of starting one. The queue's own line in the transcript holds it, so
+/// it is `delivered`.
+#[test]
+fn a_relay_queued_as_its_helper_finishes_is_delivered() {
+    let w = World::new("q");
+    w.stands_beside_a_helper();
+    let queued = w.line(json!({"type": "queue-operation", "operation": "enqueue",
+        "content": w.envelope("q1", "Aries", "some-box")}));
+    std::fs::write(w.dir.join("append.jsonl"), queued).unwrap();
+    let (line, stderr, code) = w.relay("q1", "hello", true);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    assert_eq!(w.statuses(), ["typing", "delivered"]);
+}
+
+/// aries#s8007: a delivery that only the at-prompt witness let through says so on every line the
+/// ledger holds of it, from the one written before the first byte, so that one which ends
+/// `unknown` or `failed`, or whose relay dies, is counted too. No other delivery carries the mark.
+#[test]
+fn a_relay_typed_beside_a_background_helper_is_marked_in_the_ledger() {
+    let marks = |w: &World| -> Vec<Option<Value>> {
+        w.ledger()
+            .iter()
+            .map(|r| r.get("besideHelper").cloned())
+            .collect()
+    };
+    let yes = Some(json!(true));
+    let helper = || {
+        let w = World::new("mk");
+        w.stands_beside_a_helper();
+        w
+    };
+
+    // Each of the two readings the witness lets through, together and alone.
+    for (record, herdr) in [("busy", "working"), ("busy", "done"), ("idle", "working")] {
+        let w = helper();
+        w.record(record);
+        w.herdr_says(herdr);
+        w.starts_on_enter("mk1");
+        let (line, stderr, code) = w.relay("mk1", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+        assert_eq!(
+            marks(&w),
+            [yes.clone(), yes.clone()],
+            "record {record}, herdr {herdr}"
+        );
+    }
+
+    // Not seen to start, then found by a repeat: the settled line keeps it.
+    let w = helper();
+    let (line, stderr, code) = w.relay("mk2", "hello", true);
+    assert_eq!(code, 4, "{line} {stderr}");
+    assert_eq!(marks(&w), [yes.clone(), yes.clone()], "unknown");
+    w.appends(&w.typed(&w.envelope("mk2", "Aries", "hong-devserver")));
+    w.is_delivered("mk2", "seen late");
+    assert_eq!(
+        marks(&w),
+        [yes.clone(), yes.clone(), yes.clone()],
+        "settled"
+    );
+
+    // Left in the input, not sent: a dialog opened once the text was there.
+    let w = helper();
+    std::fs::write(w.dir.join("agent.after.json"), agent(&w.sid, "blocked")).unwrap();
+    let (line, stderr, code) = w.relay("mk3", "hello", true);
+    assert_eq!(code, 1, "{line} {stderr}");
+    assert_eq!(w.statuses(), ["typing", "failed"]);
+    assert_eq!(marks(&w), [yes.clone(), yes.clone()], "failed");
+
+    // Killed as its first byte arrives: the one line there is has it.
+    let w = helper();
+    w.killed("mk4", "text");
+    assert_eq!(marks(&w), [yes], "killed");
+
+    // No mark on a delivery that needed no witness, whatever the transcript and screen say.
+    for (record, herdr) in [("idle", "done"), ("shell", "idle")] {
+        let w = helper();
+        w.record(record);
+        w.herdr_says(herdr);
+        w.starts_on_enter("mk5");
+        let (line, stderr, code) = w.relay("mk5", "hello", true);
+        assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+        assert_eq!(marks(&w), [None, None], "record {record}, herdr {herdr}");
+    }
+}
+
+/// aries#s8007: `busy` and `working` still wait unless both the transcript and the screen say the
+/// session's own prompt stands.
+#[test]
+fn a_relay_waits_for_a_turn_running_beside_a_background_helper() {
+    let w = World::new("m");
+    w.stands_beside_a_helper();
+    let held = |why: &str, what: &str| {
+        let (line, stderr, code) = w.relay("m1", "hello", true);
+        assert_eq!((line.as_str(), code), (why, 75), "{what}: {stderr}");
+    };
+    let empty = "\u{276f}\u{a0}";
+    // Mid-turn, by the screen alone: a compaction writes nothing until it ends.
+    w.shows(&beside(
+        "\u{273d} Compacting conversation\u{2026} (6s)",
+        empty,
+    ));
+    held("waiting: the agent is busy", "a spinner");
+    w.shows(
+        &beside(WAITING, empty).replace("manual mode on", "manual mode on \u{b7} esc to interrupt"),
+    );
+    held("waiting: the agent is busy", "esc to interrupt");
+    // A helper's view: what is typed there goes to the helper.
+    w.shows(&beside(
+        WAITING,
+        "\u{276f}\u{a0}\u{1b}[2mMessage @general-purpose\u{2026}\u{1b}[0m",
+    ));
+    held("waiting: the agent is busy", "a helper's view");
+    // A record that reads idle leaves herdr's `working` to the same two witnesses.
+    w.record("idle");
+    held(
+        "waiting: the agent is working (herdr)",
+        "herdr alone, a helper's view",
+    );
+    w.record("busy");
+    // By the transcript alone: a turn has started, and the screen has not drawn it yet.
+    w.shows(&beside(WAITING, empty));
+    w.appends(&w.typed("and another thing"));
+    held(
+        "waiting: the agent is busy",
+        "a prompt after the turn's end",
+    );
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
+    w.cache_untouched();
+}
+
+/// A turn that ended with background shells running and no helper reads `shell`, and is typed to
+/// as it was, whatever the transcript's tail says of helpers.
+#[test]
+fn a_relay_to_a_session_with_a_background_shell_alone_is_delivered() {
+    let w = World::new("s");
+    w.record("shell");
+    w.herdr_says("done");
+    w.starts_on_enter("s1");
+    let (line, stderr, code) = w.relay("s1", "hello", true);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+}
+
+/// aries#s8007: every other guard holds at the prompt beside a helper as it does anywhere.
+#[test]
+fn a_relay_beside_a_background_helper_keeps_every_other_guard() {
+    let w = World::new("g");
+    w.stands_beside_a_helper();
+    let held = |why: &str| {
+        let (line, stderr, code) = w.relay("g1", "hello", true);
+        assert_eq!((line, code), (format!("waiting: {why}"), 75), "{stderr}");
+    };
+    let dialog = "a question or a permission prompt is open in the session: answer it there first";
+    w.shows(&beside(WAITING, "\u{276f}\u{a0}half a thought"));
+    held("the session's input holds an unsent draft: send or clear it there first");
+    // A dialog stands where the box was.
+    w.shows("Some reply\n\n Do you want to proceed?\n \u{276f} 1. Yes\n   2. No\n");
+    held(
+        "the session's input box is not on screen (a dialog or a menu may be open): nothing was \
+         typed",
+    );
+    w.shows(&beside(WAITING, "\u{276f}\u{a0}"));
+    w.herdr_says("blocked");
+    held(dialog);
+    w.herdr_says("unknown");
+    held("the agent is unknown (herdr)");
+    w.herdr_says("working");
+    // A record that says it waits.
+    w.record("waiting");
+    held("the agent is waiting");
+    w.record("busy");
+    let stop = |sig: &str| {
+        let pid = w.pid.to_string();
+        assert!(Command::new("kill")
+            .args([sig, &pid])
+            .status()
+            .unwrap()
+            .success());
+    };
+    std::fs::write(w.dir.join("stop.pid"), w.pid.to_string()).unwrap();
+    let (line, stderr, code) = w.relay("g1", "hello", true);
+    assert_eq!(code, 75, "{line} {stderr}");
+    assert!(
+        line.starts_with("waiting: the agent is suspended or in the background"),
+        "{line}"
+    );
+    stop("-CONT");
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
 }
 
 /// #s877: an agent stopped as Ctrl-Z stops it (`T`) leaves its pane to the shell, whose screen

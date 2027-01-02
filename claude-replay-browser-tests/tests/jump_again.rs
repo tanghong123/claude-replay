@@ -333,9 +333,12 @@ fn the_box_opens_again_as_it_was_left() {
     let left = read(&tab);
     key(&tab, "Escape");
     assert_eq!(
-        eval(&tab, "JSON.stringify(localStorage).indexOf('lantern')"),
+        eval(
+            &tab,
+            "JSON.stringify(Object.assign({}, localStorage, sessionStorage)).indexOf('at dusk')"
+        ),
         -1,
-        "what was searched for is kept for the tab alone"
+        "the words are kept, never what they found"
     );
     tab.reload(false, None).expect("the page again");
     until_list(&tab);

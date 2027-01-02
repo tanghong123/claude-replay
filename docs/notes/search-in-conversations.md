@@ -81,7 +81,20 @@ characters, and again a second later while `read` is under `of`. A closed box as
     results, by whatever means, or types.
   - They last as long as the page, and over its loading again: iOS lets go of an app's page in the
     background. For that the words and the place, never what was found, are in `sessionStorage` (`am-jump`),
-    which ends with the tab or the app. An emptied field is forgotten.
+    which ends with the tab or the app. An emptied field is forgotten there.
+- **An empty box lists the past searches** (#s1493, agent-monitor-app#s491: "remember the query history, so
+  common queries don't have to be typed twice"), the newest first, over the names: five, or two in a window
+  under 720px tall with no touch screen, and a row that brings the rest. One pressed is made again at once;
+  on a phone the keyboard goes down for its rows.
+  - Words are kept once the reader is done with them: the box closed or gone out of sight, its field emptied
+    (at once, or a letter at a time: the words it began with) or typed over whole. Kept at a key, each
+    beginning of them would be a search. Letters an input method still holds are none. They must have found
+    something, be two characters or more, and one typed again in another case is the same one.
+  - Thirty are kept, in this browser's `localStorage` (`am-prod-searches`), so each device and each address has
+    its own. No server is told: other readers of the same monitor would be shown them. What was found is not
+    kept. Each has an ✕ that forgets it, and the group's Clear forgets them all.
+  - The choice stays on the first name, so ⌘K and Enter still go where they went, and nowhere until a name has come;
+    an arrow up reaches the searches (`tests/jump_past.rs`).
 - With fewer than two characters in it, a box whose server searches says over the names that it searches
   conversations too, and how far back (`scopeLine`, #s1476): a reader of the empty box had taken it for a finder
   of names. It stands over them because the names may be eighty rows. Until the session list has come it isn't

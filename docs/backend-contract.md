@@ -140,7 +140,8 @@ A server answers for its own machine. The kit's merged source (`mergedBackend`),
 gives the list to show several machines' sessions in one, answers this route in the page from each
 machine's reply: it adds `machine` to each group and row, writes each id and key `<machine>/<the
 machine's own>`, and adds `machines`, how each machine answered. No server writes those, and
-nothing here changes for one. It names each machine's `hiddenUnlisted` with its `machine` and key
+nothing here changes for one. A machine that has stopped answering keeps its last rows, and each row's
+`activity` goes on growing by how long ago that answer came. It names each machine's `hiddenUnlisted` with its `machine` and key
 written the same way. It leaves out `emptyAgents`, so a list of several machines draws no
 line about agents without a session.
 
@@ -176,7 +177,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `backgroundMovedAt` | RFC 3339 string or null, optional | while `stateReason` is `background-work`, when the session or its background work last did something (below); null for any other reason, and when nothing says. For a program that reads the list: the page doesn't read it |
 | `lastRecordAt` | RFC 3339 string or null, optional | while `stateReason` is `quiet`, the date of the last record the session or one of its sub-agents wrote; null for any other reason, and when nothing says. The page counts "Last updated 12 min ago" from it |
 | `activityTs` | number, epoch seconds | the last activity |
-| `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`) |
+| `activity` | string | its age for a person (`"3m"`, `"just now"`, `"—"`). The one list by activity is ordered by it, and by the name between equal ages |
 | `startTs` | number, optional | the first event |
 | `ignoreKey` | string | `s:<id>` |
 | `hidden` | bool | hidden by its own key or its group's |

@@ -80,6 +80,105 @@ const CODEX_TOOL_PATTERNS: &[CodexToolPattern] = &[
     },
 ];
 
+/// The last [`INFLIGHT_TAIL_BYTES`] of a transcript as whole lines; `None` where it can't be
+/// read. The last line may still be one the writer has not finished.
+fn whole_lines_tail(transcript: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    // The JSONL's tail, a compressed rollout's decoded one (#s383).
+    let mut f = claude_replay_engine::source::open(transcript).ok()?;
+    let len = f.len().unwrap_or(0);
+    // One byte before the window, so a window opening exactly on a line's start keeps that line.
+    let start = len.saturating_sub(INFLIGHT_TAIL_BYTES + 1);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut raw = Vec::new();
+    f.read_to_end(&mut raw).ok()?;
+    // #s365: the window starts at a fixed byte, so its first line is usually the end of a record
+    // whose start lies outside it, and nothing can be said about that record: not its type, so
+    // the blob filter of the in-flight scan never sees a cut `api-request-blob`, and not its
+    // calls' results, which lie before the window. Read as a line, it made a finished `claude -p`
+    // worker read `exited-mid-work` (12 of 364 that ended on `end_turn` on aries-black, 6 of 174
+    // on hong-devserver, measured 2026-11-05; none of those 174 once the line goes). A real call
+    // is lost this way only if its own record reaches past the window, whose `tool_use` head was
+    // then outside it already.
+    if start > 0 {
+        let cut = raw.iter().position(|&b| b == b'\n');
+        raw.drain(..cut.map_or(raw.len(), |i| i + 1));
+    }
+    Some(raw)
+}
+
+/// What the client writes after a turn's end while no turn runs (measured on client 2.1.358,
+/// aries#s8007): these top-level types, whatever they hold.
+const WRITTEN_AT_THE_PROMPT: &[&str] = &[
+    "agent-name",
+    "api-request-route",
+    "atis-latch",
+    "bridge-session",
+    "cost-state",
+    "custom-title",
+    "data-flow-incomplete",
+    "data-flow-records",
+    "derived-from",
+    "file-history-snapshot",
+    "history-suppression",
+    "last-prompt",
+    "mode",
+    "permission-mode",
+    "pr-link",
+    "session-owner",
+    "tools-used",
+];
+
+/// Whether a Claude transcript's tail says the session's **own turn has ended with a background
+/// helper still running**, and nothing has started since: the prompt stands, though the client's
+/// record reads `busy` and herdr reads `working` (aries#s8007). True only on positive evidence.
+/// The tail ends with a whole line; its last main-chain `turn_duration` counts a pending
+/// background agent; and every main-chain line after it is one the client writes with no turn
+/// running (`WRITTEN_AT_THE_PROMPT`, a `system` `informational` or `bridge_status` line, a
+/// queued message put in and taken out again). A sidechain's lines are the helper's and say
+/// nothing. Anything else is false: a prompt or a reply, an attachment, a dequeued message, a
+/// compaction, a line that doesn't parse, no turn's end in the tail, a file that can't be read.
+///
+/// It is the transcript's half only. A compaction at the prompt writes nothing until it ends, so
+/// the caller reads the screen too.
+pub fn turn_ended_beside_helpers(transcript: &Path) -> bool {
+    let Some(tail) = whole_lines_tail(transcript) else {
+        return false;
+    };
+    let Some(lines) = tail.strip_suffix(b"\n") else {
+        return false;
+    };
+    // Since the last turn's end that counted a helper, while nothing else has happened: how
+    // many queued messages stand.
+    let mut standing: Option<u32> = None;
+    for line in lines.split(|&b| b == b'\n') {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(line) else {
+            standing = None;
+            continue;
+        };
+        if v.get("isSidechain").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        let text = |key: &str| v.get(key).and_then(serde_json::Value::as_str);
+        standing = match (text("type"), text("subtype"), standing) {
+            (Some("system"), Some("turn_duration"), _) => v
+                .get("pendingBackgroundAgentCount")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|n| *n >= 1)
+                .map(|_| 0),
+            (Some("system"), Some("informational" | "bridge_status"), queued) => queued,
+            (Some("queue-operation"), _, Some(queued)) => match text("operation") {
+                Some("enqueue") => Some(queued + 1),
+                Some("remove") => Some(queued.saturating_sub(1)),
+                _ => None,
+            },
+            (Some(kind), _, queued) if WRITTEN_AT_THE_PROMPT.contains(&kind) => queued,
+            _ => None,
+        };
+    }
+    standing == Some(0)
+}
+
 /// Whether the transcript's TAIL holds an **in-flight tool call** — a `tool_use` (Claude)
 /// or Codex call with no matching result yet. Mid-tool is BUSY BY CONSTRUCTION even when
 /// every file mtime is stale: transcripts are only written when a result LANDS, so during a
@@ -117,42 +216,15 @@ pub struct InflightTool {
 /// same lossy-decode rationale, same pairing rules as the boolean form. `agent` is the one that wrote
 /// the transcript: its adapter says which ids its calls have (`calls_have_any_id`, #s1282).
 pub fn inflight_tools_in_tail(agent: crate::Agent, transcript: &Path) -> Vec<InflightTool> {
-    use std::io::{Read, Seek, SeekFrom};
-    // The JSONL's tail, a compressed rollout's decoded one (#s383).
-    let Ok(mut f) = claude_replay_engine::source::open(transcript) else {
+    let Some(whole) = whole_lines_tail(transcript) else {
         return Vec::new();
-    };
-    let len = f.len().unwrap_or(0);
-    // One byte before the window, so a window opening exactly on a line's start keeps that line.
-    let start = len.saturating_sub(INFLIGHT_TAIL_BYTES + 1);
-    if f.seek(SeekFrom::Start(start)).is_err() {
-        return Vec::new();
-    }
-    let mut raw = Vec::new();
-    if f.read_to_end(&mut raw).is_err() {
-        return Vec::new();
-    }
-    // #s365: the window starts at a fixed byte, so its first line is usually the end of a record
-    // whose start lies outside it, and nothing can be said about that record: not its type, so
-    // the blob filter below never sees a cut `api-request-blob`, and not its calls' results, which
-    // lie before the window. Read as a line, it made a finished `claude -p` worker read
-    // `exited-mid-work` (12 of 364 that ended on `end_turn` on aries-black, 6 of 174 on
-    // hong-devserver, measured 2026-11-05; none of those 174 once the line goes). A real call is
-    // lost this way only if its own record reaches past the window, whose `tool_use` head was
-    // then outside it already.
-    let whole: &[u8] = if start == 0 {
-        &raw
-    } else {
-        raw.iter()
-            .position(|&b| b == b'\n')
-            .map_or(&[], |i| &raw[i + 1..])
     };
     // LOSSY on purpose. A strict decode that meets one bad byte discards the ENTIRE signal and
     // answers "idle", which is the direction that gets a working session reaped (#82): the
     // window's edge did that on 7 of 558 real rollouts (~1.3%) by opening inside a character.
     // That character now goes with the cut line; whatever else is bad costs one replacement
     // char in one field, not the whole check.
-    let buf = String::from_utf8_lossy(whole);
+    let buf = String::from_utf8_lossy(&whole);
     let any_id = crate::adapter(agent).calls_have_any_id();
     // Insertion-ordered id → name (#194): the order calls were made is the order the
     // consumer wants to report them; a re-seen id keeps its first name.
@@ -379,6 +451,134 @@ mod tests {
 
     fn inflight_tool_in_tail(transcript: &Path) -> bool {
         super::inflight_tool_in_tail(Agent::CLAUDE, transcript)
+    }
+
+    /// aries#s8007: a session stands at its prompt beside a helper only on positive evidence.
+    #[test]
+    fn a_turn_ended_beside_a_helper_is_read_from_the_tail() {
+        use serde_json::json;
+        let path = fixture("beside-helpers");
+        let read = |lines: &[serde_json::Value]| {
+            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            write_tail(&path, &text);
+            turn_ended_beside_helpers(&path)
+        };
+        let of = |kind: &str| json!({"type": kind});
+        let system = |subtype: &str| json!({"type": "system", "subtype": subtype});
+        let ended = |pending: u64| json!({"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": pending});
+        let queue = |op: &str| json!({"type": "queue-operation", "operation": op});
+        let turn = || vec![of("user"), of("assistant"), ended(1)];
+        let after = |more: &[serde_json::Value]| {
+            let mut lines = turn();
+            lines.extend_from_slice(more);
+            read(&lines)
+        };
+        assert!(after(&[]), "the turn's end counting a helper");
+        assert!(read(&[ended(3)]), "three helpers");
+
+        // Each line the client writes with no turn running, alone and all together.
+        let mut standing: Vec<serde_json::Value> =
+            WRITTEN_AT_THE_PROMPT.iter().map(|k| of(k)).collect();
+        standing.push(system("informational"));
+        standing.push(system("bridge_status"));
+        for line in &standing {
+            assert!(after(std::slice::from_ref(line)), "{line}");
+        }
+        assert!(after(&standing));
+        assert!(after(&[queue("enqueue"), queue("remove")]));
+        assert!(
+            after(&[queue("remove"), queue("remove")]),
+            "never below zero"
+        );
+        assert!(!after(&[queue("enqueue")]), "a message stands queued");
+        assert!(!after(&[queue("remove"), queue("enqueue")]));
+        assert!(!after(&[
+            queue("enqueue"),
+            queue("enqueue"),
+            queue("remove")
+        ]));
+        assert!(
+            !after(&[queue("enqueue"), queue("dequeue")]),
+            "a turn starts"
+        );
+        assert!(!after(&[queue("popAll")]), "an operation not known");
+        assert!(!after(&[of("queue-operation")]));
+
+        // Anything else says a turn may run.
+        for line in [
+            of("user"),
+            of("assistant"),
+            of("attachment"),
+            system("compact_boundary"),
+            system("local_command"),
+            system("stop_hook_summary"),
+            system("api_error"),
+            of("system"),
+            of("api-request"),
+            of("api-request-blob"),
+            of("api-request-shape"),
+            of("call-started"),
+            of("declined-call"),
+            of("a-type-of-tomorrow"),
+            of("mode-of-tomorrow"),
+            json!({"no": "type"}),
+            json!([1]),
+        ] {
+            assert!(!after(std::slice::from_ref(&line)), "{line}");
+            assert!(
+                !after(&[line.clone(), of("last-prompt")]),
+                "{line}, then more"
+            );
+        }
+        // A later turn's end counts afresh.
+        assert!(after(&[of("user"), ended(2)]));
+        assert!(
+            !after(&[of("user"), system("turn_duration")]),
+            "no helper left"
+        );
+        assert!(!after(&[ended(0)]));
+        assert!(!read(&[
+            json!({"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": "1"})
+        ]));
+        assert!(!read(&[of("user"), of("assistant")]), "no turn's end");
+        assert!(!read(&[]), "an empty transcript");
+
+        // A sidechain's lines are the helper's: they neither start a turn nor end one.
+        let side = |mut line: serde_json::Value| {
+            line["isSidechain"] = true.into();
+            line
+        };
+        assert!(after(&[side(of("user")), side(of("assistant"))]));
+        assert!(!read(&[of("user"), side(ended(1))]));
+        assert!(!after(&[json!({"type": "user", "isSidechain": false})]));
+
+        // A line the writer has not finished, and a line that doesn't parse.
+        let whole = format!("{}\n", ended(1));
+        for tail in [r#"{"type":"user","mess"#, r#"{"type":"last-prompt"}"#] {
+            write_tail(&path, &format!("{whole}{tail}"));
+            assert!(!turn_ended_beside_helpers(&path), "cut: {tail}");
+        }
+        write_tail(&path, whole.trim_end());
+        assert!(!turn_ended_beside_helpers(&path), "no newline yet");
+        for bad in ["not json", ""] {
+            write_tail(&path, &format!("{whole}{bad}\n"));
+            assert!(!turn_ended_beside_helpers(&path), "unparsed: {bad:?}");
+        }
+
+        // The window: a long transcript is read from its tail, and a turn's end before the
+        // window is none.
+        let filler = format!(
+            "{}\n",
+            json!({"type": "last-prompt", "text": "x".repeat(1000)})
+        );
+        let long = filler.repeat(INFLIGHT_TAIL_BYTES as usize / 1000 + 5);
+        write_tail(&path, &format!("{long}{whole}{filler}"));
+        assert!(turn_ended_beside_helpers(&path));
+        write_tail(&path, &format!("{whole}{long}"));
+        assert!(!turn_ended_beside_helpers(&path));
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(!turn_ended_beside_helpers(&path), "no file");
     }
 
     /// #s1282: a Qoder call is read whatever form its id has, by the answer that made it: a call quoted in

@@ -1989,6 +1989,21 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .search-result.result-more{min-height:0;padding:7px 11px;color:var(--primary);font-size:12px}
 .result-note{padding:0 11px 8px;color:var(--faint);font-size:11.5px}
 .result-said~.result-note{padding-top:8px}
+/* #s1493 — the past searches over the names of an empty box: a row that makes the search again, with an ✕
+   beside it that forgets it, and Clear in the group's head that forgets them all. */
+.result-past{display:flex;align-items:stretch}
+.result-past .search-result{flex:1;min-width:0;min-height:38px}
+.result-past .result-copy b{font-weight:450}
+.result-forget{flex:none;display:grid;place-items:center;width:36px;border-radius:10px;background:transparent;color:var(--faint);cursor:pointer}
+.result-forget .icon{width:13px;height:13px}
+.result-clear{margin-left:auto;padding:0;background:transparent;color:var(--primary);font-size:11px;cursor:pointer}
+@media(hover:hover){.result-forget:hover{background:var(--hover);color:var(--ink)}.result-clear:hover{text-decoration:underline}}
+@media(pointer:coarse){
+  .result-past .search-result{min-height:44px}
+  .result-forget{width:44px}
+  /* Its 44px take in the head's own space and no more: the row under it, and the list's edge, are not its to reach over. */
+  .result-clear{min-height:44px;min-width:44px;margin:-2px -6px -5px auto;padding:0 6px;text-align:right;font-size:13px}
+}
 /* #s1427 — the jump-to over a touch keyboard (`fitJumpTo`): moved back over iOS's scroll, its list ending
    above the keyboard. Held sideways (`small`) it goes to the top edge, smaller; where not even its field
    and one row fit under each other (`beside`, 48px in Safari with its tab bar) the rows stand beside it. */
@@ -2007,6 +2022,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* …where a quoted line keeps to one line, and the groups' heads and notes go where one row is all there is. */
 .search-layer:is([data-keyboard="small"],[data-keyboard="beside"]) .result-line{-webkit-line-clamp:1;margin-top:0}
 .search-layer[data-keyboard="small"] .result-group{padding:3px 11px;margin-top:0}
+.search-layer[data-keyboard="small"] .result-clear{margin-block:-14px}
 .search-layer[data-keyboard="beside"] :is(.result-group,.result-note){display:none}
 .search-layer[data-keyboard="beside"] .no-results{padding:0 11px;display:grid;align-content:center;text-align:left;line-height:1.4}
 /* Safari leaves 44px at times (#s1437's walk): the field, a row and the words are as tall as the list. Words

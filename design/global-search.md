@@ -68,6 +68,9 @@ is what the Transcript tab was.
   control in two sidebar states, not a duplicate.
 - **It opens as it was left** (owner, 2026-12-31, #s1483): the words, selected, with what they found and
   the place in it. It used to open empty, so a reader who came back from a result typed again.
+- **Empty, it lists the past searches over the names** (owner, 2027-01-01, #s1493: "remember the query
+  history, so common queries don't have to be typed twice"), each to be made again or forgotten. They are
+  this browser's own. Enter in an empty box still goes to the first name.
 - **No-match wording names the scope**: when the reader has typed a query and no agent, project or
   session matches, the empty state reads `No agent, project or session name matches.` rather than
   `No matches` (which stays when the input is empty, e.g. on a fresh install with no sessions).
