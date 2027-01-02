@@ -45,4 +45,22 @@ function emptyJumpMessage(raw, read = true, failed = false, machines = []) {
     : "No matches";
 }
 
-export { parseJumpQuery, listHasCome, emptyJumpMessage };
+/** How many past searches are kept (#s1493), and how many stand before the rest are asked for. */
+const PAST_KEPT = 30, PAST_SHOWN = 5;
+/** Two searches are the same one whatever case they were typed in. */
+const samePast = (one, other) => one.toLowerCase() === other.toLowerCase();
+/** The past searches as the page's store holds them (`stored`, its string or null), the newest first. */
+function readPast(stored) {
+  let list = null;
+  try { list = JSON.parse(stored || "null"); } catch (_) {}
+  return Array.isArray(list) ? list.filter(words => typeof words === "string" && words.trim()).slice(0, PAST_KEPT) : [];
+}
+const dropPast = (list, words) => list.filter(kept => !samePast(kept, words));
+/** `list` with `raw`, the box as typed, as its newest. One letter is no search yet, and a pasted page none to
+ *  offer again. */
+function keepPast(list, raw) {
+  const words = String(raw ?? "").trim();
+  return [...words].length < 2 || words.length > 200 ? list : [words, ...dropPast(list, words)].slice(0, PAST_KEPT);
+}
+
+export { parseJumpQuery, listHasCome, emptyJumpMessage, PAST_SHOWN, readPast, dropPast, keepPast };

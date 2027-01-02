@@ -3242,6 +3242,9 @@ impl Index {
         // active items are all tied and sort by NAME; stale items sort by recency, which
         // is stable because their mtimes are frozen. State still paints the dot and the
         // tint — it just no longer drives position.
+        // This is the tree by project's order alone. The page's one list by activity goes by
+        // the age each row prints, whatever it is, and by name only between equal ages (the
+        // owner, 2027-01-01, agent-monitor-app#s495; `flatFamilies` in session-list.js).
         let now_secs = now
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -5602,10 +5605,51 @@ mod tests {
 
     use super::*;
 
-    /// #s206: the app shell's flat list orders by the server's calm rule, so its window is this
-    /// one; a change here that missed the shared module would order the two lists differently.
+    /// Every step of a printed age, newest first: seconds ago, and the words. The page's one list
+    /// by activity goes by these words (`ageMinutes` in session-list.js, agent-monitor-app#s495),
+    /// and the node contract reads this table, so a wording added here that the page does not know
+    /// fails there.
+    const AGES: &[(u64, &str)] = &[
+        (0, "just now"),
+        (59, "just now"),
+        (60, "1m"),
+        (119, "1m"),
+        (120, "2m"),
+        (3_599, "59m"),
+        (3_600, "1h"),
+        (3_660, "1h 1m"),
+        (7_199, "1h 59m"),
+        (7_200, "2h"),
+        (86_399, "23h 59m"),
+        (86_400, "yesterday"),
+        (172_799, "yesterday"),
+        (172_800, "2d"),
+        (1_036_800, "12d"),
+    ];
+
     #[test]
-    fn the_flat_list_keeps_the_server_s_calm_window() {
+    fn a_printed_age_is_one_of_the_words_the_page_sorts_by() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for (secs, words) in AGES {
+            assert_eq!(
+                human_age(Some(now - Duration::from_secs(*secs)), now),
+                *words,
+                "{secs} s ago"
+            );
+        }
+        assert_eq!(human_age(None, now), "—", "a row with no time");
+        assert_eq!(
+            human_age(Some(now + Duration::from_secs(5)), now),
+            "just now",
+            "a clock a little ahead"
+        );
+    }
+
+    /// The page merges several machines' projects and rows by the server's calm rule (#s615,
+    /// #s738), so its window is this one; a change here that missed the shared module would order
+    /// one machine's tree and a merged one differently.
+    #[test]
+    fn the_page_s_tree_keeps_the_server_s_calm_window() {
         let js = include_str!("codex-ui/session-list.js");
         let want = format!(
             "export const CALM_SECS = {} * 60;",
