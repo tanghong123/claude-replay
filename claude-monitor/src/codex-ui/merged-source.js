@@ -29,7 +29,7 @@
 // for again, and its answer is kept for the next ask when it comes. An ask still out after eight
 // times `timeout` is given up (its fetch aborted), so a machine gone quiet is asked afresh.
 
-import { machineShortLabel } from "./session-list.js";
+import { machineShortLabel, olderAge } from "./session-list.js";
 
 /** The routes the merged source answers in the page, and asks each machine's handle for. */
 const SESSIONS = "/api/sessions", LAYOUT = "/api/layout", IGNORE = "/api/ignore", FIND = "/api/find";
@@ -57,10 +57,13 @@ export function splitMachineId(id) {
   return at > 0 ? { machine: text.slice(0, at), id: text.slice(at + 1) } : null;
 }
 
-/** One machine's group as the merged list holds it. */
-function mergeGroup(machine, group) {
+/** One machine's group as the merged list holds it, its answer `minutes` old: each row's age grows
+ *  with it, so a machine that is gone does not keep its rows at "just now" and at the top of the list
+ *  that goes by age. */
+function mergeGroup(machine, group, minutes) {
   const rows = (group.rows || []).map(row => {
     const out = { ...row, machine };
+    if (minutes >= 1 && typeof row.activity === "string") out.activity = olderAge(row.activity, minutes);
     for (const field of ROW_IDS) if (typeof row[field] === "string" && row[field]) out[field] = tagged(machine, row[field]);
     return out;
   });
@@ -141,7 +144,8 @@ export function mergedBackend(machines, { timeout = 4000, now = () => Date.now()
     for (const part of parts.values()) {
       if (!part.data) continue;
       ignoredCount += Number(part.data.ignoredCount) || 0;
-      for (const group of part.data.groups || []) groups.push(mergeGroup(part.machine, group));
+      const minutes = Math.floor((now() - part.at) / 60_000);
+      for (const group of part.data.groups || []) groups.push(mergeGroup(part.machine, group, minutes));
       // #s1414: what was hidden there and has no row, its key and its machine written as a group's are.
       for (const entry of Array.isArray(part.data.hiddenUnlisted) ? part.data.hiddenUnlisted : []) if (typeof entry?.ignoreKey === "string" && entry.ignoreKey) hiddenUnlisted.push({ ...entry, machine: part.machine, ignoreKey: tagged(part.machine, entry.ignoreKey) });
     }

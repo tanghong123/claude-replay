@@ -204,6 +204,31 @@ for it.
 #s499's placeholder, the client answering a resumed conversation in the agent's place, is
 `NoteKind::ClientReply` and stays the turn's last word.
 
+**The one list by activity goes by recency, and by name only to break a tie** (Hong, 2027-01-01,
+agent-monitor-app#s495: "Why the sessions on the left rail are not sorted by recency?", then "build by
+recency first. Only use name to break a tie (e.g. both are “just now” or one minute old, etc)"). It
+replaces, for this list, his ruling of 2026-08-08, by which every session active in the last ten
+minutes was tied and stood by name so that bursts of writing moved no row: with a screen full of busy
+sessions the whole list read as sorted by name. Don't put that window back here. `flatFamilies`
+(`session-list.js`) orders by the age each row PRINTS (`shownAge`, the one place the row and the order
+take it from; `ageMinutes` reads the server's words), at any age, never by `activityTs` against the
+page's clock: the server writes the words as it scans, each machine of a merged list by its own clock,
+so an order of the page's own would now and then put a row that says 2m above one that says 1m. So a
+row moves only when an age it shows does, at most once a minute unless a session writes again. The
+words the page knows are held to `human_age`'s by a table in `index.rs` that the node contract reads
+(`AGES`); a host's other words, or none, are placed by their time in the same steps. Every list that
+is drawn flat goes by it: the sidebar's, each machine's under Group by machine, the collapsed rail's
+flyout, and "Not in …" under another app's list. A fork family stands by its newest member, whose age
+its row prints, and a side session still lifts its starter (`nestSideSessions`). The tree by project
+keeps the calm order of 2026-08-08, in `index.rs` and `calmOrder`. A mouse holds nothing (the list is
+redrawn under it, as before, and a press that straddles the redraw opens no other row); a finger holds
+the list until its tap is over (#s1105). On a list over several machines, one that stops answering keeps
+its last rows, and their ages go on growing (`olderAge`, in `mergedBackend`, by how long ago it last
+answered), so they sink; its "just now" would otherwise hold them at the top for as long as it is gone
+(#s1497). Cases:
+`the_list_by_activity_goes_by_the_age_it_prints_and_by_name_only_within_one`,
+`a_session_that_grows_older_drops_below_a_newer_one_in_an_open_list_by_activity`.
+
 **One list over several machines can be arranged machine first** (#s561, Hong on the iOS app:
 "extend the filter menu to have another check box to group agents by machine (right above include
 idle)"; "When group agents by machine is unchecked, need to show the host the agent is running on

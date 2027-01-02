@@ -11,7 +11,7 @@ import { SessionIndexStore } from "./session-index-store.js";
 import { SESSION_LIST_MARKUP } from "./session-list-markup.js";
 import { indexState, selectedRow } from "./state.js";
 import { families, hideAction, ignoreQuery, visibleTree } from "./shared/session-visibility.js";
-import { SCANNING_TEXT, emptyAgentsLine, hiddenTotal, noteLanguage, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, hiddenTotal, noteLanguage, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, shownAge, viewSection } from "./session-list.js";
 import { displayState, denoteState, sessionBucket, sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS, BLOCKED_SUMMARY } from "./shared/state-labels.js";
 import { agentName, escapeText } from "./view-model.js";
 import { page } from "./view-root.js";
@@ -278,8 +278,22 @@ function letFingerGo() {
   fingerTouches?.clear();
   if (treeWanted || heldCap || heldOver) { clearTimeout(heldApply); heldApply = setTimeout(drawWaited, 0); }
 }
+// #s1495: a press longer than the cap has the list drawn anew under it, and by the lift another row can
+// stand there: the click that comes then is not that row's. A click that began or ends on an entry of
+// the list (a row, a head, a "Show more", a hide's Restore: `listKey`) while the node pressed is gone
+// counts only on the same entry, drawn again; on another it does nothing, and the focus the press gave
+// that one goes. Everywhere else a click counts as before, and a key's or a script's (`detail` 0) always
+// does. Kept to the click, to 400ms after a lift with none, or to the next press.
+let fingerOn = null;
+const listHolds = node => tree.contains(node) || !!railFlyout?.contains(node);
+const listKey = target => {
+  const at = target?.closest?.("[data-session], [data-toggle], [data-project-more], .tree-unlisted [data-ignore-key]");
+  return at && listHolds(at) ? at.dataset.session ?? at.dataset.toggle ?? at.dataset.projectMore ?? at.dataset.ignoreKey : null;
+};
 addEventListener("pointerdown", event => {
+  if (event.isPrimary !== false) fingerOn = null;
   if (event.pointerType !== "touch") return;
+  if (event.isPrimary) fingerOn = { target: event.target, key: listKey(event.target) };
   // A primary touch has no other down with it, so a finger whose lift went unheard is let go here.
   if (event.isPrimary) fingerTouches?.clear();
   (fingerTouches ||= new Set()).add(event.pointerId);
@@ -288,19 +302,30 @@ addEventListener("pointerdown", event => {
   fingerRelease = setTimeout(letFingerGo, 5000);
 }, { capture: true, signal });
 const liftFinger = event => {
-  if (event.pointerType !== "touch" || !fingerHeld) return;
+  if (event.pointerType !== "touch") return;
+  // The hold gave up at 5 s with the finger still down; what it went down on was kept to this lift.
+  if (!fingerHeld) { clearTimeout(fingerRelease); fingerRelease = setTimeout(() => { fingerOn = null; }, 400); return; }
   // One finger of two lifting leaves the other's press held.
   fingerTouches?.delete(event.pointerId);
   if (fingerTouches?.size) return;
   clearTimeout(fingerRelease);
-  fingerRelease = setTimeout(letFingerGo, 400);
+  fingerRelease = setTimeout(() => { fingerOn = null; letFingerGo(); }, 400);
 };
 addEventListener("pointerup", liftFinger, { capture: true, signal });
 addEventListener("pointercancel", liftFinger, { capture: true, signal });
 // The click ends the hold as it is dispatched, so the handlers of this click draw the list if they
 // ask; what waited is drawn after them. No apostrophe in here: the contract reads the call of each
 // listener by its quotes.
-addEventListener("click", () => { if (fingerHeld) letFingerGo(); }, { capture: true, signal });
+addEventListener("click", event => {
+  const on = fingerOn;
+  fingerOn = null;
+  if (on && event.detail > 0 && on.target.isConnected === false && listKey(event.target) !== on.key) {
+    event.preventDefault(); event.stopPropagation();
+    const active = page.active();
+    if (listHolds(active) && active.contains(event.target)) active.blur();
+  }
+  if (fingerHeld) letFingerGo();
+}, { capture: true, signal });
 // Where the focus in the tree came from (stage 4): the input just before it, a press in the tree (the
 // mouse's, which focuses a row as it goes down, or a finger's, whose focus comes as it lifts) or a key
 // anywhere (Tab, a step). A modifier alone does not count: it starts a chord (Cmd-Tab's Meta reaches
@@ -650,7 +675,6 @@ function rowHover(row) {
 function sessionTreeRow(row, fam = null, member = false, context = null, side = null, name = null) {
   const forked = fam && fam.forks.length ? fam : null;
   const denote = forked && forked.growing && stateDenote(row)?.tone !== "busy" ? { label: "A fork is running", tone: "busy" } : stateDenote(row);
-  const newest = forked ? forked.members.reduce((a, b) => ((b.activityTs || 0) > (a.activityTs || 0) ? b : a), row) : row;
   const marker = denote ? `<span class="session-state ${escapeText(denote.tone)}" role="img" aria-label="${escapeText(denote.label)}" title="${escapeText(denote.label)}"></span>` : "";
   const open = forked && (indexState.openFamilies.has(forked.key) || forked.forks.some(r => r.id === indexState.selected));
   const chip = forked ? `<button class="tree-forks" type="button" data-family-toggle="${escapeText(forked.key)}" aria-expanded="${!!open}" title="${forked.forks.length} fork${forked.forks.length === 1 ? "" : "s"} of this session — forking copies the conversation, so they overlap heavily">⑂ ${forked.forks.length}</button>` : "";
@@ -664,7 +688,7 @@ function sessionTreeRow(row, fam = null, member = false, context = null, side = 
   // Over a context line (an arranged row, #s387) the mark rides inside the title's line.
   const title = context && sideMark ? `<span class="tree-title">${sideMark}${escapeText(name || row.name || row.id)}</span>` : `${sideMark}<span class="tree-title">${escapeText(name || row.name || row.id)}</span>${taggingRows ? machineTag(row.machine) : ""}`;
   const main = context ? `<span class="tree-main">${title}<span class="tree-context"><span class="tree-agent" role="img" aria-label="${escapeText(context.agent.name)}" title="${escapeText(context.agent.name)}">${agentGlyph(context.agent.id, context.agent.name)}</span><span class="tree-project" title="${escapeText(context.project.path || context.project.name)}">${escapeText(context.project.name)}</span>${machineTag(row.machine)}</span></span>` : title;
-  return `<div class="tree-row session ${context ? "flat" : ""} ${row.id === indexState.selected ? "selected" : ""} ${row.hidden && shows("hiding") ? "is-hidden" : ""} ${member ? "is-member" : ""} ${side ? "is-side" : ""} ${machineStale(row.machine) ? "machine-stale" : ""}"${side ? ` style="--side-depth:${side.depth}"` : ""} role="treeitem" tabindex="0" data-session="${escapeText(row.id)}" title="${escapeText(rowHover(row))}">${main}<span class="session-end">${chip}${treeAction(row, "session")}${marker}<span class="session-age">${escapeText(newest.activity || row.activity || "")}</span></span></div>`;
+  return `<div class="tree-row session ${context ? "flat" : ""} ${row.id === indexState.selected ? "selected" : ""} ${row.hidden && shows("hiding") ? "is-hidden" : ""} ${member ? "is-member" : ""} ${side ? "is-side" : ""} ${machineStale(row.machine) ? "machine-stale" : ""}"${side ? ` style="--side-depth:${side.depth}"` : ""} role="treeitem" tabindex="0" data-session="${escapeText(row.id)}" title="${escapeText(rowHover(row))}">${main}<span class="session-end">${chip}${treeAction(row, "session")}${marker}<span class="session-age">${escapeText(forked ? shownAge(forked) : row.activity || "")}</span></span></div>`;
 }
 
 /** A family as the list draws it: its representative, its forks while open, then the Claude
@@ -680,7 +704,7 @@ function familyRowsHtml(fam, context = null, side = null) {
 }
 
 /** The flat list (#s206): every family the tree would show, in one list by activity (the shared
- *  `flatFamilies`, the server's calm order), each row naming its project and agent; forks open
+ *  `flatFamilies`, newest first by the age each row prints), each row naming its project and agent; forks open
  *  under their family as in the tree. The sidebar and the collapsed rail's flyout both draw it,
  *  as they both draw `agentProjectsHtml` in the tree. `agents` is `visibleTree`'s output. */
 function flatSessionsHtml(agents, overflowKey = "flat") {

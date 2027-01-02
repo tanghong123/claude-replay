@@ -271,7 +271,7 @@ export const APP_CHROME = Object.freeze([
   ".confirm-layer", ".dialog-actions", ".passcode-input", ".primary",
   ".drawer-handle", ".drawer-scrim", ".head-actions",
   ".nav", ".nav-tooltip", ".navbtn",
-  ".result-copy", ".result-group", ".result-kind", ".result-line", ".result-machine-note", ".result-more", ".result-note", ".result-said", ".result-top", ".result-why",
+  ".result-clear", ".result-copy", ".result-forget", ".result-group", ".result-kind", ".result-line", ".result-machine-note", ".result-more", ".result-note", ".result-past", ".result-said", ".result-top", ".result-why",
   ".jump-cancel", ".jump-clear", ".search-input", ".search-layer", ".search-result", ".search-result-machine-stale", ".search-result-stale", ".search-results", ".searchbox",
   ".side-head", ".side-list-head", ".sidebar", ".sidebar-collapse", ".sidebar-mini", ".sidebar-mini-badge", ".sidebar-mini-button", ".sidebar-mini-separator", ".sidebar-resizer",
   ".toast",
