@@ -155,7 +155,9 @@ once it was turned off elsewhere. Such a push names its records and takes no `wi
 The pane answers all of it 404, and a page that may not write 401
 (`the_detached_tab_keeps_the_reader_s_auto_push_switch`,
 `the_detached_tab_sends_by_itself_only_while_its_reader_has_auto_push_on`,
-`the_pane_sends_nothing_by_itself_though_auto_push_is_on`).
+`the_pane_sends_nothing_by_itself_though_auto_push_is_on`). The phone's review sheet is on the same prefix, so it
+has the switch too, and sends only while it is open: closing it unmounts mdrev, whose page runs the timer
+(`a_phone_review_sheet_sends_by_itself_only_while_it_is_open`).
 **The detached tab offers mdrev's draft 8** (#s54, mdrev 1.1.26+): per-reader read marks, subscriptions
 and notifications. Answering `review/subscribers` is how the viewer learns a host offers it (a 404
 there and it draws nothing new and no subscribing), so the review prefix answers it with
